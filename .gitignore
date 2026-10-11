@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 秘密：绝不入库
+.env
+.env.*
+*.key
+*.pem
+config/providers.local.yaml
+
+# 运行产物
+data/
+logs/
+runs/
+reports/
+worktrees/
+*.log
+
+# 暂存区（跨沙箱搬运文件用，不在仓库里留存）
+.staging/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
