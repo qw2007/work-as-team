@@ -1,0 +1,31 @@
+# 统一 LF。
+#
+# 理由：本项目的运行环境是 Linux（Docker 容器），CRLF 会破坏
+#   - Dockerfile 的续行（\ 后面多一个 CR 就不是续行了）
+#   - shell 脚本（报 /bin/sh^M: bad interpreter）
+#   - YAML（部分解析器不接受 CRLF）
+# 而本机 git 的 core.autocrlf=true（Windows 版 git 的常见默认），
+# 不写这一条，Windows 工作区里的文件会被检出成 CRLF。
+* text=auto eol=lf
+
+# 二进制：不做行尾转换
+*.png      binary
+*.jpg      binary
+*.jpeg     binary
+*.gif      binary
+*.ico      binary
+*.pdf      binary
+*.zip      binary
+*.gz       binary
+*.7z       binary
+*.xlsx     binary
+*.pptx     binary
+*.docx     binary
+*.parquet  binary
+*.pkl      binary
+*.npy      binary
+*.onnx     binary
+
+# cmd.exe 要求批处理文件是 CRLF
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
