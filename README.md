@@ -9,6 +9,7 @@
 | | |
 |---|---|
 | 规格 | 已冻结 v1.0（2026-10-08），见 [docs/requirements-v1.0.md](docs/requirements-v1.0.md) |
+| 可借鉴资源 | 开源项目与论文清单（含核验状态），见 [docs/references.md](docs/references.md) |
 | 实现 | 未开始。交付路线 D1–D9 见规格文档第 12 节 |
 | 本地 origin | `D:\DSh\repos\work-as-team.git`（裸仓库，主） |
 | GitHub 镜像 | `https://github.com/example-owner/work-as-team`（`github` remote，非关键路径） |
