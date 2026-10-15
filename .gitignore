@@ -24,6 +24,7 @@ worktrees/
 
 # 暂存区（跨沙箱搬运文件用，不在仓库里留存）
 .staging/
+.stage/
 
 # 编辑器 / 系统
 .vscode/

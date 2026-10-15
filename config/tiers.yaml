@@ -1,0 +1,21 @@
+# 四个能力档位（规格 §3.8）。这是**唯一**把档位和模型连起来的地方。
+#
+# 代码里不出现模型名：档位名同时就是 LiteLLM 上的 model 别名，真实厂商模型 id
+# 只出现在 config/litellm.yaml。换模型 = 改那两个 yaml，不改任何 .py。
+#
+# fallback 是「主力不可用时要什么」。§3.11 的降级阶梯（Sol → Kimi → V4 Pro →
+# Flash → Qwen）在这里被表达成档位下移，而不是模型名链——**换模型永远发生在
+# 循环边界**，任何一次 agent 调用内部都不换（§3.11 冻结修正第 2 条）。
+tiers:
+  planning:
+    purpose: 编排、需求、架构——要极强的规划能力
+    fallback: code-strong
+  code-strong:
+    purpose: 复杂开发、QA 评审——要正确性
+    fallback: code-cheap
+  code-cheap:
+    purpose: 简单/中等开发、文档——要吞吐
+    fallback: judge
+  judge:
+    purpose: 判断器、任务评定——要稳定，不要聪明
+    fallback: code-cheap

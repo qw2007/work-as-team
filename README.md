@@ -10,7 +10,7 @@
 |---|---|
 | 规格 | 已冻结 v1.0（2026-10-08），见 [docs/requirements-v1.0.md](docs/requirements-v1.0.md) |
 | 可借鉴资源 | 开源项目与论文清单（含核验状态），见 [docs/references.md](docs/references.md) |
-| 实现 | 未开始。交付路线 D1–D9 见规格文档第 12 节 |
+| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）与 D2（控制台卡片墙）已完成并验证**；D3 进行中。交付路线 D1–D9 见规格文档第 12 节 |
 | 本地 origin | `D:\DSh\repos\work-as-team.git`（裸仓库，主） |
 | GitHub 镜像 | `https://github.com/example-owner/work-as-team`（`github` remote，非关键路径） |
 
@@ -26,3 +26,16 @@
 `origin` = 本地裸仓库；`github` = GitHub 镜像。per-task git worktree ＋ per-run 分支，门禁通过后 `merge_run()` 快进合并到 `main`。
 
 **GitHub 不在关键路径上**——本地 origin 永远可用，网络不通时开发照常，有空再补推。
+
+## 本地跑起来
+
+```powershell
+Copy-Item .env.example .env      # 改掉 .env 里的 POSTGRES_PASSWORD 与 LITELLM_MASTER_KEY
+docker compose up -d --build
+```
+
+控制台 <http://127.0.0.1:8010/>。**它自己就是流程图**：每个盒子一张卡片，卡片上的灯每 2 秒从 `/api/activity` 刷新一次；`/api/registry` 只在页面加载时取一次（结构不变，状态才变）。
+
+`/health` **永远返回 200**，降级信息在 body 的 `degraded` 数组里——进程活着和依赖可用是两件事，只有前者该让容器重启，否则 Redis 停十秒就会把 app 连锁重启。
+
+宿主上 8000 与 3000 可能已被别的栈占着，所以 app 发布在 **8010**；LiteLLM 在 4000，与 PostgreSQL、Redis 一样只绑回环。

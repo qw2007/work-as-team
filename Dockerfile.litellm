@@ -1,0 +1,39 @@
+# LiteLLM 网关镜像（自建）。
+#
+# 为什么不用官方 ghcr.io/berriai/litellm:main-stable：
+# 那个镜像在本机解包后 /etc/passwd 与 /bin/busybox 都是 **0 字节** 文件。
+# runc 因此连 `USER root` 都查不到（unable to find user root: no matching
+# entries in passwd file）；放行用户后每个 exec 都报 ENOEXEC
+# （exec /bin/sh: exec format error）——那正是「对 0 字节文件执行」的签名。
+# 换 tag（main-latest）、docker rmi 后重拉、杀掉 Docker Desktop + wsl --shutdown
+# 硬重启，全部复现同一个 digest 的同样结果；而同源的 cgr.dev/chainguard/busybox
+# （也是 apko/Wolfi 构建）却跑得起来。所以不是本机解不了 apko 镜像，
+# 是那两个镜像本身坏了。
+#
+# 与官方镜像只有一处差别值得注意：官方把 prisma 引擎预烤了进去
+# （PRISMA_OFFLINE_MODE=true / PRISMA_BINARY_CACHE_DIR=/opt/prisma/binaries），
+# 这里没有。所以 D1 让网关以**无状态**方式运行（编排里不传 DATABASE_URL），
+# 虚拟 key 与预算落库属于 D3（规格 §12），那时再一起处理 prisma。
+
+FROM python:3.12-slim
+
+# 只给 pip 用。默认走官方源；链路慢的时候在编排的 build.args 里换镜像站。
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG LITELLM_VERSION=1.105.0
+
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" "litellm[proxy]==${LITELLM_VERSION}"
+
+# 非 root 运行。$HOME 必须可写：litellm 会往 ~/.cache 写东西。
+RUN useradd --create-home --uid 10001 litellm \
+    && mkdir -p /app/config \
+    && chown -R 10001:10001 /app
+
+USER 10001
+ENV HOME=/home/litellm
+WORKDIR /app
+
+EXPOSE 4000
+
+# 参数由编排侧的 command 给出：--config /app/config/litellm.yaml
+# --host 0.0.0.0 --port 4000 --num_workers 1
+ENTRYPOINT ["litellm"]
