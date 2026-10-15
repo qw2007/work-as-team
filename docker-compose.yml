@@ -1,0 +1,152 @@
+# 4C8G 目标机上的基线栈（规格 §5）。
+#
+# 三处**故意的偏差**，都在 mem_limit 上——规格 §5 的两个数字内部矛盾，
+# 照抄会让容器被 OOM kill：
+#
+#   1. PostgreSQL：§5 给 500MB，但同一行的调参是 shared_buffers=256MB。
+#      256MB 的共享缓冲加连接开销本身就接近 400MB，500MB 是刀尖上跳舞。
+#      → 给 640m。多出的 140MB 买的是「不会半夜被 OOM kill」。
+#   2. Redis：§5 给 40MB，但同一行的 maxmemory 是 128mb。
+#      maxmemory 是**淘汰阈值**，内存要长到 128MB 才开始 LRU 淘汰；
+#      mem_limit 若小于它，容器会先被杀，maxmemory-policy 永远不生效。
+#      → 给 192m（128MB 上限 ＋ 开销），40MB 是稳态 RSS 不是上限。
+#
+# 于是容器总量 ≈ 1.86GB，加宿主 0.7GB ≈ 2.6GB，8GiB 上仍留得下
+# agent 容器的 4GB 和 1.4GB 余量。
+#
+# 没放 Caddy：它只为域名＋TLS 存在（§4 公网访问），D1 没有域名，
+# 加进来就是白占 700MB 预算里的一份和一个对外端口。D7 前后再接。
+
+name: work-as-team
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+      POSTGRES_DB: ${POSTGRES_DB:-wat}
+    # 调参照规格 §5。max_connections=40 是因为 agent 并发度为 1，
+    # 40 已经比「app ＋ worker ＋ APScheduler ＋ LiteLLM」的需要宽出很多。
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - max_connections=40
+    ports:
+      # 只绑回环：这是单机服务器，不需要把数据库暴露到公网。
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 640m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wat} -d ${POSTGRES_DB:-wat}"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # 只做分布式锁与缓存。规格 §4 的冻结修正删掉了「Redis 承载事件流」那句
+    # 自相矛盾的表述——事件与 span 留在 PostgreSQL。
+    # --save "" 关掉 RDB 落盘：这里的每一个键都是可重建的。
+    command:
+      - redis-server
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  litellm:
+    # 自建而非官方镜像：ghcr.io/berriai/litellm:main-stable 在本机解包后
+    # 整个 rootfs 都是 0 字节文件，任何 exec 都报 ENOEXEC。理由与证据见
+    # Dockerfile.litellm 顶部。
+    build:
+      context: .
+      dockerfile: Dockerfile.litellm
+    restart: unless-stopped
+    # --num_workers 1：§5 只给了 400MB，多进程会各自复制一份内存。
+    command:
+      - --config
+      - /app/config/litellm.yaml
+      - --host
+      - 0.0.0.0
+      - --port
+      - "4000"
+      - --num_workers
+      - "1"
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?copy .env.example to .env first}
+    # D1 刻意**不传 DATABASE_URL**：网关以无状态方式运行。自建镜像里没有官方镜像
+    # 预烤的 prisma 引擎，而 DATABASE_URL 一出现 LiteLLM 就会去建/迁移虚拟 key
+    # 的表。虚拟 key 与预算（§3.11 的 20/10/5/1%）是 D3「Key 输入」页的活，
+    # 那时再一起处理 prisma。届时用的仍是同一个 database（它的表有前缀，不另开库）：
+    #   DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
+    volumes:
+      - ./config/litellm.yaml:/app/config/litellm.yaml:ro
+    ports:
+      - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
+    mem_limit: 512m
+    healthcheck:
+      # 镜像里没有 curl，用自带的 python 探活，少装一个包。
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request as u,sys;
+          sys.exit(0 if u.urlopen('http://127.0.0.1:4000/health/liveliness',timeout=3).status==200 else 1)"
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
+      REDIS_URL: redis://redis:6379/0
+      LITELLM_BASE_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      APP_VERSION: ${APP_VERSION:-0.1.0-d1}
+    ports:
+      # 0.0.0.0：这台机器上浏览器要看控制台。生产上前面的反代/Tunnel 再收一层。
+      - "${APP_PORT:-8010}:8010"
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request as u,sys;
+          sys.exit(0 if u.urlopen('http://127.0.0.1:8010/health',timeout=3).status==200 else 1)"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  pgdata:

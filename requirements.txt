@@ -1,0 +1,8 @@
+# 运行期依赖。装完以后把真实版本冻结到 requirements.lock.txt —— D1 先不锁，
+# D5 门禁那一关会把「可重现」变成硬要求。
+fastapi
+uvicorn[standard]
+psycopg[binary,pool]
+pyyaml
+jinja2
+redis

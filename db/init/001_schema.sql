@@ -1,0 +1,109 @@
+-- D1 建表。所有语句幂等：容器第一次拿到空数据目录时由
+-- /docker-entrypoint-initdb.d 执行一遍。
+--
+-- ⚠️ 这个目录**只在数据卷为空时**执行。D1–D9 期间改了这份 schema，
+--    要么手动 psql 跑一段，要么 docker compose down -v 重建（现在没有真数据，
+--    重建是划算的）。等有真数据了再上迁移工具，现在上就是提前优化。
+--
+-- 事实来源分工（规格 §4 冻结修正）：
+--   PostgreSQL = 查询副本；JSONL 文件 = 账本。两者双写。
+--   events / spans **只 INSERT 不 UPDATE**，90 天清理由 app 的 cron 做。
+--   不引 Loki / ClickHouse —— 8 GiB 上它们是负资产。
+
+-- ---------------------------------------------------------------- tasks
+-- 生长缝 1：一个 task = 一个大阶段。阶段之间靠这一行的 stage 列推进队列，
+-- LangGraph 图只活在单个阶段内部。这张表因此是「控制权在确定性代码手里」
+-- 的物理形态：进程重启、换模型、换机器，进度都在这一个格子里。
+CREATE TABLE IF NOT EXISTS tasks (
+    id               BIGSERIAL PRIMARY KEY,
+    title            TEXT        NOT NULL,
+    template         TEXT        NOT NULL DEFAULT 'default',
+    stage            TEXT,                                  -- 当前阶段 id，见 templates/default.yaml
+    status           TEXT        NOT NULL DEFAULT 'queued',  -- queued|running|waiting_approval|done|failed|cancelled
+    priority         INTEGER     NOT NULL DEFAULT 100,       -- 小的先跑
+    deps             BIGINT[]    NOT NULL DEFAULT '{}',
+    budget_usd       NUMERIC(10,4) NOT NULL DEFAULT 0,
+    spent_usd        NUMERIC(10,4) NOT NULL DEFAULT 0,
+    -- 规格 §3.6：跨阶段审批用状态行等待，**不挂图**，所以能挂 8 小时不超时。
+    -- 阶段内审批才用 LangGraph interrupt ＋ PostgresSaver。
+    waiting_approval TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS tasks_queue_idx ON tasks (status, priority, id);
+
+-- ---------------------------------------------------------------- runs
+-- 一次「阶段执行」一行。决策 C（规格 §8）：human_minutes / human_cost_usd
+-- 从 D1 就带着，从第一个真实任务起持续收集，D9 才做 A/B 与裁判。
+-- 没有这两列，评测集永远攒不出来——这就是它们现在就存在的原因。
+CREATE TABLE IF NOT EXISTS runs (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT REFERENCES tasks(id) ON DELETE CASCADE,
+    stage           TEXT        NOT NULL,
+    template        TEXT        NOT NULL DEFAULT 'default',
+    tier            TEXT        NOT NULL,
+    -- 这四个值就是 StageResult.status，已冻结（app/contract.py）
+    status          TEXT        NOT NULL CHECK (status IN ('pass', 'fail', 'need_human', 'blocked')),
+    loops           INTEGER     NOT NULL DEFAULT 0,
+    cost_usd        NUMERIC(10,4) NOT NULL DEFAULT 0,
+    human_minutes   NUMERIC(10,2),
+    human_cost_usd  NUMERIC(10,4),
+    started_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at        TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS runs_task_idx ON runs (task_id, started_at DESC);
+
+-- ---------------------------------------------------------------- events
+-- append-only 事件流。**故意不加外键**：任务删掉以后事件必须还在，
+-- 否则审计和 eval 的原料会跟着任务一起消失。
+CREATE TABLE IF NOT EXISTS events (
+    id        BIGSERIAL PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    task_id   BIGINT,
+    run_id    BIGINT,
+    kind      TEXT        NOT NULL,
+    payload   JSONB       NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS events_ts_idx ON events (ts DESC);
+CREATE INDEX IF NOT EXISTS events_task_idx ON events (task_id, ts DESC);
+
+-- ---------------------------------------------------------------- spans
+-- 每次 LLM / 容器调用一行。prompt_sha256 是规格 §8 第 12 条的落点：
+-- prompt 当代码管理，改了必须能查出「哪几次调用用的是旧版本」。
+CREATE TABLE IF NOT EXISTS spans (
+    id              BIGSERIAL PRIMARY KEY,
+    ts              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    task_id         BIGINT,
+    run_id          BIGINT,
+    stage           TEXT,
+    tier            TEXT,
+    provider        TEXT,
+    model           TEXT,
+    prompt_version  TEXT,
+    prompt_sha256   TEXT,
+    tokens_in       INTEGER,
+    tokens_out      INTEGER,
+    cost_usd        NUMERIC(10,4) NOT NULL DEFAULT 0,
+    latency_ms      INTEGER,
+    status          TEXT,
+    error           TEXT
+);
+CREATE INDEX IF NOT EXISTS spans_task_idx ON spans (task_id, ts DESC);
+CREATE INDEX IF NOT EXISTS spans_prompt_idx ON spans (prompt_sha256);
+
+-- ---------------------------------------------------------------- decisions
+-- 生长缝 4：判定 / 路由 / 升级 / 熔断 / 审批 **同一本账**。
+-- 同表是刻意的——控制台的「最近决策」、审计、eval 的输入都是同一份数据，
+-- 不需要三处各自解释「为什么这么做」。
+CREATE TABLE IF NOT EXISTS decisions (
+    id        BIGSERIAL PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    task_id   BIGINT,
+    run_id    BIGINT,
+    kind      TEXT        NOT NULL,   -- assess|route|escalate|circuit|approve|policy|template
+    actor     TEXT        NOT NULL,   -- human|auto|model
+    reason    TEXT        NOT NULL DEFAULT '',
+    payload   JSONB       NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS decisions_task_idx ON decisions (task_id, ts DESC);
+CREATE INDEX IF NOT EXISTS decisions_kind_idx ON decisions (kind, ts DESC);

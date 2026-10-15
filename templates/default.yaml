@@ -1,0 +1,56 @@
+# 主干模板：完整六阶段（规格 §3.2）。
+#
+# 这个文件的作用是**证明主干能读满所有字段**。真实的领域模板（kaggle/webapp/
+# algo/script/custom）留到 D8，它们只做两件事：replaces（换掉某阶段）或
+# extends（在阶段上加东西）。两者都不能改图结构。
+#
+# 阶段顺序 = 这里的数组顺序。盒子编号（G1/DES1/Q0…）不写在这里——那是
+# app/registry.py 的事，模板不该重复它。
+id: default
+name: 普适开发主干
+description: 目标 → 设计 → 原型 → 迭代开发 → 工程化 → 交付。不含任何领域逻辑。
+budget:
+  usd: 20.0
+stages:
+  - id: goal
+    name: 目标与约束
+    tier: planning
+    gates: []
+    accept: 目标、验收标准、约束、预算、合规风险各自成文且互不矛盾
+    loop: {max_iter: 2, budget_usd: 1.0}
+    prompt: prompts/01-goal.md
+  - id: design
+    name: 需求与设计
+    tier: planning
+    gates: []
+    accept: 需求、架构、接口、数据模型、技术栈选型齐备，接口可被检查
+    loop: {max_iter: 2, budget_usd: 1.0}
+    prompt: prompts/02-design.md
+  - id: prototype
+    name: 探索与原型
+    tier: code-strong
+    gates: []
+    accept: 可行性有实验证据，原型能跑，方案决策写明否决了什么
+    loop: {max_iter: 3, budget_usd: 3.0}
+    prompt: prompts/03-prototype.md
+  - id: dev
+    name: 迭代开发循环
+    tier: code-strong
+    gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9]
+    accept: 门禁全过，或有明确的例外记录
+    loop: {max_iter: 8, budget_usd: 10.0}
+    prompt: prompts/04-dev.md
+  - id: eng
+    name: 工程化
+    tier: code-cheap
+    gates: []
+    accept: 配置有版本，构建可重现，部署可回滚
+    loop: {max_iter: 2, budget_usd: 2.0}
+    prompt: prompts/05-eng.md
+  - id: deliver
+    name: 交付与监控
+    tier: code-cheap
+    gates: []
+    accept: DOC 全套产出，合规检查有结论，监控有入口
+    loop: {max_iter: 2, budget_usd: 1.0}
+    prompt: prompts/06-deliver.md
