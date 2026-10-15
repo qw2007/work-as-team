@@ -2,24 +2,29 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明四件事：
+它证明五件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
   3. 不合法的模板**会被拒** —— 未知字段 / 非法档位 / 重复阶段 id / 坏 prompt
   4. hooks_file 与未注册的钩子会被拒 —— 模板永远只是数据，不是代码
+  5. 网关那三份数据能对上 —— 四个档位都绑了模型、都引用同一个环境变量名，
+     而 Key 文件是能写能读且**只回显掩码**的
 
 第 3、4 条是重点：只证明「好模板能加载」等于什么都没证明，
-因为一个永远返回成功的校验器也能通过。
+因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
+（那取决于有没有人真的填），只检查「填了之后读得出来、且读出来的是掩码」。
 """
 
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app import gateway  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 
@@ -100,6 +105,49 @@ print(f"ok  hooks are name-only — HOOKS={HOOKS}")
 # --- 5. 契约本身的自检 ------------------------------------------------------
 check(len(TIERS) == 4, "there must be exactly four tiers")
 check(STATUSES == ("pass", "fail", "need_human", "blocked"), "StageResult.status is frozen")
+
+# --- 6. 网关那三份数据能对上 -------------------------------------------------
+bindings = gateway.tier_bindings()
+check(len(bindings) == 4, "tier_bindings must report every tier, bound or not")
+check({row["tier"] for row in bindings} == set(TIERS), "tier_bindings must cover exactly TIERS")
+check(all(row["bound"] for row in bindings), "every tier must be bound in litellm.yaml")
+check(
+    all(row["api_key_env"] for row in bindings),
+    "every binding must reference an env var rather than inlining a key",
+)
+check(
+    set(gateway.fallbacks()) == set(TIERS),
+    "litellm.yaml must declare a fallback for every tier (§3.11)",
+)
+
+# Key 文件：写 → 读 → 掩码。用临时目录，**不碰真实的 config/providers.env**。
+with tempfile.TemporaryDirectory() as tmp:
+    env_path = Path(tmp) / "providers.env"
+    check(gateway.read_env(env_path) == {}, "a missing providers.env must read as empty")
+    gateway.set_env("DEEPSEEK_API_KEY", "sk-abcdefghijklmnop", env_path)
+    gateway.set_env("OTHER_KEY", "sk-zyxwvutsrqponml", env_path)
+    values = gateway.read_env(env_path)
+    check(values.get("DEEPSEEK_API_KEY") == "sk-abcdefghijklmnop", "set_env must round-trip")
+    check(len(values) == 2, "set_env must keep the keys it did not touch")
+    env_path.write_text(
+        '# comment\n\nexport QUOTED = "sk-quoted"\nBARE=sk-bare\n', encoding="utf-8"
+    )
+    parsed = gateway.read_env(env_path)
+    check(parsed.get("QUOTED") == "sk-quoted", "read_env must strip quotes and 'export'")
+    check(parsed.get("BARE") == "sk-bare", "read_env must accept bare KEY=VALUE")
+    check(len(parsed) == 2, "read_env must skip comments and blank lines")
+
+check(gateway.mask("sk-abcdefghijklmnop") == "sk-abc…mnop", "mask must show head and tail")
+check(gateway.mask("short") == "…hort", "mask must never reveal a short key whole")
+check(gateway.mask("") == "", "mask of an empty value is empty")
+check(gateway.valid_name("DEEPSEEK_API_KEY"), "A-Z0-9_ names are legal")
+check(not gateway.valid_name("deepseek key"), "names with spaces must be refused")
+check(not gateway.valid_name("1ABC"), "names must not start with a digit")
+check(
+    gateway.api_key_env({"litellm_params": {"api_key": "sk-literal"}}) is None,
+    "a literal api_key must not be mistaken for an env var reference",
+)
+print(f"ok  gateway        tiers={len(bindings)} fallbacks={sorted(gateway.fallbacks())}")
 
 print()
 if failures:

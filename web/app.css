@@ -1,0 +1,124 @@
+/* 控制台的公共外壳与组件。
+ *
+ * 两个页面共用一份，不是洁癖：§9 的 8 个页面必须长得像同一个东西，
+ * 而复制粘贴的 CSS 会在第三个页面出现时开始分叉。
+ *
+ * 没有构建步骤、没有框架——规格 §3.12 冻结的就是这个形态。
+ */
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 0 0 3rem;
+  background: #14161a; color: #e6e8eb;
+  font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+header {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap;
+  padding: .75rem 1.25rem; background: #1b1e24; border-bottom: 1px solid #2b3038;
+}
+h1 { font-size: 1rem; margin: 0; font-weight: 600; letter-spacing: .02em; }
+h1 .ver { color: #7c8595; font-weight: 400; font-size: .8rem; margin-left: .4rem; }
+nav { display: flex; gap: .2rem; }
+nav a {
+  color: #9aa3b2; text-decoration: none; font-size: .82rem;
+  padding: .12rem .6rem; border-radius: 999px; border: 1px solid transparent;
+}
+nav a:hover { color: #e6e8eb; border-color: #333945; }
+nav a[aria-current="page"] { color: #e6e8eb; background: #262b33; }
+#summary { color: #9aa3b2; font-size: .8rem; }
+#pulse { margin-left: auto; font-size: .8rem; color: #5fbf7f; }
+#pulse.stale { color: #e0555f; }
+#error {
+  margin: 1rem 1.25rem 0; padding: .6rem .8rem; border-radius: 6px;
+  background: #3a1d20; color: #ffb4b4; font-size: .85rem;
+}
+main { padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; }
+
+/* ---- 分块 ---------------------------------------------------------- */
+section.block {
+  border: 1px solid #23272e; border-radius: 8px;
+  padding: .9rem 1rem; background: #181b21;
+}
+section.block > h2 {
+  display: flex; align-items: center; gap: .5rem;
+  font-size: .78rem; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .08em; color: #9aa3b2; margin: 0 0 .6rem;
+}
+section.block > h2 .n { margin-left: auto; color: #59606d; font-weight: 400; }
+.note { color: #7c8595; font-size: .78rem; margin: .6rem 0 0; }
+.note code, code.inline {
+  background: #22262e; padding: .05rem .3rem; border-radius: 3px;
+  font: 600 .78rem/1 ui-monospace, Consolas, monospace; color: #cdd3dd;
+}
+
+/* ---- 表格 ---------------------------------------------------------- */
+table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #23272e; vertical-align: top; }
+th {
+  color: #8d97a6; font-weight: 600; font-size: .72rem;
+  text-transform: uppercase; letter-spacing: .06em; white-space: nowrap;
+}
+tr:last-child td { border-bottom: none; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.mono { font: .78rem/1.4 ui-monospace, Consolas, monospace; }
+
+/* ---- 小徽标 / 表单 -------------------------------------------------- */
+.pill {
+  display: inline-block; font-size: .68rem; border-radius: 999px;
+  padding: .05rem .45rem; border: 1px solid #333945; color: #9aa3b2; white-space: nowrap;
+}
+.pill.ok { border-color: #2f5f42; color: #7fd6a0; }
+.pill.miss { border-color: #6a3038; color: #e0858c; }
+.pill.warn { border-color: #6a5a30; color: #e0c085; }
+form.inline { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 0; }
+input[type=text], input[type=password], select {
+  background: #14161a; color: #e6e8eb; border: 1px solid #333945; border-radius: 6px;
+  padding: .4rem .55rem; font: inherit; font-size: .82rem; min-width: 15rem;
+}
+input:focus, select:focus { outline: none; border-color: #4A90D9; box-shadow: 0 0 0 1px #4A90D9; }
+button {
+  background: #262b33; color: #e6e8eb; border: 1px solid #333945; border-radius: 6px;
+  padding: .4rem .8rem; font: inherit; font-size: .82rem; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: #4A90D9; }
+button:disabled { opacity: .5; cursor: default; }
+#formmsg { font-size: .8rem; color: #9aa3b2; }
+#formmsg.ok { color: #7fd6a0; }
+#formmsg.bad { color: #e0858c; }
+
+/* ---- 卡片墙（总览页） ----------------------------------------------- */
+.layer h2 {
+  display: flex; align-items: center; gap: .5rem;
+  font-size: .78rem; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .08em; color: #9aa3b2; margin: 0 0 .5rem;
+}
+.layer h2 .n { margin-left: auto; color: #59606d; font-weight: 400; }
+.swatch { width: .7rem; height: .7rem; border-radius: 3px; display: inline-block; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .5rem; }
+.card {
+  background: #1b1e24; border: 1px solid #2b3038; border-left: 3px solid #2b3038;
+  border-radius: 6px; padding: .55rem .7rem; min-height: 5.2rem;
+}
+.card .row { display: flex; align-items: center; gap: .45rem; }
+.card code { font: 600 .8rem/1 ui-monospace, Consolas, monospace; color: #cdd3dd; }
+.card .badge {
+  font-size: .68rem; color: #8d97a6; border: 1px solid #333945;
+  border-radius: 999px; padding: 0 .4rem;
+}
+.card .name { margin-top: .3rem; font-weight: 600; font-size: .86rem; }
+.card .detail { color: #7c8595; font-size: .75rem; margin-top: .15rem; }
+.card .stat { color: #5fbf7f; font-size: .72rem; margin-top: .3rem; font-variant-numeric: tabular-nums; }
+.dot { width: .5rem; height: .5rem; border-radius: 50%; background: #3a404b; flex: none; }
+.dot.live { background: #5fbf7f; box-shadow: 0 0 6px #5fbf7f88; }
+.dot.bad { background: #e0555f; box-shadow: 0 0 6px #e0555f88; }
+/* 图里的粘合节点（WF / HUMAN / GW）不是本系统组件，压暗一拍 */
+.card.kind-infra { border-style: dashed; opacity: .8; }
+
+/* ---- 页脚列表 ------------------------------------------------------ */
+footer { padding: 0 1.25rem; }
+footer h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: #9aa3b2; }
+.list { list-style: none; margin: 0; padding: 0; font-size: .8rem; }
+.list li { padding: .3rem 0; border-bottom: 1px solid #23272e; color: #b9c0cc; }
+.list time { color: #6d7684; margin-right: .5rem; font-variant-numeric: tabular-nums; }
+.list .empty { color: #59606d; }

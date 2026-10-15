@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work as Team · 配置</title>
+<!--
+  第 ⑤ 页（§9）：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集。
+
+  这一页对三种数据的态度**故意不同**，因为它们的生效路径不同：
+
+    Key        机器写进 config/providers.env，人只在这一页填 → 所以有表单
+    档位→模型  必须在 config/litellm.yaml 里，那里是网关读的文件   → 所以只读
+    模板       是 git 里的数据，改它要走版本控制                  → 所以只读
+
+  把「档位→模型」也做成表单，就等于让网页和 git 同时改一个带注释的 yaml。
+  这一页真正的价值不是「能改」，而是**把三份数据对起来给你看**：某个档位
+  引用的环境变量到底填了没有。这个信息在别处得手动对三个文件才能得到。
+-->
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav><a href="./">总览</a><a href="config" aria-current="page">配置</a></nav>
+  <span id="pulse" class="stale">加载中…</span>
+</header>
+<div id="error" hidden></div>
+
+<main>
+  <section class="block">
+    <h2>档位<span class="n">4 个</span></h2>
+    <table>
+      <thead>
+        <tr><th>档位</th><th>用途</th><th>模型（config/litellm.yaml）</th><th>Key</th><th>降级到</th></tr>
+      </thead>
+      <tbody id="tiers"></tbody>
+    </table>
+    <p class="note">
+      「档位 → 模型」在这里是<b>只读</b>的：那个映射必须和网关读的是同一个文件，
+      从网页改它等于往一个带注释的 yaml 里塞第二个写入者。改它是改
+      <code id="litellmpath">config/litellm.yaml</code> 的 <code>model_list</code>
+      再重启网关。页面负责的是 Key——那是唯一一件必须由人填、且不该进 git 的东西。
+    </p>
+  </section>
+
+  <section class="block">
+    <h2>Key 输入</h2>
+    <form class="inline" id="keyform">
+      <select id="keyname"></select>
+      <input type="password" id="keyvalue" placeholder="粘贴 Key 全文" autocomplete="off" spellcheck="false">
+      <button type="submit" id="keysave">保存</button>
+      <span id="formmsg"></span>
+    </form>
+    <p class="note" id="keynote"></p>
+  </section>
+
+  <section class="block">
+    <h2>已配置的 provider Key<span class="n" id="providern">0</span></h2>
+    <table>
+      <thead><tr><th>环境变量</th><th>值</th><th>被档位引用</th></tr></thead>
+      <tbody id="providers"></tbody>
+    </table>
+    <p class="note">
+      值永远只显示掩码。写进去的位置：<code id="envpath">config/providers.env</code>（被 .gitignore 挡住）。
+    </p>
+  </section>
+
+  <section class="block">
+    <h2>模板<span class="n" id="templaten">0</span></h2>
+    <table>
+      <thead><tr><th>id</th><th>名称</th><th class="num">总预算 $</th><th>阶段 → 档位 → 门禁</th></tr></thead>
+      <tbody id="templates"></tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h2>门禁集<span class="n" id="gaten">0</span></h2>
+    <div id="gates"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+
+function esc(text) {
+  return String(text == null ? "" : text).replace(/[&<>"]/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+async function load() {
+  const res = await fetch("api/config");
+  if (!res.ok) throw new Error("GET /api/config → " + res.status);
+  const cfg = await res.json();
+  $("#litellmpath").textContent = cfg.litellm_yaml;
+  $("#envpath").textContent = cfg.env_path;
+  renderTiers(cfg.tiers);
+  renderKeyForm(cfg.tiers, cfg.gateway_reload);
+  renderProviders(cfg.providers);
+  renderTemplates(cfg.templates);
+  renderGates(cfg.gates);
+  const pulse = $("#pulse");
+  pulse.textContent = "已读取 " + new Date().toLocaleTimeString();
+  pulse.className = "";
+}
+
+function renderTiers(tiers) {
+  $("#tiers").innerHTML = tiers.map((t) => {
+    let keyCell;
+    if (!t.bound) {
+      keyCell = '<span class="pill warn">档位未绑定</span>';
+    } else if (t.literal_key) {
+      keyCell = '<span class="pill miss">Key 写成了字面量</span>';
+    } else if (t.key_set) {
+      keyCell = '<span class="pill ok">' + esc(t.api_key_env) + " 已填</span>";
+    } else {
+      keyCell = '<span class="pill miss">' + esc(t.api_key_env) + " 未填</span>";
+    }
+    const fb = [t.fallback, (t.gateway_fallback || []).join(" > ")]
+      .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
+    return "<tr>" +
+      "<td><code>" + esc(t.tier) + "</code></td>" +
+      "<td>" + esc(t.purpose || "—") + "</td>" +
+      '<td class="mono">' + (t.model ? esc(t.model) : "—") + "</td>" +
+      "<td>" + keyCell + "</td>" +
+      "<td>" + (fb ? esc(fb) : "—") + "</td>" +
+      "</tr>";
+  }).join("");
+}
+
+function renderKeyForm(tiers, reload) {
+  const names = [];
+  for (const t of tiers) {
+    if (t.api_key_env && names.indexOf(t.api_key_env) < 0) names.push(t.api_key_env);
+  }
+  const select = $("#keyname");
+  if (!names.length) {
+    select.innerHTML = '<option value="">（没有档位引用任何 Key）</option>';
+    select.disabled = true;
+    $("#keyvalue").disabled = true;
+    $("#keysave").disabled = true;
+    $("#keynote").textContent =
+      "config/litellm.yaml 的 model_list 里没有任何档位引用环境变量，所以现在没有可填的 Key。";
+    return;
+  }
+  select.innerHTML = names.map((name) => {
+    const set = tiers.some((t) => t.api_key_env === name && t.key_set);
+    return '<option value="' + esc(name) + '">' + esc(name) +
+      (set ? "（已填，保存即覆盖）" : "（未填）") + "</option>";
+  }).join("");
+  $("#keynote").innerHTML =
+    "只列出 litellm.yaml 真正引用的环境变量——手打一个不存在的名字不会报错，" +
+    "只会安静地不生效。保存后必须跑 <code>" + esc(reload) + "</code>：" +
+    "env_file 只在容器创建时读一次，重启进程不会重新读它。";
+}
+
+function renderProviders(providers) {
+  $("#providern").textContent = providers.length;
+  $("#providers").innerHTML = providers.length
+    ? providers.map((p) =>
+        "<tr><td><code>" + esc(p.name) + '</code></td><td class="mono">' + esc(p.masked) +
+        "</td><td>" + (p.used_by_tiers
+          ? '<span class="pill ok">是</span>'
+          : '<span class="pill warn">否</span>') + "</td></tr>").join("")
+    : '<tr><td colspan="3" class="note">还没有任何 Key。上面填一把就会出现在这里。</td></tr>';
+}
+
+function renderTemplates(rows) {
+  $("#templaten").textContent = rows.length;
+  $("#templates").innerHTML = rows.map((t) => {
+    if (t.error) {
+      return "<tr><td><code>" + esc(t.id) + "</code></td>" +
+        '<td colspan="3"><span class="pill miss">加载失败：' + esc(t.error) + "</span></td></tr>";
+    }
+    const stages = (t.stages || []).map((s) =>
+      "<code>" + esc(s.id) + "</code> " + esc(s.name) +
+      ' <span class="pill">' + esc(s.tier) + "</span>" +
+      " <span class=\"pill\">" + (s.max_iter || "?") + " 轮 / $" + (s.budget_usd || 0) + "</span>" +
+      (s.gates.length ? ' <span class="pill warn">' + esc(s.gates.join(" ")) + "</span>" : "")
+    ).join("<br>");
+    return "<tr>" +
+      "<td><code>" + esc(t.id) + "</code></td>" +
+      "<td>" + esc(t.name) + '<div class="note">' + esc(t.description) + "</div></td>" +
+      '<td class="num">' + (t.budget_usd != null ? t.budget_usd : "—") + "</td>" +
+      "<td>" + stages + "</td>" +
+      "</tr>";
+  }).join("");
+}
+
+function renderGates(gates) {
+  $("#gaten").textContent = gates.length;
+  $("#gates").innerHTML = gates.map((g) =>
+    '<span class="pill" title="' + esc(g.detail) + '" style="margin:0 .3rem .3rem 0">' +
+    esc(g.id + " " + g.name) + "</span>").join("");
+}
+
+$("#keyform").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const msg = $("#formmsg");
+  const name = $("#keyname").value;
+  const value = $("#keyvalue").value.trim();
+  msg.className = "";
+  msg.textContent = "保存中…";
+  try {
+    const res = await fetch("api/config/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, value }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+    $("#keyvalue").value = "";
+    msg.className = "ok";
+    msg.textContent = name + " 已保存（" + data.masked + "）。生效要跑：" + data.gateway_reload;
+    await load();
+  } catch (err) {
+    msg.className = "bad";
+    msg.textContent = "保存失败：" + err;
+  }
+});
+
+load().catch((err) => {
+  const banner = $("#error");
+  banner.hidden = false;
+  banner.textContent = "取配置失败：" + err;
+});
+</script>
+</body>
+</html>

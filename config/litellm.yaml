@@ -2,33 +2,54 @@
 #
 # 这是**唯一**出现真实厂商模型 id 的地方。四个档位名（planning / code-strong /
 # code-cheap / judge）同时就是 model_name，app 侧只认识档位，不认识模型。
-# 换模型 = 改这个文件 + 重启网关，一行 .py 都不用动（规格 §3.8、§13 第 5 条缝）。
+# 换模型 = 改这个文件 + 重启网关，一行 .py 都不用动（§3.8、§13 第 5 条缝）。
 #
-# D1 阶段 model_list 是空的，这是刻意的：现在还没有任何 API Key（§7 把 Key 输入
-# 放在 P0 的服务器环节，本系统在 D3 才提供输入页）。空清单能让网关起来、能证明
-# 它与 PostgreSQL 通了，而不需要在这一步编造任何模型名。
+# 真实 Key **不写在这里**：这里只写「引用哪个环境变量」，值是控制台第 ⑤ 页
+# 「Key 输入」写进 config/providers.env 的（那个文件被 gitignore 挡住，由
+# docker-compose 的 env_file 注入本容器）。
 #
-# D3 的「Key 输入」页负责把 model_list 填成下面这个形状：
-#
-#   model_list:
-#     - model_name: planning                 # ← 档位名，app 只认这个
-#       litellm_params:
-#         model: deepseek/deepseek-chat      # ← 厂商 id，只在这出现
-#         api_key: os.environ/DEEPSEEK_API_KEY
-#     ...
-#
-# 余额与降级阶梯（§3.11 的 20/10/5/1%）**不在这里实现**——它们是 LiteLLM 虚拟
-# key 上的 max_budget / rpm / fallbacks 声明，D3 的 Key 页负责下发。
-model_list: []
+# D3 的默认绑定只有一个 provider（DeepSeek），所以四个档位塌成两个模型——
+# 这是**单 provider 时的必然结果，不是没做完**。档位抽象的价值在换 provider
+# 的那天才显现：那时改的是这几行，不是任何一处代码。想换成别的厂商，把
+# model 换成 <provider>/<model>、api_key 换成对应的 os.environ/XXX 即可。
+model_list:
+  - model_name: planning
+    litellm_params:
+      model: deepseek/deepseek-reasoner
+      api_key: os.environ/DEEPSEEK_API_KEY
+  - model_name: code-strong
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_key: os.environ/DEEPSEEK_API_KEY
+  - model_name: code-cheap
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_key: os.environ/DEEPSEEK_API_KEY
+  - model_name: judge
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_key: os.environ/DEEPSEEK_API_KEY
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
-  # D1 不设 database_url：网关无状态运行。自建镜像里没有官方镜像预烤的 prisma
-  # 引擎，而这个键一出现 LiteLLM 就会去建/迁移虚拟 key 的表。D3 的「Key 输入」
-  # 页负责把它连同 prisma 一起接上：
+  # D3 仍不设 database_url：网关无状态运行。自建镜像里没有官方镜像预烤的 prisma
+  # 引擎，而这个键一出现 LiteLLM 就会去建/迁移虚拟 key 的表。
   #   database_url: os.environ/DATABASE_URL
+  #
+  # 这件事没有被忘掉：§3.11 的 max_budget / rpm 是**虚拟 key 上**的字段，
+  # 而虚拟 key 必须存在数据库里。所以「每个 Agent 一个预算」要等 D4/D7 把
+  # prisma 接上，那时用的仍是同一个 database（它的表有前缀，不另开库）。
+  # 本节下面的 fallbacks 不依赖数据库，所以现在就能生效。
 
 litellm_settings:
   drop_params: true          # 不同厂商不认同一个参数集，丢掉不支持的而不是报错
   num_retries: 2             # 单次调用内部的重试；**换模型不在这里发生**
   request_timeout: 600       # 数据科学任务的长推理，600s 是下限而不是上限
+  # §3.11 的降级阶梯，声明式写法：主力不可用就落到下一个档位。
+  # 与 config/tiers.yaml 的 fallback 字段一一对应——那里是给人看的说明，
+  # 这里是网关执行的东西，两边改一个必须改另一个（页面上并排显示，看得见）。
+  fallbacks:
+    - planning: ["code-strong"]
+    - code-strong: ["code-cheap"]
+    - code-cheap: ["judge"]
+    - judge: ["code-cheap"]
