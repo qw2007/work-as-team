@@ -3,82 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Work as Team · 控制台</title>
+<title>Work as Team · 总览</title>
 <!--
   总览页（§9 的第 ① 页）：活体流程图 = 卡片墙。
-  结构（层/盒子/边）只在加载时取一次 `/api/registry`；灯与计数每 2 秒从
-  `/api/activity` 拉一次。没有构建步骤、没有前端框架——规格 §3.12 冻结的就是
+  结构（层/盒子/边）只在加载时取一次 `/api/registry`；灯、队列、最近决策每 2 秒
+  从 `/api/activity` 拉一次。没有构建步骤、没有前端框架——规格 §3.12 冻结的就是
   原生 fetch 轮询。
 -->
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 0 0 3rem;
-    background: #14161a; color: #e6e8eb;
-    font: 14px/1.5 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
-  }
-  header {
-    position: sticky; top: 0; z-index: 2;
-    display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap;
-    padding: .75rem 1.25rem; background: #1b1e24; border-bottom: 1px solid #2b3038;
-  }
-  h1 { font-size: 1rem; margin: 0; font-weight: 600; letter-spacing: .02em; }
-  h1 .ver { color: #7c8595; font-weight: 400; font-size: .8rem; margin-left: .4rem; }
-  #summary { color: #9aa3b2; font-size: .8rem; }
-  #pulse { margin-left: auto; font-size: .8rem; color: #5fbf7f; }
-  #pulse.stale { color: #e0555f; }
-  #error {
-    margin: 1rem 1.25rem 0; padding: .6rem .8rem; border-radius: 6px;
-    background: #3a1d20; color: #ffb4b4; font-size: .85rem;
-  }
-  main { padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; }
-  .layer h2 {
-    display: flex; align-items: center; gap: .5rem;
-    font-size: .78rem; font-weight: 600; text-transform: uppercase;
-    letter-spacing: .08em; color: #9aa3b2; margin: 0 0 .5rem;
-  }
-  .layer h2 .n { margin-left: auto; color: #59606d; font-weight: 400; }
-  .swatch { width: .7rem; height: .7rem; border-radius: 3px; display: inline-block; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .5rem; }
-  .card {
-    background: #1b1e24; border: 1px solid #2b3038; border-left: 3px solid #2b3038;
-    border-radius: 6px; padding: .55rem .7rem; min-height: 5.2rem;
-  }
-  .card .row { display: flex; align-items: center; gap: .45rem; }
-  .card code { font: 600 .8rem/1 ui-monospace, Consolas, monospace; color: #cdd3dd; }
-  .card .badge {
-    font-size: .68rem; color: #8d97a6; border: 1px solid #333945;
-    border-radius: 999px; padding: 0 .4rem;
-  }
-  .card .name { margin-top: .3rem; font-weight: 600; font-size: .86rem; }
-  .card .detail { color: #7c8595; font-size: .75rem; margin-top: .15rem; }
-  .card .stat { color: #5fbf7f; font-size: .72rem; margin-top: .3rem; font-variant-numeric: tabular-nums; }
-  .dot { width: .5rem; height: .5rem; border-radius: 50%; background: #3a404b; flex: none; }
-  .dot.live { background: #5fbf7f; box-shadow: 0 0 6px #5fbf7f88; }
-  .dot.bad { background: #e0555f; box-shadow: 0 0 6px #e0555f88; }
-  /* 图里的粘合节点（WF / HUMAN / GW）不是本系统组件，压暗一拍 */
-  .card.kind-infra { border-style: dashed; opacity: .8; }
-  footer { padding: 0 1.25rem; }
-  footer h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: #9aa3b2; }
-  #decisions { list-style: none; margin: 0; padding: 0; font-size: .8rem; }
-  #decisions li { padding: .3rem 0; border-bottom: 1px solid #23272e; color: #b9c0cc; }
-  #decisions time { color: #6d7684; margin-right: .5rem; font-variant-numeric: tabular-nums; }
-  #decisions .empty { color: #59606d; }
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header>
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav><a href="./" aria-current="page">总览</a><a href="config">配置</a></nav>
   <span id="summary">加载中…</span>
   <span id="pulse" class="stale">未连接</span>
 </header>
 <div id="error" hidden></div>
+
 <main id="wall"></main>
+
+<section class="block" style="margin:0 1.25rem 1.25rem">
+  <h2>任务队列<span class="n" id="queue">—</span>
+    <button id="hello" type="button" style="margin-left:.5rem">发 hello 任务</button>
+  </h2>
+  <p class="note">
+    按钮只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，不做任何调度——
+    消费者（worker）是 D4 的事。先有队列契约、再有消费者：反过来的话，worker 会长成
+    一个「既能跑又负责定义任务长什么样」的东西。
+  </p>
+  <ul class="list" id="tasks"><li class="empty">队列为空</li></ul>
+</section>
+
 <footer>
   <h2>最近决策</h2>
-  <ul id="decisions"><li class="empty">暂无决策</li></ul>
+  <ul class="list" id="decisions"><li class="empty">暂无决策</li></ul>
 </footer>
+
 <script>
 "use strict";
 
@@ -146,6 +107,7 @@ function applyActivity(data) {
     card.querySelector(".stat").textContent =
       info ? info.events + " 次 · " + info.errors + " 错" : "";
   }
+
   const list = document.querySelector("#decisions");
   if (data.recent_decisions.length) {
     list.innerHTML = data.recent_decisions.map((d) =>
@@ -154,6 +116,20 @@ function applyActivity(data) {
   } else {
     list.innerHTML = '<li class="empty">暂无决策</li>';
   }
+
+  const statuses = Object.keys(data.queue || {});
+  document.querySelector("#queue").textContent = statuses.length
+    ? statuses.map((k) => k + " " + data.queue[k]).join(" · ")
+    : "空";
+  const tasks = document.querySelector("#tasks");
+  tasks.innerHTML = (data.tasks || []).length
+    ? data.tasks.map((t) =>
+        "<li><time>#" + t.id + "</time>" + t.title +
+        ' <span class="pill">' + t.template + "</span>" +
+        ' <span class="pill">阶段 ' + (t.stage || "?") + "</span>" +
+        ' <span class="pill warn">' + t.status + "</span></li>").join("")
+    : '<li class="empty">队列为空</li>';
+
   const pulse = document.querySelector("#pulse");
   pulse.textContent = data.ok
     ? "已同步 " + new Date(data.generated_at).toLocaleTimeString()
@@ -172,6 +148,33 @@ async function tick() {
     banner.textContent = "轮询失败：" + err;
   }
 }
+
+async function sendHello() {
+  const button = document.querySelector("#hello");
+  button.disabled = true;
+  try {
+    const res = await fetch("api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "hello", template: "default" }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+    button.textContent = "已入队 #" + data.task.id;
+    await tick();
+  } catch (err) {
+    const banner = document.querySelector("#error");
+    banner.hidden = false;
+    banner.textContent = "发任务失败：" + err;
+  } finally {
+    setTimeout(() => {
+      button.disabled = false;
+      button.textContent = "发 hello 任务";
+    }, 1500);
+  }
+}
+
+document.querySelector("#hello").addEventListener("click", sendHello);
 
 loadRegistry().then(tick).catch((err) => {
   const banner = document.querySelector("#error");

@@ -1,6 +1,9 @@
-"""D1 的应用入口：一个 `/health`。
+"""控制台的服务端。三页，一条曲线：D1 只有 `/health`，D2 加上第 ① 页
+（活体流程图），D3 加上第 ⑤ 页（配置：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集）
+和「发 hello 任务」这个动作。后面每加一页，都只是在这个文件里多几行。
 
-它存在的意义不是「有个健康检查」，而是让 D1 的四件事同时可证：
+`/health` 的定位不变：它存在的意义不是「有个健康检查」，而是让 D1 的四件事
+同时可证：
   · 容器起来了、依赖装对了、uvicorn 在跑；
   · PostgreSQL 连得上、建表脚本真的执行过；
   · Redis 活着；
@@ -21,11 +24,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import redis
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
 
-from . import contract, db, registry, templates
+from . import contract, db, gateway, registry, templates
 from .config import get_settings
 
 # 控制台的页面文件。app/ 的兄弟目录，容器里就是 /srv/web。
@@ -149,13 +153,18 @@ def api_activity() -> dict:
     灯的规则只有一条：最近 24 小时有事件 = 亮，其中出现过 `kind='error'` = 红。
     D2 时 events 表是空的，于是整面墙都是灰的——那不是 bug，是「一个盒子都还
     没通电」的诚实显示。D4 之后有第一个盒子写事件，它自己就绿了。
+
+    任务队列也挂在这条轮询上，而不是另开一个接口：它们都是「每 2 秒要看一眼」
+    的运行期事实，分两个请求只会让页面在两次响应之间自相矛盾。
     """
     try:
         boxes = db.activity()
         decisions = db.recent_decisions()
+        tasks = db.recent_tasks(limit=10)
+        queue = db.queue_depth()
         ok, detail = True, "ok"
     except Exception as exc:  # noqa: BLE001 —— 数据库挂了也要让墙活着，只是全灰
-        boxes, decisions = {}, []
+        boxes, decisions, tasks, queue = {}, [], [], {}
         ok, detail = False, f"{type(exc).__name__}: {exc}"
     return {
         "ok": ok,
@@ -163,4 +172,165 @@ def api_activity() -> dict:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "boxes": boxes,
         "recent_decisions": decisions,
+        "tasks": tasks,
+        "queue": queue,
     }
+
+
+# --------------------------------------------------------------- 第 ⑤ 页：配置
+
+
+class KeyIn(BaseModel):
+    """Key 输入的请求体。字段名故意叫 `name`/`value`——环境变量名和它的值，
+    而不是 `provider`/`api_key`：页面还不知道你用的是哪家厂商，它只知道
+    litellm.yaml 里引用了哪个变量名。
+    """
+
+    name: str = Field(..., description="环境变量名，例如 DEEPSEEK_API_KEY")
+    value: str = Field(..., description="Key 全文；只写不读，回显一律掩码")
+
+
+class TaskIn(BaseModel):
+    title: str = "hello"
+    template: str = "default"
+
+
+def _template_rows() -> list[dict]:
+    """把每个模板读成页面要的形状。
+
+    模板加载失败**不抛**：配置页正是最该看见「这个模板坏了」的地方，
+    为此整页 500 就把坏消息换成了没消息。
+    """
+    rows: list[dict] = []
+    for name in templates.list_templates():
+        try:
+            doc = templates.load_template(name)
+        except Exception as exc:  # noqa: BLE001
+            rows.append(
+                {"id": name, "name": name, "error": f"{type(exc).__name__}: {exc}"}
+            )
+            continue
+        rows.append(
+            {
+                "id": doc["id"],
+                "name": doc.get("name"),
+                "description": doc.get("description"),
+                "budget_usd": (doc.get("budget") or {}).get("usd"),
+                "stages": [
+                    {
+                        "id": stage["id"],
+                        "name": stage.get("name"),
+                        "tier": stage.get("tier"),
+                        "gates": stage.get("gates") or [],
+                        "budget_usd": (stage.get("loop") or {}).get("budget_usd"),
+                        "max_iter": (stage.get("loop") or {}).get("max_iter"),
+                    }
+                    for stage in doc.get("stages") or []
+                ],
+                "error": None,
+            }
+        )
+    return rows
+
+
+@app.get("/config", response_class=HTMLResponse)
+def config_page(request: Request):
+    """第 ⑤ 页：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集。
+
+    和总览页一样，服务端只给空壳，数据走 `/api/config`。
+    """
+    return web.TemplateResponse(request, "config.html", {"version": get_settings().version})
+
+
+@app.get("/api/config")
+def api_config() -> dict:
+    """配置页的全部数据。
+
+    档位这一块是三份数据对出来的结果（gateway.tier_bindings）：**页面上
+    不改「档位 → 模型」**——那个映射必须和网关读的是同一个文件，从网页改它
+    等于往一个带注释的 yaml 里塞第二个写入者。改它是改 `config/litellm.yaml`
+    再重启网关，页面把这件事连命令一起说清楚。页面负责的是 Key：那是唯一
+    一件「必须由人来填、且不该进 git」的东西。
+    """
+    purposes = gateway.tier_purposes()
+    fallbacks = gateway.fallbacks()
+    tiers = []
+    for row in gateway.tier_bindings():
+        merged = dict(row)
+        merged["purpose"] = (purposes.get(row["tier"]) or {}).get("purpose")
+        merged["fallback"] = (purposes.get(row["tier"]) or {}).get("fallback")
+        merged["gateway_fallback"] = fallbacks.get(row["tier"], [])
+        tiers.append(merged)
+
+    gates = [
+        {"id": box.id, "name": box.name, "detail": box.detail}
+        for box in registry.BOXES
+        if box.kind == "gate"
+    ]
+    return {
+        "tiers": tiers,
+        "providers": gateway.configured(),
+        "templates": _template_rows(),
+        "gates": gates,
+        "gateway_reload": gateway.RELOAD_HINT,
+        "env_path": str(gateway.ENV_PATH),
+        "litellm_yaml": str(gateway.LITELLM_YAML),
+    }
+
+
+@app.post("/api/config/keys")
+def api_set_key(body: KeyIn) -> dict:
+    """写一把 provider Key。
+
+    这是整个控制台唯一写秘密的地方，所以两道闸：环境变量名必须是大写字母、
+    数字、下划线（太宽会让 env_file 解析出奇怪的东西），值不能是空的
+    （填空值等于悄悄删掉一把正在用的 Key）。
+
+    **返回值里永远没有 Key 全文**，只有掩码——日志、浏览器历史、截图里都不该
+    出现第二份明文。
+    """
+    name = body.name.strip().upper()
+    if not gateway.valid_name(name):
+        raise HTTPException(400, "环境变量名只能是大写字母、数字、下划线，且以字母开头")
+    value = body.value.strip()
+    if not value:
+        raise HTTPException(400, "Key 不能为空")
+    gateway.set_env(name, value)
+    return {
+        "ok": True,
+        "name": name,
+        "masked": gateway.mask(value),
+        "gateway_reload": gateway.RELOAD_HINT,
+    }
+
+
+@app.post("/api/tasks")
+def api_create_task(body: TaskIn) -> dict:
+    """「发 hello 任务」按钮。
+
+    模板不存在就 400，**不把脏行写进队列**：队列里出现一行 template 指不到的
+    任务，D4 的 worker 要么崩、要么得自己写一套容错，两条路都比在这里挡下来差。
+    """
+    title = body.title.strip() or "hello"
+    try:
+        doc = templates.load_template(body.template)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"模板不可用：{type(exc).__name__}: {exc}") from exc
+    try:
+        task = db.create_task(title, template=doc["id"])
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"入队失败：{type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "task": task}
+
+
+@app.get("/api/tasks")
+def api_tasks(limit: int = 20) -> dict:
+    try:
+        return {"ok": True, "tasks": db.recent_tasks(limit=limit), "queue": db.queue_depth()}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "detail": f"{type(exc).__name__}: {exc}",
+            "tasks": [],
+            "queue": {},
+        }

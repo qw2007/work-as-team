@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,9 @@ from .contract import HOOKS, TIERS
 from .hooks import HOOK_REGISTRY
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+
+# 模板名的合法形状。与文件名一一对应，所以不允许路径分隔符、不允许 `..`。
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 TOP_KEYS = {
     "id",
@@ -153,6 +157,14 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
 
 
 def load_template(name: str) -> dict:
+    """按名字加载模板。
+
+    D3 起 `name` 会来自 HTTP 请求体（「发 hello 任务」按钮选模板），所以这里
+    有一道名字闸：模板名只能是 `[a-z0-9_-]`。没有它，`../` 会让 `TEMPLATES_DIR /`
+    变成一次目录穿越——即使后面 validate 恰好把它拒了，那也不是靠设计挡住的。
+    """
+    if not NAME_RE.match(name):
+        raise TemplateError(f"template name must match {NAME_RE.pattern!r}, got {name!r}")
     path = TEMPLATES_DIR / f"{name}.yaml"
     if not path.is_file():
         raise TemplateError(f"template {name!r} not found at {path}")

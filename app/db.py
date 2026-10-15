@@ -1,6 +1,9 @@
 """PostgreSQL 访问。
 
 D1 只需要两件事：证明连得上（`ping`）和证明表建好了（`tables`）。
+D2 加了两个读：卡片墙的 `activity` 和最近决策。
+D3 加了队列的写读：`create_task` / `recent_tasks` / `queue_depth`。
+
 再多的封装（ORM、迁移框架、仓储层）都要等真正需要它的那天——现在没有第二个
 调用方，写出来就是给未来的自己出谜题。
 """
@@ -113,3 +116,69 @@ def recent_decisions(limit: int = 10, timeout: float = 3.0) -> list[dict]:
                 }
                 for row in cur.fetchall()
             ]
+
+
+def create_task(
+    title: str, template: str = "default", stage: str = "1", timeout: float = 3.0
+) -> dict:
+    """建一个任务。D3 的「发 hello 任务」按钮就是它。
+
+    只写一行，不做任何调度：`status='queued'` 就是「等 worker 来拿」。
+    D4 的 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 捞它（§13 缝 6 的
+    多实例能力就是从这一行开始成立的）。
+
+    按钮先于 worker 存在是刻意的：先有队列契约，再有消费者。反过来的话，
+    worker 会长成一个「既能跑又负责定义任务长什么样」的东西。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO tasks (title, template, stage, status)
+                VALUES (%s, %s, %s, 'queued')
+                RETURNING id, created_at
+                """,
+                (title, template, stage),
+            )
+            row = cur.fetchone()
+    return {
+        "id": row[0],
+        "title": title,
+        "template": template,
+        "stage": stage,
+        "status": "queued",
+        "created_at": row[1].isoformat(),
+    }
+
+
+def recent_tasks(limit: int = 10, timeout: float = 3.0) -> list[dict]:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, title, template, stage, status, created_at
+                FROM tasks ORDER BY id DESC LIMIT %s
+                """,
+                (limit,),
+            )
+            return [
+                {
+                    "id": row[0],
+                    "title": row[1],
+                    "template": row[2],
+                    "stage": row[3],
+                    "status": row[4],
+                    "created_at": row[5].isoformat(),
+                }
+                for row in cur.fetchall()
+            ]
+
+
+def queue_depth(timeout: float = 3.0) -> dict[str, int]:
+    """队列深度，按状态分组。空队列返回 `{}` 而不是补零——「没见过 queued」
+    和「queued 是 0」在页面上应该显示成不同的东西。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT status, count(*) FROM tasks GROUP BY status")
+            return {row[0]: row[1] for row in cur.fetchall()}

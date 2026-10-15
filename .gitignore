@@ -12,7 +12,9 @@ venv/
 .env.*
 *.key
 *.pem
-config/providers.local.yaml
+# provider 真实 Key。控制台第 ⑤ 页「Key 输入」写它，docker-compose 用 env_file
+# 注入 LiteLLM 容器。它是**机器写的**，但被挡住是因为里面是明文密钥。
+config/providers.env
 
 # 运行产物
 data/

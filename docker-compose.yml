@@ -95,10 +95,20 @@ services:
       - "1"
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?copy .env.example to .env first}
-    # D1 刻意**不传 DATABASE_URL**：网关以无状态方式运行。自建镜像里没有官方镜像
-    # 预烤的 prisma 引擎，而 DATABASE_URL 一出现 LiteLLM 就会去建/迁移虚拟 key
-    # 的表。虚拟 key 与预算（§3.11 的 20/10/5/1%）是 D3「Key 输入」页的活，
-    # 那时再一起处理 prisma。届时用的仍是同一个 database（它的表有前缀，不另开库）：
+    # D3：provider 真实 Key 从 config/providers.env 注入。那个文件由控制台第 ⑤ 页
+    # 写、被 .gitignore 挡住，`required: false` 让「一把 Key 都还没填」也能起栈
+    # （缺 Key 时档位在页面上显示为未配置，而不是整个网关起不来）。
+    # **env_file 只在容器创建时读一次**，所以页面上保存 Key 之后要
+    # `docker compose up -d --force-recreate litellm`，页面上写着这条命令。
+    env_file:
+      - path: ./config/providers.env
+        required: false
+    # 仍**不传 DATABASE_URL**：网关以无状态方式运行。自建镜像里没有官方镜像预烤的
+    # prisma 引擎，而 DATABASE_URL 一出现 LiteLLM 就会去建/迁移虚拟 key 的表。
+    # 这件事没有被忘掉——§3.11 的 max_budget / rpm 是**虚拟 key 上**的字段，而虚拟
+    # key 必须存在数据库里，所以「每个 Agent 一个预算」要等 D4/D7 把 prisma 接上。
+    # fallbacks（降级阶梯）不依赖数据库，D3 已经生效。届时用的仍是同一个 database
+    # （它的表有前缀，不另开库）：
     #   DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
     volumes:
       - ./config/litellm.yaml:/app/config/litellm.yaml:ro
@@ -129,6 +139,11 @@ services:
     ports:
       # 0.0.0.0：这台机器上浏览器要看控制台。生产上前面的反代/Tunnel 再收一层。
       - "${APP_PORT:-8010}:8010"
+    volumes:
+      # D3：config/ 要**可写**——第 ⑤ 页的「Key 输入」就是往这里的
+      # config/providers.env 写。这一挂载同时把镜像里的 config/ 遮掉了，
+      # 所以宿主机上的 litellm.yaml / tiers.yaml 改动不用重建镜像即可生效。
+      - ./config:/srv/config
     mem_limit: 512m
     depends_on:
       postgres:
