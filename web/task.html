@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务详情 · Work as Team</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav>
+    <a href="/">总览</a>
+    <a href="/config">配置</a>
+  </nav>
+  <span id="summary"></span>
+  <span id="pulse">同步中…</span>
+</header>
+
+<div id="error" hidden></div>
+
+<main>
+  <section class="block" id="head-block">
+    <h2>任务<span class="n" id="task-id"></span></h2>
+    <div id="task-line" class="card" style="min-height:0"><div class="name">载入中…</div></div>
+  </section>
+
+  <section class="block">
+    <h2>阶段<span class="n" id="stages-note"></span></h2>
+    <div class="grid" id="stages"></div>
+  </section>
+
+  <section class="block">
+    <h2>调用<span class="n" id="spans-note"></span></h2>
+    <table>
+      <thead><tr>
+        <th>阶段</th><th>档位</th><th>模型</th><th>提示词</th>
+        <th class="num">输入</th><th class="num">输出</th><th class="num">耗时</th>
+        <th class="num">成本</th><th>状态</th>
+      </tr></thead>
+      <tbody id="spans"></tbody>
+    </table>
+    <p class="note" id="spans-empty">还没有调用。</p>
+  </section>
+
+  <section class="block">
+    <h2>交付物<span class="n" id="arts-note"></span></h2>
+    <ul class="list" id="arts"></ul>
+    <pre id="art-body" hidden style="max-height:32rem;overflow:auto;background:#14161a;border:1px solid #23272e;border-radius:6px;padding:.7rem;font:.78rem/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap"></pre>
+    <p class="note" id="arts-empty">还没有交付物。</p>
+  </section>
+
+  <section class="block">
+    <h2>账本<span class="n" id="ledger-note"></span></h2>
+    <table>
+      <thead><tr><th>时间</th><th>类型</th><th>谁</th><th>内容</th></tr></thead>
+      <tbody id="ledger"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+// 任务 id 从 URL 取，不由服务端嵌进来：刷新和导航就是同一件事。
+const TASK_ID = Number(location.pathname.split("/").filter(Boolean).pop());
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function pill(text, kind) { return el("span", "pill " + (kind || ""), text); }
+function hhmmss(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("zh-CN", { hour12: false });
+}
+function statusPill(status) {
+  const kind = { pass: "ok", done: "ok", running: "warn", queued: "warn",
+                 waiting_approval: "warn", fail: "miss", cancelled: "miss", blocked: "miss" }[status] || "";
+  return pill(status || "—", kind);
+}
+
+function showError(message) {
+  const node = $("#error");
+  node.hidden = false;
+  node.textContent = message;
+}
+function clearError() { $("#error").hidden = true; }
+
+function renderHead(data) {
+  const t = data.task;
+  $("#task-id").textContent = "#" + t.id;
+  $("#summary").textContent = (t.template || "") + " · " + (t.status || "");
+  const line = $("#task-line");
+  clear(line);
+  const row = el("div", "row");
+  row.appendChild(el("code", null, t.title));
+  row.appendChild(statusPill(t.status));
+  if (t.stage) row.appendChild(el("span", "badge", "当前阶段 " + t.stage));
+  if (t.waiting_approval) row.appendChild(pill("等审批：" + t.waiting_approval, "warn"));
+  line.appendChild(row);
+  const money = "已花 $" + (t.spent_usd || 0).toFixed(4)
+    + (t.budget_usd ? " / 预算 $" + t.budget_usd.toFixed(4) : " / 未设预算");
+  const over = t.budget_usd > 0 && t.spent_usd >= t.budget_usd;
+  line.appendChild(el("div", "stat", money + (over ? " —— 已到预算，停在新阶段之前" : "")));
+  line.appendChild(el("div", "detail",
+    "创建 " + hhmmss(t.created_at) + " · 更新 " + hhmmss(t.updated_at)
+    + " · 优先级 " + t.priority));
+}
+
+function renderStages(data) {
+  const box = $("#stages");
+  clear(box);
+  const stages = data.stages || [];
+  const passed = new Set(data.runs.filter((r) => r.status === "pass").map((r) => r.stage));
+  $("#stages-note").textContent = data.stages_error ? "模板读不到：" + data.stages_error : stages.length + " 个";
+  if (!stages.length) {
+    box.appendChild(el("p", "note", "模板里没有可显示的阶段。"));
+    return;
+  }
+  for (const s of stages) {
+    const done = passed.has(s.id);
+    const current = s.id === data.task.stage && !done;
+    const card = el("div", "card");
+    const row = el("div", "row");
+    row.appendChild(el("span", "dot " + (done ? "live" : "")));
+    row.appendChild(el("code", null, s.id));
+    if (current) row.appendChild(pill("进行中", "warn"));
+    else if (done) row.appendChild(pill("已通过", "ok"));
+    card.appendChild(row);
+    card.appendChild(el("div", "name", s.name || s.id));
+    card.appendChild(el("div", "detail", "档位 " + (s.tier || "—")
+      + (s.gates && s.gates.length ? " · 门禁 " + s.gates.join(" ") : "")));
+    box.appendChild(card);
+  }
+}
+
+function renderSpans(data) {
+  const body = $("#spans");
+  clear(body);
+  const spans = data.spans || [];
+  $("#spans-note").textContent = spans.length + " 次";
+  $("#spans-empty").hidden = spans.length > 0;
+  for (const s of spans) {
+    const tr = el("tr");
+    tr.appendChild(el("td", "mono", s.stage));
+    tr.appendChild(el("td", null, s.tier));
+    tr.appendChild(el("td", "mono", s.model));
+    tr.appendChild(el("td", "mono", (s.prompt_version || "?") + " / " + (s.prompt_sha256 || "")));
+    tr.appendChild(el("td", "num", s.tokens_in ?? "—"));
+    tr.appendChild(el("td", "num", s.tokens_out ?? "—"));
+    tr.appendChild(el("td", "num", s.latency_ms == null ? "—" : (s.latency_ms / 1000).toFixed(1) + "s"));
+    tr.appendChild(el("td", "num", "$" + (s.cost_usd || 0).toFixed(4)));
+    const td = el("td");
+    td.appendChild(statusPill(s.status));
+    if (s.error) td.appendChild(el("div", "detail", s.error));
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+}
+
+function renderArtifacts(data) {
+  const box = $("#arts");
+  clear(box);
+  const arts = data.artifacts || [];
+  $("#arts-note").textContent = arts.length + " 份";
+  $("#arts-empty").hidden = arts.length > 0;
+  for (const a of arts) {
+    const li = el("li");
+    const button = el("button", null, "看正文");
+    button.addEventListener("click", () => loadArtifact(a.id, a.name));
+    li.appendChild(button);
+    li.appendChild(el("span", null, "  " + a.stage + " · " + a.name + " · " + a.chars + " 字"));
+    box.appendChild(li);
+  }
+}
+
+async function loadArtifact(id, name) {
+  const pre = $("#art-body");
+  pre.hidden = false;
+  pre.textContent = "载入 " + name + " …";
+  try {
+    const res = await fetch("/api/artifact/" + id);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.status);
+    pre.textContent = data.content || "（空）";
+  } catch (err) {
+    pre.textContent = "读不到：" + err;
+  }
+}
+
+function renderLedger(data) {
+  const body = $("#ledger");
+  clear(body);
+  const rows = [];
+  for (const e of data.events || []) {
+    const payload = Object.assign({}, e.payload || {});
+    delete payload.box;
+    rows.push({
+      ts: e.ts, kind: e.kind, who: (e.payload && e.payload.box) || "",
+      text: Object.keys(payload).length ? JSON.stringify(payload).slice(0, 200) : "",
+    });
+  }
+  for (const d of data.decisions || []) {
+    rows.push({ ts: d.ts, kind: "决策：" + d.kind, who: d.actor, text: d.reason });
+  }
+  rows.sort((a, b) => (a.ts < b.ts ? 1 : -1));
+  $("#ledger-note").textContent = rows.length + " 条（新的在上面）";
+  for (const r of rows) {
+    const tr = el("tr");
+    tr.appendChild(el("td", "mono", hhmmss(r.ts)));
+    tr.appendChild(el("td", "mono", r.kind));
+    tr.appendChild(el("td", "mono", r.who));
+    tr.appendChild(el("td", null, r.text));
+    body.appendChild(tr);
+  }
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/api/task/" + TASK_ID + "?t=" + Date.now());
+    if (res.status === 404) {
+      showError("没有任务 #" + TASK_ID + "。");
+      return;
+    }
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.detail || res.status);
+    clearError();
+    renderHead(data);
+    renderStages(data);
+    renderSpans(data);
+    renderArtifacts(data);
+    renderLedger(data);
+    const pulse = $("#pulse");
+    pulse.textContent = "同步于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    pulse.classList.remove("stale");
+  } catch (err) {
+    const pulse = $("#pulse");
+    pulse.textContent = "拉不到状态";
+    pulse.classList.add("stale");
+    showError("读取任务状态失败：" + err);
+  }
+}
+
+if (!Number.isFinite(TASK_ID)) {
+  showError("URL 里没有任务号。");
+} else {
+  tick();
+  setInterval(tick, 2000);
+}
+</script>
+</body>
+</html>

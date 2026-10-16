@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明五件事：
+它证明七件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -10,23 +10,28 @@
   4. hooks_file 与未注册的钩子会被拒 —— 模板永远只是数据，不是代码
   5. 网关那三份数据能对上 —— 四个档位都绑了模型、都引用同一个环境变量名，
      而 Key 文件是能写能读且**只回显掩码**的
+  6. 模板引用的六份 prompt 都能读、版本头与 sha256 对得上，越界路径被拒
+  7. 阶段序号能映射到控制台盒子，且没有阶段的序号返回 None 而不是编一个 id
 
-第 3、4 条是重点：只证明「好模板能加载」等于什么都没证明，
+第 3、4、6、7 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
 （那取决于有没有人真的填），只检查「填了之后读得出来、且读出来的是掩码」。
+第 7 条是一个**不报错的**错误：序号映射错了，程序照跑，只有墙一直不亮。
 """
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import gateway  # noqa: E402
+from app import db, gateway, prompts, registry  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
+from app.worker import entry_box  # noqa: E402
 
 failures: list[str] = []
 checks = 0
@@ -148,6 +153,69 @@ check(
     "a literal api_key must not be mistaken for an env var reference",
 )
 print(f"ok  gateway        tiers={len(bindings)} fallbacks={sorted(gateway.fallbacks())}")
+
+# --- 7. D4：prompt 能读、路径挡得住、阶段对得上盒子 --------------------------
+# default.yaml 里引用的每一份 prompt 都必须真的存在：模板说「第 3 阶段用
+# 03-prototype.md」而那个文件不在了，是直到有人发任务才炸的错误。
+for stage in default["stages"]:
+    body, version, digest = prompts.load(stage["prompt"])
+    check(int(version) >= 1, f"{stage['prompt']}: prompt_version must be >= 1, got {version!r}")
+    check(
+        len(digest) == 64 and all(c in "0123456789abcdef" for c in digest),
+        f"{stage['prompt']}: sha256 must be 64 lowercase hex chars",
+    )
+    check(
+        digest == hashlib.sha256((prompts.ROOT / stage["prompt"]).read_bytes()).hexdigest(),
+        f"{stage['prompt']}: the sha must be the hash of the file's bytes",
+    )
+    check("prompt_version" not in body, f"{stage['prompt']}: the version header must not reach the model")
+    check(len(body.strip()) > 100, f"{stage['prompt']}: body looks empty")
+print(f"ok  prompts        {len(default['stages'])} 份可读，版本头与 sha256 对得上")
+
+
+def rejects_prompt(rel: str, what: str) -> None:
+    """断言这次 prompt 读取会失败。"""
+    global checks
+    checks += 1
+    try:
+        prompts.load(rel)
+    except prompts.PromptError:
+        return
+    failures.append(f"{what} — but it was accepted")
+
+
+for bad in ("../docs/requirements-v1.0.md", "/etc/passwd.md", "01-goal.md/../../app/main.py", "没有这个文件.md"):
+    rejects_prompt(bad, f"prompt path {bad!r} must be refused")
+print("ok  4 条越界/缺失的 prompt 路径被拒")
+
+with tempfile.TemporaryDirectory() as tmp:
+    # 把解析的根挪到临时目录，等于造一个「prompts/ 里有文件但没有版本头」的世界。
+    fake_root = Path(tmp)
+    (fake_root / "prompts").mkdir()
+    (fake_root / "prompts" / "noheader.md").write_text("# 标题\n\n正文\n", encoding="utf-8")
+    original = prompts.ROOT
+    prompts.ROOT = fake_root
+    try:
+        rejects_prompt("prompts/noheader.md", "a prompt without `<!-- prompt_version: N -->`")
+    finally:
+        prompts.ROOT = original
+print("ok  没有版本头的 prompt 被拒")
+
+# 阶段序号 → 控制台盒子。映射错了不会报错，只会让墙上一直不亮——那正是要防的。
+boxes_by_id = {box.id: box for box in registry.BOXES}
+for position, stage in enumerate([s["id"] for s in default["stages"]], start=1):
+    box_id = entry_box(position)
+    check(box_id is not None, f"阶段 #{position}（{stage}）必须能映射到一个盒子")
+    if box_id is not None:
+        box = boxes_by_id.get(box_id)
+        check(box is not None, f"entry_box({position}) 返回 {box_id!r}，但它不在 registry 里")
+        check(
+            getattr(box, "stage", None) == position,
+            f"{box_id} 应该是第 #{position} 阶段的盒子",
+        )
+check(entry_box(99) is None, "没有对应阶段的序号必须返回 None，而不是编一个盒子 id")
+check("artifacts" in db.TABLES, "artifacts 表必须登记在 db.TABLES 里（/health 靠它报缺表）")
+print(f"ok  boxes          {len(default['stages'])} 个阶段都能映射到盒子，越界返回 None")
 
 print()
 if failures:
