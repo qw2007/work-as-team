@@ -1,6 +1,10 @@
-"""控制台的服务端。三页，一条曲线：D1 只有 `/health`，D2 加上第 ① 页
-（活体流程图），D3 加上第 ⑤ 页（配置：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集）
-和「发 hello 任务」这个动作。后面每加一页，都只是在这个文件里多几行。
+"""控制台的服务端。一条曲线：D1 只有 `/health`，D2 加上第 ① 页（活体流程图），
+D3 加上第 ⑤ 页（配置：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集）和「发 hello 任务」，
+D4 加上第 ② 页（任务详情）与**跑任务的 worker**。后面每加一页，都只是在这个文件里多几行。
+
+worker 和 API 同进程：§5 的内存预算把自研 app 算成 500 MB **一个**进程
+（API ＋ worker ＋ APScheduler）。要开第二个 worker 不需要改这里——
+`db.claim_task()` 用的是 `FOR UPDATE SKIP LOCKED`。
 
 `/health` 的定位不变：它存在的意义不是「有个健康检查」，而是让 D1 的四件事
 同时可证：
@@ -31,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from . import contract, db, gateway, registry, templates
 from .config import get_settings
+from .worker import worker
 
 # 控制台的页面文件。app/ 的兄弟目录，容器里就是 /srv/web。
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -96,9 +101,21 @@ def _version() -> dict:
     return {"ok": True, "detail": get_settings().version}
 
 
+def _worker() -> dict:
+    """worker 的存活与进度。
+
+    它进 `/health` 而不是只进日志：worker 线程静默死掉时，API 照常应答、
+    页面照常打开，只有队列不再前进——那是这个系统里最难被发现的故障。
+    """
+    stats = worker.stats()
+    return {"ok": bool(stats["alive"]), "detail": f"已跑 {stats['stages_run']} 个阶段", **stats}
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    worker.start()
     yield
+    worker.stop()
     db.close_pool()
 
 
@@ -113,6 +130,7 @@ def health() -> dict:
         "litellm": _probe(_litellm),
         "templates": _probe(_templates),
         "tiers": _probe(_tiers),
+        "worker": _probe(_worker),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {
@@ -174,6 +192,7 @@ def api_activity() -> dict:
         "recent_decisions": decisions,
         "tasks": tasks,
         "queue": queue,
+        "worker": worker.stats(),
     }
 
 
@@ -309,15 +328,23 @@ def api_create_task(body: TaskIn) -> dict:
     """「发 hello 任务」按钮。
 
     模板不存在就 400，**不把脏行写进队列**：队列里出现一行 template 指不到的
-    任务，D4 的 worker 要么崩、要么得自己写一套容错，两条路都比在这里挡下来差。
+    任务，worker 要么崩、要么得自己写一套容错，两条路都比在这里挡下来差。
+
+    入队时就把**第一个阶段**和**总预算**写死进任务行。不是缓存——是那一刻的判断：
+    之后模板被改了，已经在队列里的任务应当继续按它入队时的样子跑完，
+    否则「这个任务当初按什么跑的」就没有答案了。
     """
     title = body.title.strip() or "hello"
     try:
         doc = templates.load_template(body.template)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, f"模板不可用：{type(exc).__name__}: {exc}") from exc
+    stages = doc.get("stages") or []
+    if not stages:
+        raise HTTPException(400, f"模板 {doc['id']} 里没有阶段，任务跑不起来")
+    budget = float((doc.get("budget") or {}).get("usd") or 0.0)
     try:
-        task = db.create_task(title, template=doc["id"])
+        task = db.create_task(title, template=doc["id"], stage=stages[0]["id"], budget_usd=budget)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"入队失败：{type(exc).__name__}: {exc}") from exc
     return {"ok": True, "task": task}
@@ -334,3 +361,54 @@ def api_tasks(limit: int = 20) -> dict:
             "tasks": [],
             "queue": {},
         }
+
+
+# ----------------------------------------------------------- 第 ② 页：任务详情
+
+
+@app.get("/task/{task_id}", response_class=HTMLResponse)
+def task_page(request: Request, task_id: int):
+    """第 ② 页：任务详情。
+
+    和总览页同一个理由做成空壳 ＋ 轮询：任务**正在跑**，页面不该是打开那一刻的快照。
+    任务 id 从 URL 里取，不由服务端嵌进模板——那会让「刷新」和「导航」变成两件事。
+    """
+    return web.TemplateResponse(request, "task.html", {"version": get_settings().version})
+
+
+@app.get("/api/task/{task_id}")
+def api_task(task_id: int) -> dict:
+    try:
+        detail = db.task_detail(task_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"读任务失败：{type(exc).__name__}: {exc}") from exc
+    if detail is None:
+        raise HTTPException(404, f"没有任务 {task_id}")
+    # 阶段清单跟着任务一起给：页面要画的「六个阶段走到哪了」来自模板，
+    # 而模板读失败不该让整页 404——那时候真正的问题在模板，页面照常显示
+    # 已有的执行记录反而更有用。
+    try:
+        doc = templates.load_template(detail["task"]["template"])
+        stages = [
+            {"id": s.get("id"), "name": s.get("name"), "tier": s.get("tier"),
+             "gates": s.get("gates") or []}
+            for s in (doc.get("stages") or [])
+        ]
+    except Exception as exc:  # noqa: BLE001
+        stages = []
+        detail["stages_error"] = f"{type(exc).__name__}: {exc}"
+    return {"ok": True, "stages": stages, **detail}
+
+
+@app.get("/api/artifact/{artifact_id}")
+def api_artifact(artifact_id: int) -> dict:
+    """交付物正文按需取。列表页只给名字和字数，正文点开才拉——
+    六份文档的正文一次塞进一个小页面，是很便宜的坏事，但没有理由做它。
+    """
+    try:
+        row = db.artifact_content(artifact_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"读交付物失败：{type(exc).__name__}: {exc}") from exc
+    if row is None:
+        raise HTTPException(404, f"没有交付物 {artifact_id}")
+    return {"ok": True, **row}

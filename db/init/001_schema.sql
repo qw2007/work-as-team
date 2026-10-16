@@ -91,6 +91,27 @@ CREATE TABLE IF NOT EXISTS spans (
 CREATE INDEX IF NOT EXISTS spans_task_idx ON spans (task_id, ts DESC);
 CREATE INDEX IF NOT EXISTS spans_prompt_idx ON spans (prompt_sha256);
 
+-- ---------------------------------------------------------------- artifacts
+-- D4 起：阶段产出的东西有了第一个落点。契约（app/contract.py）里 Artifact 的
+-- content 是文本，所以正文落这一列——「任意时刻换模型」的前提是所有产出都是文本，
+-- 而不是某个模型的私有格式。
+--
+-- 和其它几张表一样**故意不加外键**：交付物是这个任务存在过的证据，
+-- 任务行删掉不该把它一起带走（runs 可以级联，交付物不行）。
+CREATE TABLE IF NOT EXISTS artifacts (
+    id        BIGSERIAL PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    task_id   BIGINT,
+    run_id    BIGINT,
+    stage     TEXT,
+    kind      TEXT        NOT NULL,
+    name      TEXT        NOT NULL,
+    format    TEXT        NOT NULL DEFAULT 'md',
+    path      TEXT,
+    content   TEXT
+);
+CREATE INDEX IF NOT EXISTS artifacts_task_idx ON artifacts (task_id, id);
+
 -- ---------------------------------------------------------------- decisions
 -- 生长缝 4：判定 / 路由 / 升级 / 熔断 / 审批 **同一本账**。
 -- 同表是刻意的——控制台的「最近决策」、审计、eval 的输入都是同一份数据，
