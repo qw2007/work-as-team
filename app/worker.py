@@ -23,6 +23,11 @@ claim 的事，可能落在另一个进程上。
 `run_task` 开头那几行（读一次任务、看取消标志、看已花金额）就是 §13 缝 6 的落点，
 也是 §3.11「切换只发生在循环边界」的落点。任何一次模型调用**内部**都不做这些判断：
 一次调用跑到一半换模型或掉头，产出的东西无法归因到任何一个决定。
+
+## 沙箱在模型之前
+
+`_sandbox()` 排在 `agent.run_stage()` **前面**：它要花的是一次容器启动（约 0.3 秒），
+而模型调用要花钱。顺序反过来等于「先付钱，再发现工作区没摆好」。
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from . import agent, db, registry, templates
+from . import agent, db, registry, sandbox, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -172,6 +177,10 @@ class Worker:
         db.add_event("stage.start", task_id=task_id, box=box, stage=stage["id"], tier=tier)
         log.info("任务 %s 阶段 %s（档位 %s）开始", task_id, stage["id"], tier)
 
+        # 沙箱要在花模型钱之前跑（§3.10）：先把这个阶段的工作区摆好，并让容器
+        # 自己证明模板里那份挂载矩阵真的生效。
+        self._sandbox(task_id, stage)
+
         result, calls = agent.run_stage(io, stage["prompt"])
 
         run_id = db.add_run(
@@ -236,6 +245,45 @@ class Worker:
             db.add_event("task.done", task_id=task_id, box="DONE")
             return "done"
         return "pass"
+
+    @staticmethod
+    def _sandbox(task_id: int, stage: dict) -> None:
+        """把这个阶段的工作区摆好，再起一个 agent 容器跑自检（§3.10 / L265）。
+
+        **沙箱失败不让阶段失败**：这一阶段的产品是一份文档，而文档住在数据库里，
+        不依赖工作区。但失败也不许是无声的 —— 发一条 `kind='error'` 让卡片墙变红，
+        人到第 ② 页看得见。它到底该不该让阶段停下来，等 D5 有了真门禁再定。
+
+        每个阶段跑一次、而不是每个任务一次：模板里的矩阵是**数据**，数据会写错，
+        而写错的矩阵不报任何错 —— 它只是让某个阶段多了一点写权限。代价约 0.3 秒。
+        """
+        mounts = sandbox.matrix(stage.get("workspace"))
+        if not mounts:
+            return
+
+        try:
+            outcome = sandbox.run(task_id, mounts)
+        except sandbox.SandboxError as exc:
+            db.add_event("error", task_id=task_id, stage=stage["id"], error=str(exc))
+            log.warning("任务 %s 阶段 %s 的沙箱起不来：%s", task_id, stage["id"], exc)
+            return
+
+        tail = outcome["output"][-800:]
+        db.add_event(
+            "sandbox.run", task_id=task_id, stage=stage["id"],
+            exit_code=outcome["exit_code"], seconds=outcome["seconds"],
+            rw=sorted(d for d, m in mounts.items() if m == "rw"),
+            ro=sorted(d for d, m in mounts.items() if m == "ro"),
+            output=tail,
+        )
+        if outcome["exit_code"] != 0:
+            db.add_event("error", task_id=task_id, stage=stage["id"],
+                         error=f"沙箱自检没通过（exit {outcome['exit_code']}）", output=tail)
+            log.warning("任务 %s 阶段 %s 沙箱自检 exit=%s\n%s",
+                        task_id, stage["id"], outcome["exit_code"], outcome["output"])
+        else:
+            log.info("任务 %s 阶段 %s 沙箱自检通过（%.1fs）",
+                     task_id, stage["id"], outcome["seconds"])
 
     @staticmethod
     def _prior(task_id: int, ids: list[str], position: int) -> dict | None:

@@ -6,3 +6,6 @@ psycopg[binary,pool]
 pyyaml
 jinja2
 redis
+# D4b：起 agent 容器用官方 SDK 直接讲 /var/run/docker.sock。
+# 不用 docker CLI 二进制：那要往镜像里塞一个几十 MB 的东西，而我们需要的是三条调用。
+docker
