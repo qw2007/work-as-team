@@ -19,6 +19,11 @@ class Settings:
     redis_url: str
     litellm_base_url: str
     litellm_master_key: str
+    # D4b：沙箱工作区在**本容器里**的路径。宿主上的名字不在这里——它是从守护
+    # 进程问出来的（app/sandbox.py:host_root），因为那两个名字必须指的是同一个
+    # 目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
+    workspaces_root: str
+    agent_image: str
 
     @property
     def database_url_safe(self) -> str:
@@ -47,4 +52,6 @@ def get_settings() -> Settings:
         redis_url=os.environ.get("REDIS_URL", "redis://redis:6379/0"),
         litellm_base_url=os.environ.get("LITELLM_BASE_URL", "http://litellm:4000"),
         litellm_master_key=os.environ.get("LITELLM_MASTER_KEY", ""),
+        workspaces_root=os.environ.get("WORKSPACES_ROOT", "/srv/workspaces"),
+        agent_image=os.environ.get("AGENT_IMAGE", "work-as-team-agent"),
     )

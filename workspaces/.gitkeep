@@ -1,0 +1,9 @@
+这个目录是 agent 容器的工作区根（规格 §3.10）。
+
+`docker-compose.yml` 把 `./workspaces` 绑定挂载到 app 的 `/srv/workspaces`，
+app 再按任务在里面建 `task-<id>/<目录名>`，并把那些子目录按模板的
+`workspace:` 声明挂进 agent 容器（`:rw` 或 `:ro`）。
+
+任务目录本身不入库（`.gitignore` 里挡住了 `workspaces/*`）——它们是运行产物，
+而且里面装的是模型写出来的东西。这个占位文件存在的唯一理由是：绑定挂载需要
+宿主上有一个**已存在的目录**，否则 Docker 会替我们建一个 root 拥有的。

@@ -6,6 +6,13 @@
 #
 # 阶段顺序 = 这里的数组顺序。盒子编号（G1/DES1/Q0…）不写在这里——那是
 # app/registry.py 的事，模板不该重复它。
+#
+# `workspace:` 是规格 §3.10（L256–L263）那四句话的编码：需求/架构 Agent 读写 docs、
+# 只读 src；开发 Agent 读写 src/tests/config、只读 docs；QA Agent 读写 tests/reports、
+# 只读 src；部署/文档 Agent 读写 deploy/scripts。L265 把这件事冻结成「`:ro`/`:rw`
+# 挂载矩阵」，矩阵本身是**数据**（每个盒子一行），翻译成 `docker run -v` 的是
+# app/sandbox.py。名字只能是任务目录下的一级子目录：`..` 和绝对路径会被
+# app/templates.py 拒掉，理由写在那个函数里。
 id: default
 name: 普适开发主干
 description: 目标 → 设计 → 原型 → 迭代开发 → 工程化 → 交付。不含任何领域逻辑。
@@ -19,6 +26,7 @@ stages:
     accept: 目标、验收标准、约束、预算、合规风险各自成文且互不矛盾
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/01-goal.md
+    workspace: {rw: [docs], ro: [src]}
   - id: design
     name: 需求与设计
     tier: planning
@@ -26,6 +34,7 @@ stages:
     accept: 需求、架构、接口、数据模型、技术栈选型齐备，接口可被检查
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/02-design.md
+    workspace: {rw: [docs], ro: [src]}
   - id: prototype
     name: 探索与原型
     tier: code-strong
@@ -33,6 +42,7 @@ stages:
     accept: 可行性有实验证据，原型能跑，方案决策写明否决了什么
     loop: {max_iter: 3, budget_usd: 3.0}
     prompt: prompts/03-prototype.md
+    workspace: {rw: [src, tests, config], ro: [docs]}
   - id: dev
     name: 迭代开发循环
     tier: code-strong
@@ -40,6 +50,7 @@ stages:
     accept: 门禁全过，或有明确的例外记录
     loop: {max_iter: 8, budget_usd: 10.0}
     prompt: prompts/04-dev.md
+    workspace: {rw: [src, tests, config], ro: [docs]}
   - id: eng
     name: 工程化
     tier: code-cheap
@@ -47,6 +58,7 @@ stages:
     accept: 配置有版本，构建可重现，部署可回滚
     loop: {max_iter: 2, budget_usd: 2.0}
     prompt: prompts/05-eng.md
+    workspace: {rw: [deploy, scripts, docs], ro: [src]}
   - id: deliver
     name: 交付与监控
     tier: code-cheap
@@ -54,3 +66,4 @@ stages:
     accept: DOC 全套产出，合规检查有结论，监控有入口
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/06-deliver.md
+    workspace: {rw: [deploy, scripts, reports, docs], ro: [src]}

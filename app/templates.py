@@ -7,14 +7,18 @@
 
     id / name / description
     stages[{id, name, replaces|extends, prompt, tier, gates, gates_extra, accept,
-            loop{max_iter, budget_usd}}]
+            loop{max_iter, budget_usd}, workspace{rw[], ro[]}}]
     gates_extra / approvals_extra / budget
 
-一处**超出白名单的补充**（需要你确认）：`hooks`。规格 §11 冻结了
-`HOOKS = ("setup","accept","on_complete")`，§9 也要求「钩子必须注册在 app/hooks.py，
-模板只引用名字」，但白名单里没有任何字段可以承载这个名字。这里把 `hooks` 作为
-模板级 / 阶段级的可选映射加回来（key ⊆ HOOKS，value = app/hooks.py 里注册的名字），
-否则那三个钩子在数据上无处可挂。
+两处**超出白名单的补充**（都需要你确认）：
+
+- `hooks`。规格 §11 冻结了 `HOOKS = ("setup","accept","on_complete")`，§9 也要求
+  「钩子必须注册在 app/hooks.py，模板只引用名字」，但白名单里没有任何字段可以承载
+  这个名字。这里把 `hooks` 作为模板级 / 阶段级的可选映射加回来（key ⊆ HOOKS，
+  value = app/hooks.py 里注册的名字），否则那三个钩子在数据上无处可挂。
+- `workspace`。规格 §3.10（L256–L263）把每个角色的读写范围写成了散文，L265 的冻结
+  修正又要求它落成「`:ro`/`:rw` 挂载矩阵」，§13 缝 3 要求「每个盒子一行」。这三句话
+  合起来只能是一个阶段级的字段 —— 否则矩阵就得写进 Python，加阶段要改代码。
 """
 
 from __future__ import annotations
@@ -55,8 +59,13 @@ STAGE_KEYS = {
     "accept",
     "loop",
     "hooks",
+    "workspace",
 }
 LOOP_KEYS = {"max_iter", "budget_usd"}
+WORKSPACE_KEYS = {"rw", "ro"}
+
+# 工作区目录名的合法形状：一级目录名，没有分隔符、没有 `..`。
+DIR_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
 class TemplateError(ValueError):
@@ -76,6 +85,38 @@ def _check_hooks(value: Any, where: str) -> None:
                 f"{where}.{hook}: {name!r} is not registered in app/hooks.py "
                 f"(registered: {sorted(HOOK_REGISTRY)})"
             )
+
+
+def _check_workspace(value: Any, where: str) -> None:
+    """阶段的工作区声明：`{rw: [...], ro: [...]}`，值都是**一级目录名**。
+
+    这里真正挡的是路径。`../` 或 `/etc` 一旦漏过去，模板文件就获得了「决定挂宿主
+    上哪个目录」的权力 —— 而模板是数据，数据不该有这个权力。
+    """
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise TemplateError(f"{where}: must be a mapping of rw/ro -> list of directory names")
+
+    unknown = set(value) - WORKSPACE_KEYS
+    if unknown:
+        raise TemplateError(f"{where}: unknown key(s) {sorted(unknown)}, allowed {sorted(WORKSPACE_KEYS)}")
+
+    for mode, dirs in value.items():
+        if dirs is None:
+            continue
+        if not isinstance(dirs, list):
+            raise TemplateError(f"{where}.{mode}: must be a list of directory names")
+        for name in dirs:
+            if not isinstance(name, str) or not DIR_RE.match(name):
+                raise TemplateError(
+                    f"{where}.{mode}: {name!r} 不是一级目录名（要匹配 {DIR_RE.pattern!r}）"
+                    f"—— 工作区只能是任务目录下的一级子目录，不允许路径分隔符或 .."
+                )
+
+    both = set(value.get("rw") or []) & set(value.get("ro") or [])
+    if both:
+        raise TemplateError(f"{where}: {sorted(both)} 同时出现在 rw 和 ro 里")
 
 
 def validate(doc: Any, *, source: str = "<memory>") -> dict:
@@ -151,6 +192,7 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
                 raise TemplateError(f"{where}.loop: unknown key(s) {sorted(unknown)}")
 
         _check_hooks(stage.get("hooks"), f"{where}.hooks")
+        _check_workspace(stage.get("workspace"), f"{where}.workspace")
 
     _check_hooks(doc.get("hooks"), f"{source}.hooks")
     return doc

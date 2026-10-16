@@ -10,6 +10,9 @@ venv/
 # 秘密：绝不入库
 .env
 .env.*
+# 但模板要入库——它是给人看的说明书，不是秘密。原先被上面那条连带挡住，
+# 于是新克隆的仓库里根本没有 .env.example，而 README 让人照着它配环境。
+!.env.example
 *.key
 *.pem
 # provider 真实 Key。控制台第 ⑤ 页「Key 输入」写它，docker-compose 用 env_file
@@ -23,6 +26,11 @@ runs/
 reports/
 worktrees/
 *.log
+# D4b：agent 的工作区。每个任务一个 task-<id>/，里面是沙箱读写的东西。
+# 目录本身要留在仓库里（compose 的绑定挂载需要一个已存在的目录），
+# 所以用 workspaces/* 而不是整个 workspaces/。
+workspaces/*
+!workspaces/.gitkeep
 
 # 暂存区（跨沙箱搬运文件用，不在仓库里留存）
 .staging/

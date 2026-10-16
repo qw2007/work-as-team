@@ -127,6 +127,18 @@ services:
       retries: 10
       start_period: 40s
 
+  # D4b：一次性把 ./workspaces 的主人改成 uid 10001（app 与 agent 两个镜像都用它）。
+  # 绑定挂载进来的目录在 Linux 上属于宿主的那位（通常是 root），app 就建不了子目录。
+  # 在 Windows/Docker Desktop 上 chown 可能是空操作 —— 所以命令带 `|| true`：
+  # 否则一次「改不了」会把整个栈卡死在下面的 depends_on 上。
+  workspaces-init:
+    image: alpine:3.20
+    user: root
+    command: ["sh", "-c", "mkdir -p /workspaces && chown -R 10001:10001 /workspaces || true"]
+    volumes:
+      - ./workspaces:/workspaces
+    restart: "no"
+
   app:
     build: .
     restart: unless-stopped
@@ -136,6 +148,11 @@ services:
       LITELLM_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       APP_VERSION: ${APP_VERSION:-0.1.0-d1}
+      # D4b：沙箱工作区的根，以及 agent 容器的镜像名。**宿主上的路径不在这里**
+      # ——它是 app 从守护进程问自己的（app/sandbox.py:host_root）。两个名字必须
+      # 指的是同一个目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
+      WORKSPACES_ROOT: /srv/workspaces
+      AGENT_IMAGE: ${AGENT_IMAGE:-work-as-team-agent}
     ports:
       # 0.0.0.0：这台机器上浏览器要看控制台。生产上前面的反代/Tunnel 再收一层。
       - "${APP_PORT:-8010}:8010"
@@ -144,6 +161,16 @@ services:
       # config/providers.env 写。这一挂载同时把镜像里的 config/ 遮掉了，
       # 所以宿主机上的 litellm.yaml / tiers.yaml 改动不用重建镜像即可生效。
       - ./config:/srv/config
+      # D4b：agent 的工作区。必须是**绑定挂载**——守护进程只在宿主上解析 `-v`
+      # 的来源，而 named volume 的 Source 是守护进程内部的路径，挂给兄弟容器
+      # 属于未定义行为。实测确认可以直接传宿主 Windows 路径，所以不需要绕。
+      - ./workspaces:/srv/workspaces
+      # D4b：起兄弟容器要套接字。这等于把宿主 root 交给 app —— 它是「一个镜像 ＋
+      # 容器按需启停」（L265）这条要求的代价。README 里明写，不藏起来。
+      - /var/run/docker.sock:/var/run/docker.sock
+    # 套接字是 root:root 0660，而 app 是非 root（uid 10001），补一个 root 组就行。
+    # 注意这**没有**额外扩大权限：能开容器的人本来就能开特权容器。
+    group_add: ["0"]
     mem_limit: 512m
     depends_on:
       postgres:
@@ -152,6 +179,8 @@ services:
         condition: service_healthy
       litellm:
         condition: service_started
+      workspaces-init:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD-SHELL
