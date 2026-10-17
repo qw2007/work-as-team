@@ -28,15 +28,29 @@ claim 的事，可能落在另一个进程上。
 
 `_sandbox()` 排在 `agent.run_stage()` **前面**：它要花的是一次容器启动（约 0.3 秒），
 而模型调用要花钱。顺序反过来等于「先付钱，再发现工作区没摆好」。
+
+## 门禁在阶段内部（D5）
+
+带门禁的阶段（规格 §3.3）在**阶段内部**长出一个循环：跑 → 跑门禁 → 不通就带着门禁
+的原话再跑一次。阶段外面看见的形状一点没变——一次 claim 仍然只处理一个阶段，成功
+仍然推进 `tasks.stage`。这就是 §13 缝 1 说的「图活在阶段内部」：加进循环的东西只在
+`run_task` 里面，`StageIO` / `StageResult` 一个字都没改。
+
+循环有三个出口，缺一个都会变成无限重试：**次数用完**、**预算用完**、
+**修复没有改变任何可观测的东西**。第三个是针对这类循环最阴的失效方式写的：
+模型每次都认真重写一遍、每次都不通过、每次的理由还都一样，而账在一直烧。
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 
-from . import agent, db, registry, sandbox, templates
+from . import agent, db, gates, judge, policies, registry, sandbox, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -159,32 +173,141 @@ class Worker:
 
         tier = stage.get("tier") or "code-cheap"
         box = entry_box(position + 1)
-        io = StageIO(
-            task_id=str(task_id),
-            stage=stage["id"],
-            template=doc.get("id") or task["template"],
-            tier=tier,
-            budget_usd=float((stage.get("loop") or {}).get("budget_usd") or 0.0),
-            spent_usd=spent,
-            inputs={
-                "title": task["title"],
-                "stage_name": stage.get("name") or stage["id"],
-                "prior": self._prior(task_id, ids, position),
-            },
-        )
+        template_id = doc.get("id") or task["template"]
+        gate_ids = [g for g in (stage.get("gates") or [])]
+        loop_cfg = stage.get("loop") or {}
+        max_iter = max(1, int(loop_cfg.get("max_iter") or 1))
+        loop_budget = float(loop_cfg.get("budget_usd") or 0.0)
+        base_inputs = {
+            "title": task["title"],
+            "stage_name": stage.get("name") or stage["id"],
+            "prior": self._prior(task_id, ids, position),
+        }
 
-        started = datetime.now(timezone.utc)
         db.add_event("stage.start", task_id=task_id, box=box, stage=stage["id"], tier=tier)
         log.info("任务 %s 阶段 %s（档位 %s）开始", task_id, stage["id"], tier)
 
         # 沙箱要在花模型钱之前跑（§3.10）：先把这个阶段的工作区摆好，并让容器
         # 自己证明模板里那份挂载矩阵真的生效。
         self._sandbox(task_id, stage)
+        mounts = sandbox.matrix(stage.get("workspace"))
+        task_dir = sandbox.task_dir(task_id)
 
-        result, calls = agent.run_stage(io, stage["prompt"])
+        total_cost = 0.0
+        iteration = 0
+        feedback: str | None = None
+        prev_sig: str | None = None
+        result = None
+        run_id = None
 
+        while True:
+            io = StageIO(
+                task_id=str(task_id),
+                stage=stage["id"],
+                template=template_id,
+                tier=tier,
+                budget_usd=loop_budget,
+                spent_usd=spent + total_cost,
+                inputs=dict(base_inputs, feedback=feedback, iteration=iteration + 1),
+            )
+            started = datetime.now(timezone.utc)
+            result, calls = agent.run_stage(
+                io, stage["prompt"], max_tokens=stage.get("max_tokens")
+            )
+            run_id = self._record(task_id, stage, template_id, started, result, calls)
+            total_cost += result.cost_usd
+
+            if result.status != "pass":
+                return self._failed(task_id, stage, run_id, box, result.status,
+                                    result.note, total_cost)
+
+            if not gate_ids:
+                break
+
+            # ---- Q1–Q7：命令门禁。一条一容器，第一条失败就停（规格 §3.3 的箭头链）
+            got = gates.run(
+                gate_ids,
+                task_id=task_id,
+                mounts=mounts,
+                task_dir=task_dir,
+                iteration=iteration,
+                stop_on_fail=True,
+            )
+            for g in got:
+                self._record_gate(task_id, run_id, stage["id"], g, iteration)
+
+            if any(g["result"] == "fail" for g in got):
+                note = self._gate_feedback(got)
+                documents = ()
+            else:
+                # ---- Q8 评审 ＋ Q9 判定：两条都通过，这一阶段才算过了门禁
+                verdict, note = self._review(task_id, run_id, stage, base_inputs["title"],
+                                             iteration, result, got)
+                if verdict == "pass":
+                    break
+                if verdict != "fail":
+                    # need_human / error：这不是代码的问题，再用模型烧钱也修不出来
+                    return self._failed(task_id, stage, run_id, box, verdict, note, total_cost)
+                # 评审失败时被修的是**文档**，所以文档要算进指纹。
+                documents = tuple(result.artifacts)
+
+            # ---- 还没通过：先看还有没有资格再来一次
+            if iteration + 1 >= max_iter:
+                return self._failed(
+                    task_id, stage, run_id, box, "fail",
+                    f"门禁重试 {iteration + 1} 次仍未通过：{note}", total_cost,
+                )
+            if loop_budget > 0 and total_cost >= loop_budget:
+                return self._failed(
+                    task_id, stage, run_id, box, "need_human",
+                    f"阶段循环预算 ${loop_budget:.2f} 已用完，仍未通过门禁：{note}", total_cost,
+                )
+            sig = self._signature(got, task_dir, documents)
+            if sig == prev_sig:
+                # 规格 §3.3 那条守卫。没有它，这个循环最典型的坏法就是「每次都很认真
+                # 地重写、每次都不过、每次的理由一模一样」，而账一直在烧。
+                return self._failed(
+                    task_id, stage, run_id, box, "need_human",
+                    "修复没有改变任何可观测的东西（被检查的文件与门禁裁决都没变），停止循环",
+                    total_cost,
+                )
+            prev_sig = sig
+            feedback = note
+            iteration += 1
+            log.info("任务 %s 阶段 %s 第 %d 次尝试未通过门禁，带着门禁原话重跑",
+                     task_id, stage["id"], iteration)
+
+        next_stage = ids[position + 1] if position + 1 < len(ids) else None
+        db.add_event("stage.pass", task_id=task_id, run_id=run_id, box=box,
+                     stage=stage["id"], note=result.note, iterations=iteration + 1)
+        db.add_decision(
+            "route", "auto",
+            f"阶段 {stage['id']} 通过（第 {iteration + 1} 次尝试），"
+            f"前进到 {next_stage or '（没有下一阶段，任务完成）'}",
+            task_id=task_id, run_id=run_id,
+        )
+        db.advance_task(
+            task_id,
+            status="done" if next_stage is None else "queued",
+            stage=next_stage,
+            spent_delta=total_cost,
+        )
+        if next_stage is None:
+            db.add_event("task.done", task_id=task_id, box="DONE")
+            return "done"
+        return "pass"
+
+    @staticmethod
+    def _record(task_id: int, stage: dict, template_id: str, started: datetime,
+                result, calls) -> int:
+        """把一次尝试记全：`runs` 一行、每次模型调用一行 `spans`、每个产物一份 `artifacts`。
+
+        `runs.status` 里没有 `running`（001_schema.sql 的 CHECK 只认四个终态），所以
+        这一行是**跑完之后**写的，`started_at` 由调用方显式传进来。
+        """
+        tier = calls[0].tier if calls else (stage.get("tier") or "code-cheap")
         run_id = db.add_run(
-            task_id=task_id, stage=stage["id"], template=io.template, tier=tier,
+            task_id=task_id, stage=stage["id"], template=template_id, tier=tier,
             status=result.status, cost_usd=result.cost_usd, loops=result.loops,
             started_at=started,
         )
@@ -210,41 +333,175 @@ class Worker:
                 name=artifact.name, content=artifact.content, format=artifact.format,
                 path=artifact.path,
             )
+        return run_id
 
-        if result.status != "pass":
-            db.add_event("stage." + result.status, task_id=task_id, run_id=run_id, box=box,
-                         stage=stage["id"], note=result.note)
-            # 卡片墙的红色只认 kind='error'。这里再补一条，是为了让「哪个阶段失败了」
-            # 在墙上直接可见，而不需要点进任务详情才发现。
-            db.add_event("error", task_id=task_id, run_id=run_id, box=box,
-                         stage=stage["id"], note=result.note)
-            db.add_decision("route", "auto", f"阶段 {stage['id']} 结果是 {result.status}，停在原地",
-                            task_id=task_id, run_id=run_id, note=result.note)
-            db.advance_task(
-                task_id,
-                status="waiting_approval" if result.status == "need_human" else "failed",
-                spent_delta=result.cost_usd,
-            )
-            return result.status
-
-        next_stage = ids[position + 1] if position + 1 < len(ids) else None
-        db.add_event("stage.pass", task_id=task_id, run_id=run_id, box=box,
-                     stage=stage["id"], note=result.note)
-        db.add_decision(
-            "route", "auto",
-            f"阶段 {stage['id']} 通过，前进到 {next_stage or '（没有下一阶段，任务完成）'}",
-            task_id=task_id, run_id=run_id,
+    @staticmethod
+    def _record_gate(task_id: int, run_id: int, stage_id: str, g: dict, iteration: int) -> None:
+        """一条门禁落两处：`gate_runs` 是证据（评测要读它），`events` 是给卡片墙看的。"""
+        db.add_gate_run(
+            task_id=task_id, run_id=run_id, stage=stage_id, gate=g["gate"], kind=g["kind"],
+            result=g["result"], command=g.get("command"), exit_code=g.get("exit_code"),
+            output=g.get("output"), seconds=g.get("seconds"), iteration=iteration,
         )
+        db.add_event(
+            "gate.run", task_id=task_id, run_id=run_id, box=g["gate"], stage=stage_id,
+            gate=g["gate"], result=g["result"], exit_code=g.get("exit_code"),
+            seconds=g.get("seconds"), iteration=iteration,
+            output=(g.get("output") or "")[-600:],
+        )
+        if g["result"] == "fail":
+            db.add_event(
+                "error", task_id=task_id, run_id=run_id, box=g["gate"], stage=stage_id,
+                note=f"门禁 {g['gate']} 未通过（{g['name']}）",
+            )
+
+    def _review(self, task_id: int, run_id: int, stage: dict, title: str, iteration: int,
+                result, command_results: list[dict]) -> tuple[str, str]:
+        """Q8 评审 ＋ Q9 判定 ＋ 策略。返回 `(verdict, note)`。
+
+        verdict 是 `pass / fail / need_human / error` 四个之一，和 `StageResult.status`
+        同一套词：`fail` 还能靠重试救，`need_human` / `error` 不能。
+        """
+        documents = [{"name": a.name, "content": a.content or ""} for a in result.artifacts]
+        try:
+            doc, call = judge.review(title=title, stage=stage["id"], documents=documents)
+        except judge.JudgeError as exc:
+            # 评审跑不起来是**量具故障**，不是这份代码不合格（of-0001 同一条纪律）。
+            # 把它记成 fail 会让修复循环去修一个不存在的问题，而且模型每次都修不好。
+            db.add_gate_run(task_id=task_id, run_id=run_id, stage=stage["id"], gate="Q8",
+                            kind="llm", result="fail", output=str(exc), iteration=iteration)
+            db.add_event("error", task_id=task_id, run_id=run_id, box="Q8",
+                         stage=stage["id"], note=f"评审没跑起来：{exc}")
+            return "error", f"评审没跑起来：{exc}"
+
+        db.add_span(
+            task_id=task_id, run_id=run_id, stage=stage["id"], tier=call.tier,
+            provider=call.provider, model=call.model, prompt_version=call.prompt_version,
+            prompt_sha256=call.prompt_sha256, tokens_in=call.tokens_in,
+            tokens_out=call.tokens_out, cost_usd=call.cost_usd,
+            latency_ms=call.latency_ms, status=call.status, error=call.error,
+        )
+        db.add_event(
+            "llm.call", task_id=task_id, run_id=run_id, box="E", stage=stage["id"],
+            tier=call.tier, model=call.model, tokens_in=call.tokens_in,
+            tokens_out=call.tokens_out, reasoning_tokens=call.reasoning_tokens,
+            latency_ms=call.latency_ms, prompt_version=call.prompt_version,
+            prompt_sha256=call.prompt_sha256[:12], status=call.status, cost_usd=call.cost_usd,
+        )
+
+        verdict, reason = judge.threshold(command_results, doc)
+        db.add_gate_run(
+            task_id=task_id, run_id=run_id, stage=stage["id"], gate="Q8", kind="llm",
+            result="fail" if doc.get("verdict") == "fail" else "pass",
+            output=json.dumps(doc, ensure_ascii=False)[:4000], iteration=iteration,
+        )
+        db.add_gate_run(
+            task_id=task_id, run_id=run_id, stage=stage["id"], gate="Q9", kind="threshold",
+            result="pass" if verdict == "pass" else "fail",
+            output=reason, iteration=iteration,
+        )
+        db.add_event(
+            "gate.run", task_id=task_id, run_id=run_id, box="Q9", stage=stage["id"],
+            gate="Q9", result="pass" if verdict == "pass" else "fail",
+            iteration=iteration, output=reason[:600],
+        )
+        if verdict == "fail":
+            db.add_event("error", task_id=task_id, run_id=run_id, box="Q9",
+                         stage=stage["id"], note=reason)
+            return "fail", reason
+
+        # ---- 策略：只点例外（spec L396「命中就自动通过，未命中才转人」）
+        findings = [("license", x) for x in (doc.get("licenses") or [])]
+        findings += [("dependency", x) for x in (doc.get("dependencies") or [])]
+        blocked: list[str] = []
+        for kind, value in findings:
+            action, why = policies.can_proceed(kind, {"value": value})
+            db.add_decision(
+                "policy", "auto", f"{kind} {value} → {action}：{why}",
+                task_id=task_id, run_id=run_id, value=value, action=action,
+            )
+            if action != "auto_pass":
+                blocked.append(f"{value}（{action}：{why}）")
+
+        if verdict == "high_risk":
+            # 高风险照规格应当转人（→HG4）。策略能自动放行的只有「有名字的条目」
+            # （许可证、依赖）；一条都拿不出来时，风险的内容是策略读不懂的，
+            # 那就只能人来看 —— 宁可多问一次，不要让「全自动通过」覆盖一整类风险。
+            if not findings:
+                return "need_human", f"评审判为高风险，但没有可交给策略的条目：{reason}"
+            if blocked:
+                return "need_human", "高风险项需要人看：" + "；".join(blocked)
+            return "pass", f"评审判为高风险，但所有条目都被策略自动放行：{reason}"
+
+        if blocked:
+            return "need_human", "策略要求人决定：" + "；".join(blocked)
+        return "pass", reason
+
+    @staticmethod
+    def _gate_feedback(results: list[dict]) -> str:
+        """把门禁的原话整理成下一轮的输入。
+
+        只贴原话，不贴评价：这一块会作为 `inputs.feedback` 进系统提示词，而模型的
+        自我评价没有任何信息量——它上一轮也是这么评价自己的。
+        """
+        parts = []
+        for g in results:
+            if g["result"] != "fail":
+                continue
+            parts.append(
+                f"[{g['gate']} {g['name']}] 命令 `{g['command']}` 退出码 {g['exit_code']}\n"
+                f"{g['output'] or '(没有输出)'}"
+            )
+        return "\n\n".join(parts) or "（门禁未通过，但没有更多信息）"
+
+    @staticmethod
+    def _signature(results: list[dict], task_dir, documents=()) -> str:
+        """这一轮「有没有进展」的指纹：被检查的文件 ＋ 门禁裁决（可选：文档正文）。
+
+        比的是**被修的东西**，不是**模型说了什么**：
+
+        * 命令门禁失败时，要修的是磁盘上的文件。这时文档不算进指纹——模型每次
+          都会换一种说法重写 `dev.md`，那是**输出**不是**修复**。2026-10-17 实测
+          就是这样白跑了 8 轮：`src/sample.py` 一个字没动，`dev.md` 每轮都不同，
+          指纹于是一直在变，`max_iter` 被烧完才发现什么都没修好。
+        * 评审（Q8/Q9）失败时，要修的**就是**文档，所以那时把 `documents` 传进来。
+
+        门禁的**输出原文不参与**指纹：ruff 把 diff 写 stdout、把「1 file would be
+        reformatted」写 stderr，两股流合进一个字符串时的先后顺序每次可能不同，
+        同样的代码会得到不同指纹。裁决（pass/fail/skip）已经够了，原文留给人看。
+        """
+        h = hashlib.sha256()
+        for g in results:
+            h.update(f"{g['gate']}:{g['result']}".encode("utf-8"))
+        root = Path(task_dir)
+        if root.is_dir():
+            for path in sorted(root.rglob("*")):
+                if path.is_file():
+                    h.update(path.relative_to(root).as_posix().encode("utf-8"))
+                    h.update(path.read_bytes())
+        for artifact in documents:
+            h.update((artifact.content or "").encode("utf-8"))
+        return h.hexdigest()
+
+    def _failed(self, task_id: int, stage: dict, run_id: int, box: str | None,
+                status: str, note: str, total_cost: float) -> str:
+        """所有「这一阶段停在这里」的出口共用的收尾。"""
+        db.add_event("stage." + status, task_id=task_id, run_id=run_id, box=box,
+                     stage=stage["id"], note=note)
+        # 卡片墙的红色只认 kind='error'。这里再补一条，是为了让「哪个阶段失败了」
+        # 在墙上直接可见，而不需要点进任务详情才发现。
+        db.add_event("error", task_id=task_id, run_id=run_id, box=box,
+                     stage=stage["id"], note=note)
+        db.add_decision("route", "auto", f"阶段 {stage['id']} 结果是 {status}，停在原地",
+                        task_id=task_id, run_id=run_id, note=note)
+        human = status in ("need_human", "error")
         db.advance_task(
             task_id,
-            status="done" if next_stage is None else "queued",
-            stage=next_stage,
-            spent_delta=result.cost_usd,
+            status="waiting_approval" if human else "failed",
+            waiting_approval="gate" if human else None,
+            spent_delta=total_cost,
         )
-        if next_stage is None:
-            db.add_event("task.done", task_id=task_id, box="DONE")
-            return "done"
-        return "pass"
+        return status
 
     @staticmethod
     def _sandbox(task_id: int, stage: dict) -> None:
@@ -252,7 +509,9 @@ class Worker:
 
         **沙箱失败不让阶段失败**：这一阶段的产品是一份文档，而文档住在数据库里，
         不依赖工作区。但失败也不许是无声的 —— 发一条 `kind='error'` 让卡片墙变红，
-        人到第 ② 页看得见。它到底该不该让阶段停下来，等 D5 有了真门禁再定。
+        人到第 ② 页看得见。**它和门禁不是一回事**：门禁（`gates.run`）失败会让阶段停，
+        这一条只报警 —— 自检失败说明工作区没按矩阵摆好，而摆错了照样能写出字来，
+        没有理由因此把这一阶段的产物丢掉。
 
         每个阶段跑一次、而不是每个任务一次：模板里的矩阵是**数据**，数据会写错，
         而写错的矩阵不报任何错 —— 它只是让某个阶段多了一点写权限。代价约 0.3 秒。

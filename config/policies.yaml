@@ -1,0 +1,40 @@
+# 策略化预授权（规格 §8 第 8 条）。把「点状审批」变成「只点例外」。
+#
+# 一个任务卡的默认体验是这样的：门禁 Q8 的评审说「这次引入了 GPL-3.0 的依赖」，
+# 系统就去查这份文件——命中 denylist，转人；命中不了任何一条策略，也转人；
+# 只有 allowlist 命中才自动通过。**所以这份文件的默认行为是「不自动放行」**，
+# 而不是「自动放行」。第 8 条的原话是「策略命中就自动通过，未命中才转人」。
+#
+# 四条规则的语义（实现在 app/policies.py，测试在 tests/test_smoke.py）：
+#   allowlist  值在 limit 里 → auto_pass；否则 → action（默认 need_human）
+#   denylist   值在 limit 里 → action；否则 → auto_pass
+#   rate       窗口内计数 >= limit → action（默认 block）
+#   cap        payload.usd > limit_usd → action（默认 pause）
+#
+# 写入方向只有一个：这份文件是人读、人改的。网页上的「策略」页（D5 之后）如果要改它，
+# 应该走和档位页一样的路——这是 D5 不做的事，D5 只把读与判定跑通。
+
+- scope: task
+  kind: license
+  rule: allowlist
+  limit: [MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC]
+  action: auto_pass
+
+- scope: task
+  kind: dependency
+  rule: denylist
+  limit: [GPL-3.0, AGPL-3.0, GPL-2.0]
+  action: need_human
+
+- scope: day
+  kind: submission
+  rule: rate
+  limit: 2
+  window: 1d
+  action: block
+
+- scope: task
+  kind: budget
+  rule: cap
+  limit_usd: 3
+  action: pause

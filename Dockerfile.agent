@@ -9,6 +9,12 @@ FROM python:3.12-slim
 # 这样两边对 ./workspaces 里的同一批文件有同一个主人。
 RUN useradd --create-home --uid 10001 agent
 
+# 门禁（D5）要用的工具。没有它们 Q1–Q7 会全部以 `command not found` 失败，
+# 而那种失败在账本里和「代码不合格」长得一模一样 —— 工具必须来自镜像，
+# 不能假设工作区里正好装了一份（工作区里的东西是模型写的）。
+RUN pip install --no-cache-dir \
+        ruff bandit radon mypy pytest
+
 # 自检脚本放镜像里、不挂进去：它是判据，不该由被检查的那一方提供。
 COPY agent/probe.sh /probe.sh
 RUN chmod 0555 /probe.sh
@@ -16,6 +22,11 @@ RUN chmod 0555 /probe.sh
 # 工作区挂载点。容器里的路径是**固定的** /work/<目录名>，
 # 宿主上对应哪个目录由 app 拼出来（app/sandbox.py:mounts_for）。
 WORKDIR /work
+
+# /work 本身要是 agent 用户可写的：ruff / mypy / pytest 都会在 working_dir 边上
+# 建自己的缓存目录（`.ruff_cache` 等），而 WORKDIR 默认属于 root。挂进来的任务目录
+# 是另一回事（它们的属主由 workspaces-init 摆平），这里只是给工具一个能写字的落脚点。
+RUN chown 10001:10001 /work
 
 USER agent
 CMD ["sh", "/probe.sh"]

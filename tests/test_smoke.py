@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明八件事：
+它证明十件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -13,24 +13,28 @@
   6. 模板引用的六份 prompt 都能读、版本头与 sha256 对得上，越界路径被拒
   7. 阶段序号能映射到控制台盒子，且没有阶段的序号返回 None 而不是编一个 id
   8. `workspace:` 矩阵的翻译是对的，且越界目录名会被拒（D4b）
+  9. 门禁集与策略集能被拒坏、能放行好，且 allowlist 的**缺省方向是转人**（D5）
+ 10. 修复循环的指纹只看「文件 ＋ 门禁裁决」，不看日志排版（D5）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
 （那取决于有没有人真的填），只检查「填了之后读得出来、且读出来的是掩码」。
 第 7 条是一个**不报错的**错误：序号映射错了，程序照跑，只有墙一直不亮。
 第 8 条同理——挂载矩阵写错也**不报任何错**，它只是让某个阶段多了一点写权限。
+第 10 条也是同一类：指纹算错了照样跑，只是循环会一直转到次数用完（实测 8 轮）。
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import db, gateway, prompts, registry, sandbox  # noqa: E402
+from app import contract, db, gates, gateway, judge, policies, prompts, registry, sandbox, worker  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -285,6 +289,188 @@ check(roles["deliver"].get("reports") == "rw" and roles["deliver"].get("src") ==
       "deliver（交付）必须能写 reports、只能读 src")
 print(f"ok  roles          六个阶段的读写范围与 §3.10 一致："
       f"{', '.join(f'{k}:{len(v)}' for k, v in roles.items())}")
+
+# --- 9. 门禁与策略（D5） -----------------------------------------------------
+# 这一节检查的是另一批「错了也不报错」的东西：一条永远通过的门禁、一条永远不触发的
+# 策略，都不会让程序崩，只会让「全自动」悄悄变成「没人看过就算过」。
+gate_doc = gates.load()
+check(bool(gate_doc.get("gates")), "gates.yaml 里必须有门禁")
+box_kind = {b.id: b.kind for b in registry.BOXES}
+for g in gate_doc["gates"]:
+    check(box_kind.get(g["id"]) == "gate", f"门禁 {g['id']} 必须是 registry 里的 gate 盒子")
+    check(g["kind"] in gates.KINDS, f"门禁 {g['id']} 的 kind 非法：{g['kind']}")
+
+# 模板引用的门禁必须真的存在。查不到的话，要等真跑到 dev 阶段才会发现。
+by_gate_id = {g["id"] for g in gate_doc["gates"]}
+for stage in default["stages"]:
+    for gid in stage.get("gates") or []:
+        check(gid in by_gate_id, f"{stage['id']} 引用了不存在的门禁 {gid}")
+
+# 推理档的思考 token 和产出共用 `max_tokens`，所以两个 planning 阶段必须显式给宽。
+# 这条断言的意义是：如果哪天有人把手写数字删掉，默认的 8192 会让 design 悄悄截断
+# ——而截断的文档看起来是完整的，发现它得靠读者自己察觉。
+for stage in default["stages"]:
+    if stage.get("tier") == "planning":
+        check(
+            int(stage.get("max_tokens") or 0) > 8192,
+            f"{stage['id']}: planning 阶段的 max_tokens 必须大于默认的 8192",
+        )
+
+for bad, what in (
+    (0, "max_tokens = 0"),
+    (99999, "max_tokens 超过 32768"),
+    ("8", "max_tokens 是字符串"),
+    (True, "max_tokens 是布尔"),
+):
+    rejects(
+        {"id": "x", "name": "x", "stages": [{"id": "a", "max_tokens": bad}]},
+        what,
+    )
+print("ok  max_tokens     planning 阶段放宽了，4 种写错的值被拒")
+
+
+def rejects_gates(doc: dict, what: str) -> None:
+    """断言这份门禁集会被 gates.load 拒绝。"""
+    global checks
+    checks += 1
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "gates.yaml"
+        p.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+        try:
+            gates.load(p)
+        except gates.GateError:
+            return
+    failures.append(f"{what} — but it was accepted")
+
+
+rejects_gates(
+    {"version": 1, "gates": [{"id": "Q99", "name": "x", "kind": "command", "command": ["echo"]}]},
+    "gate id that is not a registry gate box",
+)
+rejects_gates(
+    {"version": 1, "gates": [{"id": "Q1", "name": "x", "kind": "magic"}]},
+    "unknown gate kind",
+)
+rejects_gates(
+    {"version": 1, "gates": [
+        {"id": "Q9", "name": "判定", "kind": "threshold", "requires": ["Q1"]},
+        {"id": "Q1", "name": "格式化", "kind": "command", "command": ["echo"]},
+    ]},
+    "threshold referencing a gate declared after it",
+)
+print(f"ok  gates          {len(gate_doc['gates'])} 条门禁，3 种坏门禁集被拒")
+
+rule_doc = policies.load()
+check(len(rule_doc) == 4, f"policies.yaml 必须有 4 条规则，实际 {len(rule_doc)}")
+check(policies.can_proceed("license", {"value": "MIT"})[0] == "auto_pass",
+      "allowlist 里的许可证应当自动通过")
+# 这一条是这一节的重点：allowlist 的缺省方向必须是转人。反过来的话，一个没人见过的
+# SPDX id 会自动通过，而那正是最不该自动通过的情况。
+check(policies.can_proceed("license", {"value": "GPL-3.0"})[0] == "need_human",
+      "allowlist 之外的许可证必须转人，不能默认放行")
+check(policies.can_proceed("dependency", {"value": "AGPL-3.0"})[0] == "need_human",
+      "denylist 里的依赖必须转人")
+check(policies.can_proceed("dependency", {"value": "requests"})[0] == "auto_pass",
+      "不在 denylist 里的依赖自动通过")
+check(policies.can_proceed("submission", {}, count=3, scope="day")[0] == "block",
+      "超过每日提交上限必须拦下")
+check(policies.can_proceed("submission", {}, count=1, scope="day")[0] == "auto_pass",
+      "未到上限的提交自动通过")
+try:
+    policies.can_proceed("submission", {}, scope="day")
+except policies.PolicyError:
+    check(True, "")
+else:
+    check(False, "rate 规则缺 count 时必须抛错——把「没数过」当成 0 会让限流静默失效")
+print("ok  policies       4 条规则，allowlist / denylist / rate 的方向都对")
+
+wrapped = ('好的，这是我的评审：\n'
+           '{"verdict": "pass", "reasons": ["接口清楚"], "licenses": ["MIT"], "dependencies": []}\n'
+           '希望有帮助。')
+parsed = judge._parse(wrapped)
+check(parsed["verdict"] == "pass" and parsed["licenses"] == ["MIT"],
+      "前后带客套话的评审 JSON 必须能解析出来——不能因为一句礼貌用语就整次门禁失败")
+for bad, what in (
+    ("完全不是 JSON", "a review with no JSON at all"),
+    ('{"verdict": "great"}', "a verdict outside VERDICTS"),
+    ('{"verdict": "pass", "reasons": "一条"}', "reasons that is not a list"),
+):
+    try:
+        judge._parse(bad)
+    except judge.JudgeError:
+        check(True, "")
+    else:
+        check(False, f"{what} — but it was accepted")
+
+check(
+    judge.threshold([{"gate": "Q1", "name": "格式化", "result": "fail"}], None)[0] == "fail",
+    "命令门禁失败时 Q9 必须判 fail，而且不看评审（先看硬证据）",
+)
+passed = {"verdict": "pass", "reasons": [], "licenses": [], "dependencies": []}
+check(
+    judge.threshold([{"gate": "Q1", "name": "格式化", "result": "pass"}], passed)[0] == "pass",
+    "命令与评审都通过时 Q9 判 pass",
+)
+check(
+    judge.threshold(
+        [{"gate": "Q1", "name": "格式化", "result": "pass"}],
+        {"verdict": "high_risk", "reasons": ["改了公开接口"], "licenses": [], "dependencies": []},
+    )[0] == "high_risk",
+    "评审判高风险时 Q9 必须给 high_risk，不能悄悄算成 pass",
+)
+skip_note = judge.threshold(
+    [{"gate": "Q1", "name": "格式化", "result": "skip"}], passed
+)[1]
+check("不适用" in skip_note,
+      "有门禁被跳过时结论里必须写出来，否则 pass 会被读成「检查过了」")
+print("ok  judge          评审解析、阈值判定与「跳过」的措辞都对")
+
+check("gate_runs" in db.TABLES, "db.TABLES 必须包含 gate_runs")
+print("ok  ledger         gate_runs 已登记进表清单")
+
+# --- 10. 修复循环的指纹：被检查的东西变了才算有进展 ---------------------------
+# 这一条针对的失效方式是「模型每轮换一种说法重写文档、代码一个字没动、循环一直转」。
+# 2026-10-17 的 e2e 真的这么白跑了 8 轮，所以指纹必须把工作区算进去、并且**不**看文档。
+fake = contract.StageResult(
+    status="pass",
+    artifacts=[contract.Artifact(kind="document", name="dev.md", content="第一版文档\n")],
+)
+fake2 = contract.StageResult(
+    status="pass",
+    artifacts=[contract.Artifact(kind="document", name="dev.md", content="换了个说法的第二版\n")],
+)
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "src").mkdir()
+    (root / "src" / "sample.py").write_text("x=1\n", encoding="utf-8")
+    gate_rows = [{"gate": "Q1", "result": "fail", "output": "diff"}]
+    first = worker.Worker._signature(gate_rows, root)
+    check(
+        worker.Worker._signature(gate_rows, root) == first,
+        "什么都没变时指纹必须相同，否则守卫永远不会触发",
+    )
+    check(
+        worker.Worker._signature(
+            [{"gate": "Q1", "result": "fail", "output": "另一份顺序不同的 diff"}], root
+        ) == first,
+        "门禁输出的排版抖动不该改变指纹——同样的代码不能因为日志顺序而看起来像进展",
+    )
+    check(
+        worker.Worker._signature(gate_rows, root, fake2.artifacts)
+        != worker.Worker._signature(gate_rows, root, fake.artifacts),
+        "评审失败时被修的是文档，所以文档要算进指纹——否则重写一次会看不出差别",
+    )
+    (root / "src" / "sample.py").write_text("x = 1\n", encoding="utf-8")
+    check(
+        worker.Worker._signature(gate_rows, root) != first,
+        "工作区里的文件改了，指纹必须变——否则真的修好了却被判成「没有进展」",
+    )
+    check(
+        worker.Worker._signature([{"gate": "Q1", "result": "pass", "output": ""}], root) !=
+        worker.Worker._signature([{"gate": "Q1", "result": "fail", "output": ""}], root),
+        "门禁裁决变了，指纹必须变",
+    )
+print("ok  signature      指纹只看「被检查的文件 ＋ 裁决」，不看文档重写的说法")
 
 print()
 if failures:

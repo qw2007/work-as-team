@@ -60,6 +60,7 @@ STAGE_KEYS = {
     "loop",
     "hooks",
     "workspace",
+    "max_tokens",
 }
 LOOP_KEYS = {"max_iter", "budget_usd"}
 WORKSPACE_KEYS = {"rw", "ro"}
@@ -190,6 +191,17 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
             unknown = set(loop) - LOOP_KEYS
             if unknown:
                 raise TemplateError(f"{where}.loop: unknown key(s) {sorted(unknown)}")
+
+        # 单次调用的输出上限。默认值在 app/agent.py，这里是「这个阶段胃口多大」的
+        # 覆盖项：推理档的思考与产出共用同一个预算，它的天花板比对话档高，所以
+        # 一个全局常数只能二选一。上限写死的理由：超过它就不是「预算不够」而是
+        # 配置写错了，该在加载模板时拒绝，而不是等网关报 400 才发现。
+        budget = stage.get("max_tokens")
+        if budget is not None:
+            if not isinstance(budget, int) or isinstance(budget, bool):
+                raise TemplateError(f"{where}.max_tokens: must be an integer")
+            if not 1 <= budget <= 32768:
+                raise TemplateError(f"{where}.max_tokens: must be within 1..32768")
 
         _check_hooks(stage.get("hooks"), f"{where}.hooks")
         _check_workspace(stage.get("workspace"), f"{where}.workspace")

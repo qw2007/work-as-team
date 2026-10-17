@@ -51,6 +51,18 @@
   </section>
 
   <section class="block">
+    <h2>门禁<span class="n" id="gates-note"></span></h2>
+    <table>
+      <thead><tr>
+        <th>轮次</th><th>门禁</th><th>类型</th><th class="num">退出码</th>
+        <th class="num">耗时</th><th>结果</th><th>输出（尾部）</th>
+      </tr></thead>
+      <tbody id="gates"></tbody>
+    </table>
+    <p class="note" id="gates-empty">还没有门禁记录。</p>
+  </section>
+
+  <section class="block">
     <h2>账本<span class="n" id="ledger-note"></span></h2>
     <table>
       <thead><tr><th>时间</th><th>类型</th><th>谁</th><th>内容</th></tr></thead>
@@ -192,6 +204,29 @@ async function loadArtifact(id, name) {
   }
 }
 
+function renderGates(data) {
+  const body = $("#gates");
+  clear(body);
+  const rows = data.gates || [];
+  $("#gates-note").textContent = rows.length + " 条";
+  $("#gates-empty").hidden = rows.length > 0;
+  const kindOf = { fail: "miss", skip: "warn", pass: "ok" };
+  for (const g of rows) {
+    const tr = el("tr");
+    tr.appendChild(el("td", "num", (g.iteration || 0) + 1));
+    tr.appendChild(el("td", "mono", g.gate));
+    tr.appendChild(el("td", "mono", g.kind));
+    tr.appendChild(el("td", "num", g.exit_code == null ? "—" : g.exit_code));
+    tr.appendChild(el("td", "num", g.seconds == null ? "—" : g.seconds.toFixed(1) + "s"));
+    const td = el("td");
+    td.appendChild(pill(g.result, kindOf[g.result] || ""));
+    tr.appendChild(td);
+    // 只放尾部：一条 mypy 输出能有一屏长，账本不是日志阅读器。
+    tr.appendChild(el("td", "detail", (g.output || "").slice(-300)));
+    body.appendChild(tr);
+  }
+}
+
 function renderLedger(data) {
   const body = $("#ledger");
   clear(body);
@@ -233,6 +268,7 @@ async function tick() {
     renderStages(data);
     renderSpans(data);
     renderArtifacts(data);
+    renderGates(data);
     renderLedger(data);
     const pulse = $("#pulse");
     pulse.textContent = "同步于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });

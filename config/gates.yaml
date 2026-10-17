@@ -1,0 +1,78 @@
+# 门禁集（规格 §3.3）。Q1–Q7 是可执行的命令，Q8 是 LLM 评审，Q9 是阈值判定。
+#
+# 为什么是数据而不是七段代码：加一条门禁、换一个工具、调一个阈值，都是配置；
+# 只有「怎么跑」是代码（app/gates.py 一个 run()）。这也是生长缝 3 的用法——
+# 一个盒子一行，盒子里的内容是数据。
+#
+# `applies` 是这个文件里最容易被忽略、也最容易出错的一列：它声明**这条门禁在什么
+# 情况下才有意义**。不写它的后果是：一个还没有任何 Python 文件的任务，ruff 会因为
+# 「找不到 src」退出非零，于是一条什么都没检查的门禁被记成「失败」，人去修一个
+# 不存在的问题。写了它，结局是第三种：skip（不适用），理由见 001_schema.sql 里
+# gate_runs 的注释。
+#
+# 命令一律在 agent 沙箱里执行（app/sandbox.py），不在 app 容器里：被检查的代码是
+# 模型写的，它应该在那个没有数据库连接串、没有网关主 Key 的容器里被检查。
+#
+# 工作目录固定是 /work（沙箱里工作区的挂载点），所以路径都写成相对工作区的形式。
+version: 1
+
+gates:
+  - id: Q1
+    name: 格式化
+    kind: command
+    command: ["ruff", "format", "--check", "--diff", "src"]
+    applies: [src]
+
+  - id: Q2
+    name: 静态分析
+    kind: command
+    command: ["ruff", "check", "--output-format", "concise", "src"]
+    applies: [src]
+
+  - id: Q3
+    name: 类型检查
+    kind: command
+    command: ["mypy", "--no-error-summary", "--no-color-output", "src"]
+    applies: [src]
+
+  - id: Q4
+    name: 单元测试
+    kind: command
+    command: ["pytest", "-q", "tests"]
+    applies: [tests]
+
+  - id: Q5
+    name: 集成测试
+    kind: command
+    command: ["pytest", "-q", "tests/integration"]
+    applies: [tests/integration]
+
+  - id: Q6
+    name: 安全扫描
+    kind: command
+    command: ["bandit", "-q", "--exit-zero", "-r", "src"]
+    # bandit --exit-zero 会把「有问题」也退出 0，所以这条靠输出判定：
+    # 有 output 就是扫出了东西。见 fail_if_output。
+    applies: [src]
+    fail_if_output: true
+
+  - id: Q7
+    name: 复杂度/架构
+    kind: command
+    command: ["radon", "cc", "-n", "C", "-s", "src"]
+    # radon 的退出码永远是 0，它靠**输出**表达「有 C 级以上的块」。
+    # 这也是 fail_if_output 存在的唯一理由：有些工具用输出而不是退出码报错。
+    applies: [src]
+    fail_if_output: true
+
+  - id: Q8
+    name: Agent 评审
+    kind: llm
+    tier: judge
+
+  - id: Q9
+    name: 质量判断
+    kind: threshold
+    requires: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8]
+    # 阈值判定不自己跑东西：它把前八条的结果合成一个结论（规格 §3.3 的
+    # 「通过 / 失败 / 高风险」），判定逻辑在 app/judge.py。

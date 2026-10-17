@@ -20,7 +20,7 @@ from .config import get_settings
 
 # 建表脚本 db/init/001_schema.sql 的产物。健康检查按这个名字表核对，
 # 而不是「有几张表」——LiteLLM 用的是同一个 database，它会加自己的表。
-TABLES = ("tasks", "runs", "events", "spans", "decisions", "artifacts")
+TABLES = ("tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs")
 
 _pool: ConnectionPool | None = None
 
@@ -402,6 +402,40 @@ def add_artifact(
             return cur.fetchone()[0]
 
 
+def add_gate_run(
+    *,
+    task_id: int,
+    run_id: int | None,
+    stage: str | None,
+    gate: str,
+    kind: str,
+    result: str,
+    command: str | None = None,
+    exit_code: int | None = None,
+    output: str | None = None,
+    seconds: float | None = None,
+    iteration: int = 0,
+    timeout: float = 3.0,
+) -> int:
+    """一条门禁的执行记录（规格 §3.3「落 gate_runs 留证」）。
+
+    `result` 的三种取值见 001_schema.sql 里那张表的注释：pass / fail / skip。
+    这一列之所以不是布尔，是因为「不适用」既不是通过也不是失败。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO gate_runs
+                    (task_id, run_id, stage, gate, kind, command, exit_code, result, output, seconds, iteration)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (task_id, run_id, stage, gate, kind, command, exit_code, result, output, seconds, iteration),
+            )
+            return cur.fetchone()[0]
+
+
 def add_event(
     kind: str,
     *,
@@ -459,8 +493,8 @@ def add_decision(
 def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
     """第 ② 页要的全部东西。
 
-    六个小查询而不是一个 JOIN：它们的基数完全不同（一次任务 → 若干执行 → 每次执行
-    若干次调用），JOIN 出来是笛卡尔积，页面上还得自己去重。六个往返比一次错读便宜。
+    七个小查询而不是一个 JOIN：它们的基数完全不同（一次任务 → 若干执行 → 每次执行
+    若干次调用），JOIN 出来是笛卡尔积，页面上还得自己去重。七个往返比一次错读便宜。
     """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
@@ -552,6 +586,22 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
                 for d in cur.fetchall()
             ]
 
+            cur.execute(
+                """
+                SELECT id, ts, stage, gate, kind, command, exit_code, result, output, seconds, iteration
+                FROM gate_runs WHERE task_id = %s ORDER BY id
+                """,
+                (task_id,),
+            )
+            gates = [
+                {
+                    "id": g[0], "ts": g[1].isoformat(), "stage": g[2], "gate": g[3],
+                    "kind": g[4], "command": g[5], "exit_code": g[6], "result": g[7],
+                    "output": g[8], "seconds": g[9], "iteration": g[10],
+                }
+                for g in cur.fetchall()
+            ]
+
     return {
         "task": task,
         "runs": runs,
@@ -559,6 +609,7 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
         "artifacts": artifacts,
         "events": events,
         "decisions": decisions,
+        "gates": gates,
     }
 
 

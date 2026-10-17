@@ -13,6 +13,11 @@
 # 挂载矩阵」，矩阵本身是**数据**（每个盒子一行），翻译成 `docker run -v` 的是
 # app/sandbox.py。名字只能是任务目录下的一级子目录：`..` 和绝对路径会被
 # app/templates.py 拒掉，理由写在那个函数里。
+#
+# `max_tokens:` 是**这个阶段**单次调用的输出上限，不写就用 app/agent.py 的默认值
+# 8192。只有两个 planning 阶段写 16384：推理档的思考 token 和产出共用这一个预算，
+# 8192 实测会被截断（2026-10-17 的 design 阶段就顶到了 8192，被判成半截文档）。
+# 这条不是调参，是「一个常数罩不住两个天花板」的后果。
 id: default
 name: 普适开发主干
 description: 目标 → 设计 → 原型 → 迭代开发 → 工程化 → 交付。不含任何领域逻辑。
@@ -26,6 +31,7 @@ stages:
     accept: 目标、验收标准、约束、预算、合规风险各自成文且互不矛盾
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/01-goal.md
+    max_tokens: 16384
     workspace: {rw: [docs], ro: [src]}
   - id: design
     name: 需求与设计
@@ -34,6 +40,7 @@ stages:
     accept: 需求、架构、接口、数据模型、技术栈选型齐备，接口可被检查
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/02-design.md
+    max_tokens: 16384
     workspace: {rw: [docs], ro: [src]}
   - id: prototype
     name: 探索与原型
