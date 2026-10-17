@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十一件事：
+它证明十二件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -16,6 +16,7 @@
   9. 门禁集与策略集能被拒坏、能放行好，且 allowlist 的**缺省方向是转人**（D5）
  10. 修复循环的指纹只看「文件 ＋ 门禁裁决」，不看日志排版（D5）
  11. 模型声明的文件能切出来、越界的路径被丢、落盘只看该阶段的 rw 矩阵（D6）
+ 12. 阶段出口只挂本阶段那个 human 盒子，挂错在**加载时**就被拒（D6）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -25,6 +26,8 @@
 第 10 条也是同一类：指纹算错了照样跑，只是循环会一直转到次数用完（实测 8 轮）。
 第 11 条同理——两个方向的错都不报错：切多了（绝对路径、`..`）等于给模型一个任意写
 的口子，切少了等于它写不出能过门禁的代码，而两种都表现为「阶段照常往下走」。
+第 12 条是「声明」那一半：它测不到 worker 真的停住了（那要跑一次任务），但能保证
+挂错盒子在**加载模板时**就炸，而不是等到某个阶段出口悄悄不等人。
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import agent, contract, db, gates, gateway, judge, policies, prompts, registry, sandbox, worker  # noqa: E402
+from app import agent, contract, db, gates, gateway, judge, policies, prompts, registry, sandbox, templates, worker  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -564,6 +567,59 @@ check(
     "清等待标记的必须是 db.resolve_approval（advance_task 用 COALESCE 清不掉）",
 )
 print("ok  approval      批准 / 驳回两个接口在路由表里，清标记走 resolve_approval")
+
+# --- 12. 阶段出口的人工审批（HG1/HG2/HG3/HG5） ------------------------------
+#
+# 这一节测的是**声明**：哪几个阶段挂了哪个 HG、挂错会被拒。它测不到「worker 真的
+# 停住了」——那要跑一次任务（tests/e2e_task.py）。两块保证分开的理由同 §3.10 那两半：
+# 纯数据的错法（挂错盒子）与运行时错法（没停、停了没标对）不是同一类。
+APPROVE_BY_STAGE = {s["id"]: s.get("approve") for s in default["stages"]}
+check(APPROVE_BY_STAGE.get("goal") == "HG1", "阶段 1 的出口应该是 HG1")
+check(APPROVE_BY_STAGE.get("design") == "HG2", "阶段 2 的出口应该是 HG2")
+check(APPROVE_BY_STAGE.get("prototype") == "HG3", "阶段 3 的出口应该是 HG3")
+check(APPROVE_BY_STAGE.get("deliver") == "HG5", "阶段 6 的出口应该是 HG5")
+check(APPROVE_BY_STAGE.get("dev") is None,
+      "dev 不该挂阶段出口的 HG——它的人工点是 Q9 高风险转 HG4，在门禁循环里判")
+check(APPROVE_BY_STAGE.get("eng") is None, "eng 在规格里没有人工点")
+
+# 人工盒子必须真的存在于 registry，而且是 human 类、属于本阶段。
+for sid, hg in APPROVE_BY_STAGE.items():
+    if hg is None:
+        continue
+    box = registry.by_id(hg)
+    check(box.kind == "human", f"{hg} 应该是 human 盒子，实际是 {box.kind}")
+
+# 挂错的四种方式必须被拒：别的阶段的 HG、非 human 盒子、不存在的 id、空值。
+for sid, hg, why in (
+    ("goal", "HG2", "HG2 属于阶段 2，不能挂在阶段 1 的出口"),
+    ("goal", "HG4", "HG4 的 stage 是 None（公共分支），不是阶段出口"),
+    ("goal", "Q1", "Q1 是门禁盒子，不是人"),
+    ("goal", "HG9", "HG9 不存在"),
+    ("goal", "", "空字符串"),
+):
+    doc = {
+        "id": "x", "name": "x", "description": "",
+        "stages": [dict({"id": sid, "name": "x", "tier": "code-cheap"}, approve=hg)],
+    }
+    rejects(doc, why)
+
+# 下一阶段的算法：中间阶段给下一个，最后一个给 None，查不到的 id 必须炸。
+check(templates.next_stage_id(default, "goal") == "design", "goal 的下一阶段是 design")
+check(templates.next_stage_id(default, "eng") == "deliver", "eng 的下一阶段是 deliver")
+check(templates.next_stage_id(default, "deliver") is None, "最后一个阶段没有下一阶段")
+try:
+    templates.next_stage_id(default, "没有这个阶段")
+    check(False, "查不到的阶段 id 应该抛，而不是返回第一个阶段（那等于从头重跑）")
+except TemplateError:
+    check(True, "")
+print(f"ok  human gate    {sum(1 for v in APPROVE_BY_STAGE.values() if v)} 个阶段挂了出口审批，"
+      f"5 种挂错的方式被拒")
+
+# 审批中心那一页：路由 + 数据源函数都要在。
+for path in ("/approvals", "/api/approvals"):
+    check(path in routes, f"审批中心 {path} 不在路由表里")
+check("waiting_tasks" in dir(db), "审批中心的名单来自 db.waiting_tasks（只按 waiting_approval 过滤）")
+print("ok  approvals     审批中心那一页与它的数据源都在")
 
 print()
 if failures:

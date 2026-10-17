@@ -284,6 +284,29 @@ class Worker:
         next_stage = ids[position + 1] if position + 1 < len(ids) else None
         db.add_event("stage.pass", task_id=task_id, run_id=run_id, box=box,
                      stage=stage["id"], note=result.note, iterations=iteration + 1)
+
+        # 阶段出口的人工审批（§3.1 的 HG1/HG2/HG3/HG5）。停在这里而不是「先前进
+        # 再挂标记」：`tasks.stage` 就是「人现在该看哪一份文档」，提前挪到下一阶段
+        # 会让审批人对着一个还没开始跑的阶段点批准。
+        hg = stage.get("approve")
+        if hg:
+            db.add_event("human.waiting", task_id=task_id, run_id=run_id, box=hg,
+                         stage=stage["id"], next=next_stage or "")
+            db.add_decision(
+                "approve_wait", "auto",
+                f"阶段 {stage['id']} 通过（第 {iteration + 1} 次尝试），"
+                f"等 {hg} 确认后才进 {next_stage or '（任务完成）'}",
+                task_id=task_id, run_id=run_id,
+            )
+            db.advance_task(
+                task_id,
+                status="waiting_approval",
+                waiting_approval=f"human:{hg}",
+                spent_delta=total_cost,
+            )
+            log.info("任务 %s 阶段 %s 通过，等 %s 审批", task_id, stage["id"], hg)
+            return "waiting_approval"
+
         db.add_decision(
             "route", "auto",
             f"阶段 {stage['id']} 通过（第 {iteration + 1} 次尝试），"

@@ -11,6 +11,7 @@
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
   <nav>
     <a href="/">总览</a>
+    <a href="/approvals">审批</a>
     <a href="/config">配置</a>
   </nav>
   <span id="summary"></span>
@@ -133,9 +134,13 @@ function renderApproval(t) {
   clear(box);
   box.hidden = !t.waiting_approval;
   if (!t.waiting_approval) return;
-  box.appendChild(el("div", "note",
-    "这个任务停在「" + t.waiting_approval + "」。批准 = 清掉等待标记、从同一阶段重跑；"
-    + "驳回 = 就地终止（要重来就新建一个任务，账本上会留下两种不同的记录）。"));
+  // 两种等待，人要做的事不同：阶段出口的确认（human:HG#）是「看看这份产出，认不认」；
+  // 阶段内部卡住（gate / budget）是「它没通过，你要不要再给它一次机会」。
+  const stageExit = (t.waiting_approval || "").indexOf("human:") === 0;
+  box.appendChild(el("div", "note", stageExit
+    ? "这个阶段已经通过门禁，停在「" + t.waiting_approval + "」。批准 = 进下一阶段；驳回 = 就地终止。"
+    : "这个任务停在「" + t.waiting_approval + "」。批准 = 清掉等待标记、从同一阶段重跑；"
+      + "驳回 = 就地终止（要重来就新建一个任务，账本上会留下两种不同的记录）。"));
   const row = el("div", "row");
   const who = document.createElement("input");
   who.placeholder = "你是谁（写进账本）";

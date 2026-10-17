@@ -195,6 +195,41 @@ def recent_tasks(limit: int = 10, timeout: float = 3.0) -> list[dict]:
             ]
 
 
+def waiting_tasks(timeout: float = 3.0) -> list[dict]:
+    """所有在等人做决定的任务（审批中心第 ③ 页的数据源）。
+
+    不只 `status='waiting_approval'` 的：预算停、门禁停、阶段出口确认都是同一个
+    状态列的不同取值，但**有没有「在等」只由 `waiting_approval` 那一列决定**。
+    按 `waiting_approval` 过滤，页面就自动跟着 worker 写的东西走，不用维护第二份名单。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, title, template, stage, status, waiting_approval,
+                       budget_usd, spent_usd, created_at, updated_at
+                FROM tasks
+                WHERE waiting_approval IS NOT NULL
+                ORDER BY updated_at DESC
+                """
+            )
+            return [
+                {
+                    "id": row[0],
+                    "title": row[1],
+                    "template": row[2],
+                    "stage": row[3],
+                    "status": row[4],
+                    "waiting_approval": row[5],
+                    "budget_usd": float(row[6]),
+                    "spent_usd": float(row[7]),
+                    "created_at": row[8].isoformat(),
+                    "updated_at": row[9].isoformat(),
+                }
+                for row in cur.fetchall()
+            ]
+
+
 def queue_depth(timeout: float = 3.0) -> dict[str, int]:
     """队列深度，按状态分组。空队列返回 `{}` 而不是补零——「没见过 queued」
     和「queued 是 0」在页面上应该显示成不同的东西。

@@ -31,6 +31,7 @@ import yaml
 
 from .contract import HOOKS, TIERS
 from .hooks import HOOK_REGISTRY
+from . import registry
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -61,6 +62,7 @@ STAGE_KEYS = {
     "hooks",
     "workspace",
     "max_tokens",
+    "approve",
 }
 LOOP_KEYS = {"max_iter", "budget_usd"}
 WORKSPACE_KEYS = {"rw", "ro"}
@@ -206,6 +208,27 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
         _check_hooks(stage.get("hooks"), f"{where}.hooks")
         _check_workspace(stage.get("workspace"), f"{where}.workspace")
 
+        # 阶段出口的人工审批点（§3.1 的 HG1/HG2/HG3/HG5）。只允许挂「本阶段的
+        # 那一个」人工盒子：HG1 只能挂在阶段 1 的出口，HG5 只能挂在阶段 6。
+        # HG4 不走这条路——它在 Q9 之后的分支里（高风险才转人），由门禁循环触发。
+        approve = stage.get("approve")
+        if approve is not None:
+            if not isinstance(approve, str) or not approve:
+                raise TemplateError(f"{where}.approve: must be a non-empty box id")
+            try:
+                box = registry.by_id(approve)
+            except KeyError:
+                raise TemplateError(f"{where}.approve: {approve!r} is not a box") from None
+            if box.kind != "human":
+                raise TemplateError(
+                    f"{where}.approve: {approve!r} is a {box.kind} box, not human"
+                )
+            if box.stage != i + 1:
+                raise TemplateError(
+                    f"{where}.approve: {approve!r} belongs to stage {box.stage}, "
+                    f"not {i + 1}"
+                )
+
     _check_hooks(doc.get("hooks"), f"{source}.hooks")
     return doc
 
@@ -228,3 +251,20 @@ def load_template(name: str) -> dict:
 
 def list_templates() -> list[str]:
     return sorted(p.stem for p in TEMPLATES_DIR.glob("*.yaml"))
+
+
+def stage_ids(doc: dict) -> list[str]:
+    return [s["id"] for s in doc.get("stages") or []]
+
+
+def next_stage_id(doc: dict, stage_id: str) -> str | None:
+    """`stage_id` 的下一个阶段 id；走到最后一个阶段返回 None。
+
+    查不到的 id 直接抛——**返回第一个阶段是错的**：那会把一次状态错乱变成
+    「从头再跑一遍」，而且账本上看起来像是正常推进。
+    """
+    ids = stage_ids(doc)
+    if stage_id not in ids:
+        raise TemplateError(f"stage {stage_id!r} not in template {doc.get('id')!r}")
+    i = ids.index(stage_id)
+    return ids[i + 1] if i + 1 < len(ids) else None
