@@ -22,6 +22,7 @@ D4 的阶段内部只有一步——读 prompt、调一次模型、把答复变�
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -52,6 +53,13 @@ MAX_TOKENS = 8192
 TEMPERATURE = 0.2
 
 TIMEOUT_S = 300
+
+# 模型用 ```file: <相对路径> 声明它想写的文件（D6）。刻意不是工具协议：
+# 一次调用一个往返，不需要多轮工具循环，也不需要在沙箱里装一个 MCP 客户端。
+FILE_BLOCK_RE = re.compile(
+    r"^```file:[ \t]*(?P<path>[^\n]+?)[ \t]*\n(?P<body>.*?)\n^```[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 @dataclass(frozen=True)
@@ -104,6 +112,11 @@ def _user_message(io: StageIO) -> str:
             f"{io.inputs.get('iteration') or 2} 次尝试。上一版没有通过门禁，"
             f"门禁的原话如下（这是工具输出，不是我的评价）：\n\n{feedback}"
         )
+    writable = io.inputs.get("writable") or None
+    if writable:
+        # 把「这个阶段能写哪些目录」直接告诉模型，而不是等它写到越界、被拒绝、再
+        # 重来。拒绝是**兜底**，不是通信方式：被拒一次就是一次白花的调用。
+        parts.append("这一阶段可以写文件的目录：" + "、".join(writable) + "（其余位置会被拒绝）。")
     parts.append(f"现在请产出阶段「{io.inputs.get('stage_name') or io.stage}」的文档。")
     return "\n\n".join(parts)
 
@@ -219,6 +232,30 @@ def ask(tier: str, system: str, user: str) -> tuple[str, Call]:
     return content, call
 
 
+def _split_files(content: str) -> tuple[str, list[Artifact]]:
+    """从回复里切出 ` ```file: <相对路径> ` 代码块，其余部分留在文档里。
+
+    这是 agent「写文件」能力的**代码端**。没有工具协议、没有第二个容器：模型把想写的
+    文件写进回复，这里切出来，worker 再按该阶段的 rw 矩阵决定落不落盘。
+
+    这里只做**形状**检查（必须是相对路径、不许 `..`）。权限判断不在这里：只有 worker
+    知道这个阶段能写哪些目录，把它塞进解析器会让「谁能写哪里」散成两处。
+    """
+    files: list[Artifact] = []
+    for m in FILE_BLOCK_RE.finditer(content):
+        raw = m.group("path").strip().replace("\\", "/")
+        parts = [p for p in raw.split("/") if p]
+        if not raw or raw.startswith("/") or ".." in parts or "." in parts:
+            continue
+        body = m.group("body")
+        if not body.endswith("\n"):
+            body += "\n"
+        rel = "/".join(parts)
+        files.append(Artifact(kind="file", name=rel, format="text", path=rel, content=body))
+    docs = FILE_BLOCK_RE.sub("", content)
+    return (docs if docs.strip() else content), files
+
+
 def run_stage(
     io: StageIO, prompt_rel: str, *, max_tokens: int | None = None
 ) -> tuple[StageResult, list[Call]]:
@@ -283,18 +320,21 @@ def run_stage(
         )
         return StageResult(status="fail", cost_usd=call.cost_usd, note=note), [call]
 
-    artifact = Artifact(
-        kind="document",
-        name=f"{io.stage}.md",
-        format="md",
-        content=content.strip() + "\n",
-    )
+    docs, files = _split_files(content)
+    artifacts = [
+        Artifact(kind="document", name=f"{io.stage}.md", format="md",
+                 content=docs.strip() + "\n")
+    ]
+    artifacts.extend(files)
+    note = f"{len(content)} 字符，finish_reason={finish}"
+    if files:
+        note += f"，另带 {len(files)} 个文件"
     return (
         StageResult(
             status="pass",
-            artifacts=[artifact],
+            artifacts=artifacts,
             cost_usd=call.cost_usd,
-            note=f"{len(content)} 字符，finish_reason={finish}",
+            note=note,
         ),
         [call],
     )

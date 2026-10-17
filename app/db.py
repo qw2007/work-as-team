@@ -283,9 +283,8 @@ def advance_task(
 ) -> None:
     """推进一个任务的进度。传 None 的字段原样不动。
 
-    `waiting_approval` 用的是 COALESCE，所以**这个函数清不掉它**——D6 做 HG 审批时
-    需要一个显式的「恢复」动作来清，那件事和推进阶段不是同一个决定，不该挤进
-    同一个参数里。
+    `waiting_approval` 用的是 COALESCE，所以**这个函数清不掉它**——清它的是
+    `resolve_approval()`（D6 的 HG 审批）：那是人的决定，不是流水线的决定。
     """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
@@ -301,6 +300,39 @@ def advance_task(
                 """,
                 (status, stage, spent_delta, waiting_approval, task_id),
             )
+
+
+def resolve_approval(
+    task_id: int,
+    *,
+    status: str,
+    stage: str | None = None,
+    timeout: float = 3.0,
+) -> bool:
+    """把一���停在 `waiting_approval` 的任务放回队列（或就地判死）。返回有没有改到行。
+
+    这是 `advance_task` 的兄弟，不是它的参数：那两件事看起来都是「改 tasks 一行」，
+    但**清除等待标记是人的决定**（批准），而推进阶段是流水线的决定。挤进同一个函数
+    就会有一天出现「worker 顺手把人的等待标记清掉了」这种事故。
+
+    带 `AND status = 'waiting_approval'` 是故意的：双击批准、两个人同时批准、
+    或者任务其实已经跑了，都只会有一个赢，第二个拿 0 行并得到 False——
+    调用方据此回 409，而不是假装成功。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks
+                   SET status           = %s,
+                       stage            = COALESCE(%s, stage),
+                       waiting_approval = NULL,
+                       updated_at       = now()
+                 WHERE id = %s AND status = 'waiting_approval'
+                """,
+                (status, stage, task_id),
+            )
+            return cur.rowcount > 0
 
 
 def add_run(

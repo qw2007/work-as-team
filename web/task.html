@@ -30,6 +30,8 @@
     <div class="grid" id="stages"></div>
   </section>
 
+  <section class="block" id="approval" hidden></section>
+
   <section class="block">
     <h2>调用<span class="n" id="spans-note"></span></h2>
     <table>
@@ -121,6 +123,50 @@ function renderHead(data) {
   line.appendChild(el("div", "detail",
     "创建 " + hhmmss(t.created_at) + " · 更新 " + hhmmss(t.updated_at)
     + " · 优先级 " + t.priority));
+  renderApproval(t);
+}
+
+// 审批区只在真的要人决定时出现。常驻两个按钮会让「等人」和「在跑」看起来一样，
+// 而这两件事要人做的事完全不同：一个是要你决定，一个是要你别动。
+function renderApproval(t) {
+  const box = $("#approval");
+  clear(box);
+  box.hidden = !t.waiting_approval;
+  if (!t.waiting_approval) return;
+  box.appendChild(el("div", "note",
+    "这个任务停在「" + t.waiting_approval + "」。批准 = 清掉等待标记、从同一阶段重跑；"
+    + "驳回 = 就地终止（要重来就新建一个任务，账本上会留下两种不同的记录）。"));
+  const row = el("div", "row");
+  const who = document.createElement("input");
+  who.placeholder = "你是谁（写进账本）";
+  who.value = localStorage.getItem("wat.actor") || "";
+  const why = document.createElement("input");
+  why.placeholder = "为什么（驳回时请写）";
+  why.size = 40;
+  const yes = el("button", null, "批准");
+  const no = el("button", null, "驳回");
+  yes.onclick = () => decide("approve", who.value, why.value);
+  no.onclick = () => decide("reject", who.value, why.value);
+  row.appendChild(who);
+  row.appendChild(why);
+  row.appendChild(yes);
+  row.appendChild(no);
+  box.appendChild(row);
+}
+
+async function decide(kind, actor, reason) {
+  if (!actor.trim()) { showError("先写你是谁：账本里必须有「谁决定的」。"); return; }
+  localStorage.setItem("wat.actor", actor);
+  const id = location.pathname.split("/").pop();
+  const res = await fetch("/api/task/" + id + "/" + kind, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor: actor, reason: reason }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+  clearError();
+  tick();
 }
 
 function renderStages(data) {

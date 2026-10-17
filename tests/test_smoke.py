@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十件事：
+它证明十一件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -15,6 +15,7 @@
   8. `workspace:` 矩阵的翻译是对的，且越界目录名会被拒（D4b）
   9. 门禁集与策略集能被拒坏、能放行好，且 allowlist 的**缺省方向是转人**（D5）
  10. 修复循环的指纹只看「文件 ＋ 门禁裁决」，不看日志排版（D5）
+ 11. 模型声明的文件能切出来、越界的路径被丢、落盘只看该阶段的 rw 矩阵（D6）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -22,19 +23,22 @@
 第 7 条是一个**不报错的**错误：序号映射错了，程序照跑，只有墙一直不亮。
 第 8 条同理——挂载矩阵写错也**不报任何错**，它只是让某个阶段多了一点写权限。
 第 10 条也是同一类：指纹算错了照样跑，只是循环会一直转到次数用完（实测 8 轮）。
+第 11 条同理——两个方向的错都不报错：切多了（绝对路径、`..`）等于给模型一个任意写
+的口子，切少了等于它写不出能过门禁的代码，而两种都表现为「阶段照常往下走」。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import contract, db, gates, gateway, judge, policies, prompts, registry, sandbox, worker  # noqa: E402
+from app import agent, contract, db, gates, gateway, judge, policies, prompts, registry, sandbox, worker  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -471,6 +475,95 @@ with tempfile.TemporaryDirectory() as tmp:
         "门禁裁决变了，指纹必须变",
     )
 print("ok  signature      指纹只看「被检查的文件 ＋ 裁决」，不看文档重写的说法")
+
+# --- 11. 模型写文件：切得出来、越界的不给落 ----------------------------------
+reply = """# 开发记录
+
+先说明方案，然后给出文件。
+
+```file: src/sample.py
+def add(a: int, b: int) -> int:
+    return a + b
+```
+
+再给一个测试：
+
+```file: tests/test_sample.py
+from src.sample import add
+
+
+def test_add() -> None:
+    assert add(1, 2) == 3
+```
+"""
+docs, files = agent._split_files(reply)
+check(len(files) == 2, f"两个文件块应该切出 2 个文件，实际 {len(files)}")
+check([f.path for f in files] == ["src/sample.py", "tests/test_sample.py"],
+      f"路径不对：{[f.path for f in files]}")
+check(files[0].content.startswith("def add("), "第一个文件的内容不带开头的空行")
+check(files[0].content.endswith("\n"), "文件内容要以换行结尾")
+check("```file:" not in docs, "文件块要从文档正文里切掉，否则下游会把它当说明文字读")
+check("# 开发记录" in docs and "先说明方案" in docs, "文档正文不能被切坏")
+
+# 越界的路径一律不落盘：绝对路径、`..`、空路径。
+bad = """```file: /etc/passwd
+x
+```
+
+```file: ../outside.txt
+y
+```
+
+```file: src/../../escape.txt
+z
+```
+"""
+_, bad_files = agent._split_files(bad)
+check(bad_files == [], f"绝对路径与 .. 都该被丢掉，实际留下 {[f.path for f in bad_files]}")
+
+# 没有文件块时，文档原样返回（不能因为一个 sub 把正文吃掉）。
+plain = "# 只有文档\n\n没有文件。\n"
+plain_docs, plain_files = agent._split_files(plain)
+check(plain_files == [] and plain_docs == plain, "没有文件块时正文必须原样返回")
+
+# 落盘的权限判断：只有该阶段 rw 的目录可以写。
+tmp_root = Path(tempfile.mkdtemp()) / "workspaces"
+(cases := (tmp_root / "task-9")).mkdir(parents=True)
+import app.sandbox as sandbox_mod  # noqa: E402
+
+_orig_task_dir = sandbox_mod.task_dir
+sandbox_mod.task_dir = lambda tid: tmp_root / f"task-{tid}"
+try:
+    stage_rw = {"id": "dev", "workspace": {"rw": ["src"], "ro": ["docs"]}}
+    fake_result = contract.StageResult(
+        status="pass",
+        artifacts=[
+            contract.Artifact(kind="file", name="src/ok.py", format="text",
+                              path="src/ok.py", content="x = 1\n"),
+            contract.Artifact(kind="file", name="docs/nope.md", format="text",
+                              path="docs/nope.md", content="# 不该落盘\n"),
+        ],
+    )
+    worker.Worker._materialise(9, stage_rw, fake_result, 0)
+    check((tmp_root / "task-9" / "src" / "ok.py").exists(), "rw 目录里的文件要落盘")
+    check(not (tmp_root / "task-9" / "docs" / "nope.md").exists(),
+          "ro 目录里的文件不能落盘——矩阵不只是装饰")
+finally:
+    sandbox_mod.task_dir = _orig_task_dir
+    shutil.rmtree(tmp_root.parent, ignore_errors=True)
+print("ok  files          文件块切得出来，越界路径被丢，落盘只看 rw 矩阵")
+
+# 审批接口存在，且路径没写错——一条 typo 的 route 在页面上只表现为「点了没反应」。
+from app.main import app as fastapi_app  # noqa: E402
+
+routes = {r.path for r in fastapi_app.routes}
+for path in ("/api/task/{task_id}/approve", "/api/task/{task_id}/reject"):
+    check(path in routes, f"审批接口 {path} 不在路由表里")
+check(
+    "resolve_approval" in dir(db),
+    "清等待标记的必须是 db.resolve_approval（advance_task 用 COALESCE 清不掉）",
+)
+print("ok  approval      批准 / 驳回两个接口在路由表里，清标记走 resolve_approval")
 
 print()
 if failures:

@@ -182,6 +182,9 @@ class Worker:
             "title": task["title"],
             "stage_name": stage.get("name") or stage["id"],
             "prior": self._prior(task_id, ids, position),
+            "writable": sorted(
+                d for d, mode in sandbox.matrix(stage.get("workspace")).items() if mode == "rw"
+            ),
         }
 
         db.add_event("stage.start", task_id=task_id, box=box, stage=stage["id"], tier=tier)
@@ -216,6 +219,7 @@ class Worker:
             )
             run_id = self._record(task_id, stage, template_id, started, result, calls)
             total_cost += result.cost_usd
+            self._materialise(task_id, stage, result, run_id)
 
             if result.status != "pass":
                 return self._failed(task_id, stage, run_id, box, result.status,
@@ -334,6 +338,32 @@ class Worker:
                 path=artifact.path,
             )
         return run_id
+
+    @staticmethod
+    def _materialise(task_id: int, stage: dict, result, run_id: int) -> None:
+        """把模型声明的文件落到工作区，**只落在这一阶段 rw 的目录里**。
+
+        权限判断放在这里而不是解析器里：解析器不知道阶段，worker 知道。越界的文件
+        不是「错误」——模型可能真想改一个它不该改的地方——但必须让人看见，所以跳过
+        的同时发一条 `kind='error'` 事件，而不是静默丢掉。
+        """
+        files = [a for a in result.artifacts if a.kind == "file"]
+        if not files:
+            return
+        rw = {d for d, mode in sandbox.matrix(stage.get("workspace")).items() if mode == "rw"}
+        root = sandbox.task_dir(task_id).resolve()
+        for a in files:
+            rel = (a.path or a.name or "").strip()
+            head = rel.split("/")[0] if rel else ""
+            target = (root / rel).resolve() if rel else root
+            if head not in rw or target == root or root not in target.parents:
+                db.add_event(
+                    "error", task_id=task_id, run_id=run_id, stage=stage["id"],
+                    error=f"模型想写 {rel or '（空路径）'}，但这一阶段没有写 {head or '（无）'} 的权限",
+                )
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(a.content or "", encoding="utf-8")
 
     @staticmethod
     def _record_gate(task_id: int, run_id: int, stage_id: str, g: dict, iteration: int) -> None:
