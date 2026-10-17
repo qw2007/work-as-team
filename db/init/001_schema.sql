@@ -112,6 +112,34 @@ CREATE TABLE IF NOT EXISTS artifacts (
 );
 CREATE INDEX IF NOT EXISTS artifacts_task_idx ON artifacts (task_id, id);
 
+-- ---------------------------------------------------------------- gate_runs
+-- D5 起：门禁的每一次执行都留证（规格 §3.3「落 gate_runs 留证」）。
+--
+-- 为什么 result 是 TEXT 而不是 BOOLEAN：门禁有**三种**结局 —— 通过、失败、不适用。
+-- 「不适用」不是失败（一个还没有 src 的任务不该因为 ruff 跑不起来就判定质量不合格），
+-- 也不是通过（它什么都没证明）。用一个布尔会把它压成两者之一，而两种压缩都是错的：
+-- 压成 pass 会让「门禁全过」这句话在没有任何检查时也成立，压成 fail 会让人去修一个
+-- 根本不存在的问题。第三种结局必须是显式的，所以它有一列，而不是靠 exit_code IS NULL 猜。
+--
+-- 和其它几张表一样故意不加外键：门禁记录是任务质量的历史证据。
+CREATE TABLE IF NOT EXISTS gate_runs (
+    id        BIGSERIAL PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    task_id   BIGINT,
+    run_id    BIGINT,
+    stage     TEXT,
+    gate      TEXT        NOT NULL,
+    kind      TEXT        NOT NULL,      -- command | llm | threshold
+    command   TEXT,
+    exit_code INTEGER,
+    result    TEXT        NOT NULL,      -- pass | fail | skip
+    output    TEXT,
+    seconds   DOUBLE PRECISION,
+    iteration INTEGER     NOT NULL DEFAULT 0,
+    CONSTRAINT gate_runs_result_ck CHECK (result IN ('pass', 'fail', 'skip'))
+);
+CREATE INDEX IF NOT EXISTS gate_runs_task_idx ON gate_runs (task_id, id);
+
 -- ---------------------------------------------------------------- decisions
 -- 生长缝 4：判定 / 路由 / 升级 / 熔断 / 审批 **同一本账**。
 -- 同表是刻意的——控制台的「最近决策」、审计、eval 的输入都是同一份数据，

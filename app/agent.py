@@ -31,7 +31,7 @@ from . import prompts
 from .config import get_settings
 from .contract import Artifact, StageIO, StageResult
 
-# 单次调用的上限。这个数字是被实测逼出来的，不是猜的：
+# 单次调用的**默认**上限。这个数字是被实测逼出来的，不是猜的：
 # deepseek-reasoner 的**推理 token 也算在 max_tokens 里**。给 16 时它把预算
 # 全花在思考上，返回 content='' 而 finish_reason='length'——看起来像「模型
 # 答了空话」，其实是预算不够。所以这个数字要留得宽；而账单按实际用量算，
@@ -40,6 +40,11 @@ from .contract import Artifact, StageIO, StageResult
 # 8192 是第一次端到端跑出来的：4096 时有 2 个阶段（design、eng）正好卡在
 # finish_reason='length'，产出的文档是**半截**的。四档里最长的一份产物是
 # 工程化文档，8192 给它的余量来自实测而不是估计。
+#
+# 但 8192 又不够 reasoning 档：同一天 design 阶段第二次跑就顶到 8192 被判截断。
+# 所以上限是**每个阶段自己的事**，模板里用 `max_tokens` 覆盖（默认值在这里）。
+# 分开的理由很具体：推理档的「思考」和产出共用这一个预算，而它的天花板本来
+# 就比对话档高；写死一个数，要么卡死推理档，要么给对话档一个它不接受的数。
 MAX_TOKENS = 8192
 
 # 低但非零。文档类产出不需要发挥，但完全为 0 会让同一份输入在两次运行里
@@ -89,6 +94,16 @@ def _user_message(io: StageIO) -> str:
         )
     else:
         parts.append("这是第一个阶段，没有上游产物。")
+    feedback = io.inputs.get("feedback") or None
+    if feedback:
+        # 修复循环（规格 §3.3 的 Q10）走的就是这一条：上一版没过门禁，把门禁的
+        # 原话贴回去，而不是只说「再试一次」。只说「再试一次」的话，模型只能猜
+        # 上一次哪里不对，而它的猜测和门禁看到的不是同一件事。
+        parts.append(
+            "这是同一阶段的第 "
+            f"{io.inputs.get('iteration') or 2} 次尝试。上一版没有通过门禁，"
+            f"门禁的原话如下（这是工具输出，不是我的评价）：\n\n{feedback}"
+        )
     parts.append(f"现在请产出阶段「{io.inputs.get('stage_name') or io.stage}」的文档。")
     return "\n\n".join(parts)
 
@@ -147,7 +162,7 @@ def _model_name(headers, body: dict, fallback: str) -> str:
     )
 
 
-def _chat(tier: str, system: str, user: str) -> tuple[dict, object, int]:
+def _chat(tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS) -> tuple[dict, object, int]:
     """打一次网关。成功返回 `(body, headers, latency_ms)`，失败抛异常。
 
     模型名不在这里出现：`tier` 是**档位名**，网关按 `config/litellm.yaml`
@@ -160,7 +175,7 @@ def _chat(tier: str, system: str, user: str) -> tuple[dict, object, int]:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_tokens,
         "temperature": TEMPERATURE,
     }
     request = urllib.request.Request(
@@ -182,18 +197,46 @@ def _chat(tier: str, system: str, user: str) -> tuple[dict, object, int]:
         raise RuntimeError(f"网关 {exc.code}：{raw[:400]}") from exc
 
 
-def run_stage(io: StageIO, prompt_rel: str) -> tuple[StageResult, list[Call]]:
+def ask(tier: str, system: str, user: str) -> tuple[str, Call]:
+    """一次纯问答：拿正文和这次调用的账，不做产物、不判截断。
+
+    给判断器（`app/judge.py` 的 Q8 评审）用。它和 `run_stage` 共用同一段
+    `_chat` / `_usage` / `_cost` / `_model_name`，所以「记哪个模型名」「成本从
+    哪个响应头读」这两件事只有一份实现——分开写两份，迟早有一份会漂。
+
+    失败照常抛异常（`run_stage` 吞异常是因为阶段跑不动是一种正常结局；
+    判断器跑不动则是门禁本身坏了，该让它显式地坏）。
+    """
+    body, headers, latency_ms = _chat(tier, system, user)
+    choices = body.get("choices") or []
+    content = ((choices[0].get("message") or {}).get("content") if choices else None) or ""
+    call = Call(
+        tier=tier, provider="litellm", model=_model_name(headers, body, tier),
+        prompt_version="", prompt_sha256="",
+        cost_usd=_cost(body, headers), latency_ms=latency_ms,
+        status="ok", **_usage(body),
+    )
+    return content, call
+
+
+def run_stage(
+    io: StageIO, prompt_rel: str, *, max_tokens: int | None = None
+) -> tuple[StageResult, list[Call]]:
     """跑一个阶段。返回 `(结果, 这次发生的所有外部调用)`。
 
     这个函数**不抛**（除非 prompt 本身就坏了）：一个阶段跑不动是流水线的正常
     结局之一（`StageResult.status` 里有 `fail` 和 `blocked` 就是为它准备的），
     把它变成异常只会让 worker 多一层没有信息的 try。
+
+    `max_tokens` 由模板按阶段给，不给就用 `MAX_TOKENS`。它必须是**这个阶段
+    自己的**数字，因为同一个上限罩住推理档和对话档只能二选一。
     """
+    limit = max_tokens or MAX_TOKENS
     system, version, sha256 = prompts.load(prompt_rel)
     user = _user_message(io)
 
     try:
-        body, headers, latency_ms = _chat(io.tier, system, user)
+        body, headers, latency_ms = _chat(io.tier, system, user, limit)
     except Exception as exc:  # noqa: BLE001 —— 网络/网关/超时都归到一次失败调用
         call = Call(
             tier=io.tier, provider="litellm", model=io.tier,
@@ -234,7 +277,7 @@ def run_stage(io: StageIO, prompt_rel: str) -> tuple[StageResult, list[Call]]:
         # 只是末尾少了一截，而下游阶段会把它当既定前提继续往上盖。这和空内容是
         # 同一类错误，只是更难发现，所以处置也一样：判失败，让人看见。
         note = (
-            f"产物被 max_tokens={MAX_TOKENS} 截断（finish_reason=length，"
+            f"产物被 max_tokens={limit} 截断（finish_reason=length，"
             f"reasoning_tokens={usage['reasoning_tokens']}）。这份文档是半截的，"
             "不能当初成品交给下一阶段。"
         )
