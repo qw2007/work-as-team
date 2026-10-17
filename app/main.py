@@ -363,6 +363,28 @@ def api_tasks(limit: int = 20) -> dict:
         }
 
 
+# ----------------------------------------------------------- 第 ③ 页：审批中心
+
+
+@app.get("/approvals", response_class=HTMLResponse)
+def approvals_page(request: Request):
+    """第 ③ 页：审批中心（HG1–HG5 等所有等着的任务）。
+
+    单独一页而不是只靠任务详情里的按钮：等审批的任务**可能不止一个**，而在
+    详情页里要一个一个点进去才看得见有几个在等——那等于让人用「记得去看」当提醒。
+    """
+    return web.TemplateResponse(request, "approvals.html",
+                                {"version": get_settings().version})
+
+
+@app.get("/api/approvals")
+def api_approvals() -> dict:
+    try:
+        return {"ok": True, "tasks": db.waiting_tasks()}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}", "tasks": []}
+
+
 # ----------------------------------------------------------- 第 ② 页：任务详情
 
 
@@ -413,13 +435,16 @@ class ApproveIn(BaseModel):
 
 @app.post("/api/task/{task_id}/approve")
 def api_approve(task_id: int, body: ApproveIn) -> dict:
-    """批准：清掉等待标记，把任务放回队列，**从同一个阶段重跑**。
+    """批准。结局取决于它在等什么（见 `_resolve`）：
 
-    不是「跳过这个阶段」——那样门禁和人都白做了；也不是「直接进下一阶段」——
+    - 阶段出口的人工确认（`human:HG#`）：阶段已经过门禁，前进到下一阶段；
+    - 阶段内部卡住（门禁没过 / 评审高风险 / 预算用完）：**从同一个阶段重跑**。
+
+    后者不是「跳过这个阶段」——那样门禁和人都白做了；也不是「直接进下一阶段」——
     这个阶段还没产出通过门禁的东西。让 worker 重跑一遍是唯一诚实的选项。
     """
     return _resolve(task_id, body, status="queued", kind="approve",
-                    note="人批准了卡住的阶段，任务回到队列重跑")
+                    note="人批准了卡住的阶段，任务回到队列")
 
 
 @app.post("/api/task/{task_id}/reject")
@@ -434,8 +459,39 @@ def api_reject(task_id: int, body: ApproveIn) -> dict:
 
 
 def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str) -> dict:
+    """两类等待，两种结局。
+
+    `waiting_approval='human:HG#'` 是**阶段出口**的人工确认（HG1/HG2/HG3/HG5）：
+    阶段已经跑完并通过门禁，人点批准的意思是「这份产出我认了，继续」。所以
+    批准 = 前进到下一阶段（最后一个阶段则任务完成）。
+
+    其余（`gate`、`budget`、没有标记）是**阶段内部**卡住：门禁没过、评审高风险、
+    预算用完。这时批准的意思是「照原样再跑一次」，阶段不变。
+
+    两件事分开写在这里而不是交给调用方传参：判断依据是 `tasks.waiting_approval`
+    这一列，它由 worker 写、由这里读，中间没有第三个地方可以改主意。
+    """
     try:
-        ok = db.resolve_approval(task_id, status=status)
+        task = db.get_task(task_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"读任务失败：{type(exc).__name__}: {exc}") from exc
+    if task is None:
+        raise HTTPException(404, f"任务 {task_id} 不存在")
+
+    waiting = task.get("waiting_approval") or ""
+    stage = None
+    if kind == "approve" and waiting.startswith("human:"):
+        try:
+            doc = templates.load_template(task.get("template") or "default")
+            next_id = templates.next_stage_id(doc, task["stage"])
+        except templates.TemplateError as exc:
+            raise HTTPException(409, f"模板读不出来，没法算下一阶段：{exc}") from exc
+        stage = next_id
+        if next_id is None:
+            status = "done"
+
+    try:
+        ok = db.resolve_approval(task_id, status=status, stage=stage)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"写命令失败：{type(exc).__name__}: {exc}") from exc
     if not ok:
@@ -444,7 +500,9 @@ def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str
         raise HTTPException(409, f"任务 {task_id} 不在等待审批状态（可能已经处理过）")
     db.add_decision(kind, body.actor, body.reason or note, task_id=task_id)
     db.add_event(f"human.{kind}", task_id=task_id, actor=body.actor, note=note)
-    return {"ok": True, "task_id": task_id, "status": status}
+    if status == "done":
+        db.add_event("task.done", task_id=task_id, box="DONE", note="人批准了最后一份产出")
+    return {"ok": True, "task_id": task_id, "status": status, "stage": stage or task["stage"]}
 
 
 @app.get("/api/artifact/{artifact_id}")

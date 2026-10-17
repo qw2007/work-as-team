@@ -15,9 +15,14 @@
 # app/templates.py 拒掉，理由写在那个函数里。
 #
 # `max_tokens:` 是**这个阶段**单次调用的输出上限，不写就用 app/agent.py 的默认值
-# 8192。只有两个 planning 阶段写 16384：推理档的思考 token 和产出共用这一个预算，
-# 8192 实测会被截断（2026-10-17 的 design 阶段就顶到了 8192，被判成半截文档）。
-# 这条不是调参，是「一个常数罩不住两个天花板」的后果。
+# 8192。两个 planning 阶段写 32768：推理档的思考 token 和产出共用这一个预算，
+# 8192 和 16384 都被实测截断过（2026-10-17：design 两次分别顶到 8192、16384，
+# 都被判成半截文档）。这条不是调参，是「一个常数罩不住两个天花板」的后果。
+#
+# `approve:` 是阶段**出口**的人工审批点（§3.1 的三个 Human Gate：HG1/HG2/HG3，加上
+# 交付前的 HG5）。挂上去以后，阶段通过不会直接进下一阶段，而是停在
+# waiting_approval='human:HG1'，等人批准才继续。HG4 不在这里——它在 Q9 之后的分支里，
+# 「高风险才转人」，由门禁循环触发（app/worker.py 的 _review）。
 id: default
 name: 普适开发主干
 description: 目标 → 设计 → 原型 → 迭代开发 → 工程化 → 交付。不含任何领域逻辑。
@@ -31,8 +36,9 @@ stages:
     accept: 目标、验收标准、约束、预算、合规风险各自成文且互不矛盾
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/01-goal.md
-    max_tokens: 16384
+    max_tokens: 32768
     workspace: {rw: [docs], ro: [src]}
+    approve: HG1
   - id: design
     name: 需求与设计
     tier: planning
@@ -40,8 +46,9 @@ stages:
     accept: 需求、架构、接口、数据模型、技术栈选型齐备，接口可被检查
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/02-design.md
-    max_tokens: 16384
+    max_tokens: 32768
     workspace: {rw: [docs], ro: [src]}
+    approve: HG2
   - id: prototype
     name: 探索与原型
     tier: code-strong
@@ -50,6 +57,7 @@ stages:
     loop: {max_iter: 3, budget_usd: 3.0}
     prompt: prompts/03-prototype.md
     workspace: {rw: [src, tests, config], ro: [docs]}
+    approve: HG3
   - id: dev
     name: 迭代开发循环
     tier: code-strong
@@ -74,3 +82,4 @@ stages:
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/06-deliver.md
     workspace: {rw: [deploy, scripts, reports, docs], ro: [src]}
+    approve: HG5

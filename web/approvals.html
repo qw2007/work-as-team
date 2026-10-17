@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>审批中心 · Work as Team</title>
+<!--
+  第 ③ 页（§9）：HG1–HG5 等所有「在等人做决定」的任务。
+
+  数据源只有 `/api/approvals`，判据只有 `tasks.waiting_approval IS NOT NULL`。
+  页面不自己维护「哪些在等」——那一列是 worker 写的，页面只读；两处各记一份
+  名单，迟早会出现「页面上有、队列里没有」这种没法查的分歧。
+
+  为什么要有这一页：任务详情页里也有批准按钮，但等着的任务可能不止一个，
+  靠人记得逐个点进去看，等于没有提醒。
+-->
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav>
+    <a href="/">总览</a>
+    <a href="/approvals" aria-current="page">审批</a>
+    <a href="/config">配置</a>
+  </nav>
+  <span id="summary"></span>
+  <span id="pulse">同步中…</span>
+</header>
+
+<div id="error" hidden></div>
+
+<main>
+  <section class="block">
+    <h2>等你决定<span class="n" id="count">—</span></h2>
+    <p class="note">
+      批准与驳回都要求写「你是谁」——<code>decisions</code> 账本存在的意义就是
+      「谁决定的」，匿名的批准事后无法和「系统自己放行」区分开。
+    </p>
+    <div class="row" style="margin:.6rem 0">
+      <input id="actor" placeholder="你是谁（写进账本）" size="24">
+    </div>
+    <table>
+      <thead><tr>
+        <th>任务</th><th>阶段</th><th>在等</th><th class="num">已花</th>
+        <th>更新</th><th>决定</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note" id="empty">没有等着的任务。</p>
+  </section>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function pill(text, kind) { return el("span", "pill " + (kind || ""), text); }
+function hhmmss(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("zh-CN", { hour12: false });
+}
+function showError(message) { const n = $("#error"); n.hidden = false; n.textContent = message; }
+function clearError() { $("#error").hidden = true; }
+
+// 「在等什么」是给人看的，不是给机器看的。human:HG1 和 gate 是同一列的两个取值，
+// 但人要做的事完全不同：一个是「看产出、认不认」，另一个是「它没通过、给不给机会」。
+function waitingText(value) {
+  if (!value) return "—";
+  if (value.indexOf("human:") === 0) {
+    const hg = value.slice(6);
+    const what = { HG1: "目标与验收确认", HG2: "架构与接口选择", HG3: "原型方案定稿",
+                   HG4: "高风险审批", HG5: "发布审批" }[hg] || "人工确认";
+    return hg + " · " + what;
+  }
+  if (value === "gate") return "门禁没过 / 评审高风险";
+  if (value === "budget") return "预算用完";
+  return value;
+}
+
+async function decide(id, kind) {
+  const actor = $("#actor").value.trim();
+  if (!actor) { showError("先写你是谁：账本里必须有「谁决定的」。"); return; }
+  localStorage.setItem("wat.actor", actor);
+  const res = await fetch("/api/task/" + id + "/" + kind, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor: actor, reason: "" }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+  clearError();
+  tick();
+}
+
+function render(tasks) {
+  const body = $("#rows");
+  clear(body);
+  $("#count").textContent = tasks.length ? tasks.length + " 个" : "0";
+  $("#empty").hidden = tasks.length > 0;
+  for (const t of tasks) {
+    const tr = document.createElement("tr");
+    const first = document.createElement("td");
+    const link = el("a", null, "#" + t.id + " " + (t.title || ""));
+    link.href = "/task/" + t.id;
+    first.appendChild(link);
+    tr.appendChild(first);
+    tr.appendChild(el("td", null, (t.stage || "—") + " / " + (t.template || "")));
+
+    const wait = document.createElement("td");
+    const urgent = t.waiting_approval.indexOf("human:") === 0;
+    wait.appendChild(pill(waitingText(t.waiting_approval), urgent ? "warn" : "miss"));
+    tr.appendChild(wait);
+
+    const money = document.createElement("td");
+    money.className = "num";
+    money.textContent = "$" + (t.spent_usd || 0).toFixed(4)
+      + (t.budget_usd ? " / " + t.budget_usd.toFixed(2) : "");
+    tr.appendChild(money);
+
+    tr.appendChild(el("td", "detail", hhmmss(t.updated_at)));
+
+    const cell = document.createElement("td");
+    const yes = el("button", null, "批准");
+    const no = el("button", null, "驳回");
+    yes.onclick = () => decide(t.id, "approve");
+    no.onclick = () => decide(t.id, "reject");
+    cell.appendChild(yes);
+    cell.appendChild(no);
+    tr.appendChild(cell);
+
+    body.appendChild(tr);
+  }
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/api/approvals?t=" + Date.now(), { cache: "no-store" });
+    const data = await res.json();
+    if (!data.ok) { showError(data.detail || "读审批队列失败"); return; }
+    render(data.tasks || []);
+    $("#summary").textContent = "在等 " + (data.tasks || []).length + " 个";
+    const pulse = $("#pulse");
+    pulse.textContent = "已同步 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    pulse.className = "";
+  } catch (err) {
+    const pulse = $("#pulse");
+    pulse.textContent = "失联";
+    pulse.className = "stale";
+    showError("轮询失败：" + err);
+  }
+}
+
+$("#actor").value = localStorage.getItem("wat.actor") || "";
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>
