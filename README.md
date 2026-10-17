@@ -10,7 +10,7 @@
 |---|---|
 | 规格 | 已冻结 v1.0（2026-10-08），见 [docs/requirements-v1.0.md](docs/requirements-v1.0.md) |
 | 可借鉴资源 | 开源项目与论文清单（含核验状态），见 [docs/references.md](docs/references.md) |
-| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）已完成并验证**；D6 未开始。交付路线 D1–D9 见规格文档第 12 节 |
+| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6 的前两件（agent 写文件 ＋ 审批中心）已完成并验证**；D6 的六阶段审批中心其余部分与 D7–D9 未开始。交付路线 D1–D9 见规格文档第 12 节 |
 | 本地 origin | `D:\DSh\repos\work-as-team.git`（裸仓库，主） |
 | GitHub 镜像 | `https://github.com/example-owner/work-as-team`（`github` remote，非关键路径） |
 
@@ -61,7 +61,9 @@ docker compose exec -T app python tests/e2e_sandbox.py
 
 这条不是理论：`SEED_CODE=broken` 的端到端跑了两轮后来还在烧钱——`src/sample.py` 一个字没动、`dev.md` 每轮都不同、指纹于是一直在变，8 次 `max_iter` 烧完才停（$0.0305）。把文档从指纹里拿掉之后，同一个用例两轮就停，写明「被检查的文件与门禁裁决都没变」（$0.0139）。
 
-> **还没解决的一件事**：这一版的 agent 只会写文档（`dev.md`），**没有往工作区写代码的能力**。所以门禁在 `src/` 上失败时，修复循环其实修不了它——两轮之后它会诚实地停下来说「没变」。要让它真能修，下一步是给 agent 一个在沙箱里写文件的工具，那是 D6 的第一件事。
+> **D6 补上了这一半**：模型现在可以**自己写文件**。它不需要工具协议、也不需要第二个容器——回复里用 ` ```file: <相对路径> ` 声明想写的文件，`agent._split_files()` 切出来，`worker._materialise()` 按这个阶段的 `rw` 矩阵决定落不落盘。实测一次 `dev`：模型写了 `src/validate.py`、`tests/test_validate.py`、`config/checks.yaml` 和八个 fixture，其中它自己的 `src/validate.py` 被 Q1 判了「1 file would be reformatted」，下一轮它改对了。写到 `ro` 目录或越界的路径不落盘，但会发一条 `kind='error'` 进账本——静默丢弃等于让人以为模型什么都没尝试。
+
+**审批（D6）**：任务停在 `waiting_approval` 时，第 ② 页会多出一块审批区（批准 / 驳回 ＋ 你是谁 ＋ 为什么）。批准 = 清掉等待标记、**从同一个阶段重跑**（不是跳过、也不是直接进下一阶段：这一阶段还没产出通过门禁的东西）；驳回 = 就地终止（要看重来就新建一个任务，这样账本上「旧的那个为什么停」不会被覆盖）。两个接口都带 `AND status = 'waiting_approval'`，所以双击批准、两个人同时批、或者任务其实已经跑了，第二个只会拿到 `409`，不会假装成功。清等待标记用的是 `db.resolve_approval()` 而不是 `advance_task(waiting_approval=…)`——后者用 `COALESCE` 结构上清不掉它，而且「人的决定」不该和「流水线推进阶段」挤在同一个函数里。
 
 `config/policies.yaml` 是「只点例外」那一层：许可证 allowlist 之外、依赖 denylist 之内、超过每日提交次数或预算上限的，都要人；命中策略的自动通过，**没命中规则的转人**——反过来写，一个没人见过的 SPDX id 就会自动放行。
 

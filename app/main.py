@@ -400,6 +400,53 @@ def api_task(task_id: int) -> dict:
     return {"ok": True, "stages": stages, **detail}
 
 
+class ApproveIn(BaseModel):
+    """批准或驳回一个等着的任务。
+
+    `actor` 必填：`decisions` 账本存在的意义就是「谁决定的」，一个匿名的批准
+    在事后无法和「系统自己放行」区分开。
+    """
+
+    actor: str = Field(..., min_length=1, description="谁做的这个决定")
+    reason: str = Field("", description="为什么；驳回时尤其要写，否则下一个修的人只能猜")
+
+
+@app.post("/api/task/{task_id}/approve")
+def api_approve(task_id: int, body: ApproveIn) -> dict:
+    """批准：清掉等待标记，把任务放回队列，**从同一个阶段重跑**。
+
+    不是「跳过这个阶段」——那样门禁和人都白做了；也不是「直接进下一阶段」——
+    这个阶段还没产出通过门禁的东西。让 worker 重跑一遍是唯一诚实的选项。
+    """
+    return _resolve(task_id, body, status="queued", kind="approve",
+                    note="人批准了卡住的阶段，任务回到队列重跑")
+
+
+@app.post("/api/task/{task_id}/reject")
+def api_reject(task_id: int, body: ApproveIn) -> dict:
+    """驳回：判死这个任务。
+
+    刻意不是「再跑一次」——驳回的意思是人已经看过产出并且不接受，再跑一次只会得到
+    同一类东西。要重来就新建一个任务，这样账本上「旧的那个为什么停」不会被覆盖。
+    """
+    return _resolve(task_id, body, status="failed", kind="reject",
+                    note="人驳回了卡住的阶段，任务就地终止")
+
+
+def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str) -> dict:
+    try:
+        ok = db.resolve_approval(task_id, status=status)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"写命令失败：{type(exc).__name__}: {exc}") from exc
+    if not ok:
+        # 0 行有两种可能：任务不存在，或者它不在等待状态（已经被人批过、或者还在跑）。
+        # 两种都不该被当成成功——「你以为批了，其实没批」比报错难查得多。
+        raise HTTPException(409, f"任务 {task_id} 不在等待审批状态（可能已经处理过）")
+    db.add_decision(kind, body.actor, body.reason or note, task_id=task_id)
+    db.add_event(f"human.{kind}", task_id=task_id, actor=body.actor, note=note)
+    return {"ok": True, "task_id": task_id, "status": status}
+
+
 @app.get("/api/artifact/{artifact_id}")
 def api_artifact(artifact_id: int) -> dict:
     """交付物正文按需取。列表页只给名字和字数，正文点开才拉——
