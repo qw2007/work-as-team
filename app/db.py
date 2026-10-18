@@ -1059,3 +1059,31 @@ def stop_tasks(*, scope: str, target: str | None, timeout: float = 3.0) -> int:
                 params,
             )
             return cur.rowcount
+
+
+def set_human_effort(
+    run_id: int,
+    *,
+    minutes: float | None = None,
+    cost_usd: float | None = None,
+    timeout: float = 3.0,
+) -> bool:
+    """记一次「人做同样的活花了多久 / 多少钱」，返回是否改到了行。
+
+    规格 L385 决策 C：这两个列 D1 就建好了，`human_minutes` / `human_cost_usd` 一直
+    是 NULL——因为这个系统自己不会替人干活，只有真的有人做过才能填。评测报告里
+    这一列写「缺」比写 0 诚实：0 分钟会让人以为机器 2 分钱的成本可以直接和人对标。
+
+    允许只填一个（有人只记得时间）：两个都 None 就什么都不改，返回 False——一次
+    「什么也没记」的成功比一次静默的空写更难查。
+    """
+    if minutes is None and cost_usd is None:
+        return False
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE runs SET human_minutes = COALESCE(%s, human_minutes), "
+                "human_cost_usd = COALESCE(%s, human_cost_usd) WHERE id = %s",
+                (minutes, cost_usd, run_id),
+            )
+            return cur.rowcount > 0

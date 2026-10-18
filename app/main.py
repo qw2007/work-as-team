@@ -35,6 +35,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from . import contract, db, docs, gateway, kill, monitor, notify, registry, templates
+from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
 from .worker import worker
@@ -599,6 +600,90 @@ def api_task_jsonl(task_id: int) -> PlainTextResponse:
         body,
         headers={"Content-Disposition": f'attachment; filename="task-{task_id}.jsonl"'},
     )
+
+
+# ------------------------------------------------------------------ 评测（D9）
+
+
+class AbIn(BaseModel):
+    """A/B 裁判的入参。`task_id` + `stage` 指到「同一阶段有 ≥2 份文档」的地方。"""
+
+    task_id: int
+    stage: str
+
+
+class HumanIn(BaseModel):
+    """人工基线：人做同样的活花了多久 / 多少钱。两个都空就等于什么也没记。"""
+
+    minutes: float | None = Field(None, ge=0)
+    cost_usd: float | None = Field(None, ge=0)
+
+
+@app.get("/api/eval")
+def api_eval(limit: int = 10) -> dict:
+    """评测报告：最近 N 个真的跑过阶段的历史任务 ＋ 汇总。
+
+    读账本，不跑任务：跑出来的结果不可重复，而这台机器上已经有二十多次真实执行。
+    """
+    try:
+        rep = evalmod.report(limit=max(1, min(100, limit)))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, **rep}
+
+
+@app.get("/api/eval/pairs")
+def api_eval_pairs(limit: int = 3) -> dict:
+    """能拿去做 A/B 的位置（同一任务同一阶段有 ≥2 份文档）。不花钱。"""
+    try:
+        got = evalmod.pairs(limit=max(1, min(20, limit)))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+    return {
+        "ok": True,
+        "pairs": [
+            {"task_id": p["task_id"], "stage": p["stage"], "n": p["n"],
+             "first_id": p["first"]["id"], "last_id": p["last"]["id"]}
+            for p in got
+        ],
+    }
+
+
+@app.post("/api/eval/ab")
+def api_eval_ab(body: AbIn) -> dict:
+    """跑一次盲 A/B。**这一步会花钱**（一次判断器调用，约 $0.002），所以是 POST。"""
+    try:
+        got = evalmod.pairs(limit=50)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"读文档失败：{type(exc).__name__}: {exc}") from exc
+    pair = next(
+        (p for p in got if p["task_id"] == body.task_id and p["stage"] == body.stage), None
+    )
+    if pair is None:
+        raise HTTPException(404, f"任务 {body.task_id} 的 {body.stage} 阶段没有两份以上文档可比")
+    detail = db.task_detail(body.task_id) or {}
+    title = ((detail.get("task") or {}).get("title") or "")
+    try:
+        got_ab = evalmod.ab(pair, title=title)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"判断器调用失败：{type(exc).__name__}: {exc}") from exc
+    return {"ok": True, **got_ab}
+
+
+@app.post("/api/run/{run_id}/human")
+def api_run_human(run_id: int, body: HumanIn) -> dict:
+    """记一次人工基线（规格 L385 决策 C）。
+
+    这个系统不会替人干活，所以这一列只能由人填；填不上时评测报告显示「缺」，
+    而不是 0。
+    """
+    try:
+        changed = db.set_human_effort(run_id, minutes=body.minutes, cost_usd=body.cost_usd)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"写不进账本：{type(exc).__name__}: {exc}") from exc
+    if not changed:
+        raise HTTPException(409, f"run {run_id} 没有改动（不存在，或者两个字段都是空的）")
+    return {"ok": True, "run_id": run_id}
 
 
 # ------------------------------------------------------------- 第 ④ 页：监控面板
