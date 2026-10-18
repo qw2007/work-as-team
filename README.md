@@ -10,7 +10,7 @@
 |---|---|
 | 规格 | 已冻结 v1.0（2026-10-08），见 [docs/requirements-v1.0.md](docs/requirements-v1.0.md) |
 | 可借鉴资源 | 开源项目与论文清单（含核验状态），见 [docs/references.md](docs/references.md) |
-| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）、D8（Kaggle 模板 ＋ `no-lb-read` 扫描门禁 ＋ 交接文档 DOC1–DOC8 与第 ⑥ 页 ＋ Telegram 通知）已完成并验证**；D9 未开始。交付路线 D1–D9 见规格文档第 12 节 |
+| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）、D8（Kaggle 模板 ＋ `no-lb-read` 扫描门禁 ＋ 交接文档 DOC1–DOC8 与第 ⑥ 页 ＋ Telegram 通知）、D9（评测：评测集 ＋ 人工基线入口 ＋ 盲 A/B 裁判，`/api/eval`）已完成并验证**；D1–D9 全部走完。交付路线 D1–D9 见规格文档第 12 节 |
 | 本地 origin | `D:\DSh\repos\work-as-team.git`（裸仓库，主） |
 | GitHub 镜像 | `https://github.com/example-owner/work-as-team`（`github` remote，非关键路径） |
 
@@ -111,6 +111,16 @@ HG4 不在这条路上：它挂在 `Q9` 之后的分支（`J --(需审批)--> HG
 测试这八份模板用的是 `StrictUndefined` 渲染：Jinja2 默认把未定义的变量渲染成空串，于是**一份缺了整节内容的交接文档看起来仍然像一份文档**。这个坑在真数据上也是这样——第一次跑探针，`docs.store()` 撞上 `NameError: name 'dict_row' is not defined`：`db.py` 里两处 `cursor(row_factory=dict_row)` 但那个名字从来没被 import 过，`stage_documents` 与 `done_tasks` 谁先被调用谁先炸。纯断言库里「有这个名字」的测试抓不到它。
 
 **通知（D8c，MON6）**：第二个渠道是 Telegram。三条纪律写在 `app/notify.py` 里：**没配也留一行**（状态 `skipped`）、**凭据不进账本也不进页面**（只出现 HTTP 状态码与错误类型，chat id 只留后四位）、**通知失败不影响告警成立**。第一条是这里唯一不显然的：一张只写「已发送」的通知表和一个根本没建的表，在出事的时候给人完全相同的证据；「我们本来打算发 Telegram」这件事本身得留痕，而「配了但没发出去」和「压根没配」是两个不同的状态。两个环境变量是 `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`，没配时第 ④ 页的 MON6 卡片会写明「没配 Telegram，告警只落在第 ④ 页」。
+
+**评测（D9）**：`app/eval.py` 读账本出报告（`GET /api/eval`，或 `docker compose exec -T app python tests/e2e_eval.py`）。三个判断值得单独说：
+
+- **评测读账本，不跑任务。** 跑出来的结果不可重复（模型会变、网络会抖），而库里已经攒了二十多次真实执行。真要重跑，那是另一次花钱的评测，不是这条脚本的事。
+- **评测集是手工挑的十个，不是「最近十个」。** 第一次按「最近」取，取到的十个里有五个是探针造的任务（`probe failing`、`kill probe`、`e2e kill`），一个阶段都没跑完，中位数被它们拉得好看——一份在测量自己测试夹具的报告。所以清单落在 [`evals/suite.yaml`](evals/suite.yaml)，每个条目都要写「为什么在这」，报告里会把理由一起印出来；清单里的 id 在库里找不到时显示成「已指空」，而不是默默少一行。
+- **人工基线只能人填，缺就写「缺」。** `runs.human_minutes` / `human_cost_usd` 是 D1 就建好的（规格 L385 决策 C），现在仍然是 NULL——没有人做过同样的活。报告里这一列写「缺」而不是 0，并明确写一句「没有可比的人工数据」：写成 0 或者省掉这一列，读者会以为「机器花 1 分钱」可以直接和人对标。录入入口是 `POST /api/run/<run_id>/human`。
+
+A/B 裁判比的是**同一任务同一阶段被重做过两次**的产物（修复循环前后），因为这样有一条外部判据：后一次是被门禁逼出来重写的，应该更好。第一次跑 3 对，裁判 3/3 与这条判据一致，理由指向具体章节（「B 的 §6 声称写出了 T1–T10，但该节只有一段残缺的片段，且 §4 仍写『未执行』，自相矛盾」），三对共 $0.0026。标签由**内容哈希**决定而不是顺序决定——否则「A 先出现」会变成一种隐藏的偏好。
+
+踩到的坑记一笔：A/B 一开始复用 `judge._parse` 解析回复，结果每一对都是 `winner='?'`。那个函数校验的是评审那一套形状（`verdict ∈ pass/fail/high_risk`），形状不同就该各解析各的——**复用解析器之前先看它校验的是什么**。
 
 第 ⑤ 页在 <http://127.0.0.1:8010/config>：**档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集**。往里填一把 provider Key（例如 `DEEPSEEK_API_KEY`），保存后跑一次
 

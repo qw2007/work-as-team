@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十七件事：
+它证明十八件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -22,6 +22,7 @@
  15. 领域模板：Kaggle 仍是六阶段，no-lb-read 挂在验证与提交上（D8）
  16. 交接文档 DOC1–DOC8 八份模板都能严格渲染（找不到的键直接抛）（D8）
  17. 通知分发认识两个渠道，没配凭据时记 skipped，凭据不进页面（D8）
+  18. 评测口径：skip 不进分母、人工基线留空写「缺」、A/B 标签由内容定而不是顺序（D9）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -58,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import jinja2  # noqa: E402
 from app import (agent, contract, db, docs, gates, gateway, judge, kill, monitor,  # noqa: E402
                  notify, policies, prompts, registry, sandbox, templates, worker)
+from app import eval as evalmod  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -888,6 +890,57 @@ finally:
 check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
 check(notify.channels() == ["web", "telegram"], "恢复现场后渠道清单不变")
 print("ok  notify       web + telegram 两个渠道，没配时是 skipped，凭据不进页面")
+
+# --- 18. 评测：口径与盲 A/B（D9） ---------------------------------------------
+# 这一节测的是**算法**，不是数据：真账本里有多少任务、花过多少钱都不是断言对象
+# （写死一个数，下一个任务跑完就红了）。所以汇总函数喂假行。
+fake = [
+    {"id": 1, "title": "a", "status": "done", "stage": "deliver", "spent_usd": 0.02,
+     "runs": 6, "stages": 6, "gates": 9, "gates_pass": 7, "gates_fail": 2,
+     "gates_skip": 0, "docs": 6, "calls": 6, "tokens_in": 100, "tokens_out": 200,
+     "human_filled": 0, "human_minutes": None, "human_cost_usd": None, "minutes": 2.0},
+    {"id": 2, "title": "b", "status": "failed", "stage": "dev", "spent_usd": 0.03,
+     "runs": 11, "stages": 4, "gates": 16, "gates_pass": 6, "gates_fail": 2,
+     "gates_skip": 8, "docs": 11, "calls": 11, "tokens_in": 300, "tokens_out": 400,
+     "human_filled": 1, "human_minutes": 45.0, "human_cost_usd": 30.0, "minutes": 9.0},
+]
+s = evalmod.summary(fake)
+check(s["tasks"] == 2 and s["done"] == 1, "汇总：任务数与完成数")
+check(abs(s["cost_total_usd"] - 0.05) < 1e-9, "汇总：总花费是加总")
+check(s["cost_median_usd"] == 0.025, "汇总：中位数是两数平均")
+check(s["gate_pass_rate"] == round(13 / 17, 3), "汇总：skip 不进分母（13 pass / 17 judged）")
+check(s["gates_skip"] == 8, "汇总：skip 单独计数，不混进通过也不混进失败")
+check(s["human_filled"] == 1, "汇总：人工基线只数填了的那些")
+check(s["tokens_total"] == 1000, "汇总：token 是 in + out")
+check(evalmod.summary([])["gate_pass_rate"] is None, "没有任何门禁记录时通过率是 None，不是 0 或 1")
+check(evalmod.summary([])["human_filled"] == 0, "空表也说得清人工基线有几个")
+
+# 报告必须把「没人填过」写成「缺」，不能省略：省略了，读者会以为机器成本可以直接和人比。
+md = evalmod.render({"rows": fake, "summary": s})
+check("缺" in md and "45.0 分" in md, "报告里人工一列：没填的写缺，填了的写分钟数")
+check("没有可比的人工数据" in evalmod.render(
+    {"rows": fake[:1], "summary": evalmod.summary(fake[:1])}), "一个都没填时必须明说没有人工数据")
+check("skip 不进分母" in md, "口径必须写在报告里，不能只活在代码注释里")
+
+# 盲 A/B：标签由内容哈希定，不由顺序定。
+same = "同一个文档" * 50
+check(evalmod._label(same) == evalmod._label(same), "同一份正文永远标同一张牌")
+labels = {evalmod._label(f"正文 {i}") for i in range(40)}
+check(labels == {"A", "B"}, "两个标签都会出现（否则等于没有盲）")
+u = evalmod.ab_user("标题", "dev", "前一份", "后一份")
+check("候选 A" in u and "候选 B" in u, "A/B 提示词里两边都出现")
+check("dev" in u and "标题" in u, "提示词里带任务与阶段")
+check(len(u) < evalmod.AB_TEXT_LIMIT * 2 + 200, "两份正文各自截断，不会撑爆一次调用")
+
+# 只有真的跑过阶段的任务才进评测：一个阶段都没起来的急停探针不该拉高平均数。
+eval_src = Path(evalmod.__file__).read_text(encoding="utf-8")
+check("JOIN runs r ON r.task_id = t.id" in eval_src, "评测只统计至少跑过一个阶段的任务")
+check(hasattr(db, "set_human_effort"), "人工基线有录入入口（决策 C）")
+check(db.set_human_effort(0, minutes=None, cost_usd=None) is False, "两个字段都空时什么都不写")
+routes = {r.path for r in fastapi_app.routes}
+for path in ("/api/eval", "/api/eval/pairs", "/api/eval/ab", "/api/run/{run_id}/human"):
+    check(path in routes, f"路由 {path} 存在")
+print("ok  eval         汇总口径、盲标签、人工基线留空的口径都对")
 
 print()
 if failures:
