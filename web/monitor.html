@@ -25,6 +25,7 @@
     <a href="/approvals">审批</a>
     <a href="/monitor" aria-current="page">监控</a>
     <a href="/kill">急停</a>
+    <a href="/deliverables">交付物</a>
     <a href="/config">配置</a>
   </nav>
   <span id="summary"></span>
@@ -95,7 +96,9 @@ function clearError() { $("#error").hidden = true; }
 function usd(value) { return "$" + Number(value || 0).toFixed(4); }
 
 // 八个盒子各自「活着」的证据。任何一个数字不动，就是那个盒子停了。
-function boxes(n, scanner, limits) {
+function boxes(n, scanner, limits, notify) {
+  const channels = (notify && notify.channels) || ["web"];
+  const tg = (notify && notify.telegram) || {};
   return [
     { id: "MON1", name: "事件采集器", detail: "events 表，只 INSERT",
       stat: n.events + " 条事件 / " + n.runs + " 次阶段执行", ok: n.events > 0 || n.runs === 0 },
@@ -114,8 +117,9 @@ function boxes(n, scanner, limits) {
       ok: n.cost_today_usd < limits.cost_warn_usd },
     { id: "MON5", name: "去重与合并", detail: "静默窗口 " + limits.silence_minutes + " 分钟",
       stat: n.alerts_open + " 条未关闭", ok: n.alerts_high === 0 },
-    { id: "MON6", name: "通知分发", detail: "D7 只有 web 一个渠道",
-      stat: n.notifications + " 条通知", ok: true },
+    { id: "MON6", name: "通知分发", detail: "渠道：" + channels.join(" / ")
+        + (tg.ok ? "" : "（" + (tg.detail || "Telegram 未配置") + "）"),
+      stat: n.notifications + " 条通知", ok: channels.indexOf("web") !== -1 },
     { id: "MON7", name: "升级与熔断", detail: "把分支停在新阶段之前",
       stat: n.circuits + " 次熔断/升级决策", ok: true },
     { id: "MON8", name: "监控日志", detail: "alerts + notifications + decisions",
@@ -206,7 +210,7 @@ async function tick() {
     const n = data.numbers || {};
     const scanner = data.scanner || {};
     const limits = data.limits || {};
-    renderBoxes(boxes(n, scanner, limits));
+    renderBoxes(boxes(n, scanner, limits, data.notify || {}));
     renderLimits(scanner, n);
     renderAlerts(data.alerts || []);
 

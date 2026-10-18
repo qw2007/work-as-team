@@ -1,0 +1,20 @@
+{# DOC2 架构文档。来源：阶段 2 的文档 ＋ 到目前为止写出来的文件清单 #}
+# {{ docmap["DOC2"] }}：{{ task.title }}
+
+生成时间：{{ now }}
+
+## 设计正文
+
+{{ stage_docs.get("design") or "（这一阶段没有产出文档）" }}
+
+## 到目前为止落盘的文件
+
+{% if files -%}
+| 阶段 | 路径 | 大小 |
+| --- | --- | --- |
+{% for f in files -%}
+| {{ f.stage }} | `{{ f.path or f.name }}` | {{ f.chars }} 字节 |
+{% endfor %}
+{%- else -%}
+（还没有文件落盘）
+{%- endif %}

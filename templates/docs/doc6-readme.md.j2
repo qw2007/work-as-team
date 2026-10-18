@@ -1,0 +1,30 @@
+{# DOC6 README / CHANGELOG / 技术债。来源：整条任务的全部产物与账本统计 #}
+# {{ docmap["DOC6"] }}：{{ task.title }}
+
+生成时间：{{ now }}
+
+## 这个任务产出了什么
+
+| 种类 | 数量 |
+| --- | --- |
+| 阶段文档 | {{ counts.document }} |
+| 落盘文件 | {{ counts.file }} |
+| 门禁记录 | {{ counts.gates }} |
+| 账本事件 | {{ counts.events }} |
+| 决定 | {{ counts.decisions }} |
+| 调用 | {{ counts.spans }} |
+
+## 产物清单
+
+{% for a in artifacts -%}
+- [{{ a.kind }}] `{{ a.name }}`{% if a.stage %}（阶段 {{ a.stage }}）{% endif %} — {{ a.chars }} 字节
+{% endfor %}
+## 技术债
+
+{% if debt -%}
+{% for d in debt -%}
+- {{ d }}
+{% endfor %}
+{%- else -%}
+（账本里没有记下技术债。这不等于没有债——只说明这一轮没有人写下来。）
+{%- endif %}

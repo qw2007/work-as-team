@@ -1,0 +1,12 @@
+{# DOC7 评定 / 路由 / 升级记录。来源：decisions 表（规格 L182） #}
+# {{ docmap["DOC7"] }}：{{ task.title }}
+
+生成时间：{{ now }}
+
+「谁在什么时候、凭什么、做了什么决定」——这张表是这套系统唯一的决定账本。
+
+| 时间 | 种类 | 谁 | 理由 | 负载 |
+| --- | --- | --- | --- | --- |
+{% for d in decisions -%}
+| {{ d.ts }} | {{ d.kind }} | {{ d.actor }} | {{ d.reason or "" }} | `{{ d.payload }}` |
+{% endfor %}

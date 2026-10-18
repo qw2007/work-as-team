@@ -1,0 +1,19 @@
+{# DOC8 终止 / 恢复记录。来源：cancels 表（规格 L183、L79） #}
+# {{ docmap["DOC8"] }}：{{ task.title }}
+
+生成时间：{{ now }}
+
+{% if cancels -%}
+| 时间 | 作用域 | 目标 | 谁 | 为什么 | 还生效吗 | 恢复时间 | 谁恢复的 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+{% for c in cancels -%}
+| {{ c.ts }} | {{ c.scope }} | {{ c.target or "全部" }} | {{ c.actor }} | {{ c.reason or "" }} | {{ "是" if c.active else "否" }} | {{ c.resumed_at or "—" }} | {{ c.resume_actor or "—" }} |
+{% endfor %}
+{%- else -%}
+（这个任务没有被急停过，也没有恢复记录。）
+{%- endif %}
+
+## 已花的钱
+
+检查点保存发生在每一次停下之前：任务上记着的 `spent_usd` 是 ${{ "%.4f"|format(task.spent_usd or 0) }}，
+它是「停之前已经花掉的」，不是「本来会一共花多少」。

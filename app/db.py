@@ -13,6 +13,7 @@ D4 加了 worker 要用的那一组：`claim_task` 捞活，`add_run` / `add_spa
 
 from __future__ import annotations
 
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -648,11 +649,11 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
             ]
 
             cur.execute(
-                "SELECT id, ts, kind, actor, reason FROM decisions WHERE task_id = %s ORDER BY id",
+                "SELECT id, ts, kind, actor, reason, payload FROM decisions WHERE task_id = %s ORDER BY id",
                 (task_id,),
             )
             decisions = [
-                {"id": d[0], "ts": d[1].isoformat(), "kind": d[2], "actor": d[3], "reason": d[4]}
+                {"id": d[0], "ts": d[1].isoformat(), "kind": d[2], "actor": d[3], "reason": d[4], "payload": d[5]}
                 for d in cur.fetchall()
             ]
 
@@ -682,6 +683,67 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
         "gates": gates,
     }
 
+
+def stage_documents(task_id: int, timeout: float = 5.0) -> list[dict]:
+    """这一任务的阶段文档正文（`kind='document'`），供 DOC1–DOC8 渲染引用。
+
+    `task_detail` 里只带 `length(content)`——页面不需要把几万字塞进轮询响应。
+    渲染交接文档时正好相反：要的就是正文。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, stage, name, content
+                FROM artifacts
+                WHERE task_id = %s AND kind = 'document'
+                ORDER BY id
+                """,
+                (task_id,),
+            )
+            return list(cur.fetchall())
+
+
+def replace_docs(task_id: int, docs: list[dict], timeout: float = 10.0) -> int:
+    """用新渲染的 DOC1–DOC8 替换旧的。
+
+    交接文档是**状态的投影**，不是历史记录：同一份状态渲染两次必须得到同一份文本，
+    所以覆盖旧的是安全的，也是必需的——留着上一版会让人分不清哪份是现在的。
+    阶段的 document/file 不受影响（那才是历史）。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM artifacts WHERE task_id = %s AND kind ~ '^DOC[1-8]$'",
+                (task_id,),
+            )
+            for d in docs:
+                cur.execute(
+                    """
+                    INSERT INTO artifacts (task_id, run_id, stage, kind, name, format, path, content)
+                    VALUES (%s, NULL, NULL, %s, %s, 'md', NULL, %s)
+                    """,
+                    (task_id, d["kind"], d["name"], d["content"]),
+                )
+    return len(docs)
+
+
+def done_tasks(timeout: float = 3.0) -> list[dict]:
+    """已经跑完的任务，以及它们各有几份交接文档（第 ⑥ 页用）。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT t.id, t.title, t.template, t.stage, t.spent_usd, t.updated_at,
+                       (SELECT count(*) FROM artifacts a
+                         WHERE a.task_id = t.id AND a.kind ~ '^DOC[1-8]$') AS docs
+                FROM tasks t
+                WHERE t.status = 'done'
+                ORDER BY t.updated_at DESC
+                LIMIT 50
+                """
+            )
+            return list(cur.fetchall())
 
 def artifact_content(artifact_id: int, timeout: float = 3.0) -> dict | None:
     """单份交付物的正文。列表页只列名字和字数，正文按需取——

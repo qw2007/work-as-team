@@ -50,7 +50,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, db, gates, judge, kill, policies, registry, sandbox, templates
+from . import agent, db, docs, gates, judge, kill, policies, registry, sandbox, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -250,7 +250,8 @@ class Worker:
             if reason:
                 return self._cancel(task_id, stage, box, reason, total_cost)
 
-            # ---- Q1–Q7：命令门禁。一条一容器，第一条失败就停（规格 §3.3 的箭头链）
+            # ---- Q1–Q7：命令门禁；scan（如 no-lb-read）也在这里。一条一容器，
+            # 第一条失败就停（规格 §3.3 的箭头链）。
             got = gates.run(
                 gate_ids,
                 task_id=task_id,
@@ -258,6 +259,12 @@ class Worker:
                 task_dir=task_dir,
                 iteration=iteration,
                 stop_on_fail=True,
+                # 扫描门禁要连这一阶段的文档一起看：「代码去拉 leaderboard」与
+                # 「答案里写着按 LB 调参」是同一件事的两种形态。
+                documents=tuple(
+                    a.content for a in result.artifacts
+                    if a.kind == "document" and a.content
+                ),
             )
             for g in got:
                 self._record_gate(task_id, run_id, stage["id"], g, iteration)
@@ -343,6 +350,18 @@ class Worker:
         )
         if next_stage is None:
             db.add_event("task.done", task_id=task_id, box="DONE")
+            # 交接文档（DOC1–DOC8）在这里生成：任务刚完成的那一刻状态是最终态，
+            # 渲染出来的就是「这次交付的全部」。等人来点才生成的话，文档里的
+            # 监控数字与账本统计会和真正交付时不一致。
+            try:
+                made = docs.store(task_id)
+                log.info("任务 %s 的交接文档已生成：%d 份", task_id, made)
+            except Exception as exc:  # noqa: BLE001
+                # 文档坏了不该把已经跑完的任务判成失败：它是导出物，不是交付物。
+                # 但要留痕，而且第 ⑥ 页可以重新生成。
+                log.warning("任务 %s 的交接文档生成失败：%s", task_id, exc)
+                db.add_event("error", task_id=task_id, box="DOC6",
+                             error=f"交接文档渲染失败：{exc}")
             return "done"
         return "pass"
 
@@ -419,14 +438,14 @@ class Worker:
             output=g.get("output"), seconds=g.get("seconds"), iteration=iteration,
         )
         db.add_event(
-            "gate.run", task_id=task_id, run_id=run_id, box=g["gate"], stage=stage_id,
+            "gate.run", task_id=task_id, run_id=run_id, box=g.get("box") or g["gate"], stage=stage_id,
             gate=g["gate"], result=g["result"], exit_code=g.get("exit_code"),
             seconds=g.get("seconds"), iteration=iteration,
             output=(g.get("output") or "")[-600:],
         )
         if g["result"] == "fail":
             db.add_event(
-                "error", task_id=task_id, run_id=run_id, box=g["gate"], stage=stage_id,
+                "error", task_id=task_id, run_id=run_id, box=g.get("box") or g["gate"], stage=stage_id,
                 note=f"门禁 {g['gate']} 未通过（{g['name']}）",
             )
 

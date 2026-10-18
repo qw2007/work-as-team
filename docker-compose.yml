@@ -153,6 +153,13 @@ services:
       # 指的是同一个目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
       WORKSPACES_ROOT: /srv/workspaces
       AGENT_IMAGE: ${AGENT_IMAGE:-work-as-team-agent}
+      # D8c：告警的第二个渠道。两个都留空时 notify.channels() 只有 web，
+      # 每一轮分发仍然写一行 `skipped`——「没配」和「配了发不出去」在账本上
+      # 是两种状态，不该长得一样。
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # D7：成本预警线（规格 §3.11 的 20/10/5/1% 由网关管，这一条是本系统的提醒）。
+      COST_WARN_USD: ${COST_WARN_USD:-5}
     ports:
       # 0.0.0.0：这台机器上浏览器要看控制台。生产上前面的反代/Tunnel 再收一层。
       - "${APP_PORT:-8010}:8010"
