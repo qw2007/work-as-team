@@ -26,9 +26,10 @@
 <section class="block" style="margin:0 1.25rem 1.25rem">
   <h2>任务队列<span class="n" id="queue">—</span></h2>
   <div class="newtask">
-    <input id="title" type="text" size="46" placeholder="任务标题（留空就是 hello）">
+    <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
     <select id="template" aria-label="模板"></select>
     <button id="create" type="button">建任务</button>
+    <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。"></textarea>
   </div>
   <p class="note">
     「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
@@ -196,6 +197,7 @@ async function createTask() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: document.querySelector("#title").value.trim() || "hello",
+        brief: document.querySelector("#brief").value.trim(),
         template: document.querySelector("#template").value,
       }),
     });

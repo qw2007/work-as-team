@@ -128,6 +128,7 @@ def recent_decisions(limit: int = 10, timeout: float = 3.0) -> list[dict]:
 
 def create_task(
     title: str,
+    brief: str = "",
     template: str = "default",
     stage: str | None = None,
     budget_usd: float = 0.0,
@@ -149,21 +150,24 @@ def create_task(
 
     `budget_usd` 从模板的顶层预算抄下来，而不是留 0：0 在页面上和
     「还没算过」长得一样，而这两件事的处置完全不同。
+
+    `brief` 是任务内容原文，与 title 分开：title 进列表、brief 进提示词。
     """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO tasks (title, template, stage, status, budget_usd)
-                VALUES (%s, %s, %s, 'queued', %s)
+                INSERT INTO tasks (title, brief, template, stage, status, budget_usd)
+                VALUES (%s, %s, %s, %s, 'queued', %s)
                 RETURNING id, created_at
                 """,
-                (title, template, stage, budget_usd),
+                (title, brief, template, stage, budget_usd),
             )
             row = cur.fetchone()
     return {
         "id": row[0],
         "title": title,
+        "brief": brief,
         "template": template,
         "stage": stage,
         "status": "queued",
@@ -269,7 +273,7 @@ def claim_task(timeout: float = 3.0) -> dict | None:
                               ORDER BY priority, id
                               LIMIT 1
                                 FOR UPDATE SKIP LOCKED)
-                RETURNING id, title, template, stage, budget_usd, spent_usd
+                RETURNING id, title, brief, template, stage, budget_usd, spent_usd
                 """
             )
             row = cur.fetchone()
@@ -278,10 +282,11 @@ def claim_task(timeout: float = 3.0) -> dict | None:
     return {
         "id": row[0],
         "title": row[1],
-        "template": row[2],
-        "stage": row[3],
-        "budget_usd": float(row[4]),
-        "spent_usd": float(row[5]),
+        "brief": row[2],
+        "template": row[3],
+        "stage": row[4],
+        "budget_usd": float(row[5]),
+        "spent_usd": float(row[6]),
     }
 
 
@@ -571,7 +576,7 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, title, template, stage, status, priority, budget_usd, spent_usd,
+                SELECT id, title, brief, template, stage, status, priority, budget_usd, spent_usd,
                        waiting_approval, created_at, updated_at
                 FROM tasks WHERE id = %s
                 """,
@@ -581,11 +586,11 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
             if row is None:
                 return None
             task = {
-                "id": row[0], "title": row[1], "template": row[2], "stage": row[3],
-                "status": row[4], "priority": row[5],
-                "budget_usd": float(row[6]), "spent_usd": float(row[7]),
-                "waiting_approval": row[8],
-                "created_at": row[9].isoformat(), "updated_at": row[10].isoformat(),
+                "id": row[0], "title": row[1], "brief": row[2], "template": row[3],
+                "stage": row[4], "status": row[5], "priority": row[6],
+                "budget_usd": float(row[7]), "spent_usd": float(row[8]),
+                "waiting_approval": row[9],
+                "created_at": row[10].isoformat(), "updated_at": row[11].isoformat(),
             }
 
             cur.execute(

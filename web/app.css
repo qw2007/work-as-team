@@ -89,9 +89,21 @@ button:disabled { opacity: .5; cursor: default; }
 .newtask { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .35rem 0 .1rem; }
 .newtask input { min-width: 22rem; flex: 1 1 22rem; }
 .newtask select { min-width: 12rem; }
+/* 内容是多行的，占满一整行：挤在标题旁边会让人以为它也是一句话的字段。 */
+.newtask textarea {
+  flex: 1 1 100%; min-height: 4.5rem; resize: vertical;
+  font: inherit; padding: .4rem .5rem; border-radius: 6px;
+  border: 1px solid rgba(127,127,127,.45); background: transparent; color: inherit;
+}
 
-/* ---- 卡片墙（总览页） ----------------------------------------------- */
-.layer h2 {
+/* 任务内容：原文照排（保留换行），长度不定所以给一个自己的滚动条。 */
+.brief { margin: .5rem 0 0; }
+.brief-body {
+  margin: .25rem 0 0; padding: .5rem .6rem; max-height: 16rem; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  background: rgba(127,127,127,.10); border-radius: 6px; font-size: .86rem;
+}
+/* ---- 卡片墙（总览页） ----------------------------------------------- */.layer h2 {
   display: flex; align-items: center; gap: .5rem;
   font-size: .78rem; font-weight: 600; text-transform: uppercase;
   letter-spacing: .08em; color: #9aa3b2; margin: 0 0 .5rem;

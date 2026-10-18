@@ -608,6 +608,7 @@ finally:
 print("ok  files          文件块切得出来，越界路径被丢，落盘只看 rw 矩阵")
 
 # 审批接口存在，且路径没写错——一条 typo 的 route 在页面上只表现为「点了没反应」。
+from app.main import TaskIn  # noqa: E402
 from app.main import _template_rows
 from app.main import app as fastapi_app  # noqa: E402
 
@@ -631,6 +632,27 @@ check(
     "模板清单里没有 default，下拉会默认落到第一个模板上",
 )
 print("ok  create        模板清单 / 建任务 / 任务详情页三个入口都在，default 在清单里")
+
+# 标题与任务内容是两个字段。合成一个的失败很安静：任务能建、能跑，只是列表那一列
+# 被撑爆，而模型收到的那段东西被叫作「标题」。所以这里既查 schema、也查提示词。
+_schema = (prompts.ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")
+check("brief" in _schema, "tasks 表没有 brief 列，任务内容只能继续塞进 title")
+check(
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS brief" in _schema,
+    "只有 CREATE TABLE IF NOT EXISTS 的话，已有库永远不会长出 brief 列",
+)
+check("brief" in TaskIn.model_fields, "TaskIn 没有 brief，页面填了也传不进来")
+check("create_task" in dir(db) and "claim_task" in dir(db), "db 里少了建任务或捞任务的函数")
+
+_io = contract.StageIO(
+    task_id=0, stage="goal", inputs={"title": "标题甲", "brief": "内容乙\n第二行"},
+)
+_msg = agent._user_message(_io)
+check("标题甲" in _msg and "内容乙" in _msg, "提示词里没有同时出现标题与内容")
+check("\n第二行" in _msg, "内容里的换行被吃掉了，原文排版就没了")
+_bare = agent._user_message(contract.StageIO(task_id=0, stage="goal", inputs={"title": "只有标题"}))
+check("(未提供" in _bare or "未提供" in _bare, "没填内容时要说「未提供」，不要假装内容就是标题")
+print("ok  brief         schema 有 brief 列与幂等 ALTER，提示词里标题和内容分开出现")
 
 # --- 12. 阶段出口的人工审批（HG1/HG2/HG3/HG5） ------------------------------
 #
