@@ -86,6 +86,9 @@ button:disabled { opacity: .5; cursor: default; }
 #formmsg { font-size: .8rem; color: #9aa3b2; }
 #formmsg.ok { color: #7fd6a0; }
 #formmsg.bad { color: #e0858c; }
+.newtask { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .35rem 0 .1rem; }
+.newtask input { min-width: 22rem; flex: 1 1 22rem; }
+.newtask select { min-width: 12rem; }
 
 /* ---- 卡片墙（总览页） ----------------------------------------------- */
 .layer h2 {

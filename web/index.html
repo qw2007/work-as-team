@@ -24,13 +24,16 @@
 <main id="wall"></main>
 
 <section class="block" style="margin:0 1.25rem 1.25rem">
-  <h2>任务队列<span class="n" id="queue">—</span>
-    <button id="hello" type="button" style="margin-left:.5rem">发 hello 任务</button>
-  </h2>
+  <h2>任务队列<span class="n" id="queue">—</span></h2>
+  <div class="newtask">
+    <input id="title" type="text" size="46" placeholder="任务标题（留空就是 hello）">
+    <select id="template" aria-label="模板"></select>
+    <button id="create" type="button">建任务</button>
+  </div>
   <p class="note">
-    按钮只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，不做任何调度——
-    消费者（worker）是 D4 的事。先有队列契约、再有消费者：反过来的话，worker 会长成
-    一个「既能跑又负责定义任务长什么样」的东西。
+    「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
+    第一个阶段与总预算写死——之后模板被改了，这个任务仍按入队时的样子跑完。调度是 worker 的事
+    （它每 2 秒扫一次队列），这一页不做任何调度。标题留空就是一次冒烟测试。
   </p>
   <ul class="list" id="tasks"><li class="empty">队列为空</li></ul>
 </section>
@@ -167,32 +170,61 @@ async function tick() {
   }
 }
 
-async function sendHello() {
-  const button = document.querySelector("#hello");
+async function loadTemplates() {
+  const res = await fetch("api/templates");
+  if (!res.ok) throw new Error("GET /api/templates → " + res.status);
+  const data = await res.json();
+  const sel = document.querySelector("#template");
+  sel.replaceChildren();
+  for (const t of data.templates) {
+    const opt = document.createElement("option");
+    opt.value = t.id;
+    opt.textContent = t.error ? t.id + "（加载失败）" : t.id + " · " + (t.name || "");
+    if (t.error) opt.disabled = true;
+    sel.appendChild(opt);
+  }
+  const wanted = [...sel.options].find((o) => o.value === "default" && !o.disabled);
+  if (wanted) sel.value = "default";
+}
+
+async function createTask() {
+  const button = document.querySelector("#create");
   button.disabled = true;
   try {
     const res = await fetch("api/tasks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "hello", template: "default" }),
+      body: JSON.stringify({
+        title: document.querySelector("#title").value.trim() || "hello",
+        template: document.querySelector("#template").value,
+      }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
     button.textContent = "已入队 #" + data.task.id;
-    await tick();
+    location.href = "task/" + data.task.id;
   } catch (err) {
     const banner = document.querySelector("#error");
     banner.hidden = false;
-    banner.textContent = "发任务失败：" + err;
+    banner.textContent = "建任务失败：" + err;
   } finally {
     setTimeout(() => {
       button.disabled = false;
-      button.textContent = "发 hello 任务";
+      button.textContent = "建任务";
     }, 1500);
   }
 }
 
-document.querySelector("#hello").addEventListener("click", sendHello);
+document.querySelector("#create").addEventListener("click", createTask);
+document.querySelector("#title").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") createTask();
+});
+
+loadTemplates().catch((err) => {
+  const banner = document.querySelector("#error");
+  banner.hidden = false;
+  banner.textContent = "取模板列表失败：" + err;
+});
 
 loadRegistry().then(tick).catch((err) => {
   const banner = document.querySelector("#error");
