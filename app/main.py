@@ -29,12 +29,13 @@ from pathlib import Path
 
 import redis
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import contract, db, gateway, registry, templates
+from . import contract, db, gateway, kill, monitor, registry, templates
 from .config import get_settings
+from .monitor import monitor as scanner
 from .worker import worker
 
 # 控制台的页面文件。app/ 的兄弟目录，容器里就是 /srv/web。
@@ -111,10 +112,27 @@ def _worker() -> dict:
     return {"ok": bool(stats["alive"]), "detail": f"已跑 {stats['stages_run']} 个阶段", **stats}
 
 
+def _monitor() -> dict:
+    """监控线程的存活。
+
+    和 worker 同一个理由进 `/health`，但它更隐蔽：扫描线程死了以后，页面照常显示
+    上一次的数字，**看上去一切正常**——一个不再更新的面板比没有面板更容易骗人。
+    """
+    stats = scanner.stats()
+    return {
+        "ok": bool(stats["alive"]),
+        "detail": f"已扫 {stats['scans']} 轮，最近一次 {stats['last_scan'] or '还没开始'}",
+        "gateway": stats["gateway"],
+        "last_error": stats["last_error"],
+    }
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     worker.start()
+    scanner.start()
     yield
+    scanner.stop()
     worker.stop()
     db.close_pool()
 
@@ -131,6 +149,7 @@ def health() -> dict:
         "templates": _probe(_templates),
         "tiers": _probe(_tiers),
         "worker": _probe(_worker),
+        "monitor": _probe(_monitor),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {
@@ -517,3 +536,124 @@ def api_artifact(artifact_id: int) -> dict:
     if row is None:
         raise HTTPException(404, f"没有交付物 {artifact_id}")
     return {"ok": True, **row}
+
+
+# ------------------------------------------------------------- 第 ④ 页：监控面板
+
+
+@app.get("/monitor", response_class=HTMLResponse)
+def monitor_page(request: Request):
+    """第 ④ 页：监控面板（MON1–MON8）。
+
+    和其它几页同一套做法：空壳 ＋ 2 秒轮询。这一页有个额外的要求——它必须能显示
+    「监控自己是否活着」（`scanner` 的扫描轮次与最近一次时间），
+    否则一个停摆的监控面板会长得和正常的一模一样。
+    """
+    return web.TemplateResponse(request, "monitor.html", {"version": get_settings().version})
+
+
+@app.get("/api/monitor")
+def api_monitor() -> dict:
+    """页面 ④ 的数据源：一份数字 ＋ 最近的告警 ＋ 网关自报的额度。"""
+    try:
+        numbers = db.monitor_numbers()
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "detail": f"读监控数字失败：{type(exc).__name__}: {exc}",
+            "numbers": {},
+            "alerts": [],
+            "scanner": scanner.stats(),
+        }
+    try:
+        alerts = db.recent_alerts(20)
+    except Exception as exc:  # noqa: BLE001
+        alerts = []
+        numbers["alerts_error"] = f"{type(exc).__name__}: {exc}"
+    return {
+        "ok": True,
+        "numbers": numbers,
+        "alerts": alerts,
+        "scanner": scanner.stats(),
+        "limits": {
+            "loop": monitor.LOOP_LIMIT,
+            "fail_streak": monitor.FAIL_STREAK_LIMIT,
+            "slow_ms": monitor.SLOW_MS,
+            "stall_minutes": monitor.STALL_MINUTES,
+            "cost_warn_usd": monitor.COST_WARN_USD,
+            "silence_minutes": monitor.SILENCE_MINUTES,
+        },
+    }
+
+
+@app.get("/metrics")
+def metrics() -> PlainTextResponse:
+    """Prometheus 文本格式（D7）。
+
+    `/metrics` 和页面 ④ 读同一份 `db.monitor_numbers()`：两处各自算一遍的话，
+    「面板上 3 个在跑、指标里 2 个」这种对话会反复发生。
+    """
+    try:
+        numbers = db.monitor_numbers()
+    except Exception as exc:  # noqa: BLE001
+        # 指标端点是给 Prometheus 刮的。它 200 + 一条 UP=0 比 500 有用：
+        # 500 会让刮取失败，而失败只告诉你「抓不到」，不告诉你「数据库连不上」。
+        return PlainTextResponse(f"# wat 读数字失败：{type(exc).__name__}: {exc}\nwat_up 0\n")
+    extra = {
+        "up": 1,
+        "worker_alive": 1 if worker.stats()["alive"] else 0,
+        "monitor_alive": 1 if scanner.stats()["alive"] else 0,
+        "monitor_scans": scanner.stats()["scans"],
+    }
+    return PlainTextResponse(monitor.metrics_text(numbers, extra))
+
+# ------------------------------------------------------------------ D7 紧急终止
+# 规格 L79 / L451 的第 ⑦ 页：四层作用域 ＋ 恢复入口。页面本身不判断任何东西，
+# 判据都在 app/kill.py 里——这里只做「收参数、转成一句话、报错变 400」。
+
+
+@app.get("/kill", response_class=HTMLResponse)
+def kill_page(request: Request):
+    """第 ⑦ 页：急停与恢复。"""
+    return web.TemplateResponse(request, "kill.html", {"version": get_settings().version})
+
+
+@app.get("/api/kill")
+def api_kill() -> dict:
+    """生效中的旗子 ＋ 历史 ＋ 每个作用域要填什么。"""
+    try:
+        state = kill.state()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"读终止记录失败：{type(exc).__name__}: {exc}",
+                "active": [], "history": []}
+    return {"ok": True, **state, "help": kill.SCOPE_HELP}
+
+
+class KillIn(BaseModel):
+    scope: str = Field(..., description="task / branch / project / system")
+    target: str | None = Field(None, description="task → 任务 id；branch → 阶段名")
+    actor: str = Field(..., min_length=1)
+    reason: str = Field("", description="为什么要停")
+
+
+@app.post("/api/kill")
+def api_kill_switch(body: KillIn) -> dict:
+    try:
+        result = kill.cancel(scope=body.scope, target=body.target,
+                             actor=body.actor, reason=body.reason)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True, **result}
+
+
+@app.post("/api/kill/{cancel_id}/resume")
+def api_kill_resume(cancel_id: int, body: ApproveIn) -> dict:
+    try:
+        result = kill.resume(cancel_id, actor=body.actor)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not result.get("changed"):
+        raise HTTPException(409, result.get("detail") or "这条旗子已经不在生效")
+    return {"ok": True, **result}

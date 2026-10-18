@@ -50,7 +50,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, db, gates, judge, policies, registry, sandbox, templates
+from . import agent, db, gates, judge, kill, policies, registry, sandbox, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -161,6 +161,9 @@ class Worker:
             db.add_event("task.cancelled", task_id=task_id, box="KS")
             db.add_decision("circuit", "human", "任务在阶段边界被取消，不再开始新阶段", task_id=task_id)
             return "cancelled"
+        reason = kill.stop_reason(task_id, stage["id"])
+        if reason:
+            return self._cancel(task_id, stage, box=None, reason=reason, total_cost=0.0)
 
         spent = float(row.get("spent_usd") or 0.0)
         budget = float(row.get("budget_usd") or 0.0)
@@ -204,6 +207,13 @@ class Worker:
         run_id = None
 
         while True:
+            # 规格 L79 的原文是「每次 LLM / 容器调用前检查 flag」。一次 run_stage 就是
+            # 一次 LLM 调用，所以检查放在循环开头；gates.run 之前再检查一次（那是容器）。
+            # 停在这里是唯一能省下钱的位置：等到阶段边界，这一轮已经花完了。
+            reason = kill.stop_reason(task_id, stage["id"])
+            if reason:
+                return self._cancel(task_id, stage, box, reason, total_cost)
+
             io = StageIO(
                 task_id=str(task_id),
                 stage=stage["id"],
@@ -221,12 +231,24 @@ class Worker:
             total_cost += result.cost_usd
             self._materialise(task_id, stage, result, run_id)
 
+            # 模型调用是整条链路上最长的一步（15–90 秒），而它不可打断。急停如果只查在
+            # 调用之前，在这个窗口里插的旗子要等到**下一次**调用才会生效 —— 那一步可能
+            # 已经把这一阶段的活干完了，人按了停却看到它在往前走。所以调用一回来立刻
+            # 再查一次：产物已经记账、文件已经落盘，然后停在这里。
+            reason = kill.stop_reason(task_id, stage["id"])
+            if reason:
+                return self._cancel(task_id, stage, box, reason, total_cost)
+
             if result.status != "pass":
                 return self._failed(task_id, stage, run_id, box, result.status,
                                     result.note, total_cost)
 
             if not gate_ids:
                 break
+
+            reason = kill.stop_reason(task_id, stage["id"])
+            if reason:
+                return self._cancel(task_id, stage, box, reason, total_cost)
 
             # ---- Q1–Q7：命令门禁。一条一容器，第一条失败就停（规格 §3.3 的箭头链）
             got = gates.run(
@@ -555,6 +577,28 @@ class Worker:
             spent_delta=total_cost,
         )
         return status
+
+    def _cancel(
+        self,
+        task_id: int,
+        stage: dict,
+        box: str | None,
+        reason: str,
+        total_cost: float,
+    ) -> str:
+        """把一个任务停在原地，并把这一阶段已经花掉的钱记上。
+
+        检查点保存就是这一行 `spent_delta=total_cost`：急停之后人看到的是「它在
+        哪个阶段、花了多少」，而不是「它不见了」。恢复时从这里接着跑，不重来。
+        """
+        db.add_event("task.cancelled", task_id=task_id, box="KS", stage=stage["id"], reason=reason)
+        db.add_decision(
+            "circuit", "human", reason, task_id=task_id, stage=stage["id"],
+            spent_usd=round(total_cost, 6),
+        )
+        db.advance_task(task_id, status="cancelled", spent_delta=total_cost)
+        log.info("任务 %s 在阶段 %s 被急停：%s", task_id, stage["id"], reason)
+        return "cancelled"
 
     @staticmethod
     def _sandbox(task_id: int, stage: dict) -> None:

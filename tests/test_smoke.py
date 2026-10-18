@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十二件事：
+它证明十四件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -17,6 +17,8 @@
  10. 修复循环的指纹只看「文件 ＋ 门禁裁决」，不看日志排版（D5）
  11. 模型声明的文件能切出来、越界的路径被丢、落盘只看该阶段的 rw 矩阵（D6）
  12. 阶段出口只挂本阶段那个 human 盒子，挂错在**加载时**就被拒（D6）
+ 13. 监控的四个探测器与四个视图都在，阈值没被改掉，指标是 Prometheus 认的格式（D7）
+ 14. 急停的四层作用域各管各的，缺目标 / 匿名 / 错作用域都被拒（D7）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -28,6 +30,11 @@
 的口子，切少了等于它写不出能过门禁的代码，而两种都表现为「阶段照常往下走」。
 第 12 条是「声明」那一半：它测不到 worker 真的停住了（那要跑一次任务），但能保证
 挂错盒子在**加载模板时**就炸，而不是等到某个阶段出口悄悄不等人。
+第 13 条只能测判据的形状（阈值、视图、指标格式）。「探测器真的会报」需要往库里
+造出连续失败或卡死的任务，那要单独跑一次——一个永远返回空列表的探测器也能通过
+这里全部的检查，这和前面几条是同一类问题。
+第 14 条同样是「拒绝」那一类：急停的错法都很安静。一条没有目标的 task 级旗子会
+报告成功，然后什么都没停，而人已经不再盯屏幕了。
 """
 
 from __future__ import annotations
@@ -41,7 +48,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import agent, contract, db, gates, gateway, judge, policies, prompts, registry, sandbox, templates, worker  # noqa: E402
+from app import (agent, contract, db, gates, gateway, judge, kill, monitor,  # noqa: E402
+                 policies, prompts, registry, sandbox, templates, worker)
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -620,6 +628,102 @@ for path in ("/approvals", "/api/approvals"):
     check(path in routes, f"审批中心 {path} 不在路由表里")
 check("waiting_tasks" in dir(db), "审批中心的名单来自 db.waiting_tasks（只按 waiting_approval 过滤）")
 print("ok  approvals     审批中心那一页与它的数据源都在")
+
+# --- 13. 监控：八个盒子的判据与那四个视图 ----------------------------------
+#
+# 这一节测的是**判据的形状**：阈值没被人手滑改掉、指标文本是 Prometheus 认的格式、
+# 四个视图真的在 schema 里、额度读不到时不抛异常。它测不到「探测器真的会报」——
+# 那要往库里造数据（连续失败、卡死、超支），属于后面单独的一次端到端。
+check(
+    {"alerts", "notifications", "cancels"} <= set(db.TABLES),
+    "alerts / notifications / cancels 三张表必须登记在 db.TABLES 里",
+)
+check(monitor.LOOP_LIMIT == 8, "死循环阈值是规格 §3.4 的原文：同一循环 ≥8 次")
+check(monitor.FAIL_STREAK_LIMIT >= 2, "连续失败至少 2 次，单次失败是正常波动")
+check(0 < monitor.SILENCE_MINUTES < 60, "静默窗口要比一分钟的扫描间隔长")
+check(monitor.SCAN_INTERVAL_S <= 120, "扫描间隔不该超过两分钟")
+check(
+    set(monitor.ESCALATING) == {"loop", "failures"},
+    "只有循环不收敛和连续失败会让分支停下；超时与无进展只报警",
+)
+
+schema_sql = (prompts.ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")
+for view in ("mon_task_health", "mon_cost_daily", "mon_gate_loops", "mon_fail_streak"):
+    check(f"VIEW {view} AS" in schema_sql, f"视图 {view} 不在 schema 里（规格 §3.4 要四个）")
+
+metrics = monitor.metrics_text(
+    {
+        "tasks": 3, "queued": 1, "running": 1, "waiting": 0, "done": 1, "failed": 0,
+        "cancelled": 0, "runs": 9, "spans": 9, "events": 40, "decisions": 6, "circuits": 0,
+        "cost_today_usd": 0.0139, "cost_total_usd": 0.0139, "gates_passed": 6,
+        "gates_failed": 3, "alerts_open": 1, "alerts_high": 0, "notifications": 1,
+        "max_iteration": 2, "max_fail_streak": 1, "bad_runs": 2,
+    },
+    {"up": 1, "worker_alive": 1},
+)
+check(metrics.endswith("\n"), "指标文本要以换行结尾（Prometheus 的解析器依赖它）")
+check("# TYPE wat_tasks gauge" in metrics, "指标要带 TYPE 行")
+check('wat_gates_total{result="fail"} 3' in metrics, "带标签的指标要能输出标签")
+check("wat_up 1" in metrics and "wat_worker_alive 1" in metrics, "extra 里的数字也要出现")
+check("wat_cost_usd_today 0.0139" in metrics, "成本指标要原样输出")
+
+for path in ("/monitor", "/api/monitor", "/metrics"):
+    check(path in routes, f"监控 {path} 不在路由表里")
+# 额度读不到时必须返回一条说明而不是抛异常：这个函数在监控线程里每分钟跑一次，
+# 它抛一次就让「告警」这件事本身变成一个故障。
+gateway_state = monitor.gateway_budget()
+check(
+    isinstance(gateway_state, dict) and "ok" in gateway_state and "detail" in gateway_state,
+    "MON2 读不到网关额度时要如实返回一条说明",
+)
+print("ok  monitor       四个探测器的阈值没被改掉，四个视图都在，指标是 Prometheus 格式")
+
+
+
+# --- 14. 紧急终止：四层作用域 ------------------------------------------------
+#
+# 这一节测的是「一条旗子管不管得到这个任务」这条纯判据，以及**拒绝**：
+# 一个没有目标的 task 级急停是「停了零个任务」，而它会让人以为已经停了 ——
+# 这是同一类错误里最贵的一种（人不再盯屏幕了）。所以这几种都必须抛。
+TASK_ROW = {"scope": "task", "target": "7"}
+BRANCH_ROW = {"scope": "branch", "target": "dev"}
+WIDE_ROWS = [{"scope": "project", "target": None}, {"scope": "system", "target": None}]
+
+check(kill.SCOPES == ("task", "branch", "project", "system"), "四层作用域是规格 L79 的原文")
+check(kill._matches(TASK_ROW, 7, "dev") and not kill._matches(TASK_ROW, 8, "dev"),
+      "task 级旗子只管那一个任务（id 字符串与整数要能对上）")
+check(kill._matches(BRANCH_ROW, 9, "dev") and not kill._matches(BRANCH_ROW, 9, "design"),
+      "branch 级旗子只管那一个阶段")
+check(kill._matches(BRANCH_ROW, 9, None) is False, "不知道阶段时，branch 旗子不能算命中")
+check(all(kill._matches(r, 424242, "eng") for r in WIDE_ROWS),
+      "project 与 system 对所有任务所有阶段都成立")
+check(not kill._matches({"scope": "nonsense", "target": None}, 1, "dev"),
+      "不认识的作用域一律不命中（宁可不停，也不要在判据上猜）")
+
+
+def refuses_kill(**kwargs) -> bool:
+    try:
+        kill.cancel(**kwargs)
+    except ValueError:
+        return True
+    except Exception:  # noqa: BLE001 - 连不上库也不算「被拒」，那是别的问题
+        return False
+    return False
+
+
+check(refuses_kill(scope="galaxy", target=None, actor="me"), "未知作用域要被拒")
+check(refuses_kill(scope="task", target="1", actor=""), "不写是谁停的，要被拒")
+check(refuses_kill(scope="task", target=None, actor="me"), "task 级急停必须写目标")
+check(refuses_kill(scope="branch", target="", actor="me"), "branch 级急停必须写目标")
+check(refuses_kill(scope="task", target="not-a-number", actor="me"),
+      "task 级目标必须是任务 id —— 写成别的会「成功地什么都停不了」")
+
+for name in ("add_cancel", "active_cancels", "resume_cancel", "requeue_cancelled", "stop_tasks"):
+    check(name in dir(db), f"db.{name} 必须存在（急停的存储层）")
+check(hasattr(worker.Worker, "_cancel"), "worker 要有一个把任务停在原地并记账的方法")
+for path in ("/kill", "/api/kill", "/api/kill/{cancel_id}/resume"):
+    check(path in routes, f"急停 {path} 不在路由表里")
+print("ok  kill         四层作用域各管各的，5 种写错的急停被拒")
 
 print()
 if failures:

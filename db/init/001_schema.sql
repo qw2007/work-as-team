@@ -156,3 +156,118 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 CREATE INDEX IF NOT EXISTS decisions_task_idx ON decisions (task_id, ts DESC);
 CREATE INDEX IF NOT EXISTS decisions_kind_idx ON decisions (kind, ts DESC);
+
+-- ---------------------------------------------------------------- alerts（D7）
+-- MON5 的存储形态。规格 §3.4 的实现形态写的是「events 表 ＋ 4 个视图 ＋ 一分钟
+-- cron ＋ alerts/notifications 表」，所以这里只有存储，探测逻辑在 app/monitor.py。
+--
+-- `count` / `last_ts` 就是「告警去重与合并」：同一个 dedup_key 在静默窗口内再响一次，
+-- 不新增一行，而是把 count +1、last_ts 推后。这样「一个死循环循环了 500 次」在页面上
+-- 是一行 ×500，而不是 500 行——告警风暴会把真正的告警淹掉，不是「更详细」。
+--
+-- 为什么 severity 是 TEXT 有 CHECK 而不是枚举：加一档不用改类型；写错会在插入时炸，
+-- 而不是在页面上显示成一个没人认识的字符串。
+CREATE TABLE IF NOT EXISTS alerts (
+    id        BIGSERIAL   PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_ts   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    count     INTEGER     NOT NULL DEFAULT 1,
+    kind      TEXT        NOT NULL,              -- loop | failures | slow | stalled | cost | gateway
+    severity  TEXT        NOT NULL DEFAULT 'warn',
+    task_id   BIGINT,
+    stage     TEXT,
+    dedup_key TEXT        NOT NULL,
+    detail    JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    state     TEXT        NOT NULL DEFAULT 'open',
+    CONSTRAINT alerts_severity_ck CHECK (severity IN ('info', 'warn', 'high')),
+    CONSTRAINT alerts_state_ck CHECK (state IN ('open', 'acked', 'closed'))
+);
+CREATE INDEX IF NOT EXISTS alerts_dedup_idx ON alerts (dedup_key, last_ts DESC);
+CREATE INDEX IF NOT EXISTS alerts_ts_idx ON alerts (ts DESC);
+
+-- ------------------------------------------------------------ notifications
+-- MON6 的存储形态。D7 只有 `web` 一个渠道（页面就是通知），IM/Telegram 在 D8。
+-- 保留 queued/sent/failed/skipped 四态而不是一个布尔：将来接 IM 时，「没发出去」
+-- 和「发出去但对方拒收」要能分开，否则重试逻辑会盲发。
+CREATE TABLE IF NOT EXISTS notifications (
+    id       BIGSERIAL   PRIMARY KEY,
+    ts       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    alert_id BIGINT,
+    channel  TEXT        NOT NULL,               -- web | telegram | email | webhook
+    target   TEXT,
+    status   TEXT        NOT NULL DEFAULT 'queued',
+    note     TEXT,
+    CONSTRAINT notifications_status_ck CHECK (status IN ('queued', 'sent', 'failed', 'skipped'))
+);
+CREATE INDEX IF NOT EXISTS notifications_ts_idx ON notifications (ts DESC);
+
+-- ---------------------------------------------------------------- cancels（D7）
+-- 紧急终止器（KS）的存储形态。规格 §2 的「紧急终止器」一行写的是
+-- 「`cancels` 表 ＋ **每次 LLM/容器调用前检查 flag**」。
+--
+-- 四层作用域用 scope 一列表示，而不是四张表：单任务、单分支、整个项目、全系统
+-- 是同一个动作作用在不同范围上，判定只需「取最宽的那条生效记录」。
+-- active 而不是删除：终止是一次事件，「什么时候被人停掉的」必须留痕（DOC8 要它）。
+--
+-- 为什么要有 resumed_* 两列而不是把 active 改成 false 了事：恢复也是人的决定，
+-- 谁恢复的、什么时候，和谁停了它一样要能回答。
+CREATE TABLE IF NOT EXISTS cancels (
+    id            BIGSERIAL   PRIMARY KEY,
+    ts            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    scope         TEXT        NOT NULL,
+    target        TEXT        NOT NULL DEFAULT '*',
+    actor         TEXT        NOT NULL,
+    reason        TEXT        NOT NULL DEFAULT '',
+    active        BOOLEAN     NOT NULL DEFAULT true,
+    resumed_at    TIMESTAMPTZ,
+    resume_actor  TEXT,
+    CONSTRAINT cancels_scope_ck CHECK (scope IN ('task', 'branch', 'project', 'system'))
+);
+CREATE INDEX IF NOT EXISTS cancels_active_idx ON cancels (active, scope, target);
+
+-- ------------------------------------------------------------ 监控视图（D7）
+-- 规格 §3.4：「MON1–MON8 不是 8 个 Agent，而是 events 表 ＋ 4 个 SQL 视图 ＋
+-- 一个 1 分钟 cron ＋ alerts/notifications 表」。这四个视图就是那四个。
+-- 用 CREATE OR REPLACE 保证整份 schema 可以重复执行（它同时是迁移脚本）。
+
+-- 1) 每个任务现在的健康度：跑了几次、几次没通过、门禁最多转了几轮。
+CREATE OR REPLACE VIEW mon_task_health AS
+SELECT t.id AS task_id, t.title, t.status, t.stage, t.waiting_approval,
+       t.spent_usd, t.budget_usd, t.updated_at,
+       (SELECT count(*) FROM runs r WHERE r.task_id = t.id) AS runs,
+       (SELECT count(*) FROM runs r WHERE r.task_id = t.id AND r.status <> 'pass') AS bad_runs,
+       (SELECT max(g.iteration) FROM gate_runs g WHERE g.task_id = t.id) AS max_iteration
+FROM tasks t;
+
+-- 2) 每天的花费。MON4 的成本监控读它。
+CREATE OR REPLACE VIEW mon_cost_daily AS
+SELECT date_trunc('day', ts) AS day,
+       count(*) AS calls,
+       coalesce(sum(cost_usd), 0) AS cost_usd,
+       coalesce(sum(tokens_in), 0) AS tokens_in,
+       coalesce(sum(tokens_out), 0) AS tokens_out,
+       avg(latency_ms)::int AS avg_ms,
+       max(latency_ms) AS max_ms
+FROM spans
+GROUP BY 1;
+
+-- 3) 门禁循环的轮次分布。MON3 的「同一循环 ≥8 次」读它。
+CREATE OR REPLACE VIEW mon_gate_loops AS
+SELECT task_id, stage, iteration,
+       count(*) AS runs,
+       count(*) FILTER (WHERE result = 'fail') AS fails
+FROM gate_runs
+GROUP BY 1, 2, 3;
+
+-- 4) 连续失败：按 id 倒序数「最后一次通过之后又跑了几次」。没有窗口函数的话这段
+-- 逻辑要写成代码里的循环，而它是纯计数——放 SQL 里短得多，也快得不是一点。
+CREATE OR REPLACE VIEW mon_fail_streak AS
+SELECT task_id, count(*) AS streak
+FROM (
+    SELECT task_id, id, status,
+           sum(CASE WHEN status = 'pass' THEN 1 ELSE 0 END)
+               OVER (PARTITION BY task_id ORDER BY id DESC) AS pass_seen
+    FROM runs
+) s
+WHERE pass_seen = 0
+GROUP BY task_id;
