@@ -608,6 +608,7 @@ finally:
 print("ok  files          文件块切得出来，越界路径被丢，落盘只看 rw 矩阵")
 
 # 审批接口存在，且路径没写错——一条 typo 的 route 在页面上只表现为「点了没反应」。
+from app.main import _template_rows
 from app.main import app as fastapi_app  # noqa: E402
 
 routes = {r.path for r in fastapi_app.routes}
@@ -618,6 +619,18 @@ check(
     "清等待标记的必须是 db.resolve_approval（advance_task 用 COALESCE 清不掉）",
 )
 print("ok  approval      批准 / 驳回两个接口在路由表里，清标记走 resolve_approval")
+
+# 建任务的三个入口：模板清单、建任务本身、任务详情页。少了模板清单，总览页那个
+# 下拉就是空的——一个「只能建 hello」的页面看起来和「能建任意任务」的页面一样，
+# 直到有人真的想建第二个任务。
+for path in ("/api/templates", "/api/tasks", "/task/{task_id}", "/api/task/{task_id}"):
+    check(path in routes, f"建任务的入口 {path} 不在路由表里")
+_default = templates.load_template("default")
+check(
+    any(t["id"] == _default["id"] for t in _template_rows()),
+    "模板清单里没有 default，下拉会默认落到第一个模板上",
+)
+print("ok  create        模板清单 / 建任务 / 任务详情页三个入口都在，default 在清单里")
 
 # --- 12. 阶段出口的人工审批（HG1/HG2/HG3/HG5） ------------------------------
 #

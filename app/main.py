@@ -344,6 +344,18 @@ def api_set_key(body: KeyIn) -> dict:
     }
 
 
+@app.get("/api/templates")
+def api_templates() -> dict:
+    """模板清单，给总览页那个「建任务」下拉用。
+
+    与 `/api/config` 里的 `templates` 是同一份，但**不跟着它一起读网关**：
+    提交任务不需要知道档位绑到了哪个模型，把这个页面绑到网关的可用性上，
+    只会让网关抖一下的时候连任务都建不了。模板加载失败照旧不抛（`error` 字段），
+    否则一个坏模板会让整个下拉消失。
+    """
+    return {"ok": True, "templates": _template_rows()}
+
+
 @app.post("/api/tasks")
 def api_create_task(body: TaskIn) -> dict:
     """「发 hello 任务」按钮。
