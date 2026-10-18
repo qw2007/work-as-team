@@ -13,7 +13,7 @@
 | MON3 异常检测器 | `findings()`：死循环 / 连续失败 / 超时 / 无进展 |
 | MON4 成本监控器 | `mon_cost_daily` 的今日花费，阈值 `COST_WARN_USD` |
 | MON5 去重与合并 | `db.upsert_alert` 的静默窗口（`SILENCE_MINUTES`） |
-| MON6 通知分发 | `db.add_notification`。D7 只有 `web` 一个渠道，页面就是通知 |
+| MON6 通知分发 | `notify.dispatch`：`web`（页面就是通知）＋ Telegram（配了才发，没配记 `skipped`）|
 | MON7 升级与熔断 | `escalate()`：把分支停在新阶段开始之前 |
 | MON8 监控日志 | `alerts` ＋ `notifications` ＋ `decisions` 三张表本身就是日志 |
 
@@ -39,7 +39,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import db
+from . import db, notify
 
 log = logging.getLogger("uvicorn.error")
 
@@ -196,8 +196,16 @@ def record(f: dict) -> dict:
         severity=f["severity"],
         message=f["message"],
     )
-    db.add_notification(alert_id=got["alert_id"], channel="web", status="sent", note=f["message"])
-    db.add_event("alert.notified", box="MON6", alert_id=got["alert_id"], channel="web")
+    # MON6：每个渠道写一行 notifications。没配 Telegram 时 channels() 里只有 web，
+    # 配了但发不出去时那一行是 failed —— 两种都比「什么都没写」有用。
+    for row in notify.dispatch(got["alert_id"], f["message"], severity=f["severity"]):
+        db.add_event(
+            "alert.notified",
+            box="MON6",
+            alert_id=got["alert_id"],
+            channel=row["channel"],
+            status=row["status"],
+        )
     log.warning("告警 %s（%s）：%s", f["kind"], f["severity"], f["message"])
     return got
 

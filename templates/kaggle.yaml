@@ -1,0 +1,80 @@
+# Kaggle 比赛模板（规格 §9：TPL1 替换阶段 3–4；L522 要「先 Kaggle，含 no-lb-read 门禁」）。
+#
+# 领域形态是 §2 那一条：**假设 → 实验 → 验证 → 误差分析 → 提交**。
+#
+# 但模板**不能改图结构**（L449 冻结修正）：墙上的六盏灯、盒子编号、边的走向
+# 都归 app/registry.py，模板只能换掉某个阶段的 prompt、档位、门禁与预算。
+# 所以这里的六个阶段序号 1..6 与主干一致，只是把第 3、4、6 个阶段的**内容**
+# 换成了 Kaggle 的做法：
+#   3  原型   → 实验（假设 → 实验 → 读数 → 结论）
+#   4  开发   → 验证（CV 稳定性、误差分析、过拟合诊断）
+#   6  交付   → 提交（提交物、复现入口、配额使用、复盘）
+#
+# `replaces:` 是**声明**，不是运行时行为：阶段顺序永远由这个数组决定，
+# worker 不会因此跳过或重排任何东西。写它的理由是把「这个阶段替换了主干的谁」
+# 记在数据里，好让读到模板的人（和人写的审查脚本）看得见这一点。
+id: kaggle
+name: Kaggle 比赛
+description: 假设 → 实验 → 验证 → 误差分析 → 提交。决策只用本地 CV，不读 leaderboard。
+budget:
+  usd: 20.0
+stages:
+  - id: goal
+    name: 比赛目标与约束
+    tier: planning
+    gates: []
+    accept: 赛题、指标定义、提交配额、数据规模、合规红线各自成文且互不矛盾
+    loop: {max_iter: 2, budget_usd: 1.0}
+    prompt: prompts/kaggle/01-goal.md
+    max_tokens: 32768
+    workspace: {rw: [docs], ro: [src]}
+    approve: HG1
+  - id: design
+    name: 数据理解与方案设计
+    tier: planning
+    gates: []
+    accept: 数据字典、泄漏风险、验证策略、基线、候选路线齐备，切分方式写明理由
+    loop: {max_iter: 2, budget_usd: 1.0}
+    prompt: prompts/kaggle/02-design.md
+    max_tokens: 32768
+    workspace: {rw: [docs], ro: [src]}
+    approve: HG2
+  - id: experiment
+    name: 假设与实验
+    replaces: [prototype]
+    tier: code-strong
+    gates: []
+    accept: 每条假设都有实验、读数与结论，结论不成立的部分也写出来
+    loop: {max_iter: 3, budget_usd: 3.0}
+    prompt: prompts/kaggle/03-experiment.md
+    workspace: {rw: [src, tests, config], ro: [docs]}
+    approve: HG3
+  - id: evaluate
+    name: 验证与误差分析
+    replaces: [dev]
+    tier: code-strong
+    # no-lb-read 必须排在 Q8/Q9 之前：stop_on_fail 会在它失败时直接掐断，
+    # 排在后面的话评审与阈值判定会先跑完，浪费一次模型调用。
+    gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, no-lb-read, Q8, Q9]
+    accept: 门禁全过（含 no-lb-read），CV 稳定性与误差分布有数字
+    loop: {max_iter: 8, budget_usd: 10.0}
+    prompt: prompts/kaggle/04-evaluate.md
+    workspace: {rw: [src, tests, config], ro: [docs]}
+  - id: eng
+    name: 工程化
+    tier: code-cheap
+    gates: []
+    accept: 配置有版本，构建可重现，提交文件的生成过程能一条命令跑完
+    loop: {max_iter: 2, budget_usd: 2.0}
+    prompt: prompts/05-eng.md
+    workspace: {rw: [deploy, scripts, docs], ro: [src]}
+  - id: submit
+    name: 提交与复盘
+    replaces: [deliver]
+    tier: code-cheap
+    gates: [no-lb-read]
+    accept: 提交物清单、复现入口、CV 与规则的关系、配额使用、复盘各自成文
+    loop: {max_iter: 2, budget_usd: 1.0}
+    prompt: prompts/kaggle/06-submit.md
+    workspace: {rw: [deploy, scripts, reports, docs], ro: [src]}
+    approve: HG5

@@ -76,3 +76,19 @@ gates:
     requires: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8]
     # 阈值判定不自己跑东西：它把前八条的结果合成一个结论（规格 §3.3 的
     # 「通过 / 失败 / 高风险」），判定逻辑在 app/judge.py。
+
+  - id: no-lb-read
+    name: 不许读 leaderboard
+    kind: scan
+    # 规格 §8 第 11 条：禁止 Agent 读 leaderboard 做决策，只用本地 CV。
+    # `box: Q8` 是因为它不是流程图上的盒子（模板不许引入新盒子），而这条的
+    # 结论本质上就是评审的一部分——所以它的灯亮在 Q8 上。
+    box: Q8
+    # 只扫代码。文档里讨论「本方案不看 leaderboard」是合法的、也是必要的，
+    # 把文档算进来只会得到一条专门误伤诚实的门禁。
+    applies: [src]
+    patterns:
+      - leaderboard
+      - publicLB
+      - privateLB
+      - lb_score

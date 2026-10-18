@@ -10,7 +10,7 @@
 |---|---|
 | 规格 | 已冻结 v1.0（2026-10-08），见 [docs/requirements-v1.0.md](docs/requirements-v1.0.md) |
 | 可借鉴资源 | 开源项目与论文清单（含核验状态），见 [docs/references.md](docs/references.md) |
-| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）已完成并验证**；D8–D9 未开始。交付路线 D1–D9 见规格文档第 12 节 |
+| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）、D8（Kaggle 模板 ＋ `no-lb-read` 扫描门禁 ＋ 交接文档 DOC1–DOC8 与第 ⑥ 页 ＋ Telegram 通知）已完成并验证**；D9 未开始。交付路线 D1–D9 见规格文档第 12 节 |
 | 本地 origin | `D:\DSh\repos\work-as-team.git`（裸仓库，主） |
 | GitHub 镜像 | `https://github.com/example-owner/work-as-team`（`github` remote，非关键路径） |
 
@@ -96,6 +96,21 @@ HG4 不在这条路上：它挂在 `Q9` 之后的分支（`J --(需审批)--> HG
 反面教材值得留一笔：这个反向用例最初写成「把 goal 的读写对调」，结果**它通过了**——对调之后挂载也跟着对调，声明和实际依然一致，`probe.sh` 没有理由报错。它验的从来不是「矩阵对不对」，而是「矩阵有没有照做」。
 
 **一个必须知道的代价**：app 挂了 `/var/run/docker.sock`。能开容器的人本来就能开特权容器，所以这没有额外扩大权限——但它确实等于把宿主 root 交给了 app，而 app 里装着数据库连接串和网关主 Key。规格 L265 要求「一个镜像 ＋ 容器按需启停」，这就是它的兑价，写在这里不藏起来。
+
+**模板层与 `no-lb-read`（D8）**：`templates/kaggle.yaml` 是第二个模板，它**不改图结构**（规格 L449 的冻结修正：模板不能改图、不能加载代码、不能引入新角色）。六个阶段仍然是六个位置，只是 3/4/6 换了名字与 prompt：`experiment`、`evaluate`、`submit`，并用 `replaces: [prototype]` 这样一行声明「我接的是谁」。`replaces` 是**声明**，不是运行时重定向——阶段按 `stages` 顺序走、卡片墙的灯按序号点，所以替换一个阶段 = 换掉那个位置的 prompt 与门禁。这样墙上的灯不会因为换模板而错位，代价是模板作者得自己保证 `replaces` 说的是真话（加载期只校验它指向的阶段 id 存在）。
+
+`no-lb-read`（规格 L377 第 11 条：Agent 不许读 leaderboard）是一条 **`scan` 门禁**，不是命令：它按 `patterns` 扫这一阶段能看到的文本。两个设计点：
+
+- **它只扫代码，不扫文档**（`applies: [src]`）。文档里写「我们不看 leaderboard」是合法的，甚至是必要的；把文档扫进去的门禁会被这句合规声明自己绊倒。
+- **它声明了 `box: Q8`**。门禁 id 以前必须是 registry 里的 gate 盒子，领域门禁不是流程图上的盒子，而规格不许模板引入新盒子——所以这类门禁必须显式写清「我的结论算在哪一层」。少了这个字段，一次 `no-lb-read` 失败会无处点灯。
+
+它在 `evaluate` 的门禁序列里排在 `Q8`/`Q9` **之前**：`stop_on_fail` 才有意义——读 leaderboard 的代码不该先花一次评审的钱再被拦住。`submit` 阶段也挂了它，因为「提交」是这条红线唯一真正重要的时刻。
+
+**交接文档 DOC1–DOC8（D8）**：任务跑完时 `docs.store()` 把八份 markdown 渲染进 `artifacts`（`kind='DOC1'…'DOC8'`）——规格 L191 说的「同一张表的 8 个 kind，用 Jinja2 渲染」，所以没有第二套存储。它们是**当前状态的投影**，不是历史：`db.replace_docs()` 先删旧的再写新的，否则账本上会同时躺着五份「项目章程」而没人分得清哪份是现在的。状态后来又变了（人批准、急停恢复、监控又报了），第 ⑥ 页 `/deliverables` 有一个「重新渲染」按钮就地更新——不需要重跑任务，那要花钱而且会改掉状态本身。同一个任务可以导出 JSONL（`/api/task/<id>/jsonl`，一行一条，`_type` 区分类型）。
+
+测试这八份模板用的是 `StrictUndefined` 渲染：Jinja2 默认把未定义的变量渲染成空串，于是**一份缺了整节内容的交接文档看起来仍然像一份文档**。这个坑在真数据上也是这样——第一次跑探针，`docs.store()` 撞上 `NameError: name 'dict_row' is not defined`：`db.py` 里两处 `cursor(row_factory=dict_row)` 但那个名字从来没被 import 过，`stage_documents` 与 `done_tasks` 谁先被调用谁先炸。纯断言库里「有这个名字」的测试抓不到它。
+
+**通知（D8c，MON6）**：第二个渠道是 Telegram。三条纪律写在 `app/notify.py` 里：**没配也留一行**（状态 `skipped`）、**凭据不进账本也不进页面**（只出现 HTTP 状态码与错误类型，chat id 只留后四位）、**通知失败不影响告警成立**。第一条是这里唯一不显然的：一张只写「已发送」的通知表和一个根本没建的表，在出事的时候给人完全相同的证据；「我们本来打算发 Telegram」这件事本身得留痕，而「配了但没发出去」和「压根没配」是两个不同的状态。两个环境变量是 `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`，没配时第 ④ 页的 MON6 卡片会写明「没配 Telegram，告警只落在第 ④ 页」。
 
 第 ⑤ 页在 <http://127.0.0.1:8010/config>：**档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集**。往里填一把 provider Key（例如 `DEEPSEEK_API_KEY`），保存后跑一次
 

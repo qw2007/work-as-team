@@ -21,6 +21,7 @@ worker 和 API 同进程：§5 的内存预算把自研 app 算成 500 MB **一�
 
 from __future__ import annotations
 
+import json
 import urllib.request
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -33,7 +34,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import contract, db, gateway, kill, monitor, registry, templates
+from . import contract, db, docs, gateway, kill, monitor, notify, registry, templates
 from .config import get_settings
 from .monitor import monitor as scanner
 from .worker import worker
@@ -538,6 +539,68 @@ def api_artifact(artifact_id: int) -> dict:
     return {"ok": True, **row}
 
 
+# ------------------------------------------------------- 第 ⑥ 页：交付物（DOC1–DOC8）
+
+
+@app.get("/deliverables", response_class=HTMLResponse)
+def deliverables_page(request: Request):
+    """第 ⑥ 页：已跑完的任务与它们的八份交接文档。"""
+    return web.TemplateResponse(
+        request, "deliverables.html", {"version": get_settings().version}
+    )
+
+
+@app.get("/api/deliverables")
+def api_deliverables() -> dict:
+    try:
+        return {"ok": True, "tasks": db.done_tasks(), "docs": docs.DOCS}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+
+
+@app.post("/api/task/{task_id}/docs")
+def api_render_docs(task_id: int) -> dict:
+    """重新渲染交接文档。
+
+    存在的理由：文档是状态的投影，而状态会在文档生成之后继续变（人批准了、
+    急停恢复了、监控又报了一条）。没有这个入口，想看最新的就只能重跑一遍任务——
+    那要花钱，而且会改掉状态本身。
+    """
+    try:
+        written = docs.store(task_id)
+    except docs.DocError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"渲染失败：{type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "task_id": task_id, "written": written}
+
+
+@app.get("/api/task/{task_id}/jsonl")
+def api_task_jsonl(task_id: int) -> PlainTextResponse:
+    """整条任务的 JSONL 导出（规格 L451：第 ⑥ 页要有 JSONL 下载）。
+
+    一行一条记录，用 `_type` 区分。不嵌套：嵌套的结构导出去以后，别人要用
+    pandas 读就得先展开，而展开规则只有我们知道。
+    """
+    try:
+        detail = db.task_detail(task_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"读任务失败：{type(exc).__name__}: {exc}") from exc
+    if detail is None:
+        raise HTTPException(404, f"没有任务 {task_id}")
+
+    lines: list[str] = []
+    for key, rows in detail.items():
+        items = rows if isinstance(rows, list) else [rows]
+        for row in items:
+            lines.append(json.dumps({"_type": key, **row}, ensure_ascii=False, default=str))
+    body = "\n".join(lines) + "\n"
+    return PlainTextResponse(
+        body,
+        headers={"Content-Disposition": f'attachment; filename="task-{task_id}.jsonl"'},
+    )
+
+
 # ------------------------------------------------------------- 第 ④ 页：监控面板
 
 
@@ -575,6 +638,7 @@ def api_monitor() -> dict:
         "numbers": numbers,
         "alerts": alerts,
         "scanner": scanner.stats(),
+        "notify": notify.state(),
         "limits": {
             "loop": monitor.LOOP_LIMIT,
             "fail_streak": monitor.FAIL_STREAK_LIMIT,

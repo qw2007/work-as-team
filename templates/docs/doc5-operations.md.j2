@@ -1,0 +1,26 @@
+{# DOC5 构建 / 部署 / 监控日志。来源：阶段 5、6 的文档 ＋ 监控数字 ＋ 事件尾巴 #}
+# {{ docmap["DOC5"] }}：{{ task.title }}
+
+生成时间：{{ now }}
+
+## 监控数字（生成这一刻）
+
+| 指标 | 值 |
+| --- | --- |
+{% for k, v in numbers.items() -%}
+| {{ k }} | {{ v }} |
+{% endfor %}
+## 最近的账本事件
+
+| 时间 | 事件 | 盒子 | 阶段 |
+| --- | --- | --- | --- |
+{% for e in events_tail -%}
+| {{ e.ts }} | {{ e.kind }} | {{ e.box or "" }} | {{ e.stage or "" }} |
+{% endfor %}
+## 工程化与交付正文
+
+{{ stage_docs.get("eng") or "（工程化阶段没有产出文档）" }}
+
+---
+
+{{ stage_docs.get("deliver") or stage_docs.get("submit") or "（交付阶段没有产出文档）" }}

@@ -3,7 +3,8 @@
 **三种结局，不是两种**：pass / fail / skip。理由见 `db/init/001_schema.sql` 里
 `gate_runs` 的注释——「不适用」既不是通过也不是失败，压成任何一个都是撒谎。
 
-这个模块只管**命令门禁**（Q1–Q7）。Q8 的 LLM 评审要网关和提示词、Q9 的阈值判定
+这个模块管**命令门禁**（Q1–Q7）与**文本扫描门禁**（`scan`，例如 Kaggle 的
+`no-lb-read`：代码里不许出现 leaderboard 访问）。Q8 的 LLM 评审要网关和提示词、Q9 的阈值判定
 只是把前八条合成一个结论，两者都在 `app/judge.py`——和这里分开，是因为它们不碰沙箱，
 而这里只碰沙箱。
 
@@ -17,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -28,9 +30,11 @@ from .contract import TIERS
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 GATES_YAML = CONFIG_DIR / "gates.yaml"
 
-KINDS = ("command", "llm", "threshold")
+KINDS = ("command", "llm", "threshold", "scan")
 DEFAULT_TIMEOUT_S = 180   # 单条门禁。radon/pytest 在大仓库上会慢，但 3 分钟够不上任何真实项目
 OUTPUT_LIMIT = 4000       # 落库的尾巴。完整输出在容器日志里，这里只留能定位问题的那一段
+SCAN_FILE_LIMIT = 400_000 # 单个文件最多读这么多字符。扫描要的是「有没有那个词」，不是全文
+SCAN_HITS_PER_PATTERN = 3 # 每个模式最多报三处，够定位了
 
 
 class GateError(RuntimeError):
@@ -71,10 +75,18 @@ def _validate(doc: object, source: str) -> dict:
         if gid in seen:
             raise GateError(f"{where}.id 重复：{gid}")
         seen.add(gid)
-        if gid not in known:
-            # 门禁 id 必须和 registry 里的盒子对得上，否则卡片墙上没有它的位置，
-            # 控制台就永远看不见这条门禁在干什么。
-            raise GateError(f"{where}.id={gid!r} 不是 registry 里的 gate 盒子")
+
+        # 门禁在卡片墙上点亮哪一个盒子。默认就是它自己（Q1…Q10 与盒子同名），
+        # 但**领域门禁**（例如 Kaggle 的 no-lb-read）不是流程图上的盒子：规格 §9
+        # 不允许模板引入新盒子。这类门禁必须显式声明 `box:`，说明它的结论算在
+        # 哪一层——否则它在墙上没有位置，人在控制台永远看不见它在干活。
+        box = raw.get("box") or gid
+        if not isinstance(box, str) or box not in known:
+            raise GateError(
+                f"{where}: box={box!r} 不是 registry 里的 gate 盒子"
+                f"（{gid!r} 不是盒子名，所以这类门禁必须写 box: <盒子 id>）"
+            )
+        raw["box"] = box
         if not isinstance(raw.get("name"), str) or not raw["name"].strip():
             raise GateError(f"{where}.name 必须是非空字符串")
 
@@ -101,6 +113,19 @@ def _validate(doc: object, source: str) -> dict:
             if tier not in TIERS:
                 raise GateError(f"{where}.tier 必须是 {TIERS} 之一，收到 {tier!r}")
             raw["tier"] = tier
+        elif kind == "scan":
+            pats = raw.get("patterns")
+            if not isinstance(pats, list) or not pats:
+                raise GateError(f"{where}.patterns 必须是非空字符串数组")
+            for pat in pats:
+                if not isinstance(pat, str) or not pat.strip():
+                    raise GateError(f"{where}.patterns 里有空模式")
+                try:
+                    re.compile(pat)
+                except re.error as exc:
+                    # 正则在加载期编译一次。跑到一半才炸的话，那条门禁会变成
+                    # 「永远 pass」——比没有它更糟。
+                    raise GateError(f"{where}.patterns 里的 {pat!r} 不是合法正则：{exc}") from exc
         else:  # threshold
             req = raw.get("requires")
             if not isinstance(req, list) or not req:
@@ -172,6 +197,7 @@ def run_one(g: dict, *, task_id: int, mounts: dict, timeout: float | None = None
     result = _evaluate(g, exit_code, output)
     return {
         "gate": g["id"],
+        "box": g.get("box") or g["id"],
         "name": g["name"],
         "kind": g["kind"],
         "command": " ".join(g.get("command") or []),
@@ -180,6 +206,79 @@ def run_one(g: dict, *, task_id: int, mounts: dict, timeout: float | None = None
         "output": output[-OUTPUT_LIMIT:],
         "seconds": seconds,
     }
+
+
+def _texts(task_dir: Path, applies: list[str], documents: tuple[str, ...]) -> list[tuple[str, str]]:
+    """要扫描的 (来源标签, 正文)。
+
+    来源有两处：`applies` 声明的工作区路径（模型写的代码），和这一阶段的文档
+    （模型写的结论）。两处都要看——「代码去拉 leaderboard」与「答案里写着
+    『按 LB 调了参数』」是同一件事的两种形态。
+    """
+    out: list[tuple[str, str]] = []
+    for rel in applies:
+        target = task_dir / rel
+        files = [target] if target.is_file() else sorted(
+            p for p in target.rglob("*") if p.is_file()
+        ) if target.is_dir() else []
+        for f in files:
+            try:
+                out.append(
+                    (str(f.relative_to(task_dir)), f.read_text(encoding="utf-8", errors="replace")[:SCAN_FILE_LIMIT])
+                )
+            except OSError:
+                continue  # 二进制/权限问题：扫不了就不扫，不要因此判失败
+    for i, doc in enumerate(documents):
+        if doc:
+            out.append((f"document[{i}]", doc[:SCAN_FILE_LIMIT]))
+    return out
+
+
+def scan_one(g: dict, *, task_dir: Path, documents: tuple[str, ...] = ()) -> dict:
+    """跑一条 `scan` 门禁：在声明的文本里找模式，命中就失败。
+
+    判据只有一条：**声明过的词出现了没有**。所以 `applies` 要写得保守——把
+    文档也算进去的门禁很容易被「我们不看 LB」这种句子误伤。这条的写法是只扫
+    代码，文档里讨论「不看 leaderboard」是合法的、也是必要的。
+    """
+    started = time.monotonic()
+    applies = g.get("applies") or []
+    sources = _texts(task_dir, applies, documents)
+    seconds = round(time.monotonic() - started, 2)
+
+    base = {
+        "gate": g["id"],
+        "box": g.get("box") or g["id"],
+        "name": g["name"],
+        "kind": "scan",
+        "command": "scan " + " ".join(g.get("patterns") or []),
+        "seconds": seconds,
+    }
+
+    if not sources:
+        return {**base, "exit_code": None, "result": "skip",
+                "output": "没有可扫描的文本：" + ("、".join(applies) or "（未声明 applies）")}
+
+    hits: list[str] = []
+    for pattern in g.get("patterns") or []:
+        rx = re.compile(pattern, re.IGNORECASE)
+        per_pattern = 0
+        for label, text in sources:
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if per_pattern >= SCAN_HITS_PER_PATTERN:
+                    break
+                if rx.search(line):
+                    hits.append(f"{label}:{lineno}: {line.strip()[:160]}  ← /{pattern}/")
+                    per_pattern += 1
+            if per_pattern >= SCAN_HITS_PER_PATTERN:
+                break
+
+    if hits:
+        return {**base, "exit_code": 1, "result": "fail",
+                "output": ("命中 %d 处：\n" % len(hits) + "\n".join(hits))[:OUTPUT_LIMIT]}
+    return {**base, "exit_code": 0, "result": "pass",
+            "output": f"扫了 {len(sources)} 处文本，没有出现" + "、".join(
+                f"/{p}/" for p in (g.get("patterns") or []))}
 
 
 def run(
@@ -191,8 +290,9 @@ def run(
     iteration: int = 0,
     stop_on_fail: bool = True,
     path: Path | None = None,
+    documents: tuple[str, ...] = (),
 ) -> list[dict]:
-    """按顺序跑命令门禁。`llm` / `threshold` 那两种会被跳过（它们不归这个模块管）。
+    """按顺序跑命令与扫描门禁。`llm` / `threshold` 那两种会被跳过（不归这个模块管）。
 
     `stop_on_fail=True` 对应规格里那条箭头链（Q1 → Q2 → … → Q9）：第一条失败就把
     结论定了，后面的不再跑。省的不是时间，是**误导**——一份「格式化都没过」的代码上
@@ -204,13 +304,21 @@ def run(
         g = by_id.get(gid)
         if g is None:
             raise GateError(f"模板引用了不存在的门禁：{gid}")
-        if g["kind"] != "command":
+        if g["kind"] not in ("command", "scan"):
+            continue
+        if g["kind"] == "scan":
+            got = scan_one(g, task_dir=task_dir, documents=documents)
+            got["iteration"] = iteration
+            out.append(got)
+            if got["result"] == "fail" and stop_on_fail:
+                break
             continue
         ok, why = applicable(g, task_dir)
         if not ok:
             out.append(
                 {
                     "gate": g["id"],
+                    "box": g.get("box") or g["id"],
                     "name": g["name"],
                     "kind": g["kind"],
                     "command": " ".join(g.get("command") or []),

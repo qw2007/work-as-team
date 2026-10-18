@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交付物 · Work as Team</title>
+<!--
+  第 ⑥ 页（§9 的 L451）：已跑完的任务，以及它们的 DOC1–DOC8。
+
+  「交接文档 = 当前 task state 的导出」（规格 L191），所以：
+  - 这八份文档是 `artifacts` 表里的八行，不是另建一套存储；
+  - 它们记录的是**生成那一刻**的状态，页面上印着生成时间；
+  - 状态后来又变了（人批准、急停恢复、监控又报了一条），可以点「重新渲染」
+    就地更新——不需要重跑任务，那要花钱而且会改掉状态本身。
+-->
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav>
+    <a href="/">总览</a>
+    <a href="/approvals">审批</a>
+    <a href="/monitor">监控</a>
+    <a href="/kill">急停</a>
+    <a href="/deliverables" aria-current="page">交付物</a>
+    <a href="/config">配置</a>
+  </nav>
+  <span id="summary"></span>
+  <span id="pulse">同步中…</span>
+</header>
+
+<div id="error" hidden></div>
+
+<main>
+  <section class="block">
+    <h2>跑完的任务<span class="n" id="count">—</span></h2>
+    <p class="note">
+      只有 <code>status='done'</code> 的任务会出现在这里。选中一个，看它的八份交接文档，
+      或者把整条任务导出成 JSONL（一行一条记录，用 <code>_type</code> 区分）。
+    </p>
+    <table>
+      <thead><tr>
+        <th>任务</th><th>模板</th><th>最后阶段</th><th class="num">已花</th>
+        <th class="num">交接文档</th><th>更新</th><th>操作</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note" id="empty">还没有跑完的任务。</p>
+  </section>
+
+  <section class="block" id="view" hidden>
+    <h2 id="view-title">交接文档</h2>
+    <p class="note" id="view-note"></p>
+    <div id="doc-list" class="row" style="flex-wrap:wrap;gap:.4rem"></div>
+    <pre id="doc-body" class="body">（选一份文档）</pre>
+  </section>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function pill(text, kind) { return el("span", "pill " + (kind || ""), text); }
+function hhmmss(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("zh-CN", { hour12: false });
+}
+function showError(message) { const n = $("#error"); n.hidden = false; n.textContent = message; }
+function clearError() { $("#error").hidden = true; }
+
+let current = null;   // 当前选中的任务 id
+
+async function renderDocs(taskId) {
+  const res = await fetch("/api/task/" + taskId, { cache: "no-store" });
+  const data = await res.json();
+  if (!data.ok) { showError(data.detail || "读任务失败"); return; }
+  const docs = (data.artifacts || []).filter((a) => /^DOC[1-8]$/.test(a.kind));
+  const list = $("#doc-list");
+  clear(list);
+  if (!docs.length) {
+    list.appendChild(el("span", "note", "这个任务还没有交接文档——点「重新渲染」。"));
+  }
+  for (const a of docs) {
+    const btn = el("button", null, a.kind + " · " + a.name);
+    btn.onclick = () => showDoc(a.id, a.kind);
+    list.appendChild(btn);
+  }
+}
+
+async function showDoc(artifactId, kind) {
+  const res = await fetch("/api/artifact/" + artifactId, { cache: "no-store" });
+  const data = await res.json();
+  if (!data.ok) { showError(data.detail || "读文档失败"); return; }
+  $("#doc-body").textContent = "[" + kind + "] " + data.name + "\n\n" + (data.content || "");
+}
+
+async function rerender(taskId) {
+  const res = await fetch("/api/task/" + taskId + "/docs", { method: "POST" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+  clearError();
+  $("#view-note").textContent = "刚重新渲染了 " + data.written + " 份，记录的是这一刻的状态。";
+  renderDocs(taskId);
+}
+
+function select(taskId, title) {
+  current = taskId;
+  $("#view").hidden = false;
+  $("#view-title").textContent = "#" + taskId + " " + (title || "");
+  $("#view-note").textContent = "";
+  $("#doc-body").textContent = "（选一份文档）";
+  const again = el("button", null, "重新渲染");
+  again.onclick = () => rerender(taskId);
+  const jsonl = el("a", null, "下载 JSONL");
+  jsonl.href = "/api/task/" + taskId + "/jsonl";
+  const bar = $("#doc-list");
+  clear(bar);
+  bar.appendChild(again);
+  bar.appendChild(jsonl);
+  renderDocs(taskId);
+}
+
+function render(tasks) {
+  const body = $("#rows");
+  clear(body);
+  $("#count").textContent = tasks.length ? tasks.length + " 个" : "0";
+  $("#empty").hidden = tasks.length > 0;
+  for (const t of tasks) {
+    const tr = document.createElement("tr");
+    const first = document.createElement("td");
+    const link = el("a", null, "#" + t.id + " " + (t.title || ""));
+    link.href = "/task/" + t.id;
+    first.appendChild(link);
+    tr.appendChild(first);
+    tr.appendChild(el("td", null, t.template || "—"));
+    tr.appendChild(el("td", null, t.stage || "—"));
+
+    const money = el("td", null, "$" + (t.spent_usd || 0).toFixed(4));
+    money.className = "num";
+    tr.appendChild(money);
+
+    const docs = el("td", null, String(t.docs || 0) + " / 8");
+    docs.className = "num";
+    tr.appendChild(docs);
+
+    tr.appendChild(el("td", "detail", hhmmss(t.updated_at)));
+
+    const cell = document.createElement("td");
+    const open = el("button", null, "看交接文档");
+    open.onclick = () => select(t.id, t.title);
+    cell.appendChild(open);
+    tr.appendChild(cell);
+
+    body.appendChild(tr);
+  }
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/api/deliverables?t=" + Date.now(), { cache: "no-store" });
+    const data = await res.json();
+    if (!data.ok) { showError(data.detail || "读交付物失败"); return; }
+    render(data.tasks || []);
+    $("#summary").textContent = "已交付 " + (data.tasks || []).length + " 个";
+    const pulse = $("#pulse");
+    pulse.textContent = "已同步 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    pulse.className = "";
+  } catch (err) {
+    const pulse = $("#pulse");
+    pulse.textContent = "失联";
+    pulse.className = "stale";
+    showError("轮询失败：" + err);
+  }
+}
+
+tick();
+setInterval(tick, 5000);
+</script>
+</body>
+</html>

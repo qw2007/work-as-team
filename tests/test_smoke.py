@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十四件事：
+它证明十七件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -19,6 +19,9 @@
  12. 阶段出口只挂本阶段那个 human 盒子，挂错在**加载时**就被拒（D6）
  13. 监控的四个探测器与四个视图都在，阈值没被改掉，指标是 Prometheus 认的格式（D7）
  14. 急停的四层作用域各管各的，缺目标 / 匿名 / 错作用域都被拒（D7）
+ 15. 领域模板：Kaggle 仍是六阶段，no-lb-read 挂在验证与提交上（D8）
+ 16. 交接文档 DOC1–DOC8 八份模板都能严格渲染（找不到的键直接抛）（D8）
+ 17. 通知分发认识两个渠道，没配凭据时记 skipped，凭据不进页面（D8）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -35,12 +38,16 @@
 这里全部的检查，这和前面几条是同一类问题。
 第 14 条同样是「拒绝」那一类：急停的错法都很安静。一条没有目标的 task 级旗子会
 报告成功，然后什么都没停，而人已经不再盯屏幕了。
+第 15 条是领域模板：模板不能改图结构，所以它能错的地方只有「内容」——阶段 id
+写错、门禁引用不存在的 id、prompt 路径写错、`replaces` 声明错。前三种都会在真
+跑到那个阶段时才炸（或者更糟：墙上某盏灯永远不亮），在这里先炸掉。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -48,8 +55,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import (agent, contract, db, gates, gateway, judge, kill, monitor,  # noqa: E402
-                 policies, prompts, registry, sandbox, templates, worker)
+import jinja2  # noqa: E402
+from app import (agent, contract, db, docs, gates, gateway, judge, kill, monitor,  # noqa: E402
+                 notify, policies, prompts, registry, sandbox, templates, worker)
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -312,7 +320,10 @@ gate_doc = gates.load()
 check(bool(gate_doc.get("gates")), "gates.yaml 里必须有门禁")
 box_kind = {b.id: b.kind for b in registry.BOXES}
 for g in gate_doc["gates"]:
-    check(box_kind.get(g["id"]) == "gate", f"门禁 {g['id']} 必须是 registry 里的 gate 盒子")
+    # 门禁的结论必须落在某个 gate 盒子上，否则它在墙上没有位置、人在控制台看不见它。
+    # 领域门禁（no-lb-read）不是盒子，所以它要靠 `box:` 显式指一个。
+    home = g.get("box") or g["id"]
+    check(box_kind.get(home) == "gate", f"门禁 {g['id']} 的结论落在 {home} 上，那不是 gate 盒子")
     check(g["kind"] in gates.KINDS, f"门禁 {g['id']} 的 kind 非法：{g['kind']}")
 
 # 模板引用的门禁必须真的存在。查不到的话，要等真跑到 dev 阶段才会发现。
@@ -374,6 +385,36 @@ rejects_gates(
     "threshold referencing a gate declared after it",
 )
 print(f"ok  gates          {len(gate_doc['gates'])} 条门禁，3 种坏门禁集被拒")
+
+# scan 门禁（`no-lb-read`）：它不看退出码，只看「声明过的词出现了没有」。
+# 这种判据最容易写成「永远 pass」——词写错了、扫的目录不存在、正则写坏了，
+# 三种都不会报错。所以三种情况都要有断言。
+nl = gates.gate("no-lb-read")
+check(nl["kind"] == "scan", "no-lb-read 必须是 scan 门禁")
+check(nl["box"] == "Q8", "no-lb-read 的结论算在 Q8（它不是流程图上自己的盒子）")
+check(bool(nl["patterns"]), "no-lb-read 必须有模式")
+check(nl["applies"] == ["src"], "no-lb-read 只扫代码：文档里讨论「不看 LB」是合法的")
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    empty = gates.scan_one(nl, task_dir=root)
+    check(empty["result"] == "skip", "没有 src 目录时 scan 门禁必须判 skip，不是 pass")
+    (root / "src").mkdir()
+    (root / "src" / "clean.py").write_text("x = 1\n", encoding="utf-8")
+    clean = gates.scan_one(nl, task_dir=root)
+    check(clean["result"] == "pass", "干净代码必须 pass")
+    (root / "src" / "cheat.py").write_text(
+        "import requests\nurl = 'https://kaggle.com/c/x/leaderboard'\n", encoding="utf-8")
+    hit = gates.scan_one(nl, task_dir=root)
+    check(hit["result"] == "fail", "代码里出现 leaderboard 必须 fail")
+    check("cheat.py:2" in hit["output"], f"失败输出要带文件名与行号，实际：{hit['output']!r}")
+    check("clean.py" not in hit["output"], "失败输出不该把干净文件也列出来")
+# 文档是另一处来源：结论里写着「按 LB 调的参」和代码里去拉是同一件事。
+with tempfile.TemporaryDirectory() as tmp:
+    doc_hit = gates.scan_one(nl, task_dir=Path(tmp), documents=("我们按 leaderboard 调了参数",))
+    check(doc_hit["result"] == "fail", "documents 里的模式也必须被扫到")
+    doc_clean = gates.scan_one(nl, task_dir=Path(tmp), documents=("本方案不读排行榜，全部用本地 CV。",))
+    check(doc_clean["result"] == "pass", "中文「排行榜」不是模式，不该误伤")
+print("ok  scan          no-lb-read 扫代码也扫文档；空目录 skip，命中报行号")
 
 rule_doc = policies.load()
 check(len(rule_doc) == 4, f"policies.yaml 必须有 4 条规则，实际 {len(rule_doc)}")
@@ -507,14 +548,14 @@ def test_add() -> None:
     assert add(1, 2) == 3
 ```
 """
-docs, files = agent._split_files(reply)
+doc_text, files = agent._split_files(reply)
 check(len(files) == 2, f"两个文件块应该切出 2 个文件，实际 {len(files)}")
 check([f.path for f in files] == ["src/sample.py", "tests/test_sample.py"],
       f"路径不对：{[f.path for f in files]}")
 check(files[0].content.startswith("def add("), "第一个文件的内容不带开头的空行")
 check(files[0].content.endswith("\n"), "文件内容要以换行结尾")
-check("```file:" not in docs, "文件块要从文档正文里切掉，否则下游会把它当说明文字读")
-check("# 开发记录" in docs and "先说明方案" in docs, "文档正文不能被切坏")
+check("```file:" not in doc_text, "文件块要从文档正文里切掉，否则下游会把它当说明文字读")
+check("# 开发记录" in doc_text and "先说明方案" in doc_text, "文档正文不能被切坏")
 
 # 越界的路径一律不落盘：绝对路径、`..`、空路径。
 bad = """```file: /etc/passwd
@@ -724,6 +765,129 @@ check(hasattr(worker.Worker, "_cancel"), "worker 要有一个把任务停在原�
 for path in ("/kill", "/api/kill", "/api/kill/{cancel_id}/resume"):
     check(path in routes, f"急停 {path} 不在路由表里")
 print("ok  kill         四层作用域各管各的，5 种写错的急停被拒")
+
+# --- 15. 领域模板：Kaggle（D8） ----------------------------------------------
+# 模板不能改图结构（规格 L449），所以这一节验的是「换内容不换骨架」：
+# 阶段数还是六个、每个序号仍然对应一个能点灯的盒子、门禁引用的 id 都真的存在。
+kt = templates.load_template("kaggle")
+check(
+    [s["id"] for s in kt["stages"]] == ["goal", "design", "experiment", "evaluate", "eng", "submit"],
+    f"kaggle 的六个阶段 id 不对：{[s['id'] for s in kt['stages']]}",
+)
+for i, stage in enumerate(kt["stages"], 1):
+    check(worker.entry_box(i) is not None,
+          f"kaggle 第 {i} 个阶段（{stage['id']}）必须仍能映射到一个盒子——模板不许改图结构")
+    for gid in stage.get("gates") or []:
+        check(gid in by_gate_id, f"kaggle 的 {stage['id']} 引用了不存在的门禁 {gid}")
+    # 每个阶段都要能加载自己的 prompt：路径写错的话，要等真跑到那一步才会炸。
+    body, version, sha = prompts.load(stage["prompt"])
+    check(bool(body.strip()) and int(version) >= 1 and len(sha) == 64,
+          f"kaggle 的 {stage['id']} 读不出 prompt：{stage['prompt']}")
+
+check("no-lb-read" in kt["stages"][3]["gates"],
+      "验证阶段必须带 no-lb-read —— 那是规格第 11 条整改的机制")
+check(kt["stages"][3]["gates"].index("no-lb-read") < kt["stages"][3]["gates"].index("Q8"),
+      "no-lb-read 必须排在 Q8/Q9 之前：stop_on_fail 才不会白烧一次评审调用")
+check(kt["stages"][5]["gates"] == ["no-lb-read"], "提交阶段也要扫一次：提交前是最后一次能拦住它的地方")
+for stage, replaced in (("experiment", "prototype"), ("evaluate", "dev"), ("submit", "deliver")):
+    got = next(s for s in kt["stages"] if s["id"] == stage)
+    check(got.get("replaces") == [replaced],
+          f"{stage} 要声明 replaces: [{replaced}]，把「它换掉了主干的谁」写进数据")
+print("ok  kaggle        六阶段照旧，验证与提交都挂了 no-lb-read，prompt 全读得出来")
+
+# --- 16. 交接文档 DOC1–DOC8（D8） ---------------------------------------------
+# 这一节的赌注在「模板里有 typo」上：Jinja2 默认把未定义的变量渲染成空串，
+# 一份缺了标题、缺了表格的交接文档看起来仍然像一份文档。所以这里用
+# StrictUndefined 渲染一遍——找不到的键直接抛，而不是悄悄变成空白。
+check([kind for kind, _, _ in docs.DOCS] == ["DOC%d" % i for i in range(1, 9)],
+      "交接文档必须是 DOC1–DOC8 八份，顺序按规格 L180–L183")
+for kind, title, template in docs.DOCS:
+    check(title.strip() != "", f"{kind} 必须有标题")
+    check((docs.DOCS_DIR / template).is_file(), f"{kind} 的模板 {template} 不存在")
+    check(docs.NAMES[kind].endswith(".md"), f"{kind} 导出名必须是 markdown")
+check(set(docs.DOCMAP) == {"DOC%d" % i for i in range(1, 9)}, "DOCMAP 必须覆盖八份")
+
+fake = {
+    "docmap": docs.DOCMAP,
+    "now": "2026-10-17 00:00:00",
+    "task": {"id": 1, "title": "冒烟", "template": "default", "stage": "deliver",
+             "status": "done", "waiting_approval": None, "budget_usd": 20.0, "spent_usd": 0.01},
+    "stages": [{"id": "goal", "name": "目标", "accept": "能判真假"}],
+    "stage_docs": {"goal": "正文", "design": "正文", "prototype": "正文", "dev": "正文",
+                   "eng": "正文", "deliver": "正文"},
+    "files": [{"stage": "dev", "path": "src/a.py", "name": "a.py", "chars": 12}],
+    "artifacts": [{"kind": "document", "name": "goal.md", "stage": "goal", "chars": 4}],
+    "gates": [{"iteration": 0, "gate": "Q1", "kind": "command", "exit_code": 0,
+               "result": "pass", "seconds": 1.2}],
+    "numbers": {"tasks": 1},
+    "events_tail": [{"ts": "2026-10-17 00:00:00", "kind": "stage.start", "box": "G1", "stage": "goal"}],
+    "decisions": [{"ts": "2026-10-17 00:00:00", "kind": "route", "actor": "auto",
+                   "reason": "前进", "payload": "{}"}],
+    "cancels": [{"ts": "2026-10-17 00:00:00", "scope": "task", "target": "1", "actor": "我",
+                 "reason": "测试", "active": True, "resumed_at": None, "resume_actor": None}],
+    "counts": {"document": 1, "file": 1, "gates": 1, "events": 1, "decisions": 1, "spans": 1},
+    "debt": ["[2026-10-17] policy：某许可证转人"],
+}
+strict = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(str(docs.DOCS_DIR)),
+    autoescape=False, keep_trailing_newline=True, undefined=jinja2.StrictUndefined,
+)
+for kind, _title, template in docs.DOCS:
+    try:
+        body = strict.get_template(template).render(**fake)
+    except jinja2.TemplateError as exc:
+        check(False, f"{kind} 渲染失败：{exc}")
+        continue
+    text = body.strip()
+    check(text.startswith("# "), f"{kind} 渲染出来必须以一级标题开头")
+    check(len(text) > 40, f"{kind} 只有 {len(text)} 字符，不像一份交接文档")
+for name in ("replace_docs", "done_tasks", "stage_documents"):
+    check(name in dir(db), f"db.{name} 必须存在（交接文档的存储层）")
+for path in ("/deliverables", "/api/deliverables",
+             "/api/task/{task_id}/docs", "/api/task/{task_id}/jsonl"):
+    check(path in routes, f"交付物 {path} 不在路由表里")
+check(hasattr(worker.Worker, "run_task"), "worker 负责在任务完成时生成交接文档")
+print("ok  docs          DOC1–DOC8 八份模板都能严格渲染，导出与四个接口都在")
+
+# --- 17. 通知分发 MON6（D8） ---------------------------------------------------
+# 这一节钉住三件事：系统认识哪些渠道、没配凭据时那一行是 `skipped` 而不是不写、
+# 以及页面拿到的说明里不许出现凭据。
+check(tuple(notify.CHANNELS) == ("web", "telegram"), "MON6 认识 web 与 telegram 两个渠道")
+check(notify.channels() == ["web", "telegram"], "channels() 是「认识的」，不是「能用的」")
+check(notify.channels() is not notify.channels(), "channels() 返回副本，调用方改不坏模块状态")
+
+saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")}
+try:
+    for key in saved:
+        os.environ.pop(key, None)
+    empty = notify.state()
+    check(empty["telegram"]["ok"] is False, "没配时 telegram.ok 必须是 False")
+    check("没配" in empty["telegram"]["detail"], "没配时要说清是没配，不是『正常』")
+    check(empty["enabled"] == ["web"], "没配时只有 web 能投递")
+
+    os.environ["TELEGRAM_BOT_TOKEN"] = "123456:AAH-secret-token"
+    os.environ["TELEGRAM_CHAT_ID"] = "9988776655"
+    full = notify.state()
+    check(full["telegram"]["ok"] is True, "两个都配了才 ok")
+    check(full["enabled"] == ["web", "telegram"], "配好之后 telegram 才进 enabled")
+    check(full["telegram"]["target"] == "…6655", "chat id 只留后四位")
+    blob = json.dumps(full, ensure_ascii=False)
+    check("AAH-secret-token" not in blob, "页面上的说明里不许出现 bot token")
+    check("9988776655" not in blob, "chat id 也不许原样出现")
+
+    os.environ.pop("TELEGRAM_CHAT_ID", None)
+    half = notify.state()
+    check(half["telegram"]["ok"] is False and "只配了一半" in half["telegram"]["detail"],
+          "只配一半必须说出来，而不是当作已配置")
+finally:
+    for key, value in saved.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
+check(notify.channels() == ["web", "telegram"], "恢复现场后渠道清单不变")
+print("ok  notify       web + telegram 两个渠道，没配时是 skipped，凭据不进页面")
 
 print()
 if failures:
