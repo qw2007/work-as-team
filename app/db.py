@@ -20,7 +20,10 @@ from .config import get_settings
 
 # 建表脚本 db/init/001_schema.sql 的产物。健康检查按这个名字表核对，
 # 而不是「有几张表」——LiteLLM 用的是同一个 database，它会加自己的表。
-TABLES = ("tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs")
+TABLES = (
+    "tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs",
+    "alerts", "notifications", "cancels",
+)
 
 _pool: ConnectionPool | None = None
 
@@ -720,3 +723,277 @@ def stage_artifact(task_id: int, stage: str, timeout: float = 3.0) -> dict | Non
     if row is None:
         return None
     return {"stage": row[0], "name": row[1], "content": row[2]}
+
+
+# --------------------------------------------------------------------- D7 监控
+# 这里的每个函数都只做一次往返。监控是唯一「每 60 秒无条件跑一遍」的代码路径，
+# 一个探测器一次查询叠加起来会在 8 GiB 的机器上变成噪音。
+
+
+def upsert_alert(
+    *,
+    kind: str,
+    dedup_key: str,
+    severity: str = "warn",
+    task_id: int | None = None,
+    stage: str | None = None,
+    detail: dict | None = None,
+    silence_minutes: float = 10.0,
+    timeout: float = 3.0,
+) -> dict:
+    """告警去重与合并（MON5）。
+
+    静默窗口内同一个 `dedup_key` 再响一次**不新增行**：`count +1`、`last_ts` 推后，
+    返回 `created=False`。理由写在 001_schema.sql 那张表的注释里——告警风暴不是
+    「更详细」，它会把真正的告警淹掉。
+
+    先用 UPDATE ... RETURNING 试吞，吞不到才 INSERT：两条语句一次往返，
+    而且并发下最多两个扫描器同时 INSERT 同一个 key（`db/monitor` 只有一个线程，
+    这里不为它加锁）。
+    """
+    payload = Jsonb(detail or {})
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE alerts
+                   SET count = count + 1, last_ts = now(), detail = %s
+                 WHERE dedup_key = %s AND state = 'open'
+                   AND last_ts > now() - (%s * interval '1 minute')
+                RETURNING id, count
+                """,
+                (payload, dedup_key, silence_minutes),
+            )
+            row = cur.fetchone()
+            if row is not None:
+                return {"alert_id": row[0], "count": row[1], "created": False}
+            cur.execute(
+                """
+                INSERT INTO alerts (kind, severity, task_id, stage, dedup_key, detail)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (kind, severity, task_id, stage, dedup_key, payload),
+            )
+            return {"alert_id": cur.fetchone()[0], "count": 1, "created": True}
+
+
+def add_notification(
+    *,
+    alert_id: int | None,
+    channel: str = "web",
+    target: str | None = None,
+    status: str = "sent",
+    note: str | None = None,
+    timeout: float = 3.0,
+) -> int:
+    """一条通知（MON6）。D7 只有 `web` 渠道——页面就是通知本身。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO notifications (alert_id, channel, target, status, note)
+                VALUES (%s, %s, %s, %s, %s) RETURNING id
+                """,
+                (alert_id, channel, target, status, note),
+            )
+            return cur.fetchone()[0]
+
+
+def recent_alerts(limit: int = 20, timeout: float = 3.0) -> list[dict]:
+    """最近的告警，新的在前。页面上要能看出「这一条响过几次、最后一次是什么时候」。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, ts, last_ts, count, kind, severity, task_id, stage, state, detail
+                FROM alerts ORDER BY last_ts DESC LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+    return [
+        {
+            "id": r[0], "ts": r[1].isoformat(), "last_ts": r[2].isoformat(), "count": r[3],
+            "kind": r[4], "severity": r[5], "task_id": r[6], "stage": r[7],
+            "state": r[8], "detail": r[9],
+        }
+        for r in rows
+    ]
+
+
+def monitor_numbers(timeout: float = 5.0) -> dict:
+    """页面 ④ 与 `/metrics` 共用的那一份数字，一次往返。
+
+    共用是为了让两处读到的不是两个时刻的宇宙：`/metrics` 被 Prometheus 刮一次、
+    页面被浏览器轮询一次，如果它们各自算一遍，「面板上 3 个在跑、指标里 2 个」
+    这种对话会反复发生。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                  (SELECT count(*) FROM tasks),
+                  (SELECT count(*) FROM tasks WHERE status = 'queued'),
+                  (SELECT count(*) FROM tasks WHERE status = 'running'),
+                  (SELECT count(*) FROM tasks WHERE waiting_approval IS NOT NULL),
+                  (SELECT count(*) FROM tasks WHERE status = 'done'),
+                  (SELECT count(*) FROM tasks WHERE status = 'failed'),
+                  (SELECT count(*) FROM tasks WHERE status = 'cancelled'),
+                  (SELECT count(*) FROM runs),
+                  (SELECT count(*) FROM spans),
+                  (SELECT count(*) FROM events),
+                  (SELECT count(*) FROM decisions),
+                  (SELECT count(*) FROM decisions WHERE kind IN ('circuit', 'escalate')),
+                  (SELECT coalesce(sum(cost_usd), 0) FROM spans WHERE ts >= date_trunc('day', now())),
+                  (SELECT coalesce(sum(cost_usd), 0) FROM spans),
+                  (SELECT count(*) FROM gate_runs WHERE result = 'fail'),
+                  (SELECT count(*) FROM gate_runs WHERE result = 'pass'),
+                  (SELECT count(*) FROM alerts WHERE state = 'open'),
+                  (SELECT count(*) FROM alerts WHERE state = 'open' AND severity = 'high'),
+                  (SELECT count(*) FROM notifications),
+                  (SELECT coalesce(max(max_iteration), 0) FROM mon_task_health),
+                  (SELECT coalesce(max(streak), 0) FROM mon_fail_streak),
+                  (SELECT coalesce(sum(bad_runs), 0) FROM mon_task_health)
+                """
+            )
+            r = cur.fetchone()
+    keys = (
+        "tasks", "queued", "running", "waiting", "done", "failed", "cancelled",
+        "runs", "spans", "events", "decisions", "circuits",
+        "cost_today_usd", "cost_total_usd",
+        "gates_failed", "gates_passed", "alerts_open", "alerts_high",
+        "notifications", "max_iteration", "max_fail_streak", "bad_runs",
+    )
+    return {k: (float(v) if k.startswith("cost_") else int(v or 0)) for k, v in zip(keys, r)}
+
+
+# ----------------------------------------------------------------- D7 紧急终止
+# `cancels` 是一张**只追加**的旗子表：一行 = 一次终止决定，`active=false` 才是撤销。
+# 不删行是因为「谁在什么时候停过、后来谁恢复的」本身就是要留下来的东西
+# —— 急停之后追责的第一个问题永远是「当时是谁停的」。
+
+
+def add_cancel(
+    *,
+    scope: str,
+    target: str | None,
+    actor: str,
+    reason: str = "",
+    timeout: float = 3.0,
+) -> int:
+    """插一条终止旗子。`target` 的含义随 `scope` 变：task → 任务 id，branch → 阶段名。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO cancels (scope, target, actor, reason)
+                VALUES (%s, %s, %s, %s) RETURNING id
+                """,
+                (scope, target, actor, reason),
+            )
+            return cur.fetchone()[0]
+
+
+def active_cancels(timeout: float = 3.0) -> list[dict]:
+    """所有还在生效的旗子。worker 每次调用前查这一份，页面也显示这一份。
+
+    整张表最多几行（人亲手点出来的），所以不做缓存：缓存唯一的作用是让
+    「点了急停但还在跑」变成可能。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, ts, scope, target, actor, reason
+                FROM cancels WHERE active ORDER BY id
+                """
+            )
+            rows = cur.fetchall()
+    return [
+        {"id": r[0], "ts": r[1].isoformat(), "scope": r[2], "target": r[3],
+         "actor": r[4], "reason": r[5]}
+        for r in rows
+    ]
+
+
+def recent_cancels(limit: int = 20, timeout: float = 3.0) -> list[dict]:
+    """历史（含已恢复的），页面下半部分用。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, ts, scope, target, actor, reason, active, resumed_at, resume_actor
+                FROM cancels ORDER BY id DESC LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+    return [
+        {"id": r[0], "ts": r[1].isoformat(), "scope": r[2], "target": r[3], "actor": r[4],
+         "reason": r[5], "active": r[6],
+         "resumed_at": r[7].isoformat() if r[7] else None, "resume_actor": r[8]}
+        for r in rows
+    ]
+
+
+def resume_cancel(cancel_id: int, *, actor: str, timeout: float = 3.0) -> bool:
+    """撤销一条旗子。返回 False 表示它本来就不在生效（重复点、或已被别人恢复）。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE cancels SET active = false, resumed_at = now(), resume_actor = %s
+                 WHERE id = %s AND active
+                """,
+                (actor, cancel_id),
+            )
+            return cur.rowcount > 0
+
+
+def requeue_cancelled(*, scope: str, target: str | None, timeout: float = 3.0) -> int:
+    """把被这条旗子停下的任务放回队列，返回放回了几个。
+
+    只动 `status='cancelled'` 的行：`failed` 和 `done` 不该因为一次「恢复」而重跑
+    —— 恢复的意思是「继续之前被我叫停的事」，不是「把失败过的重新试一遍」。
+    """
+    where = {
+        "task": "id = %s",
+        "branch": "stage = %s",
+        "project": "true",
+        "system": "true",
+    }[scope]
+    params: tuple = () if where == "true" else (target,)
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"UPDATE tasks SET status = 'queued', waiting_approval = NULL, updated_at = now() "
+                f"WHERE status = 'cancelled' AND {where}",
+                params,
+            )
+            return cur.rowcount
+
+
+def stop_tasks(*, scope: str, target: str | None, timeout: float = 3.0) -> int:
+    """把这条旗子管得到的、**还没在跑**的任务立刻标成 cancelled，返回改了几个。
+
+    只管 `queued` 与 `waiting_approval`：在跑的那一个 worker 手里，它会在下一次
+    调用前自己看见旗子并收尾（那里才知道这个阶段已经花了多少钱）。在这里把它改成
+    cancelled 会让 worker 的收尾写回一个不一致的状态。
+    """
+    where = {
+        "task": "id = %s",
+        "branch": "stage = %s",
+        "project": "true",
+        "system": "true",
+    }[scope]
+    params: tuple = () if where == "true" else (target,)
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"UPDATE tasks SET status = 'cancelled', waiting_approval = NULL, updated_at = now() "
+                f"WHERE status IN ('queued', 'waiting_approval') AND {where}",
+                params,
+            )
+            return cur.rowcount

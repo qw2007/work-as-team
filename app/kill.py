@@ -1,0 +1,116 @@
+"""紧急终止（规格 L79：分层终止 ＋ 检查点保存 ＋ 恢复入口）。
+
+三个事实决定了这个模块的形状：
+
+1. `cancels` 是**人的决定**，不是流水线的状态。所以它是一张只追加的旗子表，
+   `active=false` 才是撤销，行永远不删 —— 急停之后第一个问题永远是「当时谁停的」。
+2. 判据必须能在**每次 LLM / 容器调用之前**廉价地问一遍（规格原文）。所以它是
+   一条 SELECT ＋ 几行内存比较，而且**不缓存**：缓存唯一的作用是让「点了急停、
+   但它还在跑」变成可能，而那时候人正在盯着屏幕等它停。
+3. 四层作用域里 `project` 与 `system` 不需要目标（所有东西都停），
+   `task` 与 `branch` 必须有 —— 一个没有目标的 `task` 级急停是「停了零个任务」，
+   那比报错更糟：它会让人以为已经停了。
+
+这个模块只回答「该不该停」。停在哪、停下时记什么账，由 worker 决定。
+"""
+
+from __future__ import annotations
+
+from . import db
+
+SCOPES = ("task", "branch", "project", "system")
+
+SCOPE_HELP = {
+    "task": "一个任务（目标 = 任务 id）",
+    "branch": "一个阶段（目标 = 阶段名，如 dev）",
+    "project": "整个项目（本项目只有一个，等于全系统）",
+    "system": "全系统",
+}
+
+
+def _matches(row: dict, task_id: int, stage: str | None) -> bool:
+    """一条旗子管不管得到这个任务的这个阶段。
+
+    纯内存比较，不改任何东西 —— 这样它能被测试直接调用，不用起数据库。
+    """
+    scope = row.get("scope")
+    if scope in ("project", "system"):
+        return True
+    if scope == "task":
+        return str(row.get("target")) == str(task_id)
+    if scope == "branch":
+        return stage is not None and row.get("target") == stage
+    return False
+
+
+def stop_reason(task_id: int, stage: str | None = None) -> str | None:
+    """现在有没有一条生效的旗子管得到它。有就返回一句人话，没有返回 None。
+
+    worker 在每次 `agent.run_stage` 与 `gates.run` 之前调一次。一次 SELECT 读全表
+    （这张表最多几行，都是人手点出来的），再在内存里比较。
+    """
+    for row in db.active_cancels():
+        if _matches(row, task_id, stage):
+            who = row.get("actor") or "?"
+            why = f"：{row['reason']}" if row.get("reason") else ""
+            return f"被急停（{row['scope']} {row.get('target') or '全部'}，{who}{why}）"
+    return None
+
+
+def cancel(*, scope: str, target: str | None, actor: str, reason: str = "") -> dict:
+    """插一条旗子，并把**还没在跑**的任务立刻标成 cancelled。
+
+    只标 `queued` 与 `waiting_approval`：在跑的那一个在 worker 手里，它会在下一次
+    调用前自己看见旗子并收尾（只有那里知道这个阶段已经花了多少钱）。在这里替它
+    改状态，worker 的收尾会写回一个不一致的账。
+    """
+    scope = (scope or "").strip()
+    target = (target or "").strip() or None
+    actor = (actor or "").strip()
+    if scope not in SCOPES:
+        raise ValueError(f"作用域只能是 {' / '.join(SCOPES)}，收到 {scope!r}")
+    if not actor:
+        raise ValueError("必须写清楚是谁停的：账本里要有『谁决定的』")
+    if scope in ("task", "branch") and not target:
+        raise ValueError(f"{scope} 级急停必须有目标（{SCOPE_HELP[scope]}）")
+    if scope == "task" and not str(target).isdigit():
+        raise ValueError(f"task 级急停的目标必须是任务 id，收到 {target!r}")
+
+    cancel_id = db.add_cancel(scope=scope, target=target, actor=actor, reason=reason)
+    stopped = db.stop_tasks(scope=scope, target=target)
+    db.add_decision(
+        "kill", actor, reason or f"{scope} {target or '全部'} 急停",
+        cancel_id=cancel_id, scope=scope, target=target, stopped=stopped,
+    )
+    db.add_event("kill", box="KS", cancel_id=cancel_id, scope=scope,
+                 target=target, stopped=stopped)
+    return {"cancel_id": cancel_id, "scope": scope, "target": target, "stopped": stopped}
+
+
+def resume(cancel_id: int, *, actor: str) -> dict:
+    """撤销一条旗子，并把被它停下的任务放回队列。
+
+    恢复**不重跑失败过的**（`failed` / `done` 不动）：恢复的意思是「继续之前被我叫停
+    的事」。把失败过的也放回去，会让一次手滑的急停变成一串重试账单。
+    """
+    actor = (actor or "").strip()
+    if not actor:
+        raise ValueError("必须写清楚是谁恢复的")
+    row = next((r for r in db.recent_cancels(100) if r["id"] == cancel_id), None)
+    if row is None:
+        raise LookupError(f"没有 id 为 {cancel_id} 的终止记录")
+    if not db.resume_cancel(cancel_id, actor=actor):
+        return {"changed": False, "cancel_id": cancel_id, "back": 0,
+                "detail": "这条旗子本来就不在生效（可能已经被别人恢复）"}
+    back = db.requeue_cancelled(scope=row["scope"], target=row["target"])
+    db.add_decision(
+        "resume", actor, f"恢复 {row['scope']} {row['target'] or '全部'}",
+        cancel_id=cancel_id, back=back,
+    )
+    db.add_event("kill.resume", box="KS", cancel_id=cancel_id, back=back)
+    return {"changed": True, "cancel_id": cancel_id, "back": back}
+
+
+def state() -> dict:
+    """页面 ⑦ 要的一份快照：生效中的旗子 ＋ 历史。"""
+    return {"active": db.active_cancels(), "history": db.recent_cancels(20)}

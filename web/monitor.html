@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>监控面板 · Work as Team</title>
+<!--
+  第 ④ 页（§9）：MON1–MON8 与 20/10/5/1% 四道线。
+
+  这一页最容易骗人的地方是「它看起来正常」。监控线程死了以后，页面还在显示
+  上一次的数字，而人看不出来那是十秒前的还是十小时前的。所以页面顶部必须显示
+  扫描器自己的心跳（扫过几轮、最近一次什么时候），并且把「监控活着」当成一条
+  数据而不是一句承诺。
+
+  另一处诚实：MON2 那格的余额来自网关自报。这一版网关没接数据库，读不到——
+  页面上就写「未知」和原文报错，不画一条看起来在工作的余额条。
+-->
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav>
+    <a href="/">总览</a>
+    <a href="/approvals">审批</a>
+    <a href="/monitor" aria-current="page">监控</a>
+    <a href="/kill">急停</a>
+    <a href="/config">配置</a>
+  </nav>
+  <span id="summary"></span>
+  <span id="pulse">同步中…</span>
+</header>
+
+<div id="error" hidden></div>
+
+<main>
+  <section class="block">
+    <h2>监控八个盒子<span class="n" id="scanner">—</span></h2>
+    <p class="note">
+      不是八个服务，是 <code>events</code> 表 ＋ 四个视图 ＋ 一分钟扫一遍的线程 ＋
+      <code>alerts</code>/<code>notifications</code> 两张表（规格 §3.4 的实现形态）。
+      每一格下面的数字就是它「确实在工作」的证据。
+    </p>
+    <div class="grid" id="boxes"></div>
+  </section>
+
+  <section class="block">
+    <h2>四道线：20 / 10 / 5 / 1%</h2>
+    <p class="note">
+      规格 §3.11 的冻结修正把这四道线交给 LiteLLM 自己的 <code>max_budget</code> /
+      <code>rpm</code> / <code>fallbacks</code>，<strong>不自建额度监控器</strong>——
+      所以这里不画余额条，只显示网关自报的结果。读不到就说读不到。
+    </p>
+    <table>
+      <thead><tr><th>来源</th><th>状态</th><th class="num">已花</th><th class="num">上限</th></tr></thead>
+      <tbody id="limits"></tbody>
+    </table>
+  </section>
+
+  <section class="block">
+    <h2>最近的告警<span class="n" id="alertCount">—</span></h2>
+    <p class="note">
+      同一个 <code>dedup_key</code> 在静默窗口内再响一次不会新增行，只把
+      <strong>次数加一</strong>并把「最近」推后——告警风暴不是「更详细」，
+      它会把真正的告警淹掉。
+    </p>
+    <table>
+      <thead><tr>
+        <th>最近</th><th>类型</th><th>严重</th><th class="num">次数</th>
+        <th>任务</th><th>说明</th>
+      </tr></thead>
+      <tbody id="alerts"></tbody>
+    </table>
+    <p class="note" id="noAlerts">还没有告警。空表是正常状态，不是故障。</p>
+  </section>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function pill(text, kind) { return el("span", "pill " + (kind || ""), text); }
+function when(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("zh-CN", { hour12: false });
+}
+function showError(message) { const n = $("#error"); n.hidden = false; n.textContent = message; }
+function clearError() { $("#error").hidden = true; }
+function usd(value) { return "$" + Number(value || 0).toFixed(4); }
+
+// 八个盒子各自「活着」的证据。任何一个数字不动，就是那个盒子停了。
+function boxes(n, scanner, limits) {
+  return [
+    { id: "MON1", name: "事件采集器", detail: "events 表，只 INSERT",
+      stat: n.events + " 条事件 / " + n.runs + " 次阶段执行", ok: n.events > 0 || n.runs === 0 },
+    { id: "MON2", name: "额度监控器", detail: "读网关自报，不自建余额计算",
+      stat: scanner.gateway && scanner.gateway.ok
+        ? usd(scanner.gateway.spend) + " / " + (scanner.gateway.limit == null ? "无上限" : usd(scanner.gateway.limit))
+        : "未知：" + ((scanner.gateway && scanner.gateway.detail) || "还没扫过"),
+      ok: !!(scanner.gateway && scanner.gateway.ok) },
+    { id: "MON3", name: "异常检测器", detail: "死循环 ≥" + limits.loop + " 轮、连续失败 ≥"
+        + limits.fail_streak + " 次、单次 > " + Math.round(limits.slow_ms / 1000) + " 秒、"
+        + limits.stall_minutes + " 分钟无进展",
+      stat: "最深轮次 " + n.max_iteration + " / 最长连续失败 " + n.max_fail_streak,
+      ok: n.max_iteration < limits.loop && n.max_fail_streak < limits.fail_streak },
+    { id: "MON4", name: "成本监控器", detail: "按天汇总 spans.cost_usd，预警线 " + usd(limits.cost_warn_usd),
+      stat: "今天 " + usd(n.cost_today_usd) + " / 累计 " + usd(n.cost_total_usd),
+      ok: n.cost_today_usd < limits.cost_warn_usd },
+    { id: "MON5", name: "去重与合并", detail: "静默窗口 " + limits.silence_minutes + " 分钟",
+      stat: n.alerts_open + " 条未关闭", ok: n.alerts_high === 0 },
+    { id: "MON6", name: "通知分发", detail: "D7 只有 web 一个渠道",
+      stat: n.notifications + " 条通知", ok: true },
+    { id: "MON7", name: "升级与熔断", detail: "把分支停在新阶段之前",
+      stat: n.circuits + " 次熔断/升级决策", ok: true },
+    { id: "MON8", name: "监控日志", detail: "alerts + notifications + decisions",
+      stat: n.alerts_open + " 告警 / " + n.notifications + " 通知 / " + n.decisions + " 决策",
+      ok: true },
+  ];
+}
+
+function renderBoxes(list) {
+  const host = $("#boxes");
+  clear(host);
+  for (const b of list) {
+    const card = el("div", "card");
+    const row = el("div", "row");
+    row.appendChild(el("span", "dot " + (b.ok ? "live" : "bad")));
+    row.appendChild(el("code", null, b.id));
+    row.appendChild(el("span", "badge", b.ok ? "正常" : "注意"));
+    card.appendChild(row);
+    card.appendChild(el("div", "name", b.name));
+    card.appendChild(el("div", "detail", b.detail));
+    card.appendChild(el("div", "stat", b.stat));
+    host.appendChild(card);
+  }
+}
+
+function renderLimits(scanner, n) {
+  const body = $("#limits");
+  clear(body);
+  const gw = scanner.gateway || {};
+  const tr = document.createElement("tr");
+  tr.appendChild(el("td", null, "LiteLLM 网关（权威）"));
+  const state = document.createElement("td");
+  state.appendChild(pill(gw.ok ? "已读到" : "未生效", gw.ok ? "ok" : "miss"));
+  tr.appendChild(state);
+  tr.appendChild(el("td", "num", gw.spend == null ? "—" : usd(gw.spend)));
+  tr.appendChild(el("td", "num", gw.limit == null ? "—" : usd(gw.limit)));
+  body.appendChild(tr);
+
+  const tr2 = document.createElement("tr");
+  tr2.appendChild(el("td", null, "本系统自记（参考，不是判据）"));
+  tr2.appendChild(el("td", null, "spans.cost_usd 求和"));
+  tr2.appendChild(el("td", "num", usd(n.cost_today_usd)));
+  tr2.appendChild(el("td", "num", "—"));
+  body.appendChild(tr2);
+
+  if (!gw.ok && gw.detail) {
+    const tr3 = document.createElement("tr");
+    const cell = el("td", "detail", gw.detail);
+    cell.colSpan = 4;
+    tr3.appendChild(cell);
+    body.appendChild(tr3);
+  }
+}
+
+function renderAlerts(list) {
+  const body = $("#alerts");
+  clear(body);
+  $("#alertCount").textContent = list.length ? list.length + " 条" : "0";
+  $("#noAlerts").hidden = list.length > 0;
+  for (const a of list) {
+    const tr = document.createElement("tr");
+    tr.appendChild(el("td", "detail", when(a.last_ts)));
+    tr.appendChild(el("td", "mono", a.kind));
+    const sev = document.createElement("td");
+    const kind = a.severity === "high" ? "miss" : (a.severity === "warn" ? "warn" : null);
+    sev.appendChild(pill(a.severity, kind));
+    tr.appendChild(sev);
+    tr.appendChild(el("td", "num", a.count));
+    const who = document.createElement("td");
+    if (a.task_id) {
+      const link = el("a", null, "#" + a.task_id + (a.stage ? " " + a.stage : ""));
+      link.href = "/task/" + a.task_id;
+      who.appendChild(link);
+    } else {
+      who.textContent = "全局";
+    }
+    tr.appendChild(who);
+    tr.appendChild(el("td", "detail", JSON.stringify(a.detail || {})));
+    body.appendChild(tr);
+  }
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/api/monitor?t=" + Date.now(), { cache: "no-store" });
+    const data = await res.json();
+    if (!data.ok) { showError(data.detail || "读监控失败"); return; }
+    const n = data.numbers || {};
+    const scanner = data.scanner || {};
+    const limits = data.limits || {};
+    renderBoxes(boxes(n, scanner, limits));
+    renderLimits(scanner, n);
+    renderAlerts(data.alerts || []);
+
+    $("#scanner").textContent = scanner.alive
+      ? "扫过 " + scanner.scans + " 轮 · 最近 " + (scanner.last_scan || "还没开始")
+      : "监控线程没在跑";
+    $("#summary").textContent = "告警 " + (n.alerts_open || 0)
+      + " · 在跑 " + (n.running || 0) + " · 排队 " + (n.queued || 0);
+    if (scanner.last_error) showError("上一轮扫描失败：" + scanner.last_error);
+    else clearError();
+
+    const pulse = $("#pulse");
+    pulse.textContent = scanner.alive ? "监控在线" : "监控停摆";
+    pulse.className = scanner.alive ? "" : "stale";
+  } catch (err) {
+    const pulse = $("#pulse");
+    pulse.textContent = "失联";
+    pulse.className = "stale";
+    showError("轮询失败：" + err);
+  }
+}
+
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>紧急终止 · Work as Team</title>
+<!--
+  第 ⑦ 页（§9、规格 L79）：分层终止（单任务 / 单分支 / 项目 / 全系统）＋ 恢复入口。
+
+  三个刻意的做法：
+
+  1. 「停」和「恢复」一样重要。只有停的按钮，急停就会变成「不敢用」的东西——
+     人一旦知道按下去要靠手工改数据库才能恢复，他就会选择再等一分钟。
+  2. 停下来的任务**保留进度**（阶段与已花的钱都留在 `tasks` 上），恢复只是把它放回
+     队列，从那个阶段接着跑。这一页显示「停在哪个阶段、花了多少」，因为急停之后
+     第一个问题就是「现在到底烧了多少」。
+  3. 恢复**不重跑失败过的任务**：`failed` / `done` 不因为一次手滑的急停而重来。
+     那会让每个误触都变成一串重试账单。
+-->
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav>
+    <a href="/">总览</a>
+    <a href="/approvals">审批</a>
+    <a href="/monitor">监控</a>
+    <a href="/kill" aria-current="page">急停</a>
+    <a href="/config">配置</a>
+  </nav>
+  <span id="summary"></span>
+  <span id="pulse">同步中…</span>
+</header>
+
+<div id="error" hidden></div>
+
+<main>
+  <section class="block">
+    <h2>按下停止<span class="n" id="count">—</span></h2>
+    <p class="note">
+      旗子插进去之后，worker 在**每次模型调用和每次容器调用之前**都会看它一眼：
+      在跑的任务会在下一个检查点停下（没花完的那一次调用不会发生），
+      排队和等审批的任务立刻停下。<code>queued</code> 与 <code>waiting_approval</code>
+      会当场变成 <code>cancelled</code>，<code>running</code> 那一个由它自己收尾。
+    </p>
+    <div class="row" style="margin:.6rem 0; flex-wrap:wrap; gap:.5rem">
+      <select id="scope">
+        <option value="task">单任务</option>
+        <option value="branch">单阶段（分支）</option>
+        <option value="project">项目</option>
+        <option value="system">全系统</option>
+      </select>
+      <input id="target" placeholder="目标：任务 id 或阶段名" size="22">
+      <input id="actor" placeholder="你是谁（写进账本）" size="20">
+      <input id="reason" placeholder="为什么停" size="26">
+      <button id="stop" class="danger">停</button>
+    </div>
+    <p class="note" id="helptext">单任务要写任务 id；单阶段要写阶段名（例如 dev）；项目与全系统不用填目标。</p>
+  </section>
+
+  <section class="block">
+    <h2>生效中的旗子<span class="n" id="activeCount">—</span></h2>
+    <table>
+      <thead><tr>
+        <th>#</th><th>作用域</th><th>目标</th><th>谁</th><th>为什么</th><th>插旗时间</th><th>恢复</th>
+      </tr></thead>
+      <tbody id="activeRows"></tbody>
+    </table>
+    <p class="note" id="noActive">没有任何生效中的终止旗子。</p>
+  </section>
+
+  <section class="block">
+    <h2>历史</h2>
+    <p class="note">
+      只追加，不删行。急停之后第一个要回答的问题永远是「当时是谁停的」，
+      而一张会被清理的表回答不了它。
+    </p>
+    <table>
+      <thead><tr>
+        <th>#</th><th>作用域</th><th>目标</th><th>谁</th><th>为什么</th><th>状态</th><th>恢复</th>
+      </tr></thead>
+      <tbody id="historyRows"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function pill(text, kind) { return el("span", "pill " + (kind || ""), text); }
+function hhmmss(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("zh-CN", { hour12: false });
+}
+function showError(message) { const n = $("#error"); n.hidden = false; n.textContent = message; }
+function clearError() { $("#error").hidden = true; }
+
+function scopeText(scope, target) {
+  if (scope === "task") return "任务 #" + (target || "?");
+  if (scope === "branch") return "阶段 " + (target || "?");
+  if (scope === "project") return "整个项目";
+  return "全系统";
+}
+
+async function stop() {
+  const actor = $("#actor").value.trim();
+  if (!actor) { showError("先写你是谁：账本里必须有「谁决定的」。"); return; }
+  localStorage.setItem("wat.actor", actor);
+  const res = await fetch("/api/kill", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      scope: $("#scope").value,
+      target: $("#target").value.trim() || null,
+      actor: actor,
+      reason: $("#reason").value.trim(),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+  clearError();
+  const stopped = data.stopped || 0;
+  $("#pulse").textContent = "已停 " + stopped + " 个任务";
+  tick();
+}
+
+async function resume(id) {
+  const actor = $("#actor").value.trim();
+  if (!actor) { showError("先写你是谁：恢复也是一次决定。"); return; }
+  const res = await fetch("/api/kill/" + id + "/resume", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor: actor, reason: "" }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+  clearError();
+  $("#pulse").textContent = "放回队列 " + (data.back || 0) + " 个";
+  tick();
+}
+
+function renderActive(rows) {
+  const body = $("#activeRows");
+  clear(body);
+  $("#activeCount").textContent = rows.length ? rows.length + " 条" : "0";
+  $("#noActive").hidden = rows.length > 0;
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    tr.appendChild(el("td", "num", r.id));
+    tr.appendChild(el("td", null, r.scope));
+    tr.appendChild(el("td", null, scopeText(r.scope, r.target)));
+    tr.appendChild(el("td", null, r.actor || "—"));
+    tr.appendChild(el("td", "detail", r.reason || "—"));
+    tr.appendChild(el("td", "detail", hhmmss(r.ts)));
+    const cell = document.createElement("td");
+    const btn = el("button", null, "恢复");
+    btn.onclick = () => resume(r.id);
+    cell.appendChild(btn);
+    tr.appendChild(cell);
+    body.appendChild(tr);
+  }
+}
+
+function renderHistory(rows) {
+  const body = $("#historyRows");
+  clear(body);
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    tr.appendChild(el("td", "num", r.id));
+    tr.appendChild(el("td", null, r.scope));
+    tr.appendChild(el("td", null, scopeText(r.scope, r.target)));
+    tr.appendChild(el("td", null, r.actor || "—"));
+    tr.appendChild(el("td", "detail", r.reason || "—"));
+    const state = document.createElement("td");
+    state.appendChild(pill(r.active ? "生效中" : "已恢复", r.active ? "bad" : null));
+    tr.appendChild(state);
+    tr.appendChild(el("td", "detail", r.active ? "—"
+      : (r.resume_actor || "?") + " · " + hhmmss(r.resumed_at)));
+    body.appendChild(tr);
+  }
+}
+
+async function tick() {
+  try {
+    const res = await fetch("/api/kill?t=" + Date.now(), { cache: "no-store" });
+    const data = await res.json();
+    if (!data.ok) { showError(data.detail || "读终止记录失败"); return; }
+    renderActive(data.active || []);
+    renderHistory(data.history || []);
+    $("#summary").textContent = "急停 " + (data.active || []).length + " 条";
+    const pulse = $("#pulse");
+    pulse.textContent = "已同步 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    pulse.className = "";
+  } catch (err) {
+    const pulse = $("#pulse");
+    pulse.textContent = "失联";
+    pulse.className = "stale";
+    showError("轮询失败：" + err);
+  }
+}
+
+$("#scope").onchange = () => {
+  const scope = $("#scope").value;
+  const needTarget = scope === "task" || scope === "branch";
+  $("#target").disabled = !needTarget;
+  $("#helptext").textContent = needTarget
+    ? (scope === "task" ? "目标写任务 id（数字）。" : "目标写阶段名，例如 dev / design。")
+    : "项目与全系统不需要目标：它们停的就是所有东西。";
+};
+$("#stop").onclick = stop;
+$("#actor").value = localStorage.getItem("wat.actor") || "";
+$("#scope").onchange();
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>

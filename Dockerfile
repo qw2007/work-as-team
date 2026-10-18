@@ -18,6 +18,9 @@ COPY prompts ./prompts
 COPY config ./config
 COPY tests ./tests
 COPY web ./web
+# db/ 是给测试用的：第 13 条要确认四个监控视图真的写在 schema 里。app 自己不读这个文件
+# ——建表由 postgres 容器的 initdb.d 与手工 psql 负责，这里只是让镜像里有一份可对照的原文。
+COPY db ./db
 
 USER app
 EXPOSE 8010
