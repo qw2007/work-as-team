@@ -232,6 +232,9 @@ class KeyIn(BaseModel):
 
 class TaskIn(BaseModel):
     title: str = "hello"
+    # 任务内容原文。与 title 分开是两个字段各自要装的东西不同：title 进列表一列，
+    # brief 进提示词；把需求写进 title 会让列表被撑爆、也让字段名说谎。
+    brief: str = ""
     template: str = "default"
 
 
@@ -358,7 +361,7 @@ def api_templates() -> dict:
 
 @app.post("/api/tasks")
 def api_create_task(body: TaskIn) -> dict:
-    """「发 hello 任务」按钮。
+    """建一个任务：标题 + 内容原文 + 模板。
 
     模板不存在就 400，**不把脏行写进队列**：队列里出现一行 template 指不到的
     任务，worker 要么崩、要么得自己写一套容错，两条路都比在这里挡下来差。
@@ -368,6 +371,7 @@ def api_create_task(body: TaskIn) -> dict:
     否则「这个任务当初按什么跑的」就没有答案了。
     """
     title = body.title.strip() or "hello"
+    brief = body.brief.strip()
     try:
         doc = templates.load_template(body.template)
     except Exception as exc:  # noqa: BLE001
@@ -377,7 +381,9 @@ def api_create_task(body: TaskIn) -> dict:
         raise HTTPException(400, f"模板 {doc['id']} 里没有阶段，任务跑不起来")
     budget = float((doc.get("budget") or {}).get("usd") or 0.0)
     try:
-        task = db.create_task(title, template=doc["id"], stage=stages[0]["id"], budget_usd=budget)
+        task = db.create_task(
+            title, brief=brief, template=doc["id"], stage=stages[0]["id"], budget_usd=budget
+        )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(503, f"入队失败：{type(exc).__name__}: {exc}") from exc
     return {"ok": True, "task": task}

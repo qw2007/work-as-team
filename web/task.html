@@ -127,6 +127,14 @@ function renderHead(data) {
   line.appendChild(el("div", "detail",
     "创建 " + hhmmss(t.created_at) + " · 更新 " + hhmmss(t.updated_at)
     + " · 优先级 " + t.priority));
+  // 任务内容单独一段：它是模型实际读到的原文，通常比标题长得多、带换行。
+  // 塞进上面那一行会和标题混在一起，让人分不清哪句是索引、哪句是要求。
+  if (t.brief) {
+    const brief = el("div", "brief");
+    brief.appendChild(el("div", "detail", "任务内容（模型读到的原文）"));
+    brief.appendChild(el("pre", "brief-body", t.brief));
+    line.appendChild(brief);
+  }
   renderApproval(t);
 }
 

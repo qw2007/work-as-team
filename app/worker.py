@@ -183,6 +183,7 @@ class Worker:
         loop_budget = float(loop_cfg.get("budget_usd") or 0.0)
         base_inputs = {
             "title": task["title"],
+            "brief": task.get("brief") or "",
             "stage_name": stage.get("name") or stage["id"],
             "prior": self._prior(task_id, ids, position),
             "writable": sorted(

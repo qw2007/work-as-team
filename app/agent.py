@@ -85,7 +85,7 @@ def _user_message(io: StageIO) -> str:
 
     `inputs` 的形状是约定的（见模块 docstring 的兄弟段落）：
 
-        {"title": str, "stage_name": str,
+        {"title": str, "brief": str, "stage_name": str,
          "prior": {"stage": str, "name": str, "content": str} | None}
 
     只有**紧邻的上一阶段**产物会带进来，不传全部历史。理由：一份文档乘以六个阶段
@@ -94,6 +94,10 @@ def _user_message(io: StageIO) -> str:
     漏写了东西，该回去补 prompt，而不是在这里加窗口。
     """
     parts = [f"任务标题：{io.inputs.get('title') or '(未命名)'}"]
+    brief = (io.inputs.get("brief") or "").strip()
+    # 标题与内容分开发：标题是索引，内容是要求原文。之前只有标题一个字段，用户
+    # 把整段需求塞进去，于是列表里那一列被撑爆、模型收到的东西也叫「标题」。
+    parts.append(f"任务内容：\n\n{brief}" if brief else "任务内容：（未提供，按标题理解）")
     prior = io.inputs.get("prior") or None
     if prior:
         parts.append(

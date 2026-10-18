@@ -17,6 +17,11 @@
 CREATE TABLE IF NOT EXISTS tasks (
     id               BIGSERIAL PRIMARY KEY,
     title            TEXT        NOT NULL,
+    -- 任务内容（要求原文）与标题分开。title 是列表里一列能扫完的一句话；
+    -- brief 是交给模型的原文，可以是一整段需求、带小标题和换行。
+    -- 合成一列的后果很具体：总览页那一列被撑爆，而字段叫「标题」却装着需求，
+    -- 模型收到的东西与它得到的名字不符。
+    brief            TEXT        NOT NULL DEFAULT '',
     template         TEXT        NOT NULL DEFAULT 'default',
     stage            TEXT,                                  -- 当前阶段 id，见 templates/default.yaml
     status           TEXT        NOT NULL DEFAULT 'queued',  -- queued|running|waiting_approval|done|failed|cancelled
@@ -31,6 +36,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS tasks_queue_idx ON tasks (status, priority, id);
+
+-- 上面的 CREATE TABLE IF NOT EXISTS 对**已经存在的**表是空操作，所以给旧库补列
+-- 只能靠这一句。整份文件因此对空卷和已有卷都幂等，`psql -f` 可以随时重跑。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS brief TEXT NOT NULL DEFAULT '';
 
 -- ---------------------------------------------------------------- runs
 -- 一次「阶段执行」一行。决策 C（规格 §8）：human_minutes / human_cost_usd
