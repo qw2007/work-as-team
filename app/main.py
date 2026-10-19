@@ -30,7 +30,7 @@ from pathlib import Path
 
 import redis
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
@@ -140,6 +140,17 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Work as Team", lifespan=lifespan)
+
+
+@app.get("/app.css", include_in_schema=False)
+def app_css() -> FileResponse:
+    """样式表。七个页面都链它，而没有这一条路由时它们全是裸 HTML。
+
+    之前只有 Jinja2Templates、没有静态目录，`/app.css` 一直 404——而**页面本身
+    照常渲染**，所以这件事从服务端看不出来：探针取的是 HTML，不会去取它引用的 CSS。
+    是浏览器访问日志里那两行 `GET /app.css 404` 才让它现形。
+    """
+    return FileResponse(WEB_DIR / "app.css", media_type="text/css")
 
 
 @app.get("/health")
