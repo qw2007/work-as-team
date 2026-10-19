@@ -626,6 +626,9 @@ print("ok  approval      批准 / 驳回两个接口在路由表里，清标记�
 # 直到有人真的想建第二个任务。
 for path in ("/api/templates", "/api/tasks", "/task/{task_id}", "/api/task/{task_id}"):
     check(path in routes, f"建任务的入口 {path} 不在路由表里")
+# 样式表也是一个入口：七个页面都链它，没有这条路由时页面照常渲染、只是全裸——
+# 服务端探针（取 HTML）永远发现不了，只有浏览器的 404 会说出来。
+check("/app.css" in routes, "/app.css 没有路由，七个页面会全是裸 HTML")
 _default = templates.load_template("default")
 check(
     any(t["id"] == _default["id"] for t in _template_rows()),
