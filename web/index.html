@@ -29,7 +29,7 @@
     <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
     <select id="template" aria-label="模板"></select>
     <button id="create" type="button">建任务</button>
-    <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。"></textarea>
+    <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。（Ctrl+Enter 提交）"></textarea>
   </div>
   <p class="note">
     「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
@@ -220,6 +220,11 @@ async function createTask() {
 document.querySelector("#create").addEventListener("click", createTask);
 document.querySelector("#title").addEventListener("keydown", (event) => {
   if (event.key === "Enter") createTask();
+});
+// 内容是多行的，回车必须换行；提交用 Ctrl/⌘+Enter。不绑这一条的话，在内容框里
+// 敲回车什么都不会发生——看起来和「点了没反应」一样，而请求根本没发出去。
+document.querySelector("#brief").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) createTask();
 });
 
 loadTemplates().catch((err) => {
