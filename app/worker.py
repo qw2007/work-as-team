@@ -673,7 +673,24 @@ class Worker:
 
     def _failed(self, task_id: int, stage: dict, run_id: int, box: str | None,
                 status: str, note: str, total_cost: float) -> str:
-        """所有「这一阶段停在这里」的出口共用的收尾。"""
+        """所有「这一阶段停在这里」的出口共用的收尾。
+
+        有一个例外必须分开：**网关说钱不够**不是缺陷。那说明四道线里的 `pause`
+        抢在调度前面拒绝了（两个任务抢同一份额度，或额度在阶段中途被花穿）。
+        把它标成 `failed` 会让人去翻一段压根没跑起来的代码，所以这里改成
+        「停在原地等钱」——`waiting_approval='budget'`，并且不点红灯。
+        """
+        if keys.is_budget_refusal(note):
+            db.add_event("stage." + status, task_id=task_id, run_id=run_id, box=box,
+                         stage=stage["id"], note=note)
+            db.add_event("budget.blocked", task_id=task_id, run_id=run_id, box="CB",
+                         stage=stage["id"], note=note, source="gateway")
+            db.add_decision("circuit", "auto", "网关拒绝：额度不够，停在原地等钱",
+                            task_id=task_id, run_id=run_id, note=note)
+            db.advance_task(task_id, status="waiting_approval",
+                            waiting_approval="budget", spent_delta=total_cost)
+            return status
+
         db.add_event("stage." + status, task_id=task_id, run_id=run_id, box=box,
                      stage=stage["id"], note=note)
         # 卡片墙的红色只认 kind='error'。这里再补一条，是为了让「哪个阶段失败了」

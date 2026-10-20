@@ -58,7 +58,23 @@ TEAM_ALIAS = "work-as-team"
 
 
 class KeysError(RuntimeError):
-    """网关侧的动作没做成。**不要**把它当成「预算用完了」——那是 400 且带明文。"""
+    """网关侧的动作没做成。**不要**把它当成「预算用完了」——那是 422 且带明文。"""
+
+
+# 网关拒绝时的正文特征。放在这个模块里，因为「预算」这个词的用法归预算模块管。
+BUDGET_REFUSAL = "Budget has been exceeded"
+
+
+def is_budget_refusal(note: str | None) -> bool:
+    """这次失败是不是「钱不够」，而不是「代码/模型不对」。
+
+    这个区分是给调度用的：钱不够不是缺陷，把任务标成 `failed` 会让人去查
+    一段根本没跑起来的代码；正确结局是停在原地等人决定（加额度或放弃）。
+    网关那边四道线的 `pause` 是**计划内**的闸门，而这里是它抢在调度之前
+    拒绝（两个任务抢同一个额度、或者额度在一阶段中途被花穿），两种都要落成
+    「等钱」，不是「坏了」。
+    """
+    return bool(note) and BUDGET_REFUSAL in str(note)
 
 
 def line(ratio: float) -> str:
