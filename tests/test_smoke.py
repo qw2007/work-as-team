@@ -47,6 +47,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import shutil
@@ -57,8 +58,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
-from app import (agent, contract, db, docs, gates, gateway, judge, kill, monitor,  # noqa: E402
-                 notify, policies, prompts, registry, sandbox, templates, worker)
+from app import (agent, contract, db, docs, gates, gateway, judge, keys, kill,  # noqa: E402
+                 monitor, notify, policies, prompts, registry, sandbox, templates, worker)
 from app import eval as evalmod  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
@@ -979,6 +980,83 @@ routes = {r.path for r in fastapi_app.routes}
 for path in ("/api/eval", "/api/eval/pairs", "/api/eval/ab", "/api/run/{run_id}/human"):
     check(path in routes, f"路由 {path} 存在")
 print("ok  eval         汇总口径、盲标签、人工基线留空的口径都对")
+
+# ---- 18. §3.11 的四道线 ＋ 每个任务一把虚拟 Key --------------------------
+# 这一节只验**判断**，不碰网关：真调用在 `tests/e2e_keys.py` 里做。
+check([k for k, _ in keys.LINES] == ["pause", "switch", "stop_new", "warn"],
+      "四道线必须从严重到轻，顺序错了会把「暂停」读成「预警」")
+check([v for _, v in keys.LINES] == [0.01, 0.05, 0.10, 0.20], "四个阈值就是规格里的 1/5/10/20%")
+check(keys.line(1.0) == "ok" and keys.line(0.5) == "ok", "剩下大半的时候什么都不发生")
+check(keys.line(0.20) == "warn", "刚好两成算预警（阈值是「到」不是「过」）")
+check(keys.line(0.12) == "warn", "一成二还在预警段（10%–20% 都是预警）")
+check(keys.line(0.08) == "stop_new", "剩百分之八：不再接新任务，但已经在跑的继续")
+check(keys.line(0.05) == "switch", "剩半成：还在跑，但只走便宜的档位")
+check(keys.line(0.01) == "pause" and keys.line(0.0) == "pause", "剩百分之一（或更少）就停")
+check(keys.line(-0.5) == "pause", "负数（账本比预算还大，说明上限被改小过）也必须停")
+
+# `max_budget` 是 None 表示**没设上限**，和「上限是 0」是两件完全不同的事。
+none_state = keys._normalise(1.2345, None)
+check(none_state["ratio"] == 1.0 and none_state["remaining"] is None,
+      "没设上限时 ratio 是 1.0 而不是除零，也不是 0")
+zero_state = keys._normalise(0.0, 0.0)
+check(zero_state["ratio"] == 1.0 and zero_state["max_budget"] is None,
+      "上限 0 按「没设上限」读（网关就是这么表示的），不读成「一分不能花」")
+over_state = keys._normalise(3.0, 2.0)
+check(over_state["ratio"] == 0.0, "花超了也只到 0，不出现负比例")
+check(keys._normalise(None, 2.0)["spend"] == 0.0, "网关没报花费就记 0（和 agent._cost 同一条纪律）")
+
+# 预算未知时**不签发**：签一把"没上限"的 key 等于把熔断器拆了。
+check(keys.mint(alias="x", budget_usd=0.0)["key"] is None, "预算为 0 时不签发 key")
+check(keys.mint(alias="x", budget_usd=-1.0)["key"] is None, "预算为负时不签发 key")
+check("预算" in (keys.mint(alias="x", budget_usd=0.0).get("reason") or ""),
+      "不签发的时候要说清为什么，不能静默返回 None")
+
+# worker 侧：管理接口挂掉要**放行**（这条线是为了省钱，不是为了安全）。
+class _FakeKeys:
+    def __init__(self, name):
+        self.name = name
+
+    def state(self):
+        return {"ok": True, "line": self.name, "ratio": 0.5}
+
+
+w = worker.Worker()
+for name, allowed in (("ok", True), ("warn", True), ("switch", True),
+                      ("stop_new", False), ("pause", False)):
+    # 缓存那一格也要一起清：`_budget_at` 不清的话，第二次调用拿的是上一次的结论
+    # ——那正好是「缓存假装在测新值」这种最会骗人的测试写法。
+    w._budget_text = ["unknown"]
+    w._budget_at = 0.0
+    original = keys.state
+    keys.state = _FakeKeys(name).state
+    try:
+        check(w._budget_gate() is allowed, f"四道线 {name} 时接不接新任务是明确的")
+    finally:
+        keys.state = original
+
+
+def _boom():
+    raise RuntimeError("网关管理接口挂了")
+
+
+original = keys.state
+keys.state = _boom
+w._budget_text = ["unknown"]
+w._budget_at = 0.0
+try:
+    check(w._budget_gate() is True, "管理接口读不到时放行（不能让附加功能否决主干）")
+    check(w._budget_text[0] == "unknown", "读不到时状态是 unknown，不是 ok")
+finally:
+    keys.state = original
+    w._budget_at = 0.0
+check("budget_line" in worker.Worker().stats(), "worker 的状态里能看见当前处于哪一道线")
+
+check("api_key" in inspect.signature(agent.run_stage).parameters, "run_stage 接受虚拟 Key")
+check("api_key" in inspect.signature(judge.review).parameters, "评审也要用任务自己的 Key")
+check("api_key" in inspect.signature(agent._chat).parameters, "底层调用接受虚拟 Key")
+check("/api/config" in {r.path for r in fastapi_app.routes}, "配置页的数据源还在")
+check(hasattr(keys, "ensure_team") and hasattr(keys, "revoke"), "团队额度与 Key 回收都有入口")
+print("ok  budget       四道线的边界、未知预算不签发、账本读不到时放行，都对")
 
 print()
 if failures:

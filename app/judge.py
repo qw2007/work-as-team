@@ -92,15 +92,19 @@ def review(
     stage: str,
     documents: list[dict],
     path: str = REVIEW_PROMPT,
+    api_key: str | None = None,
 ) -> tuple[dict, agent.Call]:
-    """Q8：让 judge 档位评一次当前阶段的产物。"""
+    """Q8：让 judge 档位评一次当前阶段的产物。
+
+    `api_key` 是任务自己的虚拟 Key：评审也是这个任务花的钱，得记在它头上。
+    """
     system, version, sha256 = prompts.load(path)
     body = _docs_block(documents)
     if not body:
         raise JudgeError("没有可评审的文档")
     user = f"任务标题：{title or '(未命名)'}\n阶段：{stage}\n\n{body}\n\n请按你的输出格式给出评审。"
     try:
-        text, call = agent.ask("judge", system, user)
+        text, call = agent.ask("judge", system, user, api_key=api_key)
     except Exception as exc:  # noqa: BLE001 —— 网络/网关都归到「量具没跑起来」
         raise JudgeError(f"评审调用失败：{type(exc).__name__}: {exc}") from exc
     # 把这次评审用的提示词版本补进账里：Call 出来时还不知道，现在知道了。

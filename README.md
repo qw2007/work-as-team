@@ -10,7 +10,7 @@
 |---|---|
 | 规格 | 已冻结 v1.0（2026-10-08），见 [docs/requirements-v1.0.md](docs/requirements-v1.0.md) |
 | 可借鉴资源 | 开源项目与论文清单（含核验状态），见 [docs/references.md](docs/references.md) |
-| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）、D8（Kaggle 模板 ＋ `no-lb-read` 扫描门禁 ＋ 交接文档 DOC1–DOC8 与第 ⑥ 页 ＋ Telegram 通知）、D9（评测：评测集 ＋ 人工基线入口 ＋ 盲 A/B 裁判，`/api/eval`）已完成并验证**；D1–D9 全部走完。交付路线 D1–D9 见规格文档第 12 节 |
+| 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）、D8（Kaggle 模板 ＋ `no-lb-read` 扫描门禁 ＋ 交接文档 DOC1–DOC8 与第 ⑥ 页 ＋ Telegram 通知）、D9（评测：评测集 ＋ 人工基线入口 ＋ 盲 A/B 裁判，`/api/eval`）、D10（网关接数据库：§3.11 四道线 ＋ 每任务一把带预算的虚拟 Key）已完成并验证**；D1–D10 全部走完。交付路线 D1–D9 见规格文档第 12 节，D10 是把 §3.11 与 L265 第二半补上 |
 | 本地 origin | `D:\DSh\repos\work-as-team.git`（裸仓库，主） |
 | GitHub 镜像 | `https://github.com/example-owner/work-as-team`（`github` remote，非关键路径） |
 
@@ -121,6 +121,17 @@ HG4 不在这条路上：它挂在 `Q9` 之后的分支（`J --(需审批)--> HG
 A/B 裁判比的是**同一任务同一阶段被重做过两次**的产物（修复循环前后），因为这样有一条外部判据：后一次是被门禁逼出来重写的，应该更好。第一次跑 3 对，裁判 3/3 与这条判据一致，理由指向具体章节（「B 的 §6 声称写出了 T1–T10，但该节只有一段残缺的片段，且 §4 仍写『未执行』，自相矛盾」），三对共 $0.0026。标签由**内容哈希**决定而不是顺序决定——否则「A 先出现」会变成一种隐藏的偏好。
 
 踩到的坑记一笔：A/B 一开始复用 `judge._parse` 解析回复，结果每一对都是 `winner='?'`。那个函数校验的是评审那一套形状（`verdict ∈ pass/fail/high_risk`），形状不同就该各解析各的——**复用解析器之前先看它校验的是什么**。
+
+**额度与虚拟 Key（D10）**：D1–D9 里 `config/litellm.yaml` 一直**没接数据库**，于是规格 §3.11 的四道线和 L265 的第二半（每个 Agent 一把带预算的虚拟 Key）都只是纸上的。接上之后有两条账本，都归网关管，不由我们记：
+
+- **团队日额度**（`team_alias: work-as-team`，`budget_duration: 1d`）：今天所有花费的总上限，`DAILY_BUDGET_USD`，默认 2 美元。四道线读它：剩余 ≤20% 预警、≤10% 不再接新任务、≤5% 强制降到 `code-cheap`、≤1% 暂停。**阈值语义在调度侧**（`app/keys.py` 的 `line()`），**数字在网关**（`team/info` 的 `spend` / `max_budget`）——所以我们既没有自建额度监控器，也不需要存「今天」是哪天。
+- **任务虚拟 Key**（`POST /key/generate`，`max_budget` ＝ 这个任务还剩多少钱，`rpm_limit` ＝ `TASK_RPM`）：每个阶段开始前签发、结束就 `POST /key/delete` 回收。**超预算由网关在发起调用那一刻拒绝**，不是我们算完再拦。实测那两个数字：拒绝是 **HTTP 422**（不是 400——400 在 LiteLLM 里是请求形状不对），正文是 `Budget has been exceeded! Key=... Current cost: 1.8e-06, Max budget: 1e-06`；而**第一发一定放行**，因为它看的是累计花费，那会儿还是 0。判断「预算生效」不能只看一发的结果。预算未知（任务没设预算）时**不签发**，回落到 master key 并记一条 `error`——预算未知既不等于无限，也不等于零。
+
+两个必须说清楚的边界：①**管理接口读不到就放行**（记一条 `unknown`）。这条线是为了省钱，不是为了安全；一个附加功能不该拥有否决主干的能力。②**没有 reaper**，`running` 卡住仍然只报警不自动重发（理由见上文），但 `stalled` 告警现在会同时把「今天的钱还在花」这件事摆到第 ④ 页。
+
+网关侧的一次性代价写在 `Dockerfile.litellm` 的顶部长注释里：要自己带 Node（prisma 的 `extra-proxy` 没被 `litellm[proxy]` 拉进来），而且 `prisma-client-py` 自举的 nodeenv **只装 node 不装 npm**——所以镜像里预装 CLI 到 `config.binary_cache_dir`，`ensure_cached()` 检查到它就不再自举。`litellm-nodeenv` 那个卷是为了让 LiteLLM 自己的私有 Node 运行时跨重建保留，否则每次重建都要重下几分钟。
+
+还有两件在真机上才撞到的事：①**`binary_cache_dir` 是按 `$HOME` 算的**。先以 root 的 HOME 装完 CLI、再 `useradd`，缓存就落在 `/root/.cache/...`，而运行时 uid 10001 找的是 `/home/litellm/.cache/...`——它以为没装，又去自举一次，撞回那个 `exit status 127`。所以 Dockerfile 里 `useradd` 必须在预装 CLI **之前**。②**网关的库必须与应用库分开**。Prisma 看到应用库里一堆它不认识、又没有 `_prisma_migrations` 历史的表，会拒绝迁移：`Database migration cannot proceed. Cannot automatically baseline this database`。同一个 postgres 实例里另开一个 `litellm` 库（`db/init/002_litellm_db.sql`），两边历史各自清楚；强行 baseline 等于往应用库塞一张外来的迁移账。
 
 第 ⑤ 页在 <http://127.0.0.1:8010/config>：**档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集**。往里填一把 provider Key（例如 `DEEPSEEK_API_KEY`），保存后跑一次
 

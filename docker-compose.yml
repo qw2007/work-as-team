@@ -95,6 +95,17 @@ services:
       - "1"
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?copy .env.example to .env first}
+      # D10：接上网关自己的数据库。虚拟 key、每次调用的花费、预算重置都落在这里，
+      # 所以 §3.11 的四道线与「每个 Agent 一个带预算的虚拟 Key」才真正生效。
+      #
+      # **一个独立的库**（`litellm`，同一个 postgres 实例），不是主库。D3 当时的
+      # 计划是共用主库（表都有 `LiteLLM_` 前缀，不会撞名），实测被 Prisma 挡住：
+      # 它在主库里看到一堆自己不认识的表、又没有 `_prisma_migrations` 历史，于是
+      #   Database migration cannot proceed. Cannot automatically baseline this
+      #   database: its schema has not been verified to match this build.
+      # 强行 baseline 等于往应用库塞一张外来的迁移账，以后升级网关要先猜它是从哪
+      # 个版本 baselined 的。分开一个库，两边历史各自清楚；不多容器、不多备份。
+      LITELLM_DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/litellm
     # D3：provider 真实 Key 从 config/providers.env 注入。那个文件由控制台第 ⑤ 页
     # 写、被 .gitignore 挡住，`required: false` 让「一把 Key 都还没填」也能起栈
     # （缺 Key 时档位在页面上显示为未配置，而不是整个网关起不来）。
@@ -103,18 +114,17 @@ services:
     env_file:
       - path: ./config/providers.env
         required: false
-    # 仍**不传 DATABASE_URL**：网关以无状态方式运行。自建镜像里没有官方镜像预烤的
-    # prisma 引擎，而 DATABASE_URL 一出现 LiteLLM 就会去建/迁移虚拟 key 的表。
-    # 这件事没有被忘掉——§3.11 的 max_budget / rpm 是**虚拟 key 上**的字段，而虚拟
-    # key 必须存在数据库里，所以「每个 Agent 一个预算」要等 D4/D7 把 prisma 接上。
-    # fallbacks（降级阶梯）不依赖数据库，D3 已经生效。届时用的仍是同一个 database
-    # （它的表有前缀，不另开库）：
-    #   DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
     volumes:
       - ./config/litellm.yaml:/app/config/litellm.yaml:ro
+      # 迁移用的私有 Node 运行时。挂成卷是因为它只在**第一次**用到时自建：
+      # 不挂的话每次重建容器都要重下 Node 与 Prisma CLI（几分钟）。
+      - litellm-nodeenv:/app/.prisma-nodeenv
     ports:
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
-    mem_limit: 512m
+    # 接上数据库后网关要跑 Prisma 迁移，那是 Node 进程（schema engine ＋ query
+    # engine），瞬时占用比无状态时高。512m → 640m；四容器总量仍是 2.0GB 量级，
+    # 8GiB 上留得下 agent 容器的 4GB。
+    mem_limit: 640m
     healthcheck:
       # 镜像里没有 curl，用自带的 python 探活，少装一个包。
       test:
@@ -160,6 +170,11 @@ services:
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       # D7：成本预警线（规格 §3.11 的 20/10/5/1% 由网关管，这一条是本系统的提醒）。
       COST_WARN_USD: ${COST_WARN_USD:-5}
+      # D10：§3.11 的四道线读的是日额度（§6：$60–80/月 ≈ 每天 $2）。它被写成
+      # 网关上一个「团队」的 max_budget，按天自动重置；0 = 不设日上限。
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-2}
+      # 单个任务 key 的每分钟调用上限：防「一个 bug 在 60 秒里把一天额度打光」。
+      TASK_RPM: ${TASK_RPM:-60}
     ports:
       # 0.0.0.0：这台机器上浏览器要看控制台。生产上前面的反代/Tunnel 再收一层。
       - "${APP_PORT:-8010}:8010"
@@ -201,3 +216,5 @@ services:
 
 volumes:
   pgdata:
+  # D10：网关迁移用的私有 Node 运行时缓存（不含凭据，删掉只会导致一次重装）。
+  litellm-nodeenv:

@@ -10,26 +10,77 @@
 # （也是 apko/Wolfi 构建）却跑得起来。所以不是本机解不了 apko 镜像，
 # 是那两个镜像本身坏了。
 #
-# 与官方镜像只有一处差别值得注意：官方把 prisma 引擎预烤了进去
-# （PRISMA_OFFLINE_MODE=true / PRISMA_BINARY_CACHE_DIR=/opt/prisma/binaries），
-# 这里没有。所以 D1 让网关以**无状态**方式运行（编排里不传 DATABASE_URL），
-# 虚拟 key 与预算落库属于 D3（规格 §12），那时再一起处理 prisma。
+# 与官方镜像只有两处差别值得注意：
+#   1. 官方把 prisma 引擎预烤了进去（PRISMA_OFFLINE_MODE=true /
+#      PRISMA_BINARY_CACHE_DIR=/opt/prisma/binaries），这里是**自己装**的。
+#   2. 官方的 Node 运行时也是烤好的，这里从 nodejs.org 装一份（见下）。
+#
+# D1–D3 让网关以无状态方式运行（编排里不传 DATABASE_URL）。D10 起接上数据库：
+# §3.11 的 max_budget / rpm 是**虚拟 key 上**的字段，而虚拟 key 必须存在库里。
+#
+# 为什么必须自己带 Node（别删这段）：
+# `pip install prisma` 装的是 Python 客户端，它执行 `prisma generate` 时会去自举一个
+# nodeenv —— 而在本镜像里那个自举只装出了 node、没装出 npm，报
+# `Command '[... nodeenv/bin/npm', 'install', 'prisma@5.17.0'] returned non-zero exit status 127`。
+# 于是镜像自己装官方 node，并**预先把 CLI 装进 prisma 期望的缓存目录**：
+# `prisma/cli/prisma.py:ensure_cached()` 只检查
+# `<binary_cache_dir>/node_modules/prisma/build/index.js` 在不在，在就跳过自举。
 
 FROM python:3.12-slim
 
 # 只给 pip 用。默认走官方源；链路慢的时候在编排的 build.args 里换镜像站。
 ARG PIP_INDEX_URL=https://pypi.org/simple
 ARG LITELLM_VERSION=1.105.0
+# 与 litellm 的 `extra-proxy` 声明一致（prisma>=0.11,<1.0）。
+ARG PRISMA_PY="prisma>=0.11,<1.0"
+ARG NODE_VERSION=20.19.0
+ARG PRISMA_VERSION=5.17.0
 
-RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" "litellm[proxy]==${LITELLM_VERSION}"
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" \
+      "litellm[proxy]==${LITELLM_VERSION}" \
+      "${PRISMA_PY}"
 
-# 非 root 运行。$HOME 必须可写：litellm 会往 ~/.cache 写东西。
+# 官方 node（含 npm）。用 .tar.gz 不用 .tar.xz：slim 镜像里没有 xz。
+RUN python -c "import urllib.request as u; \
+u.urlretrieve('https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz', '/tmp/node.tar.gz')" \
+    && tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 \
+    && rm -f /tmp/node.tar.gz \
+    && node --version && npm --version
+
+# 非 root 账号**先建**，因为下面预装 Prisma CLI 要落在它的 `$HOME/.cache` 里。
+#
+# 顺序不能反过来：`prisma.config.binary_cache_dir` 是按 `$HOME` 算的。先以 root
+# 的 HOME 装完再建账号，缓存就落在 `/root/.cache/...`，而运行时 uid 10001 的
+# `ensure_cached()` 找的是 `/home/litellm/.cache/...` —— 它找不到，于是以为没装，
+# 又去自举一次，就撞上那个 `exit status 127`（npm 没被自举出来）。
+# `/app/.prisma-nodeenv` 给运行时那次迁移用（见下面的 ENV），必须可写。
 RUN useradd --create-home --uid 10001 litellm \
-    && mkdir -p /app/config \
-    && chown -R 10001:10001 /app
+    && mkdir -p /app/config /app/.prisma-nodeenv /home/litellm/.cache \
+    && chown -R 10001:10001 /app /home/litellm
+
+ENV HOME=/home/litellm
+
+# 预装 Prisma CLI 并生成客户端。生成物落在 site-packages/prisma/，
+# 正是 `from prisma import models` 要找的位置（litellm 的 proxy 就是这么用的）。
+#
+# 这一步仍以 root 跑：`prisma generate` 要往 /usr/local/lib/python3.12/ 里写
+# 客户端代码（uid 10001 写不了）。生成物是 0644，运行时读得到；只有缓存目录
+# 需要属于 10001，否则运行时重建索引会失败。
+RUN CACHE="$(python -c 'from prisma import config; print(config.binary_cache_dir)')" \
+    && mkdir -p "$CACHE" && cd "$CACHE" \
+    && printf '{"private": true, "name": "prisma-cli-cache", "version": "1.0.0"}\n' > package.json \
+    && npm install --silent "prisma@${PRISMA_VERSION}" \
+    && cp /usr/local/lib/python3.12/site-packages/litellm/proxy/schema.prisma /tmp/schema.prisma \
+    && prisma generate --schema /tmp/schema.prisma \
+    && chown -R 10001:10001 /home/litellm/.cache
 
 USER 10001
 ENV HOME=/home/litellm
+# LiteLLM 自己的迁移封装（litellm_proxy_extras.prisma_toolchain）会在**第一次**
+# 用到时自建一个私有 Node 运行时并 npm 装 CLI。让它落在一个可写、且被编排挂成
+# 卷的位置：否则每次 `docker compose up` 重建容器都要重下 Node 和 CLI（几分钟）。
+ENV PRISMA_NODEENV_CACHE_DIR=/app/.prisma-nodeenv
+
 WORKDIR /app
 
 EXPOSE 4000

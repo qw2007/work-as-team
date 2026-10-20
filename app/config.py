@@ -24,6 +24,12 @@ class Settings:
     # 目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
     workspaces_root: str
     agent_image: str
+    # D10：§3.11 的四道线读的是**日额度**（§6：$60–80/月 ≈ 每天 $2）。这个数字是
+    # 团队的 `max_budget`，由网关按天重置；0 表示不设上限（只留任务级预算）。
+    daily_budget_usd: float
+    # 单个任务 key 的每分钟调用上限。防的不是「贵」，是「一个 bug 在 60 秒里把
+    # 一天的额度打光」。
+    task_rpm: int
 
     @property
     def database_url_safe(self) -> str:
@@ -44,6 +50,18 @@ def _required(name: str) -> str:
     return value
 
 
+def _number(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        # 写错一个数字不该让整个进程起不来：退回默认值，/health 会照常报 ok。
+        # 这条线是「省钱」不是「安全」，静默退让的代价比进程崩掉小。
+        return default
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings(
@@ -54,4 +72,6 @@ def get_settings() -> Settings:
         litellm_master_key=os.environ.get("LITELLM_MASTER_KEY", ""),
         workspaces_root=os.environ.get("WORKSPACES_ROOT", "/srv/workspaces"),
         agent_image=os.environ.get("AGENT_IMAGE", "work-as-team-agent"),
+        daily_budget_usd=_number("DAILY_BUDGET_USD", 2.0),
+        task_rpm=int(_number("TASK_RPM", 60)),
     )
