@@ -1,0 +1,16 @@
+-- LiteLLM 自己的库（D10）。
+--
+-- 为什么不跟应用共用 `$POSTGRES_DB`：LiteLLM 用 Prisma 管自己的表，它要靠
+-- `_prisma_migrations` 判断「这个库的 schema 是哪一版」。应用库里已经有我们的
+-- tasks/runs/events…，Prisma 看到一堆它不认识的表、又没有迁移历史，会拒绝执行：
+--
+--   Database migration cannot proceed. Cannot automatically baseline this database:
+--   its schema has not been verified to match this build.
+--
+-- 强行 baseline 等于往应用库里塞一张外来的迁移账，以后再想升级网关就得先猜
+-- 它是从哪个版本 baselined 的。分开一个库，各自的历史各自清楚；同一个实例，
+-- 不多一个容器、不多一份备份。
+--
+-- initdb.d 里的脚本只在**空数据卷**上跑一次，所以已有环境要手工建：
+--   docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm'
+CREATE DATABASE litellm;

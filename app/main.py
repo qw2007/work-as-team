@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import contract, db, docs, gateway, kill, monitor, notify, registry, templates
+from . import contract, db, docs, gateway, keys, kill, monitor, notify, registry, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -321,6 +321,12 @@ def api_config() -> dict:
         for box in registry.BOXES
         if box.kind == "gate"
     ]
+    # §3.11 的四道线：这一块**不在本进程里算**，读的是网关的团队账本。
+    # 读不到就把错误原样带回去 —— 页面显示「读不到」比显示一个 0% 强得多。
+    try:
+        budget = keys.state()
+    except Exception as exc:  # noqa: BLE001
+        budget = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     return {
         "tiers": tiers,
         "providers": gateway.configured(),
@@ -329,6 +335,8 @@ def api_config() -> dict:
         "gateway_reload": gateway.RELOAD_HINT,
         "env_path": str(gateway.ENV_PATH),
         "litellm_yaml": str(gateway.LITELLM_YAML),
+        "budget": budget,
+        "budget_lines": keys.LINES,
     }
 
 

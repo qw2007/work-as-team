@@ -29,6 +29,17 @@
 
 <main>
   <section class="block">
+    <h2>额度<span class="n" id="budgetline">—</span></h2>
+    <table>
+      <thead>
+        <tr><th>线</th><th>剩余</th><th>这时候会发生什么</th></tr>
+      </thead>
+      <tbody id="budget"></tbody>
+    </table>
+    <p class="note" id="budgetnote"></p>
+  </section>
+
+  <section class="block">
     <h2>档位<span class="n">4 个</span></h2>
     <table>
       <thead>
@@ -101,6 +112,7 @@ async function load() {
   renderProviders(cfg.providers);
   renderTemplates(cfg.templates);
   renderGates(cfg.gates);
+  renderBudget(cfg.budget, cfg.budget_lines);
   const pulse = $("#pulse");
   pulse.textContent = "已读取 " + new Date().toLocaleTimeString();
   pulse.className = "";
@@ -187,6 +199,37 @@ function renderTemplates(rows) {
       "<td>" + stages + "</td>" +
       "</tr>";
   }).join("");
+}
+
+function renderBudget(budget, lines) {
+  const pill = $("#budgetline");
+  const body = $("#budget");
+  const note = $("#budgetnote");
+  if (!budget || budget.ok === false) {
+    pill.className = "pill miss";
+    pill.textContent = "读不到";
+    body.innerHTML = "";
+    note.className = "note bad";
+    note.textContent = "读不到网关的团队账本：" + ((budget && budget.error) || "未知原因") +
+      "。四道线是网关自己的字段，这里不自建一份替代的计算。";
+    return;
+  }
+  const hit = budget.line || "ok";
+  pill.className = "pill " + (hit === "ok" ? "ok" : hit === "warn" ? "warn" : "miss");
+  pill.textContent = "剩余 " + (budget.ratio == null ? "?" : Math.round(budget.ratio * 100) + "%");
+  const text = budget.line_text || {};
+  body.innerHTML = (lines || []).map((row) => {
+    const name = row.name, at = row.at;
+    const active = name === hit;
+    return "<tr" + (active ? ' style="font-weight:700"' : "") + "><td>" + esc(name) +
+      (active ? " ← 现在" : "") + "</td><td>" + Math.round(at * 100) + "%</td><td>" +
+      esc(row.text || text[name] || "") + "</td></tr>";
+  }).join("");
+  note.className = "note";
+  note.textContent = "已花 $" + (budget.spend == null ? "?" : budget.spend.toFixed(4)) +
+    " / 上限 " + (budget.max_budget == null ? "未设" : "$" + budget.max_budget.toFixed(2)) +
+    "（团队 " + (budget.team_alias || "?") + "）。这一块读的是网关的账本，" +
+    "所以它和网关自己拒绝请求用的是同一个数。";
 }
 
 function renderGates(gates) {

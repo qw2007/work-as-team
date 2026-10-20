@@ -179,11 +179,17 @@ def _model_name(headers, body: dict, fallback: str) -> str:
     )
 
 
-def _chat(tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS) -> tuple[dict, object, int]:
+def _chat(
+    tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS, api_key: str | None = None
+) -> tuple[dict, object, int]:
     """打一次网关。成功返回 `(body, headers, latency_ms)`，失败抛异常。
 
     模型名不在这里出现：`tier` 是**档位名**，网关按 `config/litellm.yaml`
     把它映射成真模型（规格 §8 第 2 条）。所以换模型是改 yaml，不是改这个文件。
+
+    `api_key` 是任务级虚拟 Key（`app/keys.py`）；不传就用 master key。区别只有一处：
+    虚拟 Key 上带着这个任务的 `max_budget`，所以超预算时**网关**在发请求这一刻
+    返回 400 —— 这是熔断，不是事后记账。master key 没有这个上限。
     """
     settings = get_settings()
     payload = {
@@ -199,7 +205,7 @@ def _chat(tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS) -> tu
         settings.litellm_base_url.rstrip("/") + "/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
         headers={
-            "Authorization": f"Bearer {settings.litellm_master_key}",
+            "Authorization": f"Bearer {api_key or settings.litellm_master_key}",
             "Content-Type": "application/json",
         },
         method="POST",
@@ -214,7 +220,7 @@ def _chat(tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS) -> tu
         raise RuntimeError(f"网关 {exc.code}：{raw[:400]}") from exc
 
 
-def ask(tier: str, system: str, user: str) -> tuple[str, Call]:
+def ask(tier: str, system: str, user: str, *, api_key: str | None = None) -> tuple[str, Call]:
     """一次纯问答：拿正文和这次调用的账，不做产物、不判截断。
 
     给判断器（`app/judge.py` 的 Q8 评审）用。它和 `run_stage` 共用同一段
@@ -224,7 +230,7 @@ def ask(tier: str, system: str, user: str) -> tuple[str, Call]:
     失败照常抛异常（`run_stage` 吞异常是因为阶段跑不动是一种正常结局；
     判断器跑不动则是门禁本身坏了，该让它显式地坏）。
     """
-    body, headers, latency_ms = _chat(tier, system, user)
+    body, headers, latency_ms = _chat(tier, system, user, api_key=api_key)
     choices = body.get("choices") or []
     content = ((choices[0].get("message") or {}).get("content") if choices else None) or ""
     call = Call(
@@ -261,7 +267,7 @@ def _split_files(content: str) -> tuple[str, list[Artifact]]:
 
 
 def run_stage(
-    io: StageIO, prompt_rel: str, *, max_tokens: int | None = None
+    io: StageIO, prompt_rel: str, *, max_tokens: int | None = None, api_key: str | None = None
 ) -> tuple[StageResult, list[Call]]:
     """跑一个阶段。返回 `(结果, 这次发生的所有外部调用)`。
 
@@ -271,13 +277,17 @@ def run_stage(
 
     `max_tokens` 由模板按阶段给，不给就用 `MAX_TOKENS`。它必须是**这个阶段
     自己的**数字，因为同一个上限罩住推理档和对话档只能二选一。
+
+    `api_key` 是这个任务的虚拟 Key（带 `max_budget`）。预算用光时网关回 400，
+    下面的 `except` 会把它变成一次 `status="error"` 的失败调用 —— **这一阶段
+    不会跑完才被发现超支**，它压根没跑成。
     """
     limit = max_tokens or MAX_TOKENS
     system, version, sha256 = prompts.load(prompt_rel)
     user = _user_message(io)
 
     try:
-        body, headers, latency_ms = _chat(io.tier, system, user, limit)
+        body, headers, latency_ms = _chat(io.tier, system, user, limit, api_key=api_key)
     except Exception as exc:  # noqa: BLE001 —— 网络/网关/超时都归到一次失败调用
         call = Call(
             tier=io.tier, provider="litellm", model=io.tier,

@@ -47,10 +47,11 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, db, docs, gates, judge, kill, policies, registry, sandbox, templates
+from . import agent, db, docs, gates, judge, keys, kill, policies, registry, sandbox, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -59,6 +60,10 @@ from .contract import StageIO
 log = logging.getLogger("uvicorn.error")
 
 IDLE_SLEEP_S = 2.0
+
+# 四道线读一次网关账本，管这么久。理由见 `_budget_gate`：它是分钟级的判断，
+# 而 worker 每 2 秒扫一次队列。
+BUDGET_TTL_S = 30.0
 
 
 def entry_box(position: int) -> str | None:
@@ -81,6 +86,10 @@ class Worker:
         self.stages_run = 0
         self.last_error: str | None = None
         self.last_activity: str | None = None
+        # 四道线的当前一格。只用来「变化时记一行日志」——每 2 秒刷一次同样的
+        # 「还剩 6%」会把真正有用的那几行淹掉。
+        self._budget_text = ["unknown"]
+        self._budget_at = 0.0
 
     # ---------------------------------------------------------------- 生命周期
     def start(self) -> None:
@@ -103,6 +112,9 @@ class Worker:
             "stages_run": self.stages_run,
             "last_activity": self.last_activity,
             "last_error": self.last_error,
+            # 四道线的一格：`ok` / `warn` / `stop_new` / `switch` / `pause`，
+            # 以及 `unknown`（网关的管理接口读不到）。
+            "budget_line": self._budget_text[0],
         }
 
     def _loop(self) -> None:
@@ -123,13 +135,22 @@ class Worker:
         # ponytail: 没有 reaper——进程正好在这个阶段中途被杀，任务就永远停在
         # 'running'。现在靠人在控制台看见并重发（D4 阶段没有真数据，不值得为它
         # 写一个超时回收线程）；D7 做急停／恢复动作时一起定「卡多久算死」。
+        #
+        # §3.11 的四道线里有一条是**调度侧**的决定：「剩余不足 10% 就停止接新任务」。
+        # 它不是网关的字段，所以查在这里——但读的是网关的账本（keys.team），
+        # 不是自己另记一份。这就是「不自建额度监控器」的边界。
+        if not self._budget_gate():
+            return False
         task = db.claim_task()
         if task is None:
             return False
         self.claims += 1
         task_id = task["id"]
+        # 虚拟 Key 在 claim 之后、花任何模型钱之前签发：它的 max_budget 是
+        # 「这个任务还剩多少」，所以超预算由网关在发请求那一刻拒绝。
+        api_key = self._issue_key(task)
         try:
-            outcome = self.run_task(task)
+            outcome = self.run_task(task, api_key=api_key)
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"{type(exc).__name__}: {exc}"
             log.exception("任务 %s 跑挂了", task_id)
@@ -137,11 +158,62 @@ class Worker:
             db.add_decision("route", "auto", f"任务 {task_id} 抛异常，标记为 failed", task_id=task_id)
             db.advance_task(task_id, status="failed")
             outcome = "failed"
+        finally:
+            # 一个阶段一把 key：阶段结束就回收。留在库里的是 `LiteLLM_SpendLogs`
+            # 里逐次调用的账，不是 key 本身。
+            if api_key:
+                keys.revoke(api_key)
         self.last_activity = f"task {task_id} → {outcome}"
         log.info("任务 %s 本次结果：%s", task_id, outcome)
         return True
 
-    def run_task(self, task: dict) -> str:
+    # ------------------------------------------------------- 预算四道线 ／ 虚拟 Key
+    def _budget_gate(self) -> bool:
+        """还能不能接新任务。网关的管理接口坏掉时**放行**并留一条 error 事件。
+
+        放行的理由：这条线是为了省钱，不是为了安全。管理接口挂了就把整条流水线
+        停住，等于让一个附加功能拥有否决主干的能力。
+
+        结果缓存 `_budget_ttl` 秒：worker 每 2 秒扫一次队列，每次扫两次 HTTP 是
+        白花；而四道线本来就是「分钟级」的判断，2 秒的精度没有意义。
+        """
+        now = time.monotonic()
+        if now - self._budget_at < BUDGET_TTL_S:
+            return self._budget_text[0] in ("ok", "warn", "switch")
+        try:
+            state = keys.state()
+        except Exception as exc:  # noqa: BLE001 —— 见上面的理由
+            self._budget_text[0] = "unknown"
+            self._budget_at = now
+            return True
+        name = state.get("line") or "ok"
+        if name != self._budget_text[0]:
+            self._budget_text[0] = name
+            log.info("预算四道线：%s（剩余 %s）", name, state.get("ratio"))
+        self._budget_at = now
+        return name in ("ok", "warn", "switch")
+
+    def _issue_key(self, task: dict) -> str | None:
+        """按「任务还剩多少」签一把 key。签不出来就回落到 master key。"""
+        budget = float(task.get("budget_usd") or 0.0)
+        spent = float(task.get("spent_usd") or 0.0)
+        remaining = (budget - spent) if budget > 0 else 0.0
+        try:
+            issued = keys.mint(
+                alias=f"task-{task['id']}-{task['stage']}",
+                budget_usd=remaining,
+                metadata={"task_id": task["id"], "stage": task["stage"]},
+            )
+        except Exception as exc:  # noqa: BLE001
+            db.add_event("error", task_id=task["id"], box="CB",
+                         error=f"虚拟 key 没签成，这一阶段用 master key：{exc}")
+            return None
+        if issued.get("key"):
+            db.add_event("budget.key", task_id=task["id"], box="CB",
+                         max_budget=issued.get("max_budget"), rpm=issued.get("rpm"))
+        return issued.get("key")
+
+    def run_task(self, task: dict, *, api_key: str | None = None) -> str:
         """跑**一个**阶段。这就是「一个 task = 一个大阶段」的物理形态。"""
         task_id = task["id"]
         doc = templates.load_template(task["template"])
@@ -174,7 +246,27 @@ class Worker:
             db.advance_task(task_id, status="waiting_approval", waiting_approval="budget")
             return "waiting_approval"
 
+        # 「日额度剩余不足 1%：暂停」。它与上面那条的区别是**谁的预算**：
+        # 上面是这个任务自己的钱花完了（等一个人决定要不要加），这条是整个团队
+        # 今天的钱快花完了（所有任务一起停）。两条都停在这里，因为阶段边界是
+        # 唯一能安全停下来的地方。
+        if self._budget_text[0] == "pause":
+            reason = "今天团队额度剩余不足 1%：暂停推进，任务停在阶段边界"
+            db.add_event("budget.blocked", task_id=task_id, box="CB", line="pause")
+            db.add_decision("circuit", "auto", reason, task_id=task_id, line="pause")
+            db.advance_task(task_id, status="waiting_approval", waiting_approval="budget")
+            return "waiting_approval"
+
         tier = stage.get("tier") or "code-cheap"
+        # 「剩余不足 5%：强制切换」在这里生效。规格的措辞是「切换只发生在循环边界」，
+        # 阶段边界比循环边界更保守——一个阶段内部一次都不换。
+        if self._budget_text[0] == "switch" and tier not in ("code-cheap", "judge"):
+            db.add_decision(
+                "route", "auto",
+                f"日额度剩余不足 5%：档位 {tier} → code-cheap（只在阶段边界换）",
+                task_id=task_id, from_tier=tier, to_tier="code-cheap",
+            )
+            tier = "code-cheap"
         box = entry_box(position + 1)
         template_id = doc.get("id") or task["template"]
         gate_ids = [g for g in (stage.get("gates") or [])]
@@ -226,7 +318,7 @@ class Worker:
             )
             started = datetime.now(timezone.utc)
             result, calls = agent.run_stage(
-                io, stage["prompt"], max_tokens=stage.get("max_tokens")
+                io, stage["prompt"], max_tokens=stage.get("max_tokens"), api_key=api_key
             )
             run_id = self._record(task_id, stage, template_id, started, result, calls)
             total_cost += result.cost_usd
@@ -276,7 +368,7 @@ class Worker:
             else:
                 # ---- Q8 评审 ＋ Q9 判定：两条都通过，这一阶段才算过了门禁
                 verdict, note = self._review(task_id, run_id, stage, base_inputs["title"],
-                                             iteration, result, got)
+                                             iteration, result, got, api_key=api_key)
                 if verdict == "pass":
                     break
                 if verdict != "fail":
@@ -451,7 +543,7 @@ class Worker:
             )
 
     def _review(self, task_id: int, run_id: int, stage: dict, title: str, iteration: int,
-                result, command_results: list[dict]) -> tuple[str, str]:
+                result, command_results: list[dict], *, api_key: str | None = None) -> tuple[str, str]:
         """Q8 评审 ＋ Q9 判定 ＋ 策略。返回 `(verdict, note)`。
 
         verdict 是 `pass / fail / need_human / error` 四个之一，和 `StageResult.status`
@@ -459,7 +551,8 @@ class Worker:
         """
         documents = [{"name": a.name, "content": a.content or ""} for a in result.artifacts]
         try:
-            doc, call = judge.review(title=title, stage=stage["id"], documents=documents)
+            doc, call = judge.review(title=title, stage=stage["id"], documents=documents,
+                                     api_key=api_key)
         except judge.JudgeError as exc:
             # 评审跑不起来是**量具故障**，不是这份代码不合格（of-0001 同一条纪律）。
             # 把它记成 fail 会让修复循环去修一个不存在的问题，而且模型每次都修不好。
