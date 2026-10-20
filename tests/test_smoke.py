@@ -1056,7 +1056,22 @@ check("api_key" in inspect.signature(judge.review).parameters, "评审也要用�
 check("api_key" in inspect.signature(agent._chat).parameters, "底层调用接受虚拟 Key")
 check("/api/config" in {r.path for r in fastapi_app.routes}, "配置页的数据源还在")
 check(hasattr(keys, "ensure_team") and hasattr(keys, "revoke"), "团队额度与 Key 回收都有入口")
-print("ok  budget       四道线的边界、未知预算不签发、账本读不到时放行，都对")
+
+# 网关说「钱不够」和「跑坏了」必须是两种结局：前者停在原地等钱，后者点红灯。
+# 这个判别全靠一句正文匹配，所以正文的出处与分支都要钉住。
+check(keys.is_budget_refusal(
+    '调用失败：RuntimeError: 网关 422：{"error":{"message":"Budget has been exceeded! '
+    'Team=60ff52e8 Current cost: 0.0035145360000000004, Max budget: 0.0029","type":'
+    '"budget_exceeded"}}'), "网关的超预算正文认得出来")
+check(not keys.is_budget_refusal("调用失败：RuntimeError: 网关 500：Internal Server Error"),
+      "500 不是预算问题")
+check(not keys.is_budget_refusal(None) and not keys.is_budget_refusal(""),
+      "没有说明时不要猜成预算问题")
+_failed_src = inspect.getsource(worker.Worker._failed)
+check("is_budget_refusal" in _failed_src and "waiting_approval=\"budget\"" in _failed_src,
+      "_failed 里真的分了岔：预算拒绝走 waiting_approval=budget")
+check("budget.blocked" in _failed_src, "预算拒绝发 budget.blocked 而不是 error")
+print("ok  budget       四道线的边界、未知预算不签发、账本读不到时放行、超预算不算失败，都对")
 
 print()
 if failures:
