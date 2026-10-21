@@ -25,16 +25,17 @@ docker compose exec -T app python tests/e2e_sandbox.py  # 起真容器验挂载�
 
 ## 这台机器的硬约束
 
-- **docker 与 `git push` 一定先被沙箱拒一次**（`npipe` / `signal pipe`）。被拒后按原样重试并申请
+- **`workspace-write` 下，docker 与 `git push` 一定先被沙箱拒一次**（`npipe` / `signal pipe`）。被拒后按原样重试并申请
   `danger-full-access`，**不要换个写法绕**——绕过去会变成「偶尔能跑、偶尔不能」。
+  会话本身已经是 `danger-full-access` 时（例如审计会话）这次拒绝不会出现，别以为自己漏了一步。
   但报 `The system cannot find the file specified` 的**不是沙箱**：那是 Docker Desktop 没起，
   先 `Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'`，别去申请越权。
   不过**启动 Docker Desktop 这条命令本身也要越权**：在 `workspace-write` 下 `Start-Process`
   能让 UI 进程活着，后端引擎却起不来（`\\.\pipe\dockerDesktopLinuxEngine` 始终不存在、
   当天 `%LOCALAPPDATA%\Docker\log` 没有新日志）；越权启动几秒就 ready。
-- **PowerShell 5.1，没有 PS 7**。读写文本一律
-  `[System.IO.File]::ReadAllText/WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($false)))`；
-  写内容用 `write` 工具，**不要用双引号 here-string**（`@"..."@` 会把 `` `a `` 解释成 BEL）。
+- **桌面的 `powershell.exe` 是 5.1；DSH 工具里跑命令的 shell 实测是 pwsh 7.6.7**（`$PSVersionTable.PSVersion`）。
+  两条都按最坏情况写：读写文本走 `[System.IO.File]::ReadAllText/WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($false)))`；
+  写内容用 `write` 工具，**不要用双引号 here-string**（5.1 下 `@"..."@` 会把 `` `a `` 解释成 BEL）。
 - **`curl.exe` 对所有 HTTPS 返回 `000`**。验外网 HTTPS 进容器用 python `urllib`。
 - **Docker Desktop 会自己掉线**。`docker ps` 报 `cannot find the file specified` 就是它没起，
   先 `Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'`。
@@ -62,5 +63,6 @@ git log --oneline -1; git rev-parse origin/main github/main   # 三处必须相�
 「值得留下的做法」、「一个设计立场及其约束边界」时，按 `incident-journal` 技能先写进
 `.incident-journal-staging/`，用户说「落盘」才搬进 `D:\DSh\offer`。
 
-staging **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051，17 条），目录现在不存在是正常的。
+staging **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051，17 条）。目录里**现在有 2 条新条目**
+（MON2 读死端点、急停恢复把历史任务拖回队列），目录存在是正常的。
 新条目照旧先写 staging；落盘时按库当前最大编号**整体重排**（当前最大 of-0051），别沿用 staging 里的旧编号。
