@@ -12,6 +12,9 @@
   - 它们记录的是**生成那一刻**的状态，页面上印着生成时间；
   - 状态后来又变了（人批准、急停恢复、监控又报了一条），可以点「重新渲染」
     就地更新——不需要重跑任务，那要花钱而且会改掉状态本身。
+
+  正文展开在**被点的那一行下方**，不是页面底部：任务一多，底部那块要滚很久才看得见，
+  等于点了没反应。
 -->
 <link rel="stylesheet" href="/app.css">
 </head>
@@ -36,7 +39,7 @@
   <section class="block">
     <h2>跑完的任务<span class="n" id="count">—</span></h2>
     <p class="note">
-      只有 <code>status='done'</code> 的任务会出现在这里。选中一个，看它的八份交接文档，
+      只有 <code>status='done'</code> 的任务会出现在这里。点「看正文」在行下方展开八份交接文档，
       或者把整条任务导出成 JSONL（一行一条记录，用 <code>_type</code> 区分）。
     </p>
     <table>
@@ -47,13 +50,6 @@
       <tbody id="rows"></tbody>
     </table>
     <p class="note" id="empty">还没有跑完的任务。</p>
-  </section>
-
-  <section class="block" id="view" hidden>
-    <h2 id="view-title">交接文档</h2>
-    <p class="note" id="view-note"></p>
-    <div id="doc-list" class="row" style="flex-wrap:wrap;gap:.4rem"></div>
-    <pre id="doc-body" class="body">（选一份文档）</pre>
   </section>
 </main>
 
@@ -75,19 +71,17 @@ function hhmmss(iso) {
 function showError(message) { const n = $("#error"); n.hidden = false; n.textContent = message; }
 function clearError() { $("#error").hidden = true; }
 
-let current = null;   // 当前选中的任务 id
+// 当前展开的那一行（正文就挂在这一行下面）。同一时间只展开一行：同时开两行的话
+// 页面会跳，而且「我点的是哪个」就看不出来了。
+let currentDoc = null;
+let lastSig = "";   // 轮询只在数据真的变了时重建表格，否则正文会被 5 秒一次的刷新关掉
 
-async function renderDocs(taskId) {
+async function renderDocs(taskId, list) {
   const res = await fetch("/api/task/" + taskId, { cache: "no-store" });
   const data = await res.json();
   if (!data.ok) { showError(data.detail || "读任务失败"); return; }
   const docs = (data.artifacts || []).filter((a) => /^DOC[1-8]$/.test(a.kind));
-  const list = $("#doc-list");
-  // 只换 DOC 按钮，不整条清空：这条栏里还有「重新渲染」和「下载 JSONL」，
-  // 一起清掉的话，选完任务、文档一加载完它们就消失了（交互复核抓到的）。
-  for (const old of [...list.querySelectorAll("button, span.note")]) {
-    if (old.tagName === "SPAN" || old.textContent.startsWith("DOC")) old.remove();
-  }
+  clear(list);
   if (!docs.length) {
     list.appendChild(el("span", "note", "这个任务还没有交接文档——点「重新渲染」。"));
   }
@@ -101,8 +95,9 @@ async function renderDocs(taskId) {
 async function showDoc(artifactId, kind) {
   const res = await fetch("/api/artifact/" + artifactId, { cache: "no-store" });
   const data = await res.json();
-  if (!data.ok) { showError(data.detail || "读文档失败"); return; }
-  $("#doc-body").textContent = "[" + kind + "] " + data.name + "\n\n" + (data.content || "");
+  if (!res.ok || !data.ok) { showError(data.detail || "读文档失败"); return; }
+  if (!currentDoc) return;
+  currentDoc.pre.textContent = "[" + kind + "] " + data.name + "\n\n" + (data.content || "");
 }
 
 async function rerender(taskId) {
@@ -110,25 +105,40 @@ async function rerender(taskId) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
   clearError();
-  $("#view-note").textContent = "刚重新渲染了 " + data.written + " 份，记录的是这一刻的状态。";
-  renderDocs(taskId);
+  if (currentDoc && currentDoc.taskId === taskId) {
+    currentDoc.note.textContent = "刚重新渲染了 " + data.written + " 份，记录的是这一刻的状态。";
+    renderDocs(taskId, currentDoc.list);
+  }
 }
 
-function select(taskId, title) {
-  current = taskId;
-  $("#view").hidden = false;
-  $("#view-title").textContent = "#" + taskId + " " + (title || "");
-  $("#view-note").textContent = "";
-  $("#doc-body").textContent = "（选一份文档）";
+function closeDoc() {
+  if (!currentDoc) return;
+  currentDoc.row.hidden = true;
+  if (currentDoc.trigger) currentDoc.trigger.textContent = "看正文";
+  currentDoc = null;
+}
+
+function toggleDoc(task, docRow, cell, trigger) {
+  if (currentDoc && currentDoc.taskId === task.id) { closeDoc(); return; }
+  closeDoc();
+  docRow.hidden = false;
+  trigger.textContent = "收起正文";
+  clear(cell);
+
+  const bar = el("div", "row docbar");
   const again = el("button", null, "重新渲染");
-  again.onclick = () => rerender(taskId);
+  again.onclick = () => rerender(task.id);
   const jsonl = el("a", null, "下载 JSONL");
-  jsonl.href = "/api/task/" + taskId + "/jsonl";
-  const bar = $("#doc-list");
-  clear(bar);
-  bar.appendChild(again);
-  bar.appendChild(jsonl);
-  renderDocs(taskId);
+  jsonl.href = "/api/task/" + task.id + "/jsonl";
+  const note = el("span", "note", "");
+  bar.append(again, jsonl, note);
+
+  const list = el("div", "row doclist");
+  const pre = el("pre", "body", "（选一份文档）");
+  cell.append(bar, list, pre);
+
+  currentDoc = { taskId: task.id, row: docRow, cell, list, pre, note, trigger };
+  renderDocs(task.id, list);
 }
 
 function render(tasks) {
@@ -157,12 +167,20 @@ function render(tasks) {
     tr.appendChild(el("td", "detail", hhmmss(t.updated_at)));
 
     const cell = document.createElement("td");
-    const open = el("button", null, "看交接文档");
-    open.onclick = () => select(t.id, t.title);
+    const open = el("button", null, "看正文");
     cell.appendChild(open);
     tr.appendChild(cell);
-
     body.appendChild(tr);
+
+    const docRow = document.createElement("tr");
+    docRow.className = "docrow";
+    docRow.hidden = true;
+    const slot = document.createElement("td");
+    slot.colSpan = 7;
+    docRow.appendChild(slot);
+    body.appendChild(docRow);
+
+    open.onclick = () => toggleDoc(t, docRow, slot, open);
   }
 }
 
@@ -171,7 +189,8 @@ async function tick() {
     const res = await fetch("/api/deliverables?t=" + Date.now(), { cache: "no-store" });
     const data = await res.json();
     if (!data.ok) { showError(data.detail || "读交付物失败"); return; }
-    render(data.tasks || []);
+    const sig = JSON.stringify(data.tasks || []);
+    if (sig !== lastSig) { lastSig = sig; render(data.tasks || []); }
     $("#summary").textContent = "已交付 " + (data.tasks || []).length + " 个";
     const pulse = $("#pulse");
     pulse.textContent = "已同步 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
