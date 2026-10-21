@@ -213,8 +213,12 @@ def api_activity() -> dict:
         tasks = db.recent_tasks(limit=10)
         queue = db.queue_depth()
         ok, detail = True, "ok"
+        # 首页页头也要一条「监控真的在扫」的证据：D7 之后监控线程是独立线程，它死了
+        # 卡片墙照样显示上一次的数字——所以把它的心跳挂在每 2 秒一次的状态轮询上。
+        monitor_state = monitor.monitor.stats()
     except Exception as exc:  # noqa: BLE001 —— 数据库挂了也要让墙活着，只是全灰
         boxes, decisions, tasks, queue = {}, [], [], {}
+        monitor_state = {"alive": False, "scans": 0, "last_scan": None}
         ok, detail = False, f"{type(exc).__name__}: {exc}"
     return {
         "ok": ok,
@@ -225,6 +229,7 @@ def api_activity() -> dict:
         "tasks": tasks,
         "queue": queue,
         "worker": worker.stats(),
+        "monitor": monitor_state,
     }
 
 

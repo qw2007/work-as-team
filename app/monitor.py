@@ -35,6 +35,7 @@ import logging
 import os
 import threading
 import time
+from datetime import datetime, timezone
 
 from . import db, keys, notify
 
@@ -337,7 +338,7 @@ class Monitor:
         except Exception as exc:  # noqa: BLE001
             self.gateway = {"ok": False, "detail": f"{type(exc).__name__}: {exc}", "spend": None, "limit": None}
         self.scans += 1
-        self.last_scan = time.strftime("%Y-%m-%dT%H:%M:%S")
+        self.last_scan = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return {
             "found": len(found),
             "created": created,
