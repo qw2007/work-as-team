@@ -87,19 +87,25 @@ function waitingText(value) {
   return value;
 }
 
-async function decide(id, kind) {
+async function decide(id, kind, buttons = []) {
   const actor = $("#actor").value.trim();
   if (!actor) { showError("先写你是谁：账本里必须有「谁决定的」。"); return; }
-  localStorage.setItem("wat.actor", actor);
-  const res = await fetch("/api/task/" + id + "/" + kind, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actor: actor, reason: "" }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
-  clearError();
-  tick();
+  // 请求在路上时按住这一行的两个按钮：连点两下会写两条决定，而任务只会前进一次。
+  for (const b of buttons) b.disabled = true;
+  try {
+    localStorage.setItem("wat.actor", actor);
+    const res = await fetch("/api/task/" + id + "/" + kind, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actor: actor, reason: "" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+    clearError();
+    tick();
+  } finally {
+    for (const b of buttons) b.disabled = false;
+  }
 }
 
 function render(tasks) {
@@ -132,8 +138,8 @@ function render(tasks) {
     const cell = document.createElement("td");
     const yes = el("button", null, "批准");
     const no = el("button", null, "驳回");
-    yes.onclick = () => decide(t.id, "approve");
-    no.onclick = () => decide(t.id, "reject");
+    yes.onclick = () => decide(t.id, "approve", [yes, no]);
+    no.onclick = () => decide(t.id, "reject", [yes, no]);
     cell.appendChild(yes);
     cell.appendChild(no);
     tr.appendChild(cell);

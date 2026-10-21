@@ -114,38 +114,52 @@ function scopeText(scope, target) {
 async function stop() {
   const actor = $("#actor").value.trim();
   if (!actor) { showError("先写你是谁：账本里必须有「谁决定的」。"); return; }
-  localStorage.setItem("wat.actor", actor);
-  const res = await fetch("/api/kill", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      scope: $("#scope").value,
-      target: $("#target").value.trim() || null,
-      actor: actor,
-      reason: $("#reason").value.trim(),
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
-  clearError();
-  const stopped = data.stopped || 0;
-  $("#pulse").textContent = "已停 " + stopped + " 个任务";
-  tick();
+  const button = $("#stop");
+  // 请求在路上时把按钮按住：连点两下会插两条旗子，而恢复一条之后另一条还在生效——
+  // 任务被放回队列却没人领取（实测就卡在这里）。旗子是「人的一个决定」，不是两次。
+  button.disabled = true;
+  try {
+    localStorage.setItem("wat.actor", actor);
+    const res = await fetch("/api/kill", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scope: $("#scope").value,
+        target: $("#target").value.trim() || null,
+        actor: actor,
+        reason: $("#reason").value.trim(),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+    clearError();
+    const stopped = data.stopped || 0;
+    $("#pulse").textContent = "已停 " + stopped + " 个任务";
+    tick();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function resume(id) {
   const actor = $("#actor").value.trim();
   if (!actor) { showError("先写你是谁：恢复也是一次决定。"); return; }
-  const res = await fetch("/api/kill/" + id + "/resume", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ actor: actor, reason: "" }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
-  clearError();
-  $("#pulse").textContent = "放回队列 " + (data.back || 0) + " 个";
-  tick();
+  const button = document.querySelector('#activeRows button[data-cancel="' + id + '"]');
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch("/api/kill/" + id + "/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actor: actor, reason: "" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+    clearError();
+    $("#pulse").textContent = "放回队列 " + (data.back || 0) + " 个";
+    tick();
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function renderActive(rows) {
@@ -163,6 +177,7 @@ function renderActive(rows) {
     tr.appendChild(el("td", "detail", hhmmss(r.ts)));
     const cell = document.createElement("td");
     const btn = el("button", null, "恢复");
+    btn.dataset.cancel = r.id;
     btn.onclick = () => resume(r.id);
     cell.appendChild(btn);
     tr.appendChild(cell);
