@@ -19,9 +19,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| `HEAD` | `fc09670` — `feat(ui): 交付物正文在「看正文」那一行下面展开` |
-| 三个 ref | `main` / `origin/main` / `github/main` **全等**，`git status` 干净 |
-| 提交数 | 37 |
+| 状态自检 | `git log -1 --oneline` 与 `git rev-parse origin/main github/main` 三处相等即最新，`git status` 干净。**本表故意不写 HEAD 哈希与提交数**：写死的那一刻，这次提交本身就让表旧一格（冷启动演练实测差 1–8 个提交） |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key） |
 | 冒烟测试 | 实测 `PASS 467 checks, 3 templates`（栈健康后重跑；D10 时记的 461 是旧数） |
 | 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
@@ -37,7 +35,7 @@ b4c6ebd  D1/D2  compose 基线 · 建表 · /health · 卡片墙
 36968e1  D3     档位配置页 · Key 输入 · hello 任务
 6b90d55  D4a    tasks 表 · worker · 六阶段 · 任务详情页
 2ccf5a9  D4b    沙箱挂载矩阵（每阶段一次性容器）
-627fefa  D5     门禁 Q1–Q10 · 判断器 · 修复循环 · policies.yaml
+627fefa  D5     门禁 Q1–Q10 · 判断器 · 修复循环 · config/policies.yaml
 cf9f56e  D6     模型可以写文件 · 人工解除等待
 85f8a82  D6     HG1–HG5 阶段出口 · 审批中心（第 ③ 页）
 12b915b  D7     监控 8 件套 · 告警 · 分层急停与恢复 · /metrics
@@ -86,8 +84,12 @@ docker compose exec -T app python tests/test_smoke.py
 #    http://127.0.0.1:8010/
 ```
 
-页头必须显示「扫过 N 轮 · 最近一次 hh:mm:ss」。**如果显示「监控线程没在跑」，先查这个**——
-一个不会说自己坏话的仪表盘，比没有仪表盘更容易骗人。
+七页 URL：`/`（总览）· `/config`（配置）· `/approvals`（审批）· `/monitor`（监控）·
+`/deliverables`（交付物）· `/kill`（急停）· `/task/{id}`（任务详情，id 从 `/api/tasks` 取最新一条）。
+
+首页页头显示「已同步 hh:mm:ss · 监控已扫 N 轮」（N 来自 `/api/activity` 里的 monitor 心跳）；
+监控页顶部另有一行「已扫过 N 轮 · 最近 hh:mm:ss」，时间按浏览器本地时区换算。
+**如果哪一行显示「监控线程没在跑」，先查监控线程**——一个不会说自己坏话的仪表盘，比没有仪表盘更容易骗人。
 
 第一次从头拉起：
 
@@ -103,11 +105,12 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 
 ## 四、环境坑（这些不在文档里，只在这里）
 
-这台机器是 Windows ＋ PowerShell 5.1（**没有 PS 7**）＋ DSH 沙箱。每条都是真踩过的。
+这台机器是 Windows ＋ DSH 沙箱。桌面 `powershell.exe` 是 5.1，但 **DSH 工具里跑命令的 shell 实测是 pwsh 7.6.7**；
+here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 
 | 症状 | 原因 | 做法 |
 | --- | --- | --- |
-| `permission denied ... npipe:////./pipe/dockerDesktopLinuxEngine` | DSH 沙箱挡住 docker | 这条命令要越权批准（`danger-full-access`）。当前策略是 `workspace-write`，会先被拒一次 |
+| `permission denied ... npipe:////./pipe/dockerDesktopLinuxEngine` | DSH 沙箱挡住 docker | 这条命令要越权批准（`danger-full-access`）。**只有 `workspace-write` 下才会先被拒一次**；会话已是 `danger-full-access` 时一次就过 |
 | `failed to connect ... The system cannot find the file specified` | **Docker Desktop 没起**（不是沙箱问题，别搞混） | 用第三节第 1 步 |
 | 启动 Docker Desktop 的命令被沙箱放过了，等 5 分钟 `docker ps` 还是报找不到文件 | 沙箱挡的是**引擎**：UI 进程能活着，`dockerDesktopLinuxEngine` 管道却永远不会出现 | 启动这条命令**也要越权**，越权后几秒就 ready |
 | `git push` 报 `couldn't create signal pipe, Win32 error 5` | 同样是沙箱：ssh 要建管道 | push 也要越权批准 |
@@ -115,7 +118,7 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 | 中文变乱码 / 文件头多出 BOM | PS 5.1 按 GBK 读、写时带 BOM | 读写都走 `[System.IO.File]::ReadAllText/WriteAllText(..., New-Object System.Text.UTF8Encoding($false))` |
 | markdown 里冒出看不见的控制字符 | **双引号 here-string `@"..."@` 会解释反引号转义**：`` `a `` 变成 BEL(0x07) | 写文件用 `write` 工具，不要用 here-string 拼内容 |
 | `curl.exe` 对所有 HTTPS 返回 `000` | schannel 在握手前就失败 | 验本机 HTTP 可以用 curl；验外网 HTTPS 进容器用 python `urllib` |
-| 端口 8000 / 3000 被占 | 别的栈（`driver-platform-*`）长年占着 | app 发布在 **8010** |
+| 端口 8000 / 3000 被占 | 实测 owner 是 `wslrelay`（WSL 的端口转发），不是别的栈 | app 发布在 **8010** |
 | 写 `.stage/xxx` 报 `file no longer exists` | 目录被清过 | 先 `New-Item -ItemType Directory -Force .stage` |
 | `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
 
@@ -130,8 +133,8 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 
 1. **journal 已落盘**（2026-10-21，`D:\DSh\offer` 提交 `8c49f94`）。17 条进了
    of-0035–of-0051，编号已按库当时的最大号整体重排，`MANIFEST.md` 与索引也重写了。
-   staging 现在只剩 1 条新条目：`a-panel-can-still-read-the-endpoint-that-was-fixed.md`
-   （MON2 读死端点），落盘时按库当前最大编号续排。
+   staging 现在有 **2 条**新条目：`a-panel-can-still-read-the-endpoint-that-was-fixed.md`（MON2 读死端点）
+   与 `a-stop-flag-resume-can-drag-history-back.md`（急停恢复把历史任务拖回队列），落盘时按库当前最大编号续排。
 2. **没有 reaper，刻意的**。worker 在阶段中途被杀，任务停在 `running`；D7 把它变成
    `stalled` 高优先级告警，但**不自动重发**——自动重发会让一次崩溃变成两次花钱。
    收尾靠第 ⑦ 页停掉再重发。
@@ -153,6 +156,14 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
    之前那句「拖时间线」是旧话术）。`97fd698` 之前连 `/app.css` 都是 404，说明这一层的缺口是真的——
    别把它当成一遍就过了。
 
+6. **规格 §9 的 ⑧ 日程管理（`SCH` / APScheduler ＋ `schedules` 表）没有实现**：没有 `/schedule` 路由、
+   没有 `schedules` 表，`apscheduler` 只在三处注释里出现（`app/main.py:6`、`app/worker.py:5`、
+   `docker-compose.yml:31`）。D1–D10 这条路线里也没有它，所以「D1–D10 全部完成」不等于「规格全部完成」。
+   二选一：补做，或在 `requirements-v1.0.md` 里明确标成 v1 之外。**别让下一个人以为它只是没找到入口。**
+7. **同一个工作区可能有人在同时提交、推送、重建 app 容器**（冷启动演练时就撞上了：`github/main`
+   在演练期间被别的会话推平了一次）。开工第一步先 `git status` ＋ `git log -1` 看现场，别在移动靶上
+   判定「文档写错了」。
+
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：
@@ -166,7 +177,9 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 
 - **4 vCPU / 8 GiB 这个目标机本身**。开发机是 31 GiB 内存、Docker VM 吃掉 15 GiB，
   内存预算表（≈2.2G ＋ agent 4g，并发 1）是算出来的，没有在真 4C8G 上跑过。
-- **换会话、重装、冷启动这条路径**——本文件就是为了让它少踩坑，但还没有被走过一次。
+- **换会话、重装、冷启动这条路径**——2026-10-21 做过一次只读演练（新会话只读 `AGENTS.md` ＋ 本文件，
+  按第三节实跑），结论「差一点」：开工清单能跑通，但状态表自引用、首页没有心跳、⑧ 日程管理缺口
+  这三处会让人先考古半小时。前两处已在本轮改掉，第三处记在第五节第 6 条。
 - **模板作者的手工纪律**：`replaces:` 只是声明，加载期只校验它指向的阶段 id 存在，
   说真话靠人。
 
