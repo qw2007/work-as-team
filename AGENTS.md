@@ -1,0 +1,56 @@
+# 工作区指令
+
+这个仓库是「多 Agent 协同开发与 Kaggle 自动化系统」。规格已冻结，交付路线 D1–D10 已走完。
+
+## 开工前读三分钟
+
+1. [`docs/handoff.md`](docs/handoff.md) —— **当前状态、环境坑、没做完的事、开工清单**
+2. [`README.md`](README.md) —— 每个模块为什么这么写（带反事实，读完基本不用读代码）
+3. [`docs/requirements-v1.0.md`](docs/requirements-v1.0.md) —— 冻结的规格，改需求先改这里
+
+## 验证（改完必须跑）
+
+```powershell
+docker compose exec -T app python tests/test_smoke.py   # 纯数据断言，不花钱，约 10 秒
+docker compose exec -T app python tests/e2e_sandbox.py  # 起真容器验挂载矩阵，不花钱
+```
+
+需要网络与模型的 e2e（会花钱，别默认跑）：
+`tests/e2e_task.py`、`tests/e2e_gates.py`、`tests/e2e_scan.py`、`tests/e2e_kill.py`、`tests/e2e_keys.py`、`tests/e2e_eval.py`。
+
+注意 `tests/` 是**打进镜像**的（`COPY tests ./tests`），改完测试要么 `docker compose build app`，
+要么 `docker cp` 进去再跑。
+
+## 这台机器的硬约束
+
+- **docker 与 `git push` 一定先被沙箱拒一次**（`npipe` / `signal pipe`）。被拒后按原样重试并申请
+  `danger-full-access`，**不要换个写法绕**——绕过去会变成「偶尔能跑、偶尔不能」。
+- **PowerShell 5.1，没有 PS 7**。读写文本一律
+  `[System.IO.File]::ReadAllText/WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($false)))`；
+  写内容用 `write` 工具，**不要用双引号 here-string**（`@"..."@` 会把 `` `a `` 解释成 BEL）。
+- **`curl.exe` 对所有 HTTPS 返回 `000`**。验外网 HTTPS 进容器用 python `urllib`。
+- **Docker Desktop 会自己掉线**。`docker ps` 报 `cannot find the file specified` 就是它没起，
+  先 `Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'`。
+
+## 不许越过的线
+
+- **模型名只在 `config/litellm.yaml`**，代码里不许出现；档位映射只在 `config/tiers.yaml`。
+- **模板不能改图结构**：`templates/*.yaml` 只能换 prompt / 门禁 / 读写矩阵 / 审批点，不能加阶段之外的节点、
+  不能加载代码、不能引入新角色（规格 §9 的白名单）。`replaces:` 是声明，不是运行时重定向。
+- **`app/contract.py` 是冻结契约**（`StageIO` / `StageResult` / `TIERS` / `HOOKS`）。要改先改规格。
+- **`app/registry.py` 是唯一事实来源**。加一个功能 = 加一条记录，不是加一个 if。
+
+## 提交
+
+中文提交信息，一次一件事。推两个远端：
+
+```powershell
+git push origin main; git push github main
+git log --oneline -1; git rev-parse origin/main github/main   # 三处必须相等
+```
+
+## 工程日志
+
+本工作区在 `~/.dsh/incident-journal.yml` 的 `active_workspaces` 里。出现「原来以为是 X、实测是 Y」、
+「值得留下的做法」、「一个设计立场及其约束边界」时，按 `incident-journal` 技能先写进
+`.incident-journal-staging/`，用户说「落盘」才搬进 `D:\DSh\offer`。

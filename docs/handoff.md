@@ -1,0 +1,161 @@
+# 交接文档
+
+> 写于 2026-10-21。目的只有一个：**新会话读完这份就能接着干，不需要旧对话。**
+> 项目的真相在工作区里（git ＋ 文件），不在文档里。这份文档只补两样东西：
+> 「现在到哪了」和「环境会怎么咬人」。
+
+## 一、先读什么
+
+| 顺序 | 文件 | 为什么读它 |
+| --- | --- | --- |
+| 1 | [`requirements-v1.0.md`](requirements-v1.0.md) | 冻结的规格 v1.0。验收线看 §12（交付路线），生长缝看 §13 |
+| 2 | [`README.md`](../README.md) | 现状表、四条关键约束、**每个模块为什么这么写**（148 行，读完基本不用再读代码） |
+| 3 | 本文件 | 只有对话里才有的东西：环境坑、当前进度、没做完的事 |
+
+`README.md` 已经把设计决定连同反事实一起写进去了（「如果那样写，会错在哪」）。
+**不要在交接文档里重复它**——重复的那份迟早会过时，而过时的交接文档比没有更糟。
+
+## 二、当前状态（2026-10-21 核对）
+
+| 项 | 值 |
+| --- | --- |
+| `HEAD` | `fae8881` — `fix(d10): a gateway budget refusal is not a failure` |
+| 三个 ref | `main` / `origin/main` / `github/main` **全等**，`git status` 干净 |
+| 提交数 | 22 |
+| 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key） |
+| 冒烟测试 | 最后已知 `PASS 461 checks, 3 templates`。**栈现在是停的，要重跑确认** |
+| 容器 | **未运行**：Docker Desktop 没起，compose 栈停着 |
+| 数据库 | 同一个 postgres 实例里两个库：`wat`（应用）与 `litellm`（网关的 Prisma 库） |
+| 未落盘 | `.incident-journal-staging/` 19 个文件（见第五节） |
+
+### 提交对照
+
+```
+b4c6ebd  D1/D2  compose 基线 · 建表 · /health · 卡片墙
+36968e1  D3     档位配置页 · Key 输入 · hello 任务
+6b90d55  D4a    tasks 表 · worker · 六阶段 · 任务详情页
+2ccf5a9  D4b    沙箱挂载矩阵（每阶段一次性容器）
+627fefa  D5     门禁 Q1–Q10 · 判断器 · 修复循环 · policies.yaml
+cf9f56e  D6     模型可以写文件 · 人工解除等待
+85f8a82  D6     HG1–HG5 阶段出口 · 审批中心（第 ③ 页）
+12b915b  D7     监控 8 件套 · 告警 · 分层急停与恢复 · /metrics
+55c2e77  D8     Kaggle 模板 · no-lb-read 扫描门禁 · DOC1–DOC8 · Telegram
+265e854  D9     评测集 · 人工基线入口 · 盲 A/B 裁判
+3dc3b4b  UI     总览页能发真任务
+2f64bf7  UI     标题与任务内容拆成两个字段
+97fd698  UI     补上 /app.css（此前七个页面全都没样式）
+80b95d2  UI     内容框 Ctrl+Enter 提交
+3efeae0  D10    网关接数据库 · 每任务虚拟 Key · 四道线
+fae8881  D10    网关的预算拒绝不是阶段失败
+```
+
+更早的 6 个是骨架与需求冻结：`09f74b6` `19dece2` `503fd48` `7c88b44` `604b63e` `962989e`。
+
+## 三、新会话开工清单
+
+命令都在 `D:\DSh\work-AS-team` 下执行。
+
+```powershell
+# 1. 起 Docker Desktop（它不会自己留着，实测反复掉线）
+Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+#    等 docker ps 能回答为止，约 5–60 秒
+
+# 2. 看栈
+docker compose ps
+
+# 3. 冒烟（不花钱，约 10 秒）
+docker compose exec -T app python tests/test_smoke.py
+
+# 4. 控制台
+#    http://127.0.0.1:8010/
+```
+
+页头必须显示「扫过 N 轮 · 最近一次 hh:mm:ss」。**如果显示「监控线程没在跑」，先查这个**——
+一个不会说自己坏话的仪表盘，比没有仪表盘更容易骗人。
+
+第一次从头拉起：
+
+```powershell
+Copy-Item .env.example .env      # 改掉 POSTGRES_PASSWORD 与 LITELLM_MASTER_KEY
+docker build -f Dockerfile.agent -t work-as-team-agent .   # 沙箱镜像，不是 compose 服务
+docker compose up -d --build
+docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm'   # 只在已有数据卷时手工建
+```
+
+厂商 Key 在第 ⑤ 页 `/config` 填（写进 `config/providers.env`），存完必须
+`docker compose up -d --force-recreate litellm`——`env_file` 只在容器创建时读一次。
+
+## 四、环境坑（这些不在文档里，只在这里）
+
+这台机器是 Windows ＋ PowerShell 5.1（**没有 PS 7**）＋ DSH 沙箱。每条都是真踩过的。
+
+| 症状 | 原因 | 做法 |
+| --- | --- | --- |
+| `permission denied ... npipe:////./pipe/dockerDesktopLinuxEngine` | DSH 沙箱挡住 docker | 这条命令要越权批准（`danger-full-access`）。当前策略是 `workspace-write`，会先被拒一次 |
+| `failed to connect ... The system cannot find the file specified` | **Docker Desktop 没起**（不是沙箱问题，别搞混） | 用第三节第 1 步 |
+| `git push` 报 `couldn't create signal pipe, Win32 error 5` | 同样是沙箱：ssh 要建管道 | push 也要越权批准 |
+| `.ps1` 被 ExecutionPolicy 拒绝 | PS 5.1 默认策略 | `Invoke-Expression ([System.IO.File]::ReadAllText('<path>'))` |
+| 中文变乱码 / 文件头多出 BOM | PS 5.1 按 GBK 读、写时带 BOM | 读写都走 `[System.IO.File]::ReadAllText/WriteAllText(..., New-Object System.Text.UTF8Encoding($false))` |
+| markdown 里冒出看不见的控制字符 | **双引号 here-string `@"..."@` 会解释反引号转义**：`` `a `` 变成 BEL(0x07) | 写文件用 `write` 工具，不要用 here-string 拼内容 |
+| `curl.exe` 对所有 HTTPS 返回 `000` | schannel 在握手前就失败 | 验本机 HTTP 可以用 curl；验外网 HTTPS 进容器用 python `urllib` |
+| 端口 8000 / 3000 被占 | 别的栈（`driver-platform-*`）长年占着 | app 发布在 **8010** |
+| 写 `.stage/xxx` 报 `file no longer exists` | 目录被清过 | 先 `New-Item -ItemType Directory -Force .stage` |
+| `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
+
+还有两条**不是环境问题、但每次都会浪费半小时**的：
+
+- **别去 `docker manifest inspect` 判断镜像坏没坏。** 本机 `curl` 全 HTTPS 都返回 `000`，
+  那些「30 秒超时」证明不了任何事；`docker pull` 走的是 Docker Desktop 自己的代理。
+- **`cp -r` ＋ 无条件的 `Remove-Item -Recurse` 已经毁过一次 7 个刚写的文件。**
+  删除和移动前先打印 `Resolve-Path` 核对，且**不要和写入放在同一步**。
+
+## 五、没做完的事
+
+1. **19 条 journal 还没落盘**（`.incident-journal-staging/`，已被 `.gitignore` 忽略）。
+   库根是 `D:\DSh\offer`，技能包是 `D:\DSh\skill-plugin-maker\dsh-incident-journal`。
+   **编号已经失效**：库当前最大是 `of-0034`（另一个项目占的），而 staging 里按
+   `of-0023…` 起的编号早已撞车——落盘时必须整体重排，`MANIFEST.md` 里的对照表也过期了两轮。
+   清单：`坑` 9 个、`思想风格` 6 个、`技术点` 3 个、`MANIFEST.md` 1 个、`技术点/_thicken-of-0021.md` 1 个。
+2. **没有 reaper，刻意的**。worker 在阶段中途被杀，任务停在 `running`；D7 把它变成
+   `stalled` 高优先级告警，但**不自动重发**——自动重发会让一次崩溃变成两次花钱。
+   收尾靠第 ⑦ 页停掉再重发。
+3. **`templates/noop.yaml` 的 `stages: []` 是契约占位**，用它发任务会 400。它证明的是
+   「主干在没有模板时也能跑」，不是「有个空流程可用」。
+4. **人工基线仍然是 NULL**。`runs.human_minutes` / `human_cost_usd` 从 D1 就建好了，
+   没有人做过同样的活。评测报告里这一列写「缺」，不写 0（见 README 的 D9 段）。
+5. **七个页面从来没有在真浏览器里逐页看过**——只有「取 HTML ＋ 断言标记」这一级验证。
+   `97fd698` 之前连 `/app.css` 都是 404，说明这一层的缺口是真的。**换会话后如果只做一件事，
+   用浏览器把七页逐页看一遍。**
+
+## 六、已验证 / 未验证（别把这两栏混起来）
+
+已验证（有实测输出为证）：
+
+- 六阶段真跑通、门禁真跑在沙箱里、挂载矩阵真读真写、急停真能在调用中途生效、
+  虚拟 Key 真被签发与回收、四道线真能拦住新任务、网关真会用 422 拒绝超预算、
+  DOC1–DOC8 真在真数据上渲染过、A/B 裁判真跑过 3 对且 3/3 与外部判据一致。
+- 冒烟测试 461 条断言（纯数据 ＋ 假对象，不碰网络与数据库）。
+
+未验证 / 只在纸面上成立：
+
+- **4 vCPU / 8 GiB 这个目标机本身**。开发机是 31 GiB 内存、Docker VM 吃掉 15 GiB，
+  内存预算表（≈2.2G ＋ agent 4g，并发 1）是算出来的，没有在真 4C8G 上跑过。
+- **换会话、重装、冷启动这条路径**——本文件就是为了让它少踩坑，但还没有被走过一次。
+- **模板作者的手工纪律**：`replaces:` 只是声明，加载期只校验它指向的阶段 id 存在，
+  说真话靠人。
+
+## 七、关于这个会话本身（为什么会有这份文档）
+
+旧会话的存储已经是这些数字：`session.v4.jsonl.zstd` **14 MB**，旁边还有 4 个
+`bak-*` 备份（说明它被外部修过 4 次），客户端原生压缩落地过 **4 次**，最近一次
+替换了 3892/3895 条记录。输出预算还被钉在 740,937 tok 的地板上（一次被拒绝的
+compaction replay，**会话级粘住**，只有新会话能解除）。
+
+所以：**换会话不是洁癖，是这个会话已经接近「细节被全量替换」的状态。**
+新会话从这份文档 ＋ README ＋ git 起步，比从压缩过四轮的历史里捞更可靠。
+
+## 八、维护这份文档
+
+它只在两种时候更新：**交付路线新增一个阶段之后**、**又踩到一个环境坑之后**。
+改的时候保持第一节的「先读什么」和第三节的「开工清单」可用——那两节是这份文档的
+全部价值；其余部分宁可删掉，也不要写一段没人验证过的推测。
