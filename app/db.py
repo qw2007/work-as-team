@@ -954,7 +954,13 @@ def add_cancel(
     reason: str = "",
     timeout: float = 3.0,
 ) -> int:
-    """插一条终止旗子。`target` 的含义随 `scope` 变：task → 任务 id，branch → 阶段名。"""
+    """插一条终止旗子。`target` 的含义随 `scope` 变：task → 任务 id，branch → 阶段名。
+
+    全体 / 全项目急停没有目标，schema 里用 `'*'` 当占位（`target TEXT NOT NULL DEFAULT '*'`）。
+    显式传 None 会绕过那个默认值，直接撞 not-null 约束——第 ⑦ 页选「全体」点停报
+    `HTTP 500` 就是这么来的。
+    """
+    target = target or "*"
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1023,11 +1029,16 @@ def resume_cancel(cancel_id: int, *, actor: str, timeout: float = 3.0) -> bool:
             return cur.rowcount > 0
 
 
-def requeue_cancelled(*, scope: str, target: str | None, timeout: float = 3.0) -> int:
+def requeue_cancelled(*, scope: str, target: str | None, since: str | None = None,
+                      timeout: float = 3.0) -> int:
     """把被这条旗子停下的任务放回队列，返回放回了几个。
 
     只动 `status='cancelled'` 的行：`failed` 和 `done` 不该因为一次「恢复」而重跑
     —— 恢复的意思是「继续之前被我叫停的事」，不是「把失败过的重新试一遍」。
+
+    `since` 是这条旗子的插入时间：全体 / 全项目 / 全阶段级的恢复按作用域筛，
+    不加时间下界会把历史上早就被别的旗子停掉的任务一起复活（实测：一条
+    `system` 级恢复把 23 条旧任务全放回了队列）。
     """
     where = {
         "task": "id = %s",
@@ -1036,6 +1047,9 @@ def requeue_cancelled(*, scope: str, target: str | None, timeout: float = 3.0) -
         "system": "true",
     }[scope]
     params: tuple = () if where == "true" else (target,)
+    if since is not None:
+        where = f"({where}) AND updated_at >= %s::timestamptz"
+        params = params + (since,)
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(

@@ -102,7 +102,7 @@ def resume(cancel_id: int, *, actor: str) -> dict:
     if not db.resume_cancel(cancel_id, actor=actor):
         return {"changed": False, "cancel_id": cancel_id, "back": 0,
                 "detail": "这条旗子本来就不在生效（可能已经被别人恢复）"}
-    back = db.requeue_cancelled(scope=row["scope"], target=row["target"])
+    back = db.requeue_cancelled(scope=row["scope"], target=row["target"], since=row["ts"])
     db.add_decision(
         "resume", actor, f"恢复 {row['scope']} {row['target'] or '全部'}",
         cancel_id=cancel_id, back=back,
