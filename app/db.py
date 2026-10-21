@@ -748,7 +748,11 @@ def done_tasks(timeout: float = 3.0) -> list[dict]:
                 LIMIT 50
                 """
             )
-            return list(cur.fetchall())
+            # NUMERIC 默认被编码成字符串（页面那边 `(t.spent_usd || 0).toFixed` 会直接
+            # 抛 TypeError，整个轮询停摆）；recent_tasks 早就转成 float 了，这里对齐。
+            return [
+                {**row, "spent_usd": float(row["spent_usd"])} for row in cur.fetchall()
+            ]
 
 def artifact_content(artifact_id: int, timeout: float = 3.0) -> dict | None:
     """单份交付物的正文。列表页只列名字和字数，正文按需取——
