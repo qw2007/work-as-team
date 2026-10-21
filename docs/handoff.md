@@ -21,7 +21,7 @@
 | --- | --- |
 | `HEAD` | `5b80357` — `fix(config): 额度表读 budget.lines，不再显示 NaN%` |
 | 三个 ref | `main` / `origin/main` / `github/main` **全等**，`git status` 干净 |
-| 提交数 | 28 |
+| 提交数 | 30 |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key） |
 | 冒烟测试 | 实测 `PASS 467 checks, 3 templates`（栈健康后重跑；D10 时记的 461 是旧数） |
 | 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
