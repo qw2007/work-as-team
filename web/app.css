@@ -138,6 +138,34 @@ footer h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em;
 .list time { color: #6d7684; margin-right: .5rem; font-variant-numeric: tabular-nums; }
 .list .empty { color: #59606d; }
 
+/* ---- 总览第一屏：队列 + 决策并排，卡片墙收进折叠区 ------------------- */
+.topgrid {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 1rem; margin: 0 1.25rem 1rem;
+}
+/* 决策一行可能很长（原因原文），给列表一个独立滚动区，别把整列撑高 */
+#decisions { max-height: 22rem; overflow-y: auto; }
+.wall-block { margin: 0 1.25rem 1.25rem; }
+.wall-block > summary {
+  display: flex; align-items: center; gap: .5rem; cursor: pointer;
+  font-size: .78rem; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .08em; color: #9aa3b2;
+}
+.wall-block > summary .n {
+  margin-left: auto; color: #59606d; font-weight: 400;
+  text-transform: none; letter-spacing: 0;
+}
+.wall-block > summary::-webkit-details-marker { display: none; }
+.wall-block > summary::before { content: "▸"; color: #59606d; }
+.wall-block[open] > summary::before { content: "▾"; }
+.wall-block[open] > summary { margin-bottom: .8rem; }
+
+/* ---- 交付物页：正文展开在被点的那一行下面 --------------------------- */
+.docrow > td { background: #14161b; border-top: 1px solid #23272e; }
+.docbar { gap: .6rem; align-items: center; margin: .2rem 0 .5rem; }
+.docbar .note { margin: 0; }
+.doclist { flex-wrap: wrap; gap: .4rem; margin-bottom: .5rem; }
+
 /* ---- 窄屏（复核于 768 / 390） --------------------------------------- */
 /* 七页里有五页是密表；390px 下表格自然宽度超过屏幕，会把整页撑出一条横向滚动条。
    让表格在自己的框里滚：页面仍然等于屏幕宽，表格内部横向滑动。768 保留同样的处理，
@@ -145,4 +173,9 @@ footer h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em;
 @media (max-width: 900px) {
   /* nowrap 必须一起加：只加 overflow 的话表格被压到容器宽度，中文会一格一个字竖排。 */
   table { display: block; overflow-x: auto; white-space: nowrap; }
+  .topgrid { grid-template-columns: 1fr; }
+  /* 桌面版给标题框 22rem / 模板框 12rem 的下限；390 下这两个下限加起来比屏幕宽，
+     会把它所在的那一列撑出横向滚动条。窄屏改成整行堆叠。 */
+  .newtask { flex-direction: column; align-items: stretch; }
+  .newtask input, .newtask select { min-width: 0; flex: 1 1 auto; }
 }
