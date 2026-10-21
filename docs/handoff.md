@@ -19,14 +19,16 @@
 
 | 项 | 值 |
 | --- | --- |
-| `HEAD` | `fae8881` — `fix(d10): a gateway budget refusal is not a failure` |
+| `HEAD` | `5b80357` — `fix(config): 额度表读 budget.lines，不再显示 NaN%` |
 | 三个 ref | `main` / `origin/main` / `github/main` **全等**，`git status` 干净 |
-| 提交数 | 22 |
+| 提交数 | 28 |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key） |
-| 冒烟测试 | 最后已知 `PASS 461 checks, 3 templates`。**栈现在是停的，要重跑确认** |
-| 容器 | **未运行**：Docker Desktop 没起，compose 栈停着 |
+| 冒烟测试 | 实测 `PASS 467 checks, 3 templates`（栈健康后重跑；D10 时记的 461 是旧数） |
+| 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
+| 容器 | **4 个全 running/healthy**（app 8010、litellm 4000、postgres 5432、redis 6379），`/health` 200 且 `degraded: []` |
 | 数据库 | 同一个 postgres 实例里两个库：`wat`（应用）与 `litellm`（网关的 Prisma 库） |
-| 未落盘 | `.incident-journal-staging/` 19 个文件（见第五节） |
+| 未落盘 | **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051）。staging 现在只有 1 条新条目：MON2 读死端点（见第五节） |
+| 最近一轮 | 七页真浏览器复核发现并修掉两处：配置页额度表读错字段（全是 `NaN%`）、交付物页 `spent_usd` 是字符串导致整页轮询挂掉；另把 MON2 从 `/key/info` 改读团队账本 `/team/info` |
 
 ### 提交对照
 
@@ -47,6 +49,12 @@ cf9f56e  D6     模型可以写文件 · 人工解除等待
 80b95d2  UI     内容框 Ctrl+Enter 提交
 3efeae0  D10    网关接数据库 · 每任务虚拟 Key · 四道线
 fae8881  D10    网关的预算拒绝不是阶段失败
+88732aa  docs   加交接文档与工作区指令，供新会话冷启动
+ca2c568  docs   标明当前是验证欠账阶段，区分 docker 两种报错，更新 journal 落盘现状
+23ec3f0  docs   启动 Docker Desktop 本身要越权；冒烟不是零网络
+037cec2  fix    MON2 改读团队账本 team/info，与调度侧的四道线同源
+ee9b0e6  fix    交付物页 spent_usd 转成数字，别让整页轮询挂掉
+5b80357  fix    配置页额度表读 budget.lines，不再显示 NaN%
 ```
 
 更早的 6 个是骨架与需求冻结：`09f74b6` `19dece2` `503fd48` `7c88b44` `604b63e` `962989e`。
@@ -59,6 +67,8 @@ fae8881  D10    网关的预算拒绝不是阶段失败
 # 1. 起 Docker Desktop（它不会自己留着，实测反复掉线）
 Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
 #    等 docker ps 能回答为止，约 5–60 秒
+#    **这条命令本身也要越权**：workspace-write 下 `Start-Process` 能让 UI 进程活着，
+#    但后端引擎起不来（管道始终不存在、当天 %LOCALAPPDATA%\Docker\log 没有新日志）。
 
 # 2. 看栈
 docker compose ps
@@ -93,6 +103,7 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 | --- | --- | --- |
 | `permission denied ... npipe:////./pipe/dockerDesktopLinuxEngine` | DSH 沙箱挡住 docker | 这条命令要越权批准（`danger-full-access`）。当前策略是 `workspace-write`，会先被拒一次 |
 | `failed to connect ... The system cannot find the file specified` | **Docker Desktop 没起**（不是沙箱问题，别搞混） | 用第三节第 1 步 |
+| 启动 Docker Desktop 的命令被沙箱放过了，等 5 分钟 `docker ps` 还是报找不到文件 | 沙箱挡的是**引擎**：UI 进程能活着，`dockerDesktopLinuxEngine` 管道却永远不会出现 | 启动这条命令**也要越权**，越权后几秒就 ready |
 | `git push` 报 `couldn't create signal pipe, Win32 error 5` | 同样是沙箱：ssh 要建管道 | push 也要越权批准 |
 | `.ps1` 被 ExecutionPolicy 拒绝 | PS 5.1 默认策略 | `Invoke-Expression ([System.IO.File]::ReadAllText('<path>'))` |
 | 中文变乱码 / 文件头多出 BOM | PS 5.1 按 GBK 读、写时带 BOM | 读写都走 `[System.IO.File]::ReadAllText/WriteAllText(..., New-Object System.Text.UTF8Encoding($false))` |
@@ -111,11 +122,10 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 
 ## 五、没做完的事
 
-1. **19 条 journal 还没落盘**（`.incident-journal-staging/`，已被 `.gitignore` 忽略）。
-   库根是 `D:\DSh\offer`，技能包是 `D:\DSh\skill-plugin-maker\dsh-incident-journal`。
-   **编号已经失效**：库当前最大是 `of-0034`（另一个项目占的），而 staging 里按
-   `of-0023…` 起的编号早已撞车——落盘时必须整体重排，`MANIFEST.md` 里的对照表也过期了两轮。
-   清单：`坑` 9 个、`思想风格` 6 个、`技术点` 3 个、`MANIFEST.md` 1 个、`技术点/_thicken-of-0021.md` 1 个。
+1. **journal 已落盘**（2026-10-21，`D:\DSh\offer` 提交 `8c49f94`）。17 条进了
+   of-0035–of-0051，编号已按库当时的最大号整体重排，`MANIFEST.md` 与索引也重写了。
+   staging 现在只剩 1 条新条目：`a-panel-can-still-read-the-endpoint-that-was-fixed.md`
+   （MON2 读死端点），落盘时按库当前最大编号续排。
 2. **没有 reaper，刻意的**。worker 在阶段中途被杀，任务停在 `running`；D7 把它变成
    `stalled` 高优先级告警，但**不自动重发**——自动重发会让一次崩溃变成两次花钱。
    收尾靠第 ⑦ 页停掉再重发。
@@ -123,9 +133,11 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
    「主干在没有模板时也能跑」，不是「有个空流程可用」。
 4. **人工基线仍然是 NULL**。`runs.human_minutes` / `human_cost_usd` 从 D1 就建好了，
    没有人做过同样的活。评测报告里这一列写「缺」，不写 0（见 README 的 D9 段）。
-5. **七个页面从来没有在真浏览器里逐页看过**——只有「取 HTML ＋ 断言标记」这一级验证。
-   `97fd698` 之前连 `/app.css` 都是 404，说明这一层的缺口是真的。**换会话后如果只做一件事，
-   用浏览器把七页逐页看一遍。**
+5. **七个页面已经在真浏览器里逐页看过一轮**（2026-10-21，headless Chrome 截图七页）。
+   这一轮抓到并修掉两处只在这一层才看得见的问题：配置页额度表读的是 `budget_lines`
+   的键值对列表（四行全是 `NaN%`）、交付物页把 `spent_usd` 当数字用（它是字符串，
+   整页轮询直接挂掉）。**还没做的**：交互（点批准、点急停、拖时间线）与窄屏/缩放。
+   `97fd698` 之前连 `/app.css` 都是 404，说明这一层的缺口是真的——别把它当成一遍就过了。
 
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
@@ -134,7 +146,7 @@ docker compose exec -T postgres psql -U wat -d wat -c 'CREATE DATABASE litellm' 
 - 六阶段真跑通、门禁真跑在沙箱里、挂载矩阵真读真写、急停真能在调用中途生效、
   虚拟 Key 真被签发与回收、四道线真能拦住新任务、网关真会用 422 拒绝超预算、
   DOC1–DOC8 真在真数据上渲染过、A/B 裁判真跑过 3 对且 3/3 与外部判据一致。
-- 冒烟测试 461 条断言（纯数据 ＋ 假对象，不碰网络与数据库）。
+- 冒烟测试 467 条断言（纯数据 ＋ 假对象，只有一条到网关 `/key/info` 的只读 GET）。
 
 未验证 / 只在纸面上成立：
 
