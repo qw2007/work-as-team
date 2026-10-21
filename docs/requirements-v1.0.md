@@ -215,6 +215,8 @@
 - 触发后调用 LangGraph 启动工作流
 - 可选接收 Muse/Dot 作为外部 Webhook 触发器
 
+> **落地（D11）**：`schedules` 表 ＋ 15 秒一扫的调度线程，`/schedule` 是第 ⑧ 页。与上文的偏差：**没有用 `SQLAlchemyJobStore`**——APScheduler 只承担 cron / 时区换算（`app/scheduler.py:next_run()` 是纯函数），下次触发时刻只记在 `schedules.next_run_at`。理由：JobStore 会在同一个库里再存一份作业状态，「下次什么时候跑」于是有两个答案。取舍随之确定：错过不补跑（`misfire_grace_sec` 之外只记 `schedule.skip`）、`max_concurrent` 到了跳过本次、系统级急停生效时不触发。**日常操作面**：建、改（`PUT` 改表达式立刻重算下次）、停/启用（恢复时重算；算不出下一次就保持暂停并把原因写进 `last_error`）、立即触发、删除；保存前用 `scheduler.validate()` 校验触发方式/表达式/时区，暂停的日程也算得出来。已知限制：单实例（多进程会各触发一次）、重启后 interval 相位重算。自然语言转 cron、Webhook 触发、策略引擎仍未做。
+
 ### 3.8 模型与 Agent 分配
 
 > **注意**：下表是 v1.0 的原始写法。**已冻结的抽象是把模型名从架构里移除**——模型只是四个能力档位的实现，由 `config/tiers.yaml` ＋ LiteLLM 网关映射。原表保留作为档位映射的初始取值参考。
