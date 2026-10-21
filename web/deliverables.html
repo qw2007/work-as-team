@@ -83,7 +83,11 @@ async function renderDocs(taskId) {
   if (!data.ok) { showError(data.detail || "读任务失败"); return; }
   const docs = (data.artifacts || []).filter((a) => /^DOC[1-8]$/.test(a.kind));
   const list = $("#doc-list");
-  clear(list);
+  // 只换 DOC 按钮，不整条清空：这条栏里还有「重新渲染」和「下载 JSONL」，
+  // 一起清掉的话，选完任务、文档一加载完它们就消失了（交互复核抓到的）。
+  for (const old of [...list.querySelectorAll("button, span.note")]) {
+    if (old.tagName === "SPAN" || old.textContent.startsWith("DOC")) old.remove();
+  }
   if (!docs.length) {
     list.appendChild(el("span", "note", "这个任务还没有交接文档——点「重新渲染」。"));
   }

@@ -137,3 +137,12 @@ footer h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em;
 .list li { padding: .3rem 0; border-bottom: 1px solid #23272e; color: #b9c0cc; }
 .list time { color: #6d7684; margin-right: .5rem; font-variant-numeric: tabular-nums; }
 .list .empty { color: #59606d; }
+
+/* ---- 窄屏（复核于 768 / 390） --------------------------------------- */
+/* 七页里有五页是密表；390px 下表格自然宽度超过屏幕，会把整页撑出一条横向滚动条。
+   让表格在自己的框里滚：页面仍然等于屏幕宽，表格内部横向滑动。768 保留同样的处理，
+   因为任务页的账本表（八列）在这个宽度上也会把整页撑到 1275px。 */
+@media (max-width: 900px) {
+  /* nowrap 必须一起加：只加 overflow 的话表格被压到容器宽度，中文会一格一个字竖排。 */
+  table { display: block; overflow-x: auto; white-space: nowrap; }
+}
