@@ -753,10 +753,21 @@ for path in ("/monitor", "/api/monitor", "/metrics"):
     check(path in routes, f"监控 {path} 不在路由表里")
 # 额度读不到时必须返回一条说明而不是抛异常：这个函数在监控线程里每分钟跑一次，
 # 它抛一次就让「告警」这件事本身变成一个故障。
+# 顺便钉住读的是**团队账本**（与调度侧 keys.team() 同一端点）：D10 之前这里读
+# /key/info 拿不到 key，会永远显示「读不到」，看起来像闸门没生效。
 gateway_state = monitor.gateway_budget()
 check(
-    isinstance(gateway_state, dict) and "ok" in gateway_state and "detail" in gateway_state,
-    "MON2 读不到网关额度时要如实返回一条说明",
+    isinstance(gateway_state, dict)
+    and set(gateway_state) == {"ok", "detail", "spend", "limit"}
+    and isinstance(gateway_state["ok"], bool)
+    and isinstance(gateway_state["detail"], str)
+    and isinstance(gateway_state["spend"], (int, float, type(None)))
+    and isinstance(gateway_state["limit"], (int, float, type(None))),
+    "MON2 的读数是 {ok, detail, spend, limit} 四个字段，读不到时也要如实返回一条说明",
+)
+check(
+    not gateway_state["ok"] or isinstance(gateway_state["spend"], (int, float)),
+    "ok 为真时 spend 必须是网关给出的数字，不是 None",
 )
 print("ok  monitor       四个探测器的阈值没被改掉，四个视图都在，指标是 Prometheus 格式")
 

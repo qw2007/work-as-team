@@ -9,7 +9,7 @@
 | 盒子 | 形态 |
 |---|---|
 | MON1 事件采集器 | `events` 表——worker / 门禁 / 审批本来就在写，这里不重复采集 |
-| MON2 额度监控器 | 读网关自报的额度（见 `gateway_budget`）。**不自建余额计算** |
+| MON2 额度监控器 | 读团队账本（与调度侧 `keys.team()` 同一端点，见 `gateway_budget`）。**不自建余额计算** |
 | MON3 异常检测器 | `findings()`：死循环 / 连续失败 / 超时 / 无进展 |
 | MON4 成本监控器 | `mon_cost_daily` 的今日花费，阈值 `COST_WARN_USD` |
 | MON5 去重与合并 | `db.upsert_alert` 的静默窗口（`SILENCE_MINUTES`） |
@@ -31,15 +31,12 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
 import time
-import urllib.error
-import urllib.request
 
-from . import db, notify
+from . import db, keys, notify
 
 log = logging.getLogger("uvicorn.error")
 
@@ -247,27 +244,30 @@ def gateway_budget() -> dict:
     规格 §3.11 的冻结修正把 20/10/5/1% 四道线交给 LiteLLM 的 `max_budget` / `rpm` /
     `fallbacks`，**不自建额度监控器**。所以这里只去读它自报的数字，不自己算余额。
 
-    读不到就如实说读不到：这一版网关没有接数据库，`/key/info` 直接返回
-    `Database not connected`，也就是说那四道线现在其实**没有生效**。
-    把这句话显示在面板上，比画一条看起来在工作的余额条有用。
+    **读团队账本，不读某把 key 的账本**：调度侧的四道线读的是 `team/info`
+    （`keys.team()` 里那个端点，`budget_duration: 1d` 由网关按天重置），面板读同一份
+    才和实际生效的账对得上。`/key/info` 不带 `key=` 在 D10 接库之后只会回
+    `Key not found in database`——看起来像「额度读不到」，其实是读错了端点。
+
+    读不到（网关抖了 / 还没建团队）就如实说读不到，不编一个 0 当余额：0 会被读成
+    「已经用光」，而实际是「不知道」。
     """
-    base = os.environ.get("LITELLM_BASE_URL", "http://litellm:4000").rstrip("/")
-    key = os.environ.get("LITELLM_MASTER_KEY", "")
-    req = urllib.request.Request(base + "/key/info", headers={"Authorization": f"Bearer {key}"})
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = json.loads(resp.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:200]
-        return {"ok": False, "detail": f"网关返回 {exc.code}：{detail}", "spend": None, "limit": None}
-    except Exception as exc:  # noqa: BLE001 —— 额度读不到不该让监控线程死掉
-        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"[:200], "spend": None, "limit": None}
-    info = (body or {}).get("info") or {}
+        book = keys.team()
+    except keys.KeysError as exc:  # noqa: BLE001 —— 额度读不到不该让监控线程死掉
+        return {"ok": False, "detail": str(exc)[:200], "spend": None, "limit": None}
+    if not book.get("team_id"):
+        return {
+            "ok": False,
+            "detail": "网关里还没有团队账本（今天没建额度）：四道线读不到预算，调度侧按「充足」放行",
+            "spend": None,
+            "limit": None,
+        }
     return {
         "ok": True,
-        "detail": "网关自报",
-        "spend": info.get("spend"),
-        "limit": info.get("max_budget"),
+        "detail": "网关自报（团队账本，按天重置）",
+        "spend": book.get("spend"),
+        "limit": book.get("max_budget"),
     }
 
 
