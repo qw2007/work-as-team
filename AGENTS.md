@@ -1,6 +1,8 @@
 # 工作区指令
 
-这个仓库是「多 Agent 协同开发与 Kaggle 自动化系统」。规格已冻结，交付路线 D1–D10 已走完。
+这个仓库是「多 Agent 协同开发与 Kaggle 自动化系统」。规格已冻结，交付路线 D1–D10 已走完
+（`main` 停在功能完成态）。**现在缺的是验证欠账，不是新功能**——冒烟与七页视觉复核见
+`docs/handoff.md` 第五节。
 
 ## 开工前读三分钟
 
@@ -25,6 +27,8 @@ docker compose exec -T app python tests/e2e_sandbox.py  # 起真容器验挂载�
 
 - **docker 与 `git push` 一定先被沙箱拒一次**（`npipe` / `signal pipe`）。被拒后按原样重试并申请
   `danger-full-access`，**不要换个写法绕**——绕过去会变成「偶尔能跑、偶尔不能」。
+  但报 `The system cannot find the file specified` 的**不是沙箱**：那是 Docker Desktop 没起，
+  先 `Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'`，别去申请越权。
 - **PowerShell 5.1，没有 PS 7**。读写文本一律
   `[System.IO.File]::ReadAllText/WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($false)))`；
   写内容用 `write` 工具，**不要用双引号 here-string**（`@"..."@` 会把 `` `a `` 解释成 BEL）。
@@ -54,3 +58,6 @@ git log --oneline -1; git rev-parse origin/main github/main   # 三处必须相�
 本工作区在 `~/.dsh/incident-journal.yml` 的 `active_workspaces` 里。出现「原来以为是 X、实测是 Y」、
 「值得留下的做法」、「一个设计立场及其约束边界」时，按 `incident-journal` 技能先写进
 `.incident-journal-staging/`，用户说「落盘」才搬进 `D:\DSh\offer`。
+
+staging **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051，17 条），目录现在不存在是正常的。
+新条目照旧先写 staging；落盘时按库当前最大编号**整体重排**（当前最大 of-0051），别沿用 staging 里的旧编号。
