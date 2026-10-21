@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十八件事：
+它证明十九件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -23,6 +23,7 @@
  16. 交接文档 DOC1–DOC8 八份模板都能严格渲染（找不到的键直接抛）（D8）
  17. 通知分发认识两个渠道，没配凭据时记 skipped，凭据不进页面（D8）
   18. 评测口径：skip 不进分母、人工基线留空写「缺」、A/B 标签由内容定而不是顺序（D9）
+  19. 日程：cron 按日程时区算下一次、间隔有 60 秒下限、坏表达式与时区被拒（D11）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -59,7 +60,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
 from app import (agent, contract, db, docs, gates, gateway, judge, keys, kill,  # noqa: E402
-                 monitor, notify, policies, prompts, registry, sandbox, templates, worker)
+                 monitor, notify, policies, prompts, registry, scheduler, sandbox,
+                 templates, worker)
 from app import eval as evalmod  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
@@ -1083,6 +1085,93 @@ check("is_budget_refusal" in _failed_src and "waiting_approval=\"budget\"" in _f
       "_failed 里真的分了岔：预算拒绝走 waiting_approval=budget")
 check("budget.blocked" in _failed_src, "预算拒绝发 budget.blocked 而不是 error")
 print("ok  budget       四道线的边界、未知预算不签发、账本读不到时放行、超预算不算失败，都对")
+
+# ---------------------------------------------------------------- 日程（D11 · ⑧）
+# 只测「算下一次」这一件纯函数的事，加上表/路由存在。真的到点建任务要跑一次
+# 调度器，那属于 e2e——和监控的探测器、急停的「真的停住」同一类边界。
+from datetime import datetime, timezone  # noqa: E402
+
+anchor = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+
+nxt = scheduler.next_run("cron", "0 2 * * *", "Asia/Shanghai", after=anchor)
+check(nxt == datetime(2026, 1, 1, 18, 0, tzinfo=timezone.utc),
+      "cron 按日程时区算：上海 02:00 = UTC 前一天 18:00，而不是 UTC 02:00")
+check(scheduler.next_run("interval", "2h", "UTC", after=anchor)
+      == datetime(2026, 1, 1, 14, 0, tzinfo=timezone.utc), "间隔 2h 就是 after + 2h")
+check(scheduler.interval_seconds("90s") == 90, "interval 三种单位都读得出来")
+check(scheduler.interval_seconds("30m") == 1800, "分钟单位")
+try:
+    scheduler.interval_seconds("30s")
+    check(False, "间隔小于 60 秒要被拒")
+except scheduler.ScheduleError as exc:
+    check("60" in str(exc), "太密的间隔拒绝时要说清下限")
+
+for bad, why in (
+    (("cron", "每小时一次", "UTC"), "不是五字段的 cron 要拒"),
+    (("cron", "61 * * * *", "UTC"), "分钟越界的 cron 要拒"),
+    (("weekly", "* * * * *", "UTC"), "未知触发方式要拒"),
+):
+    try:
+        scheduler.next_run(*bad, after=anchor)
+        check(False, why)
+    except scheduler.ScheduleError:
+        check(True, why)
+try:
+    scheduler.next_run("cron", "0 2 * * *", "Mars/Olympus", after=anchor)
+    check(False, "时区不认识要拒")
+except scheduler.ScheduleError as exc:
+    check("时区" in str(exc), "时区错时说的是时区，而不是 cron")
+
+check("每 7200 秒" in scheduler.describe("interval", "2h", "Asia/Shanghai"),
+      "页面上那句「每 N 秒」由同一处文案函数给出")
+check("cron 0 2 * * *" in scheduler.describe("cron", "0 2 * * *", "Asia/Shanghai"), "cron 的描述带表达式")
+check("schedules" in db.TABLES, "schedules 表在健康检查的表名清单里")
+check("schedule_id" in inspect.signature(db.create_task).parameters,
+      "任务能记下自己是哪条日程排出来的")
+check("/schedule" in {r.path for r in fastapi_app.routes}, "第 ⑧ 页有路由")
+check(any(r.path == "/api/schedules" for r in fastapi_app.routes), "日程的数据源在")
+check(any(r.path == "/api/schedules/{schedule_id}" and "PUT" in r.methods for r in fastapi_app.routes),
+      "日程能改（PUT），不是只能建")
+check("SCH" in {box.id for box in registry.BOXES}, "流程图的 SCH 盒子还在（它现在真有线程了）")
+
+# 「保存前体检」与 next_run 是两条路：暂停的日程不填下一次，但仍要能拒绝坏表达式。
+for bad, why in (
+    (("cron", "每小时一次", "UTC"), "validate 也拒非五字段 cron"),
+    (("interval", "30s", "UTC"), "validate 拒太密的间隔"),
+    (("weekly", "* * * * *", "UTC"), "validate 拒未知触发方式"),
+):
+    try:
+        scheduler.validate(*bad)
+        check(False, why)
+    except scheduler.ScheduleError:
+        check(True, why)
+scheduler.validate("cron", "0 2 * * *", "Asia/Shanghai")
+scheduler.validate("interval", "90s", "UTC")
+
+# db 往返：建（暂停）→ 改（改表达式）→ 开 → 删。API 走的正是这四个函数。
+seed_id = None
+try:
+    seeded = db.create_schedule(name="smoke-sched-edit", title="冒烟编辑", trigger="cron",
+                                expr="0 3 * * *", enabled=False, next_run_at=None,
+                                created_by="smoke")
+    seed_id = seeded["id"]
+    check(db.update_schedule(seed_id, name="smoke-sched-edit", title="冒烟改名", brief="",
+                             template="default", trigger="cron", expr="0 4 * * *",
+                             timezone_name="Asia/Shanghai", enabled=False,
+                             misfire_grace_sec=300, max_concurrent=1, next_run_at=None),
+          "日程能改一条（改的是同一行，不是删了重建）")
+    following = scheduler.next_run("cron", "0 4 * * *", "Asia/Shanghai")
+    db.set_schedule_enabled(seed_id, True, following)
+    row = [r for r in db.list_schedules() if r["id"] == seed_id][0]
+    check(row["enabled"] is True and row["title"] == "冒烟改名", "恢复启用时把下次触发写回去")
+    check(db.schedule_counts()["enabled"] >= 1, "页头「线上几条」数得出来")
+    check(db.schedule_running_counts().get(seed_id, 0) == 0, "没建任务之后，它名下正在跑的是 0 条")
+finally:
+    if seed_id is not None:
+        db.delete_schedule(seed_id)
+        check(seed_id not in {r["id"] for r in db.list_schedules()}, "删掉之后列表里没有它")
+print("ok  schedule      cron 按时区算、间隔有下限、坏表达式被拒、表和路由都在")
+
 
 print()
 if failures:

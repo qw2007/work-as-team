@@ -179,3 +179,17 @@ footer h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em;
   .newtask { flex-direction: column; align-items: stretch; }
   .newtask input, .newtask select { min-width: 0; flex: 1 1 auto; }
 }
+
+/* ---- 第 ⑧ 页（日程） ------------------------------------------------ */
+/* 页面上只有这一处小输入框和下划线按钮，别为它单独再造一套表单样式。 */
+textarea.wide { width: 100%; box-sizing: border-box; }
+.newtask .inline { display: inline-flex; align-items: center; gap: .35rem; color: #9aa3b2; font-size: .8rem; }
+.newtask .tiny { width: 4.5rem; min-width: 0; flex: 0 0 auto; padding: .3rem .4rem; }
+td.mono { font-family: ui-monospace, Consolas, monospace; color: #cdd3dd; }
+td.nowrap { white-space: nowrap; }
+td.ops { text-align: right; white-space: nowrap; }
+td.ops button { margin-left: .3rem; padding: .25rem .55rem; font-size: .78rem; }
+button.danger { border-color: #6a3038; color: #e0858c; }
+button.danger:hover:not(:disabled) { border-color: #e0555f; color: #ff9aa2; }
+tr.paused td { color: #6d7684; }
+tr.paused td:first-child { border-left: 2px solid #6a5a30; }

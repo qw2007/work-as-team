@@ -40,6 +40,9 @@ CREATE INDEX IF NOT EXISTS tasks_queue_idx ON tasks (status, priority, id);
 -- 上面的 CREATE TABLE IF NOT EXISTS 对**已经存在的**表是空操作，所以给旧库补列
 -- 只能靠这一句。整份文件因此对空卷和已有卷都幂等，`psql -f` 可以随时重跑。
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS brief TEXT NOT NULL DEFAULT '';
+-- D11（第 ⑧ 页）：任务可以是被哪条日程触发的。不加反查表：一条日程只看它的
+-- 最近一次触发就够了，而「这个任务是哪条日程建的」是调试时第一个要问的问题。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS schedule_id BIGINT;
 
 -- ---------------------------------------------------------------- runs
 -- 一次「阶段执行」一行。决策 C（规格 §8）：human_minutes / human_cost_usd
@@ -233,6 +236,74 @@ CREATE TABLE IF NOT EXISTS cancels (
     CONSTRAINT cancels_scope_ck CHECK (scope IN ('task', 'branch', 'project', 'system'))
 );
 CREATE INDEX IF NOT EXISTS cancels_active_idx ON cancels (active, scope, target);
+
+-- ------------------------------------------------------------ 日程（D11 §3.7 ⑧）
+-- 规格 §3.7 冻结的是 `APScheduler(SQLAlchemyJobStore) ＋ schedules 表`。这里只保留
+-- 后半句：**表是唯一事实来源**，APScheduler 退化成 cron/时区的计算器（见
+-- app/scheduler.py 顶部的注释）。理由与 cancels 那次同源——同一个事实存两份账本，
+-- 早晚要回答「以哪份为准」，而 JobStore 那份还藏在另一张表里、页面看不见。
+--
+-- 三个语义写在这里，因为它们决定了「重启之后会发生什么」：
+--   * 错过就跳过（`misfire_grace_sec` 之内算准时）：不补跑。一次重启后补跑十条日程
+--     会让预算熔断在几秒内连续拒绝十次，而它挡住的其实是一次意外。
+--   * `max_concurrent`：同一条日程同时在跑的任务上限，到了就跳过本次，不排队。
+--   * `enabled=false` 只停止触发，不删记录：日程的历史和任务的一样要能回答。
+CREATE TABLE IF NOT EXISTS schedules (
+    id             BIGSERIAL   PRIMARY KEY,
+    name           TEXT        NOT NULL,
+    title          TEXT        NOT NULL,
+    brief          TEXT        NOT NULL DEFAULT '',
+    template       TEXT        NOT NULL DEFAULT 'default',
+    -- cron 用 5 段 crontab；interval 用 "90s" / "30m" / "2h"
+    trigger        TEXT        NOT NULL CHECK (trigger IN ('cron', 'interval')),
+    expr           TEXT        NOT NULL,
+    timezone       TEXT        NOT NULL DEFAULT 'Asia/Shanghai',
+    enabled        BOOLEAN     NOT NULL DEFAULT true,
+    misfire_grace_sec INTEGER  NOT NULL DEFAULT 300,
+    max_concurrent INTEGER     NOT NULL DEFAULT 1,
+    created_by     TEXT        NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    next_run_at    TIMESTAMPTZ,
+    last_run_at    TIMESTAMPTZ,
+    last_task_id   BIGINT,
+    last_error     TEXT,
+    CONSTRAINT schedules_name_ck CHECK (length(btrim(name)) > 0),
+    CONSTRAINT schedules_expr_ck CHECK (length(btrim(expr)) > 0),
+    -- 名字进 URL 参数、进页面按钮，重复了页面就分不清是哪一条；
+    -- 约束放在库里，因为 `POST /api/schedules` 的 409 就是靠它兜的。
+    CONSTRAINT schedules_name_uq UNIQUE (name),
+    -- 「关着的没有下次、开着的一定有」：这条一致性由 app 维护，
+    -- 但库里也钉一遍——手工 psql 改错时，出错在写入那一刻而不是在调度那一轮。
+    CONSTRAINT schedules_next_run_ck CHECK (
+        (enabled AND next_run_at IS NOT NULL) OR (NOT enabled AND next_run_at IS NULL)
+    ),
+    -- 日程被删时保留它建过的任务：任务的历史不该跟着日程一起消失。
+    CONSTRAINT schedules_last_task_fk FOREIGN KEY (last_task_id)
+        REFERENCES tasks(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS schedules_due_idx ON schedules (enabled, next_run_at);
+-- 上面整张 CREATE TABLE IF NOT EXISTS 对已有表是空操作；给旧库补列靠这一句。
+ALTER TABLE schedules ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
+-- ⑧ 页的「下次 / 上次 / 正在跑几条」一眼看完的那一列。
+CREATE OR REPLACE VIEW mon_schedule_state AS
+SELECT s.id, s.name, s.enabled, s.next_run_at, s.last_run_at,
+       (s.enabled AND s.next_run_at IS NOT NULL AND s.next_run_at <= now()) AS overdue,
+       (SELECT count(*) FROM tasks t
+         WHERE t.schedule_id = s.id AND t.status = 'running') AS running_tasks
+FROM schedules s;
+
+-- 任务上的外键与反向索引要等 schedules 建好才能加；用 DO 块让整份文件对空卷和
+-- 已有卷都幂等（`ADD CONSTRAINT IF NOT EXISTS` 在 PostgreSQL 里没有这个写法）。
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tasks_schedule_fk') THEN
+        ALTER TABLE tasks ADD CONSTRAINT tasks_schedule_fk FOREIGN KEY (schedule_id)
+            REFERENCES schedules(id) ON DELETE SET NULL;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS tasks_schedule_idx ON tasks (schedule_id) WHERE schedule_id IS NOT NULL;
 
 -- ------------------------------------------------------------ 监控视图（D7）
 -- 规格 §3.4：「MON1–MON8 不是 8 个 Agent，而是 events 表 ＋ 4 个 SQL 视图 ＋

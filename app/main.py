@@ -22,6 +22,8 @@ worker 和 API 同进程：§5 的内存预算把自研 app 算成 500 MB **一�
 from __future__ import annotations
 
 import json
+import re
+import time
 import urllib.request
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -38,11 +40,17 @@ from . import contract, db, docs, gateway, keys, kill, monitor, notify, registry
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
+from . import scheduler as schedmod
+from .scheduler import ScheduleError
+from .scheduler import scheduler
 from .worker import worker
 
 # 控制台的页面文件。app/ 的兄弟目录，容器里就是 /srv/web。
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 web = Jinja2Templates(directory=str(WEB_DIR))
+
+# 进程起来的时刻：调度线程的「第一次扫描还没发生」要用它区分「刚启动」和「卡死」。
+APP_STARTED = time.time()
 
 
 def _probe(fn) -> dict:
@@ -129,11 +137,52 @@ def _monitor() -> dict:
     }
 
 
+def _scheduler() -> dict:
+    """第 ⑧ 页背后的那个线程。
+
+    它进 `/health` 的理由和 worker/monitor 一样：线程静默死掉之后，第 ⑧ 页照常
+    显示「下次 02:00 跑」，而那个时刻永远不会到——不扫的面板比没有面板更骗人。
+
+    光看 `alive` 不够：卡死在线程里（例如每轮都失败）的调度器也「活着」。
+    所以 alive 还要加一条「最近一次扫描没超过两个扫描周期」。
+    """
+    stats = scheduler.stats()
+    alive = bool(stats["alive"])
+    budget = 2 * int(schedmod.SCAN_SECONDS) + 30
+    last_scan = stats.get("last_scan")
+    if last_scan:
+        try:
+            age = (datetime.now(timezone.utc) - datetime.fromisoformat(last_scan)).total_seconds()
+            stale = age > budget
+        except ValueError:
+            stale = True
+    else:
+        stale = time.time() - APP_STARTED > budget
+    ok = alive and not stale
+    error = stats.get("last_error")
+    if not alive:
+        detail = f"故障：调度线程停了（{error or '没有错误信息'}）"
+    elif stale:
+        detail = f"故障：上一次扫描失败（{error or '线程未上报'}）"
+    else:
+        detail = f"已扫 {stats['runs']} 轮，触发 {stats['fired']} 次，跳过 {stats['skipped']} 次"
+    if len(detail) > 50:
+        detail = detail[:47] + "…"
+    return {
+        "ok": ok,
+        "detail": detail,
+        "last_scan": stats["last_scan"],
+        "last_error": error,
+    }
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     worker.start()
     scanner.start()
+    scheduler.start()
     yield
+    scheduler.stop()
     scanner.stop()
     worker.stop()
     db.close_pool()
@@ -163,6 +212,7 @@ def health() -> dict:
         "tiers": _probe(_tiers),
         "worker": _probe(_worker),
         "monitor": _probe(_monitor),
+        "scheduler": _probe(_scheduler),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {
@@ -847,3 +897,226 @@ def api_kill_resume(cancel_id: int, body: ApproveIn) -> dict:
     if not result.get("changed"):
         raise HTTPException(409, result.get("detail") or "这条旗子已经不在生效")
     return {"ok": True, **result}
+
+
+# ------------------------------------------------------------------ D11 日程（⑧）
+# 规格 §3.7 / §9 的第 ⑧ 页。页面不判断任何时间：下一次触发时刻由
+# `app/scheduler.py:next_run()` 这个纯函数算，这里只做「收参数 → 校验 → 落表 → 记账」。
+
+TIMEZONES = (
+    "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore", "Europe/London",
+    "America/New_York", "UTC",
+)
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+def _schedule_form() -> dict:
+    """page 的静态部分：模板名、时区、触发方式。和 `/api/config` 一样不抛。"""
+    try:
+        template_names = templates.list_templates()
+    except Exception:  # noqa: BLE001 —— 模板坏了不该让第 ⑧ 页 500
+        template_names = ["default"]
+    return {
+        "templates": template_names,
+        "timezones": list(TIMEZONES),
+        "triggers": [
+            {"id": "cron", "label": "cron（五个字段，本地时区）", "example": "0 2 * * *"},
+            {"id": "interval", "label": "固定间隔（90s / 30m / 2h，最小 60 秒）", "example": "2h"},
+        ],
+    }
+
+
+def _schedule_row(schedule_id: int) -> dict:
+    for row in db.list_schedules():
+        if row["id"] == schedule_id:
+            return row
+    raise HTTPException(404, f"没有这条日程：#{schedule_id}")
+
+
+def _check_schedule(body: "ScheduleIn") -> dict:
+    """把表单校验成「能落表的一行」。错误信息直接给人看。"""
+    if not NAME_RE.match(body.name or "") or len(body.name) > 60:
+        raise HTTPException(400, "名字要匹配 ^[a-z0-9][a-z0-9_-]*$、不超过 60 字符")
+    if not (body.title or "").strip():
+        raise HTTPException(400, "标题不能为空：它是任务列表里显示的那一句")
+    try:
+        doc = templates.load_template(body.template)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(400, f"模板不可用：{type(exc).__name__}: {exc}") from exc
+    if not (doc.get("stages") or []):
+        raise HTTPException(400, f"模板 {doc['id']} 里没有阶段，日程建出来的任务跑不起来")
+    try:
+        schedmod.validate(body.trigger, body.expr, body.timezone)
+        first = schedmod.next_run(body.trigger, body.expr, body.timezone)
+    except ScheduleError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"template": doc["id"], "next_run_at": first}
+
+
+class ScheduleIn(BaseModel):
+    """新建一条日程的请求体。
+
+    `actor` 必填的理由和审批一样：decisions 账本要能回答「谁让这条日程每周跑」。
+    """
+
+    name: str = Field(..., description="脚本名；^[a-z0-9][a-z0-9_-]*$，唯一")
+    title: str = Field(..., description="任务标题，也是列表里显示的那一句")
+    brief: str = Field("", description="任务内容原文，进提示词")
+    template: str = Field("default", description="用哪个模板跑")
+    trigger: str = Field("cron", description="cron / interval")
+    expr: str = Field(..., description="cron 五字段，或 90s / 30m / 2h")
+    timezone: str = Field("Asia/Shanghai", description="cron 按哪个时区读")
+    enabled: bool = Field(True, description="建好就启用")
+    max_concurrent: int = Field(1, ge=1, le=5, description="同时在跑几条就跳过本次")
+    misfire_grace_sec: int = Field(300, ge=0, le=86400, description="晚多久还算准时")
+    actor: str = Field(..., min_length=1, description="谁建的")
+
+
+class ScheduleToggleIn(BaseModel):
+    enabled: bool
+    actor: str = Field(..., min_length=1)
+
+
+@app.get("/schedule", response_class=HTMLResponse)
+def schedule_page(request: Request):
+    """第 ⑧ 页：日程管理。"""
+    return web.TemplateResponse(request, "schedule.html", {"version": get_settings().version})
+
+
+@app.get("/api/schedules")
+def api_schedules() -> dict:
+    """列表 ＋ 表单的静态部分 ＋ 线程心跳。
+
+    读失败也返 200：页面自己把错误画在横幅里，比整页 500 好判断。
+    """
+    try:
+        rows = db.list_schedules()
+        counts = db.schedule_counts()
+        running = db.schedule_running_counts()
+        ok, detail = True, "ok"
+    except Exception as exc:  # noqa: BLE001
+        rows, counts, running = [], {"total": 0, "enabled": 0, "today": 0}, {}
+        ok, detail = False, f"读日程失败：{type(exc).__name__}: {exc}"
+    for row in rows:
+        try:
+            row["describe"] = schedmod.describe(row["trigger"], row["expr"], row["timezone"])
+        except ScheduleError:
+            row["describe"] = f"{row['trigger']} {row['expr']}（算不出来）"
+        row["running_tasks"] = running.get(row["id"], 0)
+    # 正在跑的那几条排最上面：一张「下次」的表，先回答「现在谁在动」。
+    rows.sort(key=lambda r: (r["running_tasks"], r["id"]), reverse=True)
+    return {
+        "ok": ok,
+        "detail": detail,
+        "schedules": rows,
+        "form": _schedule_form(),
+        "stats": scheduler.stats(),
+        "counts": counts,
+    }
+
+
+@app.post("/api/schedules")
+def api_create_schedule(body: ScheduleIn) -> dict:
+    checked = _check_schedule(body)
+    try:
+        created = db.create_schedule(
+            name=body.name,
+            title=body.title.strip(),
+            brief=body.brief,
+            template=checked["template"],
+            trigger=body.trigger,
+            expr=body.expr.strip(),
+            timezone_name=body.timezone,
+            enabled=body.enabled,
+            misfire_grace_sec=body.misfire_grace_sec,
+            max_concurrent=body.max_concurrent,
+            next_run_at=checked["next_run_at"] if body.enabled else None,
+            created_by=body.actor,
+        )
+    except (ScheduleError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 —— 唯一约束冲突也在这一类
+        raise HTTPException(409, f"没建成：{type(exc).__name__}: {exc}") from exc
+    db.add_event("schedule.create", box="SCH", schedule_id=created["id"], name=body.name)
+    db.add_decision("schedule", body.actor, f"新建日程「{body.name}」",
+                    schedule_id=created["id"], next_run_at=str(checked["next_run_at"]))
+    return {"ok": True, **created}
+
+
+@app.put("/api/schedules/{schedule_id}")
+def api_update_schedule(schedule_id: int, body: ScheduleIn) -> dict:
+    """改一条日程。与新建同一套校验，区别只在「下次」按新表达式现算。
+
+    改表达式后必须立刻重算 `next_run_at`：否则页面上写着 02:00，而线程还按旧时刻走，
+    表现和「日程没生效」一模一样。暂停中的日程不填 next（关着的一条没有「下次」）。
+    """
+    row = _schedule_row(schedule_id)
+    checked = _check_schedule(body)
+    following = checked["next_run_at"] if body.enabled else None
+    changed = db.update_schedule(
+        schedule_id,
+        name=body.name,
+        title=body.title.strip(),
+        brief=body.brief,
+        template=checked["template"],
+        trigger=body.trigger,
+        expr=body.expr.strip(),
+        timezone_name=body.timezone,
+        enabled=body.enabled,
+        misfire_grace_sec=body.misfire_grace_sec,
+        max_concurrent=body.max_concurrent,
+        next_run_at=following,
+    )
+    if not changed:
+        raise HTTPException(409, "保存时这条日程已经不在了")
+    db.add_event("schedule.update", box="SCH", schedule_id=schedule_id, name=body.name)
+    db.add_decision("schedule", body.actor, f"修改日程「{body.name}」",
+                    schedule_id=schedule_id, next_run_at=str(following))
+    return {"ok": True, "id": schedule_id,
+            "next_run_at": following.isoformat() if following else None}
+
+
+@app.post("/api/schedules/{schedule_id}/toggle")
+def api_toggle_schedule(schedule_id: int, body: ScheduleToggleIn) -> dict:
+    row = _schedule_row(schedule_id)
+    if bool(row["enabled"]) == body.enabled:
+        raise HTTPException(409, f"日程「{row['name']}」已经{'启用' if body.enabled else '暂停'}")
+    try:
+        following = schedmod.next_run(row["trigger"], row["expr"], row["timezone"]) if body.enabled else None
+    except ScheduleError as exc:
+        # 恢复失败时保持暂停并把原因写回表：一条「启用着但没有下次」的日程
+        # 会安静地永不触发，比报错更难发现。
+        db.set_schedule_enabled(schedule_id, False, None, error=str(exc))
+        raise HTTPException(409, f"恢复不了：{exc}（日程保持暂停）") from exc
+    db.set_schedule_enabled(schedule_id, body.enabled, following)
+    db.add_event("schedule.toggle", box="SCH", schedule_id=schedule_id, enabled=body.enabled)
+    db.add_decision("schedule", body.actor,
+                    f"{'启用' if body.enabled else '暂停'}日程「{row['name']}」",
+                    schedule_id=schedule_id, next_run_at=str(following))
+    return {"ok": True, "id": schedule_id, "enabled": body.enabled,
+            "next_run_at": following.isoformat() if following else None}
+
+
+@app.post("/api/schedules/{schedule_id}/run")
+def api_run_schedule(schedule_id: int, body: ApproveIn) -> dict:
+    """立即触发一次（事件账本记成一次人工推到队首，不是「改时间」）。"""
+    row = _schedule_row(schedule_id)
+    task = scheduler._create_task(row)
+    following = schedmod.next_run(row["trigger"], row["expr"], row["timezone"])
+    db.mark_schedule(schedule_id, task_id=task["id"], next_run_at=following)
+    db.add_event("schedule.run", task_id=task["id"], box="SCH", schedule_id=schedule_id)
+    db.add_decision("schedule", body.actor, f"手动触发日程「{row['name']}」",
+                    task_id=task["id"], schedule_id=schedule_id,
+                    next_run_at=following.isoformat())
+    return {"ok": True, "task_id": task["id"], "next_run_at": following.isoformat()}
+
+
+@app.delete("/api/schedules/{schedule_id}")
+def api_delete_schedule(schedule_id: int, actor: str) -> dict:
+    row = _schedule_row(schedule_id)
+    if not db.delete_schedule(schedule_id):
+        raise HTTPException(409, "删除时这条日程已经不在了")
+    db.add_event("schedule.delete", box="SCH", schedule_id=schedule_id, name=row["name"])
+    db.add_decision("schedule", actor or "human", f"删除日程「{row['name']}」",
+                    schedule_id=schedule_id)
+    return {"ok": True, "id": schedule_id}
