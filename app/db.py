@@ -23,7 +23,7 @@ from .config import get_settings
 # 而不是「有几张表」——LiteLLM 用的是同一个 database，它会加自己的表。
 TABLES = (
     "tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs",
-    "alerts", "notifications", "cancels",
+    "alerts", "notifications", "cancels", "schedules",
 )
 
 _pool: ConnectionPool | None = None
@@ -132,6 +132,7 @@ def create_task(
     template: str = "default",
     stage: str | None = None,
     budget_usd: float = 0.0,
+    schedule_id: int | None = None,
     timeout: float = 3.0,
 ) -> dict:
     """建一个任务。D3 的「发 hello 任务」按钮就是它。
@@ -157,11 +158,11 @@ def create_task(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO tasks (title, brief, template, stage, status, budget_usd)
-                VALUES (%s, %s, %s, %s, 'queued', %s)
+                INSERT INTO tasks (title, brief, template, stage, status, budget_usd, schedule_id)
+                VALUES (%s, %s, %s, %s, 'queued', %s, %s)
                 RETURNING id, created_at
                 """,
-                (title, brief, template, stage, budget_usd),
+                (title, brief, template, stage, budget_usd, schedule_id),
             )
             row = cur.fetchone()
     return {
@@ -1110,3 +1111,207 @@ def set_human_effort(
                 (minutes, cost_usd, run_id),
             )
             return cur.rowcount > 0
+
+
+# ------------------------------------------------------ 日程（D11 · 第 ⑧ 页）
+# 表的语义写在 db/init/001_schema.sql 的 `schedules` 段：表是唯一事实来源，
+# APScheduler 只当 cron/时区计算器。这里只管读写，不含任何时间判断——
+# 下一次触发时刻由 app/scheduler.py 算，因为那是纯函数、能被测试直接调。
+
+def list_schedules(timeout: float = 3.0) -> list[dict]:
+    """第 ⑧ 页的数据源：全部日程，最近的在前。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, name, title, brief, template, trigger, expr, timezone,
+                       enabled, misfire_grace_sec, max_concurrent, created_by,
+                       created_at, next_run_at, last_run_at, last_task_id, last_error
+                FROM schedules ORDER BY id DESC LIMIT 100
+                """
+            )
+            rows = cur.fetchall()
+    for row in rows:
+        for key in ("created_at", "next_run_at", "last_run_at"):
+            if row.get(key) is not None:
+                row[key] = row[key].isoformat()
+    return rows
+
+
+def create_schedule(
+    *,
+    name: str,
+    title: str,
+    brief: str = "",
+    template: str = "default",
+    trigger: str,
+    expr: str,
+    timezone_name: str = "Asia/Shanghai",
+    enabled: bool = True,
+    misfire_grace_sec: int = 300,
+    max_concurrent: int = 1,
+    next_run_at: datetime | None,
+    created_by: str,
+    timeout: float = 3.0,
+) -> dict:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                INSERT INTO schedules
+                    (name, title, brief, template, trigger, expr, timezone, enabled,
+                     misfire_grace_sec, max_concurrent, next_run_at, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, created_at
+                """,
+                (name, title, brief, template, trigger, expr, timezone_name, enabled,
+                 misfire_grace_sec, max_concurrent, next_run_at, created_by),
+            )
+            row = cur.fetchone()
+    return {"id": row["id"], "created_at": row["created_at"].isoformat()}
+
+
+def update_schedule(
+    schedule_id: int,
+    *,
+    name: str,
+    title: str,
+    brief: str,
+    template: str,
+    trigger: str,
+    expr: str,
+    timezone_name: str,
+    enabled: bool,
+    misfire_grace_sec: int,
+    max_concurrent: int,
+    next_run_at: datetime | None,
+    timeout: float = 3.0,
+) -> bool:
+    """改一条日程。`updated_at` 跟着动，页面上能回答「这条什么时候被改过」。
+
+    `name` 也在可改之列：脚本名是给人认的标签，不是主键；改名要记账本，
+    调用方（API）负责补那条事件。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE schedules
+                   SET name = %s, title = %s, brief = %s, template = %s, trigger = %s,
+                       expr = %s, timezone = %s, enabled = %s, misfire_grace_sec = %s,
+                       max_concurrent = %s, next_run_at = %s, updated_at = now()
+                 WHERE id = %s
+                """,
+                (name, title, brief, template, trigger, expr, timezone_name, enabled,
+                 misfire_grace_sec, max_concurrent, next_run_at, schedule_id),
+            )
+            return cur.rowcount == 1
+
+
+def set_schedule_enabled(
+    schedule_id: int, enabled: bool, next_run_at: datetime | None,
+    *,
+    error: str | None = None,
+    timeout: float = 3.0,
+) -> bool:
+    """暂停时把 `next_run_at` 清掉、恢复时写回新值：一条关着的日程没有「下次」。
+
+    `error` 非空表示这次切换失败（例如表达式坏了、算不出下一次），
+    写进 `last_error` 让页面说得出为什么恢复不了；成功后传 None 把它清掉。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE schedules SET enabled = %s, next_run_at = %s, last_error = %s, "
+                "updated_at = now() WHERE id = %s",
+                (enabled, next_run_at, error, schedule_id),
+            )
+            return cur.rowcount == 1
+
+
+def delete_schedule(schedule_id: int, timeout: float = 3.0) -> bool:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM schedules WHERE id = %s", (schedule_id,))
+            return cur.rowcount == 1
+
+
+def due_schedules(timeout: float = 3.0) -> list[dict]:
+    """到点且启用的日程。调度线程只有一个，所以不加 `SKIP LOCKED`；
+    多实例时这里会各触发一次——那一天的修法在 app/scheduler.py 注释里。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT * FROM schedules
+                 WHERE enabled AND next_run_at IS NOT NULL AND next_run_at <= now()
+                 ORDER BY next_run_at
+                 LIMIT 20
+                """
+            )
+            return [dict(row) for row in cur.fetchall()]
+
+
+def mark_schedule(
+    schedule_id: int,
+    *,
+    next_run_at: datetime | None,
+    task_id: int | None = None,
+    error: str | None = None,
+    timeout: float = 3.0,
+) -> None:
+    """触发/跳过之后记账。`task_id is None` 表示这次没有建任务（跳过），
+    那时 `last_run_at` 不动——「上次真的跑了」和「上次该跑但被跳过」不是一回事。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE schedules
+                   SET last_run_at = CASE WHEN %s IS NULL THEN last_run_at ELSE now() END,
+                       last_task_id = COALESCE(%s, last_task_id),
+                       next_run_at = %s,
+                       last_error = %s
+                 WHERE id = %s
+                """,
+                (task_id, task_id, next_run_at, error, schedule_id),
+            )
+
+
+def running_for_schedule(schedule_id: int, timeout: float = 3.0) -> int:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM tasks WHERE schedule_id = %s AND status = 'running'",
+                (schedule_id,),
+            )
+            return int(cur.fetchone()[0])
+
+
+def schedule_counts(timeout: float = 3.0) -> dict:
+    """页头那三个数：总共几条、线上几条、今天触发了几次。
+
+    「今天」按服务器本地日期算（`now()::date`），和页面上看到的日期是同一个——
+    用 UTC 的话北京时间早上 8 点前会显示成「昨天」。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*), count(*) FILTER (WHERE enabled) FROM schedules")
+            total, enabled = cur.fetchone()
+            cur.execute(
+                "SELECT count(*) FROM events WHERE kind = 'schedule.fire' "
+                "AND ts >= now()::date"
+            )
+            today = int(cur.fetchone()[0])
+    return {"total": int(total), "enabled": int(enabled), "today": today}
+
+
+def schedule_running_counts(timeout: float = 3.0) -> dict[int, int]:
+    """每条日程当前正在跑几条任务，一次查完，页面按它排序。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT schedule_id, count(*) FROM tasks "
+                "WHERE schedule_id IS NOT NULL AND status = 'running' "
+                "GROUP BY schedule_id"
+            )
+            return {int(sid): int(n) for sid, n in cur.fetchall()}

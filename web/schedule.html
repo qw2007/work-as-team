@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日程 · Work as Team</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+  <nav><a href="./">总览</a><a href="approvals">审批</a><a href="monitor">监控</a><a href="kill">急停</a><a href="deliverables">交付物</a><a href="schedule" aria-current="page">日程</a><a href="config">配置</a></nav>
+  <span id="summary">加载中…</span>
+  <span id="pulse" class="stale">未连接</span>
+</header>
+<div id="error" hidden></div>
+
+<main>
+  <!-- 建一条日程。表单只做「拼请求体」这一件事，校验全在后端：一页只有一种错误来源，
+       比在浏览器里再实现一遍 cron 解析可靠得多。 -->
+  <section class="block">
+    <h2>新建日程 <span class="sub">到点由调度线程建一条任务；错过就跳过，不补跑</span></h2>
+    <div class="newtask">
+      <input id="name" placeholder="脚本名，例如 nightly-scan" autocomplete="off">
+      <input id="title" placeholder="任务标题，进任务列表的那一句" autocomplete="off">
+    </div>
+    <div class="newtask">
+      <select id="template"></select>
+      <select id="trigger"></select>
+      <input id="expr" placeholder="0 2 * * * 或 2h" autocomplete="off">
+      <select id="timezone"></select>
+    </div>
+    <textarea id="brief" rows="2" class="wide" placeholder="任务内容：模型读到的是这一段，可以留空"></textarea>
+    <div class="newtask">
+      <label class="inline">每个周期最多跑 <input id="max_concurrent" type="number" min="1" max="5" value="1" class="tiny"> 条</label>
+      <label class="inline">晚 <input id="misfire_grace_sec" type="number" min="0" max="86400" value="300" class="tiny"> 秒内还算准时</label>
+      <label class="inline"><input id="enabled" type="checkbox" checked> 建好就启用</label>
+      <input id="actor" placeholder="你是谁（写进账本）" autocomplete="off">
+      <button id="create" class="primary">建日程</button>
+      <button id="cancelEdit" hidden>取消修改</button>
+    </div>
+    <p class="note" id="formHint">「错过就跳过」是刻意的：一次重启后补跑十条日程，等于让预算熔断在几秒内连拒十次。</p>
+  </section>
+
+  <section class="block">
+    <h2>日程 <span class="sub" id="count"></span></h2>
+    <p class="note">下一次触发时刻由 APScheduler 的 cron 触发器算，但记在本表里——同一个问题只有一个答案。暂停的日程没有「下次」。</p>
+    <table>
+      <thead><tr><th>#</th><th>脚本名</th><th>任务标题</th><th>触发</th><th>下次</th><th>上次</th><th>最近任务</th><th>操作</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note" id="empty" hidden>还没有日程。上面建一条，填「0 * * * *」就是每小时一次。</p>
+    <p class="note" id="lastRun" hidden></p>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = (iso) => iso ? new Date(iso).toLocaleString("sv") : "—";
+let form = null;
+let editingId = null;
+let lastSchedules = [];
+
+function showError(msg) {
+  const box = $("#error");
+  if (!msg) { box.hidden = true; return; }
+  box.hidden = false; box.textContent = msg;
+}
+
+function renderForm(data) {
+  form = data.form;
+  if ($("#template").options.length === 0) {
+    $("#template").innerHTML = data.form.templates.map((t) => `<option value="${esc(t)}">${esc(t)} · 模板</option>`).join("");
+    $("#trigger").innerHTML = data.form.triggers.map((t) => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join("");
+    $("#timezone").innerHTML = data.form.timezones.map((z) => `<option value="${esc(z)}">${esc(z)}</option>`).join("");
+    $("#expr").placeholder = data.form.triggers[0].example;
+    $("#actor").value = localStorage.getItem("wat.actor") || "";
+    $("#actor").onchange = () => localStorage.setItem("wat.actor", $("#actor").value.trim());
+  }
+  $("#template").onchange = () => {};
+}
+
+function renderRows(data) {
+  const rows = $("#rows");
+  lastSchedules = data.schedules;
+  rows.innerHTML = data.schedules.map((r) => `
+    <tr data-id="${r.id}" class="${r.enabled ? "" : "paused"}">
+      <td>#${r.id}</td>
+      <td class="mono">${esc(r.name)}</td>
+      <td>${esc(r.title)}</td>
+      <td class="nowrap">${esc(r.describe)}</td>
+      <td>${r.enabled ? fmt(r.next_run_at) : '<span class="stale">已暂停</span>'}</td>
+      <td>${fmt(r.last_run_at)}</td>
+      <td>${r.last_task_id ? `<a href="task/${r.last_task_id}">#${r.last_task_id}</a>` : "—"}${r.running_tasks ? ` <span class="stale">在跑 ${r.running_tasks}</span>` : ""}</td>
+      <td class="ops">
+        <button data-act="toggle" data-id="${r.id}" data-enabled="${r.enabled ? "0" : "1"}">${r.enabled ? "暂停" : "恢复"}</button>
+        <button data-act="run" data-id="${r.id}">立即触发</button>
+        <button data-act="edit" data-id="${r.id}">编辑</button>
+        <button data-act="del" data-id="${r.id}" class="danger">删除</button>
+      </td>
+    </tr>`).join("");
+  $("#empty").hidden = data.schedules.length > 0;
+  const c = data.counts || {};
+  $("#count").textContent = `${c.total ?? data.schedules.length} 条 · 线上 ${c.enabled ?? 0}`;
+}
+
+function renderSummary(data) {
+  const s = data.stats || {};
+  const c = data.counts || {};
+  const alive = s.alive ? "在线" : "离线";
+  $("#summary").textContent =
+    `已排 ${c.total || 0} 条 · 线上 ${c.enabled || 0} 条 · 今天触发 ${c.today || 0} 次 · 调度${alive}`;
+  $("#summary").className = s.alive ? "" : "stale";
+  $("#lastRun").hidden = !s.last_error;
+  $("#lastRun").textContent = s.last_error ? `上一轮出错：${s.last_error}` : "";
+}
+
+function fillForm(r) {
+  editingId = r.id;
+  $("#name").value = r.name;
+  $("#title").value = r.title;
+  $("#brief").value = r.brief || "";
+  $("#template").value = r.template;
+  $("#trigger").value = r.trigger;
+  $("#expr").value = r.expr;
+  $("#timezone").value = r.timezone;
+  $("#max_concurrent").value = r.max_concurrent;
+  $("#misfire_grace_sec").value = r.misfire_grace_sec;
+  $("#enabled").checked = Boolean(r.enabled);
+  $("#create").textContent = `保存修改 #${r.id}`;
+  $("#cancelEdit").hidden = false;
+  $("#formHint").textContent = "改完点「保存修改」；表达式一变，下一次触发会立刻重算。";
+  $("#name").focus();
+}
+
+function resetForm() {
+  editingId = null;
+  $("#create").textContent = "建日程";
+  $("#cancelEdit").hidden = true;
+  $("#formHint").textContent = "「错过就跳过」是刻意的：一次重启后补跑十条日程，等于让预算熔断在几秒内连拒十次。";
+}
+
+function body() {
+  return {
+    name: $("#name").value.trim(),
+    title: $("#title").value.trim(),
+    brief: $("#brief").value,
+    template: $("#template").value,
+    trigger: $("#trigger").value,
+    expr: $("#expr").value.trim(),
+    timezone: $("#timezone").value,
+    enabled: $("#enabled").checked,
+    max_concurrent: Number($("#max_concurrent").value),
+    misfire_grace_sec: Number($("#misfire_grace_sec").value),
+    actor: $("#actor").value.trim(),
+  };
+}
+
+async function act(button, makeRequest, what) {
+  button.disabled = true;
+  try {
+    const resp = await makeRequest();
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => ({}));
+      // FastAPI 的 422 是「字段列表」而不是一句人话；原样贴出来只会看到 [object Object]。
+      const detail = Array.isArray(body.detail)
+        ? body.detail.map((d) => `${(d.loc || []).slice(-1)[0] || "?"}：${d.msg || d.type}`).join("；")
+        : body.detail;
+      throw new Error(detail || `HTTP ${resp.status}`);
+    }
+    showError("");
+    await load();
+  } catch (exc) {
+    showError(`${what}失败：${exc.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function load() {
+  try {
+    const data = await (await fetch("/api/schedules")).json();
+    showError(data.ok ? "" : data.detail);
+    renderForm(data);
+    renderRows(data);
+    renderSummary(data);
+    $("#pulse").textContent = "已同步 " + new Date().toLocaleTimeString("sv");
+    $("#pulse").className = "";
+  } catch (exc) {
+    $("#pulse").textContent = "失联";
+    $("#pulse").className = "stale";
+  }
+}
+
+$("#create").onclick = () => act($("#create"), async () => {
+  const url = editingId ? `/api/schedules/${editingId}` : "/api/schedules";
+  const resp = await fetch(url, {
+    method: editingId ? "PUT" : "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify(body()),
+  });
+  if (resp.ok) resetForm();
+  return resp;
+}, editingId ? "保存修改" : "建日程");
+
+$("#cancelEdit").onclick = () => { resetForm(); load(); };
+
+$("#rows").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  const id = button.dataset.id;
+  const actor = encodeURIComponent($("#actor").value.trim());
+  if (button.dataset.act === "edit") {
+    const row = lastSchedules.find((r) => String(r.id) === String(id));
+    if (row) fillForm(row);
+  } else if (button.dataset.act === "toggle") {
+    act(button, () => fetch(`/api/schedules/${id}/toggle`, {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({enabled: button.dataset.enabled === "1", actor: $("#actor").value.trim()}),
+    }), "切换");
+  } else if (button.dataset.act === "run") {
+    act(button, () => fetch(`/api/schedules/${id}/run`, {
+      method: "POST",
+      headers: {"content-type": "application/json"},
+      body: JSON.stringify({actor: $("#actor").value.trim(), reason: "手动触发"}),
+    }), "触发");
+  } else if (button.dataset.act === "del") {
+    if (!confirm(`删除日程 #${id}？已经建出来的任务不受影响。`)) return;
+    act(button, () => fetch(`/api/schedules/${id}?actor=${actor}`, {method: "DELETE"}), "删除");
+  }
+});
+
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>
