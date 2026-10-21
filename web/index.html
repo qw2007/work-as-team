@@ -171,8 +171,13 @@ function applyActivity(data) {
     : [el("li", "empty", "队列为空")]));
 
   const pulse = document.querySelector("#pulse");
+  // 页头同时给两样东西：这页自己多久前拉到过数据，以及监控线程最后一次扫描。
+  // 后者才是「系统活着」的证据——D7 之后监控是独立线程，死了也得看得出来。
+  const beat = data.monitor && data.monitor.alive
+    ? " · 监控已扫 " + (data.monitor.scans || 0) + " 轮"
+    : " · 监控没在跑";
   pulse.textContent = data.ok
-    ? "已同步 " + new Date(data.generated_at).toLocaleTimeString()
+    ? "已同步 " + new Date(data.generated_at).toLocaleTimeString() + beat
     : "数据库不可用：" + data.detail;
   pulse.className = data.ok ? "" : "stale";
 }

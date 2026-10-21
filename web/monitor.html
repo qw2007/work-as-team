@@ -214,8 +214,12 @@ async function tick() {
     renderLimits(scanner, n);
     renderAlerts(data.alerts || []);
 
+    // last_scan 是带时区的 ISO（容器是 UTC）。直接印 ISO 会让人以为「8 小时没扫了」，
+    // 所以先换算成本地时间再显示。
+    const beat = scanner.last_scan ? new Date(scanner.last_scan) : null;
     $("#scanner").textContent = scanner.alive
-      ? "扫过 " + scanner.scans + " 轮 · 最近 " + (scanner.last_scan || "还没开始")
+      ? "已扫过 " + scanner.scans + " 轮 · 最近 "
+        + (beat && !isNaN(beat) ? beat.toLocaleTimeString("zh-CN", { hour12: false }) : "还没开始")
       : "监控线程没在跑";
     $("#summary").textContent = "告警 " + (n.alerts_open || 0)
       + " · 在跑 " + (n.running || 0) + " · 排队 " + (n.queued || 0);
