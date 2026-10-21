@@ -43,3 +43,4 @@ workspaces/*
 .idea/
 Thumbs.db
 desktop.ini
+.shots/
