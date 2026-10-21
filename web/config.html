@@ -112,7 +112,7 @@ async function load() {
   renderProviders(cfg.providers);
   renderTemplates(cfg.templates);
   renderGates(cfg.gates);
-  renderBudget(cfg.budget, cfg.budget_lines);
+  renderBudget(cfg.budget, cfg.budget.lines);
   const pulse = $("#pulse");
   pulse.textContent = "已读取 " + new Date().toLocaleTimeString();
   pulse.className = "";

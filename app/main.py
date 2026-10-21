@@ -336,7 +336,6 @@ def api_config() -> dict:
         "env_path": str(gateway.ENV_PATH),
         "litellm_yaml": str(gateway.LITELLM_YAML),
         "budget": budget,
-        "budget_lines": keys.LINES,
     }
 
 
