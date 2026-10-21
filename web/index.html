@@ -21,28 +21,44 @@
 </header>
 <div id="error" hidden></div>
 
-<main id="wall"></main>
+<main id="top">
+  <div class="topgrid">
+    <section class="block" id="queueblock">
+      <h2>任务队列<span class="n" id="queue">—</span></h2>
+      <div class="newtask">
+        <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
+        <select id="template" aria-label="模板"></select>
+        <button id="create" type="button">建任务</button>
+        <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。（Ctrl+Enter 提交）"></textarea>
+      </div>
+      <p class="note">
+        「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
+        第一个阶段与总预算写死——之后模板被改了，这个任务仍按入队时的样子跑完。调度是 worker 的事
+        （它每 2 秒扫一次队列），这一页不做任何调度。标题留空就是一次冒烟测试。
+      </p>
+      <ul class="list" id="tasks"><li class="empty">队列为空</li></ul>
+    </section>
 
-<section class="block" style="margin:0 1.25rem 1.25rem">
-  <h2>任务队列<span class="n" id="queue">—</span></h2>
-  <div class="newtask">
-    <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
-    <select id="template" aria-label="模板"></select>
-    <button id="create" type="button">建任务</button>
-    <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。（Ctrl+Enter 提交）"></textarea>
+    <section class="block" id="decisionsblock">
+      <h2>最近决策<span class="n">最近 20 条</span></h2>
+      <ul class="list" id="decisions"><li class="empty">暂无决策</li></ul>
+    </section>
   </div>
-  <p class="note">
-    「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
-    第一个阶段与总预算写死——之后模板被改了，这个任务仍按入队时的样子跑完。调度是 worker 的事
-    （它每 2 秒扫一次队列），这一页不做任何调度。标题留空就是一次冒烟测试。
-  </p>
-  <ul class="list" id="tasks"><li class="empty">队列为空</li></ul>
-</section>
 
-<footer>
-  <h2>最近决策</h2>
-  <ul class="list" id="decisions"><li class="empty">暂无决策</li></ul>
-</footer>
+  <!--
+    活体流程图默认收起：首页第一屏先回答问题「现在在发生什么」（队列 + 决策），
+    卡片墙是「系统长什么样」，需要时再展开。渲染仍然在加载时一次做完，
+    收起只是隐藏，不是懒加载。
+  -->
+  <details class="block wall-block">
+    <summary>活体流程图<span class="n" id="wallMeta">加载中…</span></summary>
+    <p class="note">
+      每个盒子是一条 registry 记录，绿点=最近有事件，红点=最近出过错。
+      点开才看这张墙；L1–L11 的层标题在墙里。
+    </p>
+    <div id="wall"></div>
+  </details>
+</main>
 
 <script>
 "use strict";
@@ -63,6 +79,8 @@ async function loadRegistry() {
   document.querySelector("#summary").textContent =
     data.summary.boxes + " 个盒子 · " + data.summary.edges + " 条边 · " +
     Object.keys(data.layers).length + " 层";
+  document.querySelector("#wallMeta").textContent =
+    data.summary.boxes + " 个盒子 · " + Object.keys(data.layers).length + " 层";
 }
 
 function renderWall(data) {
