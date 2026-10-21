@@ -83,7 +83,7 @@ class Worker:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.claims = 0
-        self.stages_run = 0
+        # 没有单独的 stages_run：一次领取就是跑一个阶段，claims 就是它。
         self.last_error: str | None = None
         self.last_activity: str | None = None
         # 四道线的当前一格。只用来「变化时记一行日志」——每 2 秒刷一次同样的
@@ -109,7 +109,7 @@ class Worker:
         return {
             "alive": bool(self._thread and self._thread.is_alive()),
             "claims": self.claims,
-            "stages_run": self.stages_run,
+            "stages_run": self.claims,
             "last_activity": self.last_activity,
             "last_error": self.last_error,
             # 四道线的一格：`ok` / `warn` / `stop_new` / `switch` / `pause`，
