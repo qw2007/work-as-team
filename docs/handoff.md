@@ -126,6 +126,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 | 端口 8000 / 3000 被占 | 实测 owner 是 `wslrelay`（WSL 的端口转发），不是别的栈 | app 发布在 **8010** |
 | 写 `.stage/xxx` 报 `file no longer exists` | 目录被清过 | 先 `New-Item -ItemType Directory -Force .stage` |
 | `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
+| Docker VM 突然只有 4 vCPU / 7.76 GiB（原本 15 GiB） | 2026-10-22 为了模拟 4C8G 目标机，把 `%UserProfile%\.wslconfig` 写成 `[wsl2] memory=8GB processors=4 swap=2GB`，重启 Docker 后生效 | 要恢复就删掉或改成 `memory=15GB`；建议先保持 8 GiB，它更接近目标机（实测数据见第五节第 8 条） |
 
 还有两条**不是环境问题、但每次都会浪费半小时**的：
 
@@ -138,8 +139,10 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 
 1. **journal 已落盘**（2026-10-21，`D:\DSh\offer` 提交 `8c49f94`）。17 条进了
    of-0035–of-0051，编号已按库当时的最大号整体重排，`MANIFEST.md` 与索引也重写了。
-   staging 现在有 **2 条**新条目：`a-panel-can-still-read-the-endpoint-that-was-fixed.md`（MON2 读死端点）
-   与 `a-stop-flag-resume-can-drag-history-back.md`（急停恢复把历史任务拖回队列），落盘时按库当前最大编号续排。
+   staging 现在有 **3 条**新条目：`a-panel-can-still-read-the-endpoint-that-was-fixed.md`（MON2 读死端点）、
+   `a-stop-flag-resume-can-drag-history-back.md`（急停恢复把历史任务拖回队列）、
+   `a-null-inside-case-when-has-no-type.md`（NULL 在 `CASE WHEN` 里没有类型，只在跳过路径上炸），
+   落盘时按库当前最大编号续排。
 2. **没有 reaper，刻意的**。worker 在阶段中途被杀，任务停在 `running`；D7 把它变成
    `stalled` 高优先级告警，但**不自动重发**——自动重发会让一次崩溃变成两次花钱。
    收尾靠第 ⑦ 页停掉再重发。
@@ -180,7 +183,18 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
    asyncpg 报 `IndeterminateDatatype`，给每个参数加了 `::bigint` 才稳。
 7. **同一个工作区可能有人在同时提交、推送、重建 app 容器**（冷启动演练时就撞上了：`github/main`
    在演练期间被别的会话推平了一次）。开工第一步先 `git status` ＋ `git log -1` 看现场，别在移动靶上
-   判定「文档写错了」。
+   判定「文档写错了」。2026-10-22 做 8 GiB 验收时又撞上一次：另一个会话的 `driver-platform-*` 栈
+   和它自己的「8GiB 验收」任务都在同一个 Docker VM 里跑，内存峰值里一半是它的。
+
+8. **4C8G 模拟实测（2026-10-22，本机 `.wslconfig` 限到 4 vCPU / 8 GiB）**：
+   - `test_smoke.py` **PASS 498**、`e2e_sandbox.py` PASS 6 阶段，都在 4 vCPU / 7.76 GiB 上跑过；
+   - 真任务 #57 跑六阶段，内存峰值（本项目）：litellm 358 MiB ＋ app 128 MiB ＋ postgres 72 MiB ＋
+     redis 7 MiB ＋ 阶段 agent 容器 **26 MiB** ≈ **590 MiB / 7760 MiB**；`MemAvailable` 最低 6244 MiB，
+     **没有任何容器 OOMKilled**；swap 用了 438 MiB 但主要是并行会话的 grafana/agent 压的。
+     结论：**8 GiB 对这套架构够用，真正的内存大头是 litellm，不是 agent 容器**。
+   - 但 #57 **在 dev 阶段失败了**（花 $0.0364）：Q8/Q9 判断器连续驳回 8 次，理由始终是
+     「文件块没有嵌在 §3 小节内，全部落在文末的 `## 文档：…` 段」，模型每版都声称已修好。
+     **这是 D4 开发循环的收敛性问题，不是资源问题**；修掉之前，default 模板上的「六阶段真跑通」不算数。
 
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
@@ -190,14 +204,17 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
   虚拟 Key 真被签发与回收、四道线真能拦住新任务、网关真会用 422 拒绝超预算、
   DOC1–DOC8 真在真数据上渲染过、A/B 裁判真跑过 3 对且 3/3 与外部判据一致。
 - 冒烟测试 498 条断言（纯数据 ＋ 假对象，只有一条到网关 `/key/info` 的只读 GET）。
+- **4 vCPU / 8 GiB 模拟环境**下三件套全过（2026-10-22）：冒烟 498、沙箱矩阵 6 阶段、
+  真任务内存峰值本项目 ~590 MiB、无 OOM、`MemAvailable` 最低 6.2 GiB。4C8G 买或不买，
+  内存这一项已经不是未知数。
 - 日程到点真触发（`tests/e2e_schedule.py`：真等 cron、真建任务、只建一条、超宽限只记跳过）；
   触屏与「软键盘顶起」用 CDP 触摸事件 + 420px 视口近似验过——**近似，不是真机**。
 - 多实例闸门：租约抢不到的一轮确认为「备用」且不触发（e2e 里两轮扫描验证计数不变）。
 
 未验证 / 只在纸面上成立：
 
-- **4 vCPU / 8 GiB 这个目标机本身**。开发机是 31 GiB 内存、Docker VM 吃掉 15 GiB，
-  内存预算表（≈2.2G ＋ agent 4g，并发 1）是算出来的，没有在真 4C8G 上跑过。
+- **真正的 4C8G 云主机**（含真实磁盘 IO、云网络、邻居 CPU 争用）。2026-10-22 的模拟只把
+  Docker VM 限到 4 vCPU / 8 GiB，验的是「内存与容器形态」；CPU 稳态、磁盘延迟、公网这层没验。
 - **换会话、重装、冷启动这条路径**——2026-10-21 做过一次只读演练（新会话只读 `AGENTS.md` ＋ 本文件，
   按第三节实跑），结论「差一点」：开工清单能跑通，但状态表自引用、首页没有心跳、⑧ 日程管理缺口
   这三处会让人先考古半小时。前两处已在本轮改掉，第三处的日程已补、真机触屏与浏览器矩阵仍缺。
