@@ -333,6 +333,15 @@ class Worker:
                 return self._cancel(task_id, stage, box, reason, total_cost)
 
             if result.status != "pass":
+                # 「产物不可用」不是「交付了但不够好」：截断、空答复都属于没交付。
+                # 它们恰恰是「把话说短一点」就能修好的失败，所以带原话重跑一次，
+                # 与门禁失败共用 max_iter 的预算；重跑时上一版正文在 note 里。
+                if iteration + 1 < max_iter and result.note:
+                    feedback = result.note
+                    iteration += 1
+                    log.info("任务 %s 阶段 %s 产物不可用（%s），带原话重跑第 %d 次",
+                             task_id, stage["id"], result.status, iteration + 1)
+                    continue
                 return self._failed(task_id, stage, run_id, box, result.status,
                                     result.note, total_cost)
 
@@ -363,7 +372,7 @@ class Worker:
                 self._record_gate(task_id, run_id, stage["id"], g, iteration)
 
             if any(g["result"] == "fail" for g in got):
-                note = self._gate_feedback(got)
+                note = self._gate_feedback(got) + self._previous_text(result.artifacts)
                 documents = ()
             else:
                 # ---- Q8 评审 ＋ Q9 判定：两条都通过，这一阶段才算过了门禁
@@ -398,7 +407,7 @@ class Worker:
                     total_cost,
                 )
             prev_sig = sig
-            feedback = note
+            feedback = note + self._previous_text(result.artifacts)
             iteration += 1
             log.info("任务 %s 阶段 %s 第 %d 次尝试未通过门禁，带着门禁原话重跑",
                      task_id, stage["id"], iteration)
@@ -549,7 +558,8 @@ class Worker:
         verdict 是 `pass / fail / need_human / error` 四个之一，和 `StageResult.status`
         同一套词：`fail` 还能靠重试救，`need_human` / `error` 不能。
         """
-        documents = [{"name": a.name, "content": a.content or ""} for a in result.artifacts]
+        documents = [{"name": a.name, "content": a.content or "", "kind": a.kind}
+                     for a in result.artifacts]
         try:
             doc, call = judge.review(title=title, stage=stage["id"], documents=documents,
                                      api_key=api_key)
@@ -624,6 +634,33 @@ class Worker:
         if blocked:
             return "need_human", "策略要求人决定：" + "；".join(blocked)
         return "pass", reason
+
+    @staticmethod
+    def _previous_text(artifacts, limit: int = 12000) -> str:
+        """把上一轮的产物原文附进反馈，让重跑是「改」，不是「重写」。
+
+        不附的话，模型只能凭记忆重写文件：它会以为 README 里写了某几行，其实上一版
+        就没写进去；评审指出的每个字面量它都答不上来，然后 8 轮里反复复现同一个缺陷
+        （8 GiB 验收的任务 #58 就是这样，评审说「正文与附件不一致」，模型到最后一轮
+        也没看见过自己写的那份附件）。
+        """
+        blocks: list[str] = []
+        used = 0
+        for a in artifacts:
+            content = (a.content or "").strip()
+            if not content:
+                continue
+            room = limit - used
+            if room <= 0:
+                blocks.append("（还有产物因字数预算未附上；完整内容在工作区与账本里）")
+                break
+            if len(content) > room:
+                content = content[:room] + "\n\n（此件被截断：超出附加上限）"
+            used += len(content)
+            blocks.append(f"### {a.name}（{a.kind}）\n\n{content}")
+        if not blocks:
+            return ""
+        return "\n\n## 上一版产物（原文，直接改，不要重写）\n\n" + "\n\n".join(blocks)
 
     @staticmethod
     def _gate_feedback(results: list[dict]) -> str:

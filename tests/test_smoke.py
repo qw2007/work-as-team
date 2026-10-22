@@ -484,7 +484,17 @@ skip_note = judge.threshold(
 )[1]
 check("不适用" in skip_note,
       "有门禁被跳过时结论里必须写出来，否则 pass 会被读成「检查过了」")
-print("ok  judge          评审解析、阈值判定与「跳过」的措辞都对")
+
+# 文件附件必须与文档分开标注：否则 Q8 看到「正文里没有文件内容」会每轮驳回同一件事。
+# 8 GiB 验收时 dev 阶段就这么空转了 8 次（任务 #57）。
+_block = judge._docs_block([
+    {"name": "dev.md", "content": "# 文档\n\n## 3.1\n\n（文件块 src/sample.py 已切出，内容见附件）\n", "kind": "doc"},
+    {"name": "src/sample.py", "content": "x = 1\n", "kind": "file"},
+])
+check("## 文档：dev.md" in _block, "文档仍按「## 文档：」标注，下游读法不变")
+check("## 文件附件：src/sample.py" in _block, "文件附件要用「## 文件附件：」单独标注")
+check("不属于文档正文" in _block, "附件头部要说明它是系统切出来的，不是作者堆在文末")
+print("ok  judge          评审解析、阈值判定、「跳过」措辞与附件标注都对")
 
 check("gate_runs" in db.TABLES, "db.TABLES 必须包含 gate_runs")
 print("ok  ledger         gate_runs 已登记进表清单")
@@ -560,6 +570,8 @@ check([f.path for f in files] == ["src/sample.py", "tests/test_sample.py"],
 check(files[0].content.startswith("def add("), "第一个文件的内容不带开头的空行")
 check(files[0].content.endswith("\n"), "文件内容要以换行结尾")
 check("```file:" not in doc_text, "文件块要从文档正文里切掉，否则下游会把它当说明文字读")
+check("（文件块 src/sample.py 已切出，内容见附件）" in doc_text,
+      "切出的位置要留一行占位——直接删掉会让评审以为文档承诺了却没给文件")
 check("# 开发记录" in doc_text and "先说明方案" in doc_text, "文档正文不能被切坏")
 
 # 越界的路径一律不落盘：绝对路径、`..`、空路径。
@@ -575,8 +587,9 @@ y
 z
 ```
 """
-_, bad_files = agent._split_files(bad)
+bad_docs, bad_files = agent._split_files(bad)
 check(bad_files == [], f"绝对路径与 .. 都该被丢掉，实际留下 {[f.path for f in bad_files]}")
+check("已切出" not in bad_docs, "越界的块不能留「已切出」占位——那等于在正文里谎称落盘")
 
 # 没有文件块时，文档原样返回（不能因为一个 sub 把正文吃掉）。
 plain = "# 只有文档\n\n没有文件。\n"
@@ -605,6 +618,12 @@ try:
     check((tmp_root / "task-9" / "src" / "ok.py").exists(), "rw 目录里的文件要落盘")
     check(not (tmp_root / "task-9" / "docs" / "nope.md").exists(),
           "ro 目录里的文件不能落盘——矩阵不只是装饰")
+
+    # 重跑要把上一版原文带回去：不带的话模型是「重写」而不是「改」，评审提的字面量
+    # 它根本没写在上一版里，8 轮也修不出来（任务 #57/#58 实测）。
+    _prev = worker.Worker._previous_text(fake_result.artifacts)
+    check("### src/ok.py" in _prev and "x = 1" in _prev, "重跑必须能看见上一版文件原文")
+    check(worker.Worker._previous_text([]) == "", "没有产物时不要加一段空标题")
 finally:
     sandbox_mod.task_dir = _orig_task_dir
     shutil.rmtree(tmp_root.parent, ignore_errors=True)
