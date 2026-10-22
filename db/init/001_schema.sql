@@ -305,6 +305,18 @@ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS tasks_schedule_idx ON tasks (schedule_id) WHERE schedule_id IS NOT NULL;
 
+-- ---------------------------------------------------- 调度租约（D11 · 多实例闸门）
+-- 只允许一个进程真正触发日程。同一条 due 行被两个调度线程各建一次任务，是「重复执行」
+-- 里最贵的一种（两条任务各跑整套模型调用），而 `/schedule` 页上看是两条一模一样的任务。
+-- 两实例之间只靠这一行达成共识：持有者每轮把 `expires_at` 推到 now()+两个扫描周期，
+-- 另一个实例拿不到租约就只报「备用」，不扫描、不触发。进程崩了也不用手动清：
+-- 租约自然过期，活着的实例下一轮就能接手（这是选租约而不是内存锁的原因）。
+CREATE TABLE IF NOT EXISTS scheduler_lease (
+    id          SMALLINT    PRIMARY KEY CHECK (id = 1),
+    holder      TEXT        NOT NULL,
+    expires_at  TIMESTAMPTZ NOT NULL
+);
+
 -- ------------------------------------------------------------ 监控视图（D7）
 -- 规格 §3.4：「MON1–MON8 不是 8 个 Agent，而是 events 表 ＋ 4 个 SQL 视图 ＋
 -- 一个 1 分钟 cron ＋ alerts/notifications 表」。这四个视图就是那四个。

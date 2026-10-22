@@ -1170,6 +1170,20 @@ finally:
     if seed_id is not None:
         db.delete_schedule(seed_id)
         check(seed_id not in {r["id"] for r in db.list_schedules()}, "删掉之后列表里没有它")
+
+# 多实例闸门：同一张租约表，第二个持有者必须拿不到。测之前先把 live 进程那行租约
+# 伪造成过期——否则它一直续租，这里永远抢不到；它下一轮扫描自己会重新拿回去。
+with db.get_pool().connection() as conn:
+    with conn.cursor() as cur:
+        cur.execute("UPDATE scheduler_lease SET expires_at = now() - interval '1 second'")
+check(db.claim_scheduler_lease("smoke-a", ttl_seconds=30), "调度租约第一个持有者拿到")
+check(not db.claim_scheduler_lease("smoke-b", ttl_seconds=30), "第二个实例拿不到：这就是闸门")
+db.release_scheduler_lease("smoke-a")
+check(db.claim_scheduler_lease("smoke-b", ttl_seconds=30), "上一个释放后，新的持有者能接手")
+check(db.scheduler_lease_holder() == "smoke-b", "查得出现在谁在持有")
+db.release_scheduler_lease("smoke-b")
+check("scheduler_lease" in db.TABLES, "租约表也在健康检查的表清单里")
+check("standby" in scheduler.scheduler.stats(), "调度线程的状态里能看出自己是不是备用")
 print("ok  schedule      cron 按时区算、间隔有下限、坏表达式被拒、表和路由都在")
 
 
