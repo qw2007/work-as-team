@@ -250,19 +250,27 @@ def _split_files(content: str) -> tuple[str, list[Artifact]]:
 
     这里只做**形状**检查（必须是相对路径、不许 `..`）。权限判断不在这里：只有 worker
     知道这个阶段能写哪些目录，把它塞进解析器会让「谁能写哪里」散成两处。
+
+    切出来的位置**留一行占位**，不是直接删掉：评审（Q8）看到的是切完之后的正文，
+    直接删会让它以为「文档说了有文件、正文里却没有」，然后每一轮都驳同一件事——
+    8 GiB 验收里 dev 阶段就是这么空转了 8 次。越界的块仍然整个删掉（不能在正文里
+    留一句「已落盘」，那才是真正的谎话）。
     """
     files: list[Artifact] = []
-    for m in FILE_BLOCK_RE.finditer(content):
+
+    def _replacement(m: re.Match[str]) -> str:
         raw = m.group("path").strip().replace("\\", "/")
         parts = [p for p in raw.split("/") if p]
         if not raw or raw.startswith("/") or ".." in parts or "." in parts:
-            continue
+            return ""
+        rel = "/".join(parts)
         body = m.group("body")
         if not body.endswith("\n"):
             body += "\n"
-        rel = "/".join(parts)
         files.append(Artifact(kind="file", name=rel, format="text", path=rel, content=body))
-    docs = FILE_BLOCK_RE.sub("", content)
+        return f"\n（文件块 {rel} 已切出，内容见附件）\n"
+
+    docs = FILE_BLOCK_RE.sub(_replacement, content)
     return (docs if docs.strip() else content), files
 
 
@@ -332,6 +340,9 @@ def run_stage(
             f"reasoning_tokens={usage['reasoning_tokens']}）。这份文档是半截的，"
             "不能当初成品交给下一阶段。"
         )
+        if content.strip():
+            # 把半截正文带回去：下一轮要修的就是「写短一点」，模型需要看见它砍在哪。
+            note += "\n\n上一版被截断的内容（供你压缩改写，不要照抄）：\n" + content[:4000]
         return StageResult(status="fail", cost_usd=call.cost_usd, note=note), [call]
 
     docs, files = _split_files(content)

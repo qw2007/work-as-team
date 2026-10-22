@@ -32,6 +32,12 @@ class JudgeError(RuntimeError):
 
 
 def _docs_block(documents: list[dict]) -> str:
+    """把待评审的材料拼成一段给 Q8 读的正文。
+
+    文档与**文件附件**分开标注：文件附件是系统从回复里切出来的（见 `agent._split_files`），
+    正文里只剩一行「已切出」占位。不标注的话，评审会把附件当成「作者把文件堆在文末」，
+    然后每轮驳回同一件事——这是 dev 阶段空转 8 次的根因，不是文档的缺陷。
+    """
     parts: list[str] = []
     used = 0
     for d in documents:
@@ -45,7 +51,14 @@ def _docs_block(documents: list[dict]) -> str:
         if len(text) > room:
             text = text[:room] + "\n\n（文档在此处被截断：超出单次评审的字数预算）"
         used += len(text)
-        parts.append(f"## 文档：{d.get('name') or '未命名'}\n\n{text}")
+        name = d.get("name") or "未命名"
+        if d.get("kind") == "file":
+            parts.append(
+                f"## 文件附件：{name}\n\n（由系统从回复里的 ```file:``` 块切出，"
+                f"不属于文档正文；正文中对应位置有「已切出」占位）\n\n{text}"
+            )
+        else:
+            parts.append(f"## 文档：{name}\n\n{text}")
     return "\n\n".join(parts)
 
 
