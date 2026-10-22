@@ -18,7 +18,8 @@ docker compose exec -T app python tests/e2e_sandbox.py  # 起真容器验挂载�
 ```
 
 需要网络与模型的 e2e（会花钱，别默认跑）：
-`tests/e2e_task.py`、`tests/e2e_gates.py`、`tests/e2e_scan.py`、`tests/e2e_kill.py`、`tests/e2e_keys.py`、`tests/e2e_eval.py`。
+`tests/e2e_task.py`、`tests/e2e_gates.py`、`tests/e2e_scan.py`、`tests/e2e_kill.py`、`tests/e2e_keys.py`、`tests/e2e_eval.py`、
+`tests/e2e_schedule.py`（真等一个 cron 到点建任务，约 $0.001/次；会留下已 cancelled 的任务与旗子，属设计）。
 
 注意 `tests/` 是**打进镜像**的（`COPY tests ./tests`），改完测试要么 `docker compose build app`，
 要么 `docker cp` 进去再跑。
