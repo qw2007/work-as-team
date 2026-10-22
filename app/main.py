@@ -148,6 +148,21 @@ def _scheduler() -> dict:
     """
     stats = scheduler.stats()
     alive = bool(stats["alive"])
+    if stats.get("standby"):
+        holder = ""
+        try:
+            holder = db.scheduler_lease_holder() or ""
+        except Exception:  # noqa: BLE001
+            holder = ""
+        detail = f"备用：调度租约在 {holder or '别的实例'} 手里（本进程不触发）"
+        return {
+            "ok": alive,
+            "detail": detail,
+            "standby": True,
+            "instance": stats.get("instance"),
+            "last_scan": stats["last_scan"],
+            "last_error": stats["last_error"],
+        }
     budget = 2 * int(schedmod.SCAN_SECONDS) + 30
     last_scan = stats.get("last_scan")
     if last_scan:
@@ -171,6 +186,8 @@ def _scheduler() -> dict:
     return {
         "ok": ok,
         "detail": detail,
+        "standby": False,
+        "instance": stats.get("instance"),
         "last_scan": stats["last_scan"],
         "last_error": error,
     }

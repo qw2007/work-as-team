@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,9 @@ log = logging.getLogger("wat.scheduler")
 
 # 与 worker 的 2 秒不同：cron 的最小粒度是分钟，扫得太勤只是空转。
 SCAN_SECONDS = 15.0
+# 租约要比一个扫描周期长，又不能长到实例崩了要等很久才有人接手：
+# 两个周期 + 30 秒，正好是 /health 判断「卡住」的那条线。
+LEASE_SECONDS = int(2 * SCAN_SECONDS) + 30
 TRIGGERS = ("cron", "interval")
 
 
@@ -148,6 +152,9 @@ class Scheduler:
     def __init__(self) -> None:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # 多实例闸门用的身份：同一进程不变，抢租约时用来续租、退出时用来归还。
+        self.instance_id = uuid.uuid4().hex[:8]
+        self.standby = False
         self.runs = 0
         self.fired = 0
         self.skipped = 0
@@ -168,10 +175,16 @@ class Scheduler:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=timeout)
+        try:
+            db.release_scheduler_lease(self.instance_id)
+        except Exception:  # noqa: BLE001 —— 关进程时数据库可能已经先关了
+            pass
 
     def stats(self) -> dict:
         return {
             "alive": bool(self._thread and self._thread.is_alive()),
+            "instance": self.instance_id,
+            "standby": self.standby,
             "runs": self.runs,
             "fired": self.fired,
             "skipped": self.skipped,
@@ -193,8 +206,23 @@ class Scheduler:
 
     # -- 一轮 -------------------------------------------------------------
     def run_once(self) -> dict:
-        """扫一次到期日程。返回本轮做了什么，给测试和 /health 看。"""
+        """扫一次到期日程。返回本轮做了什么，给测试和 /health 看。
+
+        开头先抢调度租约：抢不到说明另一个实例在扫，这一轮什么都不做。
+        这不是「性能优化」，是正确性——两个进程各扫一次同一条 due 行，
+        就会建出两条一模一样的任务、各花一套模型调用。
+        """
         self.runs += 1
+        try:
+            mine = db.claim_scheduler_lease(self.instance_id, ttl_seconds=LEASE_SECONDS)
+        except Exception as exc:  # noqa: BLE001 —— 库读不到时宁可当备用，也不重复触发
+            self.standby = True
+            self.last_error = f"抢调度租约失败：{type(exc).__name__}: {exc}"
+            return {"due": 0, "fired": 0, "skipped": 0, "standby": True}
+        self.standby = not mine
+        if not mine:
+            return {"due": 0, "fired": 0, "skipped": 0, "standby": True}
+
         self.last_scan = datetime.now(timezone.utc).isoformat(timespec="seconds")
         due = db.due_schedules()
         fired = skipped = 0

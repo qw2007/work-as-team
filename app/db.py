@@ -23,7 +23,7 @@ from .config import get_settings
 # 而不是「有几张表」——LiteLLM 用的是同一个 database，它会加自己的表。
 TABLES = (
     "tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs",
-    "alerts", "notifications", "cancels", "schedules",
+    "alerts", "notifications", "cancels", "schedules", "scheduler_lease",
 )
 
 _pool: ConnectionPool | None = None
@@ -1261,14 +1261,20 @@ def mark_schedule(
     timeout: float = 3.0,
 ) -> None:
     """触发/跳过之后记账。`task_id is None` 表示这次没有建任务（跳过），
-    那时 `last_run_at` 不动——「上次真的跑了」和「上次该跑但被跳过」不是一回事。"""
+    那时 `last_run_at` 不动——「上次真的跑了」和「上次该跑但被跳过」不是一回事。
+
+    两个 `%s` 都显式写成 `::bigint`：跳过时 `task_id` 是 None，而 `NULL` 在
+    `CASE WHEN %s IS NULL` 里没有类型上下文，Postgres 会直接报
+    `IndeterminateDatatype: could not determine data type of parameter $1`——
+    这条路径只在「错过就跳过」时走到，纯函数测试和正常触发都碰不到它。
+    """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 UPDATE schedules
-                   SET last_run_at = CASE WHEN %s IS NULL THEN last_run_at ELSE now() END,
-                       last_task_id = COALESCE(%s, last_task_id),
+                   SET last_run_at = CASE WHEN %s::bigint IS NULL THEN last_run_at ELSE now() END,
+                       last_task_id = COALESCE(%s::bigint, last_task_id),
                        next_run_at = %s,
                        last_error = %s
                  WHERE id = %s
@@ -1315,3 +1321,43 @@ def schedule_running_counts(timeout: float = 3.0) -> dict[int, int]:
                 "GROUP BY schedule_id"
             )
             return {int(sid): int(n) for sid, n in cur.fetchall()}
+
+
+def claim_scheduler_lease(holder: str, ttl_seconds: int = 60, timeout: float = 3.0) -> bool:
+    """抢调度租约（多实例闸门）：拿到返回 True，别人持有返回 False。
+
+    只有一个调用方（调度线程每轮开头），所以不做「谁抢得快」的调优——
+    一条 `ON CONFLICT ... WHERE` 就够了，抢不到的那一方安静地当备用。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO scheduler_lease (id, holder, expires_at)
+                VALUES (1, %s, now() + make_interval(secs => %s))
+                ON CONFLICT (id) DO UPDATE
+                   SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+                 WHERE scheduler_lease.holder = EXCLUDED.holder
+                    OR scheduler_lease.expires_at < now()
+                RETURNING holder
+                """,
+                (holder, ttl_seconds),
+            )
+            return cur.fetchone() is not None
+
+
+def release_scheduler_lease(holder: str, timeout: float = 3.0) -> None:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM scheduler_lease WHERE id = 1 AND holder = %s", (holder,))
+
+
+def scheduler_lease_holder(timeout: float = 3.0) -> str | None:
+    """现在谁在扫（过期的不算）。页面与 /health 都拿它说「谁真正在触发」。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT holder FROM scheduler_lease WHERE id = 1 AND expires_at > now()"
+            )
+            row = cur.fetchone()
+            return row[0] if row else None
