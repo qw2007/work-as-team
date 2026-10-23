@@ -139,10 +139,14 @@ print("cpu:", os.cpu_count())
 PY
 ```
 
-判据（来自本机 4C8G 模拟的经验值）：
+判据（2026-10-23 已在真 4C8G 阿里云 ECS 上实测过一遍，下面是实测值）：
 
-- `free -m` 的 `available` 在**空载**时 ≥ 3000 MiB：4C8G 够用；
-- 跑一次六阶段 e2e 期间 `docker stats` 里 app 的内存峰值 < 1.5 GiB、litellm < 800 MiB；
+- `free -m` 的 `available` 在**空载**时 ≥ 3000 MiB：4C8G 够用（实测 6.0–6.8 GiB）；
+- 跑真任务期间 `docker stats`：litellm 约 650–670 MiB（**不是** 800 MiB 那种宽裕值，首启还要顶到
+  1 GiB 以上，所以它的 `mem_limit` 是 2g）；app ≈ 63 MiB、postgres ≈ 66 MiB、redis ≈ 8 MiB；
+  整机 `used` 峰值约 1.18 GiB；
+- agent 容器按 `app/sandbox.py` 的上限跑：4g / 1.5 vCPU / 512 pids，生命周期是「一次门禁一两秒」，
+  `docker stats` 每 8 秒采一次很难撞见，别因为没看到就以为它没跑；
 - 构建镜像的耗时 < 6 分钟（4 核的典型值；明显更慢说明 CPU 被限频或磁盘太慢）。
 
 ## 7. 收尾（别忘了这条，它在扣钱）
