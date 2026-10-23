@@ -596,6 +596,22 @@ plain = "# 只有文档\n\n没有文件。\n"
 plain_docs, plain_files = agent._split_files(plain)
 check(plain_files == [] and plain_docs == plain, "没有文件块时正文必须原样返回")
 
+# 文件内容里常有三个反引号的代码块（README 必然有）。外层用四个反引号时，内层不能把
+# 文件块提前截断——三个反引号写死时，dev 阶段就是这么空转到 max_iter 的。
+nested = (
+    "正文。\n\n"
+    "````file: src/README.md\n"
+    "# hello\n\n## 运行\n\n"
+    "```sh\nsh ./src/hello.sh\n```\n"
+    "````\n"
+)
+nested_docs, nested_files = agent._split_files(nested)
+check(len(nested_files) == 1, f"四反引号包的文件块应切出 1 个文件，实际 {len(nested_files)}")
+check("sh ./src/hello.sh" in nested_files[0].content,
+      "文件里的内层代码块要原样保留，不能被当成文件块的结束")
+check(nested_files[0].content.count("```") == 2,
+      "内层三个反引号不能把外层文件块截断")
+
 # 落盘的权限判断：只有该阶段 rw 的目录可以写。
 tmp_root = Path(tempfile.mkdtemp()) / "workspaces"
 (cases := (tmp_root / "task-9")).mkdir(parents=True)
