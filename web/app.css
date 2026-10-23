@@ -193,3 +193,8 @@ button.danger { border-color: #6a3038; color: #e0858c; }
 button.danger:hover:not(:disabled) { border-color: #e0555f; color: #ff9aa2; }
 tr.paused td { color: #6d7684; }
 tr.paused td:first-child { border-left: 2px solid #6a5a30; }
+
+/* 任务页：交付物正文展开在被点的那一项下面（不是页面底部）。 */
+pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; background: #14161a;
+  border: 1px solid #23272e; border-radius: 6px; padding: .7rem;
+  font: .78rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }

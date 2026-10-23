@@ -53,7 +53,7 @@
   <section class="block">
     <h2>交付物<span class="n" id="arts-note"></span></h2>
     <ul class="list" id="arts"></ul>
-    <pre id="art-body" hidden style="max-height:32rem;overflow:auto;background:#14161a;border:1px solid #23272e;border-radius:6px;padding:.7rem;font:.78rem/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap"></pre>
+    
     <p class="note" id="arts-empty">还没有交付物。</p>
   </section>
 
@@ -237,34 +237,55 @@ function renderSpans(data) {
   }
 }
 
+// 正文就挂在被点的那一项下面。之前是页面底部一块，任务一多要滚很久才看得见（2026-10-23 用户反馈）。
+let artSig = "";
+let currentArt = null; // { id, pre, button }
+
 function renderArtifacts(data) {
-  const box = $("#arts");
-  clear(box);
   const arts = data.artifacts || [];
   $("#arts-note").textContent = arts.length + " 份";
   $("#arts-empty").hidden = arts.length > 0;
+  // 轮询每 2 秒重建一次列表；数据没变就别动，否则展开的正文会被刷掉。
+  const sig = arts.map((a) => a.id + "·" + a.chars).join("|");
+  if (sig === artSig) return;
+  artSig = sig;
+  currentArt = null;
+  const box = $("#arts");
+  clear(box);
   for (const a of arts) {
     const li = el("li");
     const button = el("button", null, "看正文");
-    button.addEventListener("click", () => loadArtifact(a.id, a.name));
+    const pre = el("pre", "art-inline");
+    pre.hidden = true;
+    button.addEventListener("click", () => toggleArtifact(a, pre, button));
     li.appendChild(button);
     li.appendChild(el("span", null, "  " + a.stage + " · " + a.name + " · " + a.chars + " 字"));
+    li.appendChild(pre);
     box.appendChild(li);
   }
 }
 
-async function loadArtifact(id, name) {
-  const pre = $("#art-body");
-  pre.hidden = false;
-  pre.textContent = "载入 " + name + " …";
-  try {
-    const res = await fetch("/api/artifact/" + id);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || res.status);
-    pre.textContent = data.content || "（空）";
-  } catch (err) {
-    pre.textContent = "读不到：" + err;
+function toggleArtifact(a, pre, button) {
+  const same = currentArt && currentArt.id === a.id;
+  if (currentArt) {
+    currentArt.pre.hidden = true;
+    currentArt.button.textContent = "看正文";
+    currentArt = null;
   }
+  if (same) return; // 再点同一个 = 收起
+  pre.hidden = false;
+  button.textContent = "收起正文";
+  currentArt = { id: a.id, pre, button };
+  if (pre.dataset.loaded === "1") return;
+  pre.textContent = "载入 " + a.name + " …";
+  fetch("/api/artifact/" + a.id)
+    .then((res) => res.json().then((data) => [res, data]))
+    .then(([res, data]) => {
+      if (!res.ok) throw new Error(data.detail || res.status);
+      pre.textContent = data.content || "（空）";
+      pre.dataset.loaded = "1";
+    })
+    .catch((err) => { pre.textContent = "读不到：" + err; });
 }
 
 function renderGates(data) {
