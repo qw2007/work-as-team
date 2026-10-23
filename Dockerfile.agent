@@ -5,6 +5,10 @@
 # 那个东西和主 Key 住在同一个文件系统里。
 FROM python:3.12-slim
 
+# 只给 pip 用。默认走官方源；链路慢的时候在 build 命令里传
+# --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
 # 非 root（规格 L265 冻结修正：「容器内非 root」）。uid 与 app 镜像一致，
 # 这样两边对 ./workspaces 里的同一批文件有同一个主人。
 RUN useradd --create-home --uid 10001 agent
@@ -12,13 +16,13 @@ RUN useradd --create-home --uid 10001 agent
 # 门禁（D5）要用的工具。没有它们 Q1–Q7 会全部以 `command not found` 失败，
 # 而那种失败在账本里和「代码不合格」长得一模一样 —— 工具必须来自镜像，
 # 不能假设工作区里正好装了一份（工作区里的东西是模型写的）。
-RUN pip install --no-cache-dir \
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" \
         ruff bandit radon mypy pytest
 
 # Kaggle 模板（D12 实测发现）：experiment 阶段写的 src 会进口 numpy/pandas/sklearn，
 # 而 Q3(mypy) 与 Q4(pytest) 都要真的把模块导入进来才能判。三件套不装，这两条门禁
 # 对任何机器学习代码都必然失败，且失败原因（无法导入）看起来像「代码不合格」。
-RUN pip install --no-cache-dir \
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" \
         numpy pandas scikit-learn
 
 # 自检脚本放镜像里、不挂进去：它是判据，不该由被检查的那一方提供。

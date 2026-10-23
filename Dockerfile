@@ -5,12 +5,16 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
+# 只给 pip 用。默认走官方源；链路慢的时候在编排的 build.args 里换镜像站
+# （2026-10-23 在阿里云 4C8G 上实测：pypi.org 15 秒超时，aliyun 镜像 0.07 秒）。
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
 # 非 root 运行（规格 §4 安全）。uid 固定，方便服务器上对齐挂载权限。
 RUN useradd --create-home --uid 10001 app
 WORKDIR /srv
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
 
 COPY app ./app
 COPY templates ./templates
