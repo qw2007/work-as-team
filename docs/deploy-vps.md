@@ -1,0 +1,154 @@
+# 在一台 4 vCPU / 8 GiB 的云主机上跑起来（首次实测用）
+
+这份是给「租一小时机器、照抄命令、拿到结论」写的。它不假设你熟悉这台机器以外的东西：
+每一步都给了预期输出，输出不对就停在那一步，别往下走。
+
+## 0. 租什么
+
+| 项 | 值 | 为什么 |
+| --- | --- | --- |
+| 规格 | 4 vCPU / **8 GiB** | 本机 `.wslconfig` 模拟的就是 4C8G，冒烟与沙箱矩阵已在 7.76 GiB 下全绿；4C4G 没验过，别省这 4 GiB |
+| 系统 | Ubuntu 24.04 LTS x86_64 | Docker 官方源支持，python:3.12-slim 与它同辈 |
+| 系统盘 | 40 GiB 高效云盘 | 镜像约 2 GB，任务产物与日志再占几 GB |
+| 计费 | 按量付费（后付费） | 实测几小时，不订年付 |
+| 带宽 | 按使用流量，峰值 10 Mbps | 面板只在本机浏览器/SSH 隧道里用，不需要公网带宽 |
+| 安全组 | **只开 22**，8010/4000 不开 | 面板与网关都走 SSH 隧道，别把没鉴权的页面挂公网 |
+
+注意 `docker-compose.yml` 里 app 的端口是 `${APP_PORT:-8010}:8010`——它绑在**所有网卡**上，公网能否
+访问完全取决于安全组。只开 22 就是在用安全组当边界；想再加一道保险，就在 `config/` 外的本机环境里
+设 `APP_PORT=127.0.0.1:8010`。
+
+按阿里云经济型 e（`ecs.e-c1m2.xlarge`，4C8G，¥0.479/时）算，跑 5 小时约 ¥2.4 + 流量。
+租完先设一个「余额提醒」，再设「到期自动释放 = 否」，免得睡着时它在扣钱。
+
+**三个反事实，避免重复别人踩过的坑**：
+
+- 别租 2 vCPU：LitellM + Postgres + Redis + app + 任务容器同机，2 核下 `docker compose build` 就会
+  把 CPU 打满，冷启动测出来的慢不代表目标机慢。
+- 别开 8010 到公网：这个面板没有登录，`/api/config` 能看到脱敏 Key、`/api/kill` 能停任务。
+- 别把 `.env` / `providers.env` 留在仓库里：它们只在这台机器上 `docker compose` 时挂进去。
+
+## 1. 上机前
+
+本机准备：
+
+1. 确认公钥已加到云主机的 `~/.ssh/authorized_keys`（控制台的「密钥对」最省事）。
+2. `ssh -i <私钥> root@<公网IP>` 能进，说明安全组与登录都没问题。
+3. 把仓库推到能从这里 `git clone` 的地方（Gitea `git@192.168.1.30:qw/work-as-team.git` 只在内网
+   可达；从公网租的机器改用 GitHub 远端，或在服务器上 `git clone` 后 `git remote set-url`）。
+
+## 2. 装 Docker（一次性，约 3 分钟）
+
+```bash
+apt-get update && apt-get install -y ca-certificates curl git
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+apt-get update && apt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
+docker compose version   # 预期：Docker Compose version v2.x
+```
+
+国内直连 Docker Hub 会慢或断。两个办法，选一个：
+
+- 配镜像加速：`/etc/docker/daemon.json` 里写 `{"registry-mirrors":["https://<你的加速器地址>"]}`，然后
+  `systemctl restart docker`；
+- 或者在本机 `docker save` 四个镜像带上服务器：`docker save work-as-team-app ... | ssh ... docker load`。
+
+## 3. 起栈（约 2 分钟）
+
+```bash
+git clone <仓库地址> work-as-team && cd work-as-team
+# config/providers.env 被 .gitignore 挡住，clone 下来不会有，必须自己建：
+printf 'DEEPSEEK_API_KEY=%s\n' 'sk-...' > config/providers.env
+docker compose up -d --build
+docker compose ps                 # 预期：app / litellm / postgres / redis 四个都是 running (healthy)
+```
+
+`config/litellm.yaml` 现在四个档位都用 `os.environ/DEEPSEEK_API_KEY`，所以 `providers.env` 里
+只有这一行。以后换 provider，改 `litellm.yaml` 的 `model:` 与 `api_key:`，把对应的键加进
+`providers.env`，然后**必须** `docker compose up -d --force-recreate litellm`——
+`env_file` 只在创建容器时读一次，重启进程不会重读。
+
+四件套各自的失败长相（照这个判断，不要猜）：
+
+| 现象 | 含义 | 下一步 |
+| --- | --- | --- |
+| `app` 反复重启，日志 `could not connect to server` | Postgres 还没起来 | 等 20 秒再看；真不行 `docker compose logs postgres` |
+| `litellm` 起不来，日志里有 `DEEPSEEK_API_KEY` | providers.env 没挂进去或没重建 | `docker compose up -d --force-recreate litellm`（env_file 只在创建容器时读一次） |
+| 8010 能开但页面 500，`/health` 的 `degraded` 非空 | 库连上了、某个子系统没就绪 | 看 `/health` 里哪个 `ok:false`，按其 `detail` 走 |
+| `docker compose up` 报 `port is already allocated` | 这台机器上 8010/4000 被别的进程占了 | `ss -lntp | grep -E '8010|4000'` 找到进程，换端口或停掉 |
+
+## 4. 验收（照顺序，每条给预期）
+
+在服务器上：
+
+```bash
+docker compose exec -T app python tests/test_smoke.py
+# 预期最后一行：PASS  507 checks, 3 templates, all references resolve
+
+docker compose exec -T app python tests/e2e_sandbox.py
+# 预期最后一行：挂载矩阵与非零退出都按声明生效（内部有 FAILED 字样的是反向用例）
+
+curl -s localhost:8010/health | python3 -m json.tool | head -30
+# 预期 "status": "ok"（或 "degraded" 但 degraded 为空数组），components 里 postgres/redis/litellm/worker/monitor/scheduler 都在
+```
+
+四项自由预算的时间片（花真钱，按需）：
+
+```bash
+docker compose exec -T app python tests/e2e_task.py      # 一次真实六阶段，约 $0.02–0.05
+docker compose exec -T app python tests/e2e_gates.py     # 门禁链
+docker compose exec -T app python tests/e2e_schedule.py  # 真实到点触发，约 $0.01
+```
+
+## 5. 面板怎么看（不把端口开公网）
+
+在本机另开一个终端：
+
+```bash
+ssh -i <私钥> -N -L 8010:127.0.0.1:8010 root@<公网IP>
+```
+
+浏览器打开 <http://127.0.0.1:8010/>。第一次进先看页头：
+`你已同步 N 轮 · 监控已扫 M 轮`——两处都不动，说明轮询没起来，先看 `/health`。
+
+## 6. 这台机器够不够：三个量化信号
+
+实测完别凭感觉，取这三组数：
+
+```bash
+free -m                       # 看 available 还剩多少（8 GiB 里剩 < 500 MiB 就要考虑 16 GiB）
+docker stats --no-stream      # 四个容器的 MEM LIMIT / 实际用量
+docker compose exec -T app python - <<'PY'
+import os
+print("cpu:", os.cpu_count())
+PY
+```
+
+判据（来自本机 4C8G 模拟的经验值）：
+
+- `free -m` 的 `available` 在**空载**时 ≥ 3000 MiB：4C8G 够用；
+- 跑一次六阶段 e2e 期间 `docker stats` 里 app 的内存峰值 < 1.5 GiB、litellm < 800 MiB；
+- 构建镜像的耗时 < 6 分钟（4 核的典型值；明显更慢说明 CPU 被限频或磁盘太慢）。
+
+## 7. 收尾（别忘了这条，它在扣钱）
+
+```bash
+docker compose down -v      # 删容器与数据卷；任务产物在 .stage/ 与 tasks/ 里，先在本地拉一份
+```
+
+```bash
+# 本机
+scp -r root@<公网IP>:/root/work-as-team/.stage ./vps-stage
+scp -r root@<公网IP>:/root/work-as-team/tasks ./vps-tasks
+```
+
+然后在控制台**停止/释放**实例。按量付费不停机就会一直计费。
+
+## 8. 租机之前要定的两件事
+
+1. **远端指向**：服务器从公网 clone 的话，本机两个远端（Gitea 内网 + GitHub）里用 GitHub；从内网
+   clone 的话服务器必须能进内网。这件事不定，后面 `git pull` 会失败。
+2. **用哪个模型档**：`config/litellm.yaml` 决定四个档位各打哪个模型。服务器上跑真任务会花真钱，
+   建议第一次只跑 `e2e_sandbox.py`（不花钱）与 `e2e_task.py`（一次），确认链路通了再放开。

@@ -91,6 +91,10 @@ docker compose exec -T app python tests/test_smoke.py
 #    http://127.0.0.1:8010/
 ```
 
+**在云主机上从零起（4C8G 实测那条路）**：照 [`docs/deploy-vps.md`](deploy-vps.md) 走——装 Docker、
+`docker compose up -d --build`、四条验收命令、SSH 隧道开面板、三个判据量内存、收尾释放实例。
+它把「租 4C8G 而不是 4C4G」「8010 不开公网」「env_file 只在容器创建时读一次」这三件事写在前面。
+
 八页 URL：`/`（总览）· `/config`（配置）· `/approvals`（审批）· `/monitor`（监控）·
 `/deliverables`（交付物）· `/kill`（急停）· `/schedule`（日程，D11）·
 `/task/{id}`（任务详情，id 从 `/api/tasks` 取最新一条）。
