@@ -857,16 +857,16 @@ for i, stage in enumerate(kt["stages"], 1):
     check(bool(body.strip()) and int(version) >= 1 and len(sha) == 64,
           f"kaggle 的 {stage['id']} 读不出 prompt：{stage['prompt']}")
 
-check("no-lb-read" in kt["stages"][3]["gates"],
-      "验证阶段必须带 no-lb-read —— 那是规格第 11 条整改的机制")
-check(kt["stages"][3]["gates"].index("no-lb-read") < kt["stages"][3]["gates"].index("Q8"),
-      "no-lb-read 必须排在 Q8/Q9 之前：stop_on_fail 才不会白烧一次评审调用")
+check(kt["stages"][3]["gates"] == ["no-lb-read", "Q8"],
+      "验证阶段只产文档：它自己不用过 Q1–Q7，但仍要拦住读排行榜，并过一次评审")
+check(kt["stages"][2]["gates"][:7] == ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"],
+      "代码门禁要挂在写代码的实验阶段——挂在只产文档的验证阶段会每轮都失败，签名不变，循环空转")
 check(kt["stages"][5]["gates"] == ["no-lb-read"], "提交阶段也要扫一次：提交前是最后一次能拦住它的地方")
 for stage, replaced in (("experiment", "prototype"), ("evaluate", "dev"), ("submit", "deliver")):
     got = next(s for s in kt["stages"] if s["id"] == stage)
     check(got.get("replaces") == [replaced],
           f"{stage} 要声明 replaces: [{replaced}]，把「它换掉了主干的谁」写进数据")
-print("ok  kaggle        六阶段照旧，验证与提交都挂了 no-lb-read，prompt 全读得出来")
+print("ok  kaggle        六阶段照旧；代码门禁在实验阶段，验证阶段只守 no-lb-read 与评审")
 
 # --- 16. 交接文档 DOC1–DOC8（D8） ---------------------------------------------
 # 这一节的赌注在「模板里有 typo」上：Jinja2 默认把未定义的变量渲染成空串，

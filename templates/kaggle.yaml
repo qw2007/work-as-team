@@ -43,23 +43,31 @@ stages:
     name: 假设与实验
     replaces: [prototype]
     tier: code-strong
-    gates: []
-    accept: 每条假设都有实验、读数与结论，结论不成立的部分也写出来
-    loop: {max_iter: 3, budget_usd: 3.0}
+    # 代码门禁必须挂在**写代码的阶段**（D12 实测：挂在 evaluate 上会死循环——
+    # evaluate 的 prompt 只让模型输出文档，模型不会去改 src 的格式，Q1 于是每轮
+    # 都失败，签名不变，循环直接判定「修了也没变化」然后等人放行）。
+    # no-lb-read 排在 Q8/Q9 之前：stop_on_fail 会在它失败时直接掐断，排在后面
+    # 的话评审与阈值判定会先跑完，浪费一次模型调用。
+    gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, no-lb-read, Q8, Q9]
+    accept: 门禁全过（含 no-lb-read），每条假设都有实验、读数与结论，结论不成立的部分也写出来
+    loop: {max_iter: 8, budget_usd: 8.0}
     prompt: prompts/kaggle/03-experiment.md
+    # 这个阶段同时产文档和代码；默认 8192 的出力上限一封文档就截断
+    # （D12 实测：finish_reason=length，同一轮重来三次仍然截断）。
+    max_tokens: 32768
     workspace: {rw: [src, tests, config], ro: [docs]}
     approve: HG3
   - id: evaluate
     name: 验证与误差分析
     replaces: [dev]
     tier: code-strong
-    # no-lb-read 必须排在 Q8/Q9 之前：stop_on_fail 会在它失败时直接掐断，
-    # 排在后面的话评审与阈值判定会先跑完，浪费一次模型调用。
-    gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, no-lb-read, Q8, Q9]
-    accept: 门禁全过（含 no-lb-read），CV 稳定性与误差分布有数字
-    loop: {max_iter: 8, budget_usd: 10.0}
+    # 这一阶段只产出文档（误差分析），没有代码要过 Q1–Q7 那一串。
+    # 只要它自己别再去看排行榜：no-lb-read 与评审仍然守着。
+    gates: [no-lb-read, Q8]
+    accept: 不看排行榜，CV 稳定性与误差分布有数字
+    loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/kaggle/04-evaluate.md
-    workspace: {rw: [src, tests, config], ro: [docs]}
+    workspace: {rw: [docs], ro: [src]}
   - id: eng
     name: 工程化
     tier: code-cheap
