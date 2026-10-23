@@ -60,7 +60,12 @@ stages:
     approve: HG3
   - id: dev
     name: 迭代开发循环
-    tier: code-strong
+    # D14：写手从 code-strong 换成 planning。证据是 2026-10-21 起连续两轮验收里，
+    # Q9 驳回的原因大多是**文档自己前后矛盾**（判据与产物对不上、声称已修实际没修），
+    # 而不是代码写不出来的那种错误——这类一致性是推理档位的强项、对话档位的弱项。
+    # 评审仍留在 judge 档（chat，稳定优先），写手与判官分属两档，矛盾才容易被抓住。
+    tier: planning
+    max_tokens: 32768
     gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9]
     accept: 门禁全过，或有明确的例外记录
     loop: {max_iter: 8, budget_usd: 10.0}

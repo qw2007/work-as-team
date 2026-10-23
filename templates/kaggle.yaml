@@ -42,7 +42,8 @@ stages:
   - id: experiment
     name: 假设与实验
     replaces: [prototype]
-    tier: code-strong
+    # D14：与 default 的 dev 一致换 planning（写手要自己前后一致，理由见 default.yaml）。
+    tier: planning
     # 代码门禁必须挂在**写代码的阶段**（D12 实测：挂在 evaluate 上会死循环——
     # evaluate 的 prompt 只让模型输出文档，模型不会去改 src 的格式，Q1 于是每轮
     # 都失败，签名不变，循环直接判定「修了也没变化」然后等人放行）。
