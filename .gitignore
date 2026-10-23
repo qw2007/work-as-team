@@ -44,3 +44,6 @@ workspaces/*
 Thumbs.db
 desktop.ini
 .shots/
+
+# 本机 VPS 访问用的私钥，不入库
+.ssh/
