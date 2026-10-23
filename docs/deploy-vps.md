@@ -8,7 +8,7 @@
 | 项 | 值 | 为什么 |
 | --- | --- | --- |
 | 规格 | 4 vCPU / **8 GiB** | 本机 `.wslconfig` 模拟的就是 4C8G，冒烟与沙箱矩阵已在 7.76 GiB 下全绿；4C4G 没验过，别省这 4 GiB |
-| 系统 | Ubuntu 24.04 LTS x86_64 | Docker 官方源支持，python:3.12-slim 与它同辈 |
+| 系统 | Ubuntu 22.04 LTS x86_64 | 阿里云镜像市场里「Ubuntu 22.04 + 预装 Docker」最省事；24.04 命令相同 |
 | 系统盘 | 40 GiB 高效云盘 | 镜像约 2 GB，任务产物与日志再占几 GB |
 | 计费 | 按量付费（后付费） | 实测几小时，不订年付 |
 | 带宽 | 按使用流量，峰值 10 Mbps | 面板只在本机浏览器/SSH 隧道里用，不需要公网带宽 |
@@ -39,6 +39,9 @@
 
 ## 2. 装 Docker（一次性，约 3 分钟）
 
+如果开的是镜像市场里「预装 Docker 社区版」的 Ubuntu，这一节可以跳过，直接 `docker compose version`
+验证是 v2.x 及以上。否则：
+
 ```bash
 apt-get update && apt-get install -y ca-certificates curl git
 install -m 0755 -d /etc/apt/keyrings
@@ -59,10 +62,18 @@ docker compose version   # 预期：Docker Compose version v2.x
 
 ```bash
 git clone <仓库地址> work-as-team && cd work-as-team
+cp .env.example .env
+# 国内机上把 pip 换到镜像站（否则 build 会在 conan/pip 上下载超时）：
+sed -i 's#^PIP_INDEX_URL=.*#PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/#' .env
+# app 要起兄弟容器，必须带上传 docker 套接字的组；Linux 上不是 0：
+printf 'DOCKER_GID=%s\n' "$(stat -c %g /var/run/docker.sock)" >> .env
 # config/providers.env 被 .gitignore 挡住，clone 下来不会有，必须自己建：
 printf 'DEEPSEEK_API_KEY=%s\n' 'sk-...' > config/providers.env
 docker compose up -d --build
 docker compose ps                 # 预期：app / litellm / postgres / redis 四个都是 running (healthy)
+# 沙箱与真任务要 agent 镜像；它不在 compose 里，要单独构建：
+docker build -f Dockerfile.agent -t work-as-team-agent \
+  --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ .
 ```
 
 `config/litellm.yaml` 现在四个档位都用 `os.environ/DEEPSEEK_API_KEY`，所以 `providers.env` 里
@@ -74,10 +85,12 @@ docker compose ps                 # 预期：app / litellm / postgres / redis �
 
 | 现象 | 含义 | 下一步 |
 | --- | --- | --- |
+| `litellm` 反复重启，日志只剩一行 `Preparing the Prisma CLI toolchain` | 内存不够，不是网络：`docker events` 里是 `oom` → `die exit=137`。首次自举 Prisma 的 Node 子进程 ＋ 网关本体要 ~1 GB | 把 `docker-compose.yml` 里 litellm 的 `mem_limit` 提到 `2048m`，稳定后 RSS 约 650 MB |
 | `app` 反复重启，日志 `could not connect to server` | Postgres 还没起来 | 等 20 秒再看；真不行 `docker compose logs postgres` |
 | `litellm` 起不来，日志里有 `DEEPSEEK_API_KEY` | providers.env 没挂进去或没重建 | `docker compose up -d --force-recreate litellm`（env_file 只在创建容器时读一次） |
 | 8010 能开但页面 500，`/health` 的 `degraded` 非空 | 库连上了、某个子系统没就绪 | 看 `/health` 里哪个 `ok:false`，按其 `detail` 走 |
 | `docker compose up` 报 `port is already allocated` | 这台机器上 8010/4000 被别的进程占了 | `ss -lntp | grep -E '8010|4000'` 找到进程，换端口或停掉 |
+| `e2e_sandbox.py` 报 `连不上 Docker 守护进程：PermissionError(13)` | `.env` 里 `DOCKER_GID` 没填或填错（Linux 套接字是 `root:docker 0660`，组的 gid 通常不是 0） | `stat -c %g /var/run/docker.sock` 填进 `.env`，再 `docker compose up -d --force-recreate app` |
 
 ## 4. 验收（照顺序，每条给预期）
 

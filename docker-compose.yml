@@ -82,6 +82,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.litellm
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     # --num_workers 1：§5 只给了 400MB，多进程会各自复制一份内存。
     command:
@@ -122,9 +124,15 @@ services:
     ports:
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
     # 接上数据库后网关要跑 Prisma 迁移，那是 Node 进程（schema engine ＋ query
-    # engine），瞬时占用比无状态时高。512m → 640m；四容器总量仍是 2.0GB 量级，
-    # 8GiB 上留得下 agent 容器的 4GB。
-    mem_limit: 640m
+    # engine），瞬时占用比无状态时高。v1 给 640m，实测在 VPS 上被 OOM 杀掉：
+    # 容器每 29 秒重启一次、日志只剩一行 Preparing the Prisma CLI toolchain，
+    # docker events 里是 oom → die exit=137。1g 留够 Node ＋ CPython 的峰值；
+    # 四容器总量仍是 2.4GB 量级，8GiB 上留得下 agent 容器的 4GB。
+    # 1g 仍不够：实测启动后 10 秒内 RSS 冲到约 950MB 再被 OOM 杀掉（事件里是
+    # oom → die exit=137），而相同配置在 Windows 开发机上 640m 就能起。VPS
+    # 上多出来的是首次自举 Prisma 的 Node 子进程与它解包引擎的峰值。给 2g 先让
+    # 它起来；稳定后再按实测 RSS 收紧，别把 8GiB 的余量交给一个峰值。
+    mem_limit: 2048m
     healthcheck:
       # 镜像里没有 curl，用自带的 python 探活，少装一个包。
       test:
@@ -150,7 +158,10 @@ services:
     restart: "no"
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
@@ -190,9 +201,13 @@ services:
       # D4b：起兄弟容器要套接字。这等于把宿主 root 交给 app —— 它是「一个镜像 ＋
       # 容器按需启停」（L265）这条要求的代价。README 里明写，不藏起来。
       - /var/run/docker.sock:/var/run/docker.sock
-    # 套接字是 root:root 0660，而 app 是非 root（uid 10001），补一个 root 组就行。
+    # 套接字在 Linux 上是 root:docker 0660（docker 组的 gid 各机器不同），app 是非
+    # root（uid 10001），所以要带上套接字的组。Windows 上套接字属 root 组（gid 0），
+    # 而 Linux 上实测是 gid 999 —— 写死哪一个都会在另一半上失败：
+    #   PermissionError(13, 'Permission denied') → 连不上守护进程
+    # 所以留一个 DOCKER_GID 变量，部署时按 stat -c %g /var/run/docker.sock 填。
     # 注意这**没有**额外扩大权限：能开容器的人本来就能开特权容器。
-    group_add: ["0"]
+    group_add: ["0", "${DOCKER_GID:-0}"]
     mem_limit: 512m
     depends_on:
       postgres:
