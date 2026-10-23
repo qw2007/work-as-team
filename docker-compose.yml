@@ -207,7 +207,7 @@ services:
     #   PermissionError(13, 'Permission denied') → 连不上守护进程
     # 所以留一个 DOCKER_GID 变量，部署时按 stat -c %g /var/run/docker.sock 填。
     # 注意这**没有**额外扩大权限：能开容器的人本来就能开特权容器。
-    group_add: ["0", "${DOCKER_GID:-0}"]
+    group_add: ["0", "${DOCKER_GID:-999}"]
     mem_limit: 512m
     depends_on:
       postgres:
