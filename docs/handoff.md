@@ -137,6 +137,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 | 端口 8000 / 3000 被占 | 实测 owner 是 `wslrelay`（WSL 的端口转发），不是别的栈 | app 发布在 **8010** |
 | 写 `.stage/xxx` 报 `file no longer exists` | 目录被清过 | 先 `New-Item -ItemType Directory -Force .stage` |
 | `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
+| 云主机停机再开机后 SSH 报 `Connection refused`，`121.196.147.220:22` 打不通 | 阿里云**非弹性公网 IP 会变**（这次从 `.220` 变成 `.194`），不是 sshd 坏了 | 先看控制台「公网 IP」，再更新本地 `known_hosts` / 隧道命令；想固定就转弹性公网 IP |
 | Docker VM 突然只有 4 vCPU / 7.76 GiB（原本 15 GiB） | 2026-10-22 为了模拟 4C8G 目标机，把 `%UserProfile%\.wslconfig` 写成 `[wsl2] memory=8GB processors=4 swap=2GB`，重启 Docker 后生效 | 要恢复就删掉或改成 `memory=15GB`；建议先保持 8 GiB，它更接近目标机（实测数据见第五节第 8 条） |
 
 还有两条**不是环境问题、但每次都会浪费半小时**的：
@@ -272,7 +273,8 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - **真 4C8G 云主机**（2026-10-23，阿里云 Ubuntu 22.04）：`docker compose up -d --build` 起栈、
   冒烟 `PASS 507`、沙箱矩阵 6 阶段 PASS、agent 镜像本地构建 819 MB；两个真任务分别 `$0.0334`
   与 `$0.0359`，都停在 `dev` 循环用尽（不是环境失败）；宿主 `used` 峰值 1.18 GiB、
-  `available` 最低 6.0 GiB、CPU app ≤ 24% / litellm ≤ 8%。两处只有云主机才暴露的坑：litellm 的
+  `available` 最低 6.0 GiB、CPU app ≤ 24% / litellm ≤ 8%。两处只有云主机才暴露的坑：
+- **真 4C8G 云主机上完整跑通一轮（2026-10-24，任务 #6，新代码 959de60）**：六阶段全 `pass`、`dev` 四次尝试（`Q1–Q9` 20 条门禁记录）、`worker` 记 `已跑 6 个阶段`、`/health` 为 `ok`；**5 分 01 秒、$0.0333**；`used` 峰值 1 120 MiB、`available` 最低 6 109 MiB、容器峰值 litellm 854 / app 76 / postgres 71 / redis 7 MiB；CPU 峰值 app 23.3 %、litellm 12.2 %——结论「2C4G 就够、4C8G 是给本地跑模型留余量」，明细在 `docs/deploy-vps.md` 第 6 节。litellm 的
   640m 会被 Prisma 自举峰值顶破（`docker events` 里是 `oom` → `die exit=137`），以及 Linux 上
   docker 套接字的组 gid 不是 0（要 `DOCKER_GID`）。
 - 日程到点真触发（`tests/e2e_schedule.py`：真等 cron、真建任务、只建一条、超宽限只记跳过）；

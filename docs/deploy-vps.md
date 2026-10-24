@@ -139,15 +139,22 @@ print("cpu:", os.cpu_count())
 PY
 ```
 
-判据（2026-10-23 已在真 4C8G 阿里云 ECS 上实测过一遍，下面是实测值）：
+判据（2026-10-24 在真 4C8G 阿里云 ECS 上跑完整一轮后复核，下面是实测值；机器 `ecs.e-c1m2.xlarge`，
+Ubuntu 22.04，7 522 MiB 可用）：
 
-- `free -m` 的 `available` 在**空载**时 ≥ 3000 MiB：4C8G 够用（实测 6.0–6.8 GiB）；
-- 跑真任务期间 `docker stats`：litellm 约 650–670 MiB（**不是** 800 MiB 那种宽裕值，首启还要顶到
-  1 GiB 以上，所以它的 `mem_limit` 是 2g）；app ≈ 63 MiB、postgres ≈ 66 MiB、redis ≈ 8 MiB；
-  整机 `used` 峰值约 1.18 GiB；
+- 完整一轮 `default` 模板（六阶段，`dev` 四次尝试）：**5 分 01 秒**，花费 **$0.0333**，
+  20 条门禁记录，结束时 `worker: 已跑 6 个阶段`、`/health` 为 `ok`（`degraded: []`）；
+- `free -m` 的 `available` 最低 **6 109 MiB**；整机 `used` 峰值 **1 120 MiB**（中位数 1 086 MiB）；
+  跑 `dev` 门禁（agent 容器反复起停）时另一次采到 **1 250 MiB**——所以判据改成
+  「峰值 < 1.5 GiB 就够，8 GiB 有一半以上是余量」；
+- `docker stats` 各容器内存峰值：litellm **854 MiB**、app **76 MiB**、postgres **71 MiB**、
+  redis **7 MiB**；CPU 峰值 app **23.3 %**、litellm **12.2 %**（4 vCPU 基本闲置）；
 - agent 容器按 `app/sandbox.py` 的上限跑：4g / 1.5 vCPU / 512 pids，生命周期是「一次门禁一两秒」，
   `docker stats` 每 8 秒采一次很难撞见，别因为没看到就以为它没跑；
-- 构建镜像的耗时 < 6 分钟（4 核的典型值；明显更慢说明 CPU 被限频或磁盘太慢）。
+- 磁盘：镜像合计约 **3.6 GiB**（app 281 MB / litellm 1.96 GB / agent 819 MB / postgres 420 MB /
+  redis 58 MB），系统盘 40 GiB 用量 **8.5 GiB（23 %）**；
+- 结论：**只跑本系统 + 远端模型时 4C8G 明显过剩**（内存 8 GiB 用不到 1.5 GiB，CPU 峰值 1 核出头）；
+  2C4G 就够，4C8G 是给「将来在本机跑模型」留的余量。真正的约束是磁盘与出网带宽，不是 CPU/内存。
 
 ## 7. 收尾（别忘了这条，它在扣钱）
 
