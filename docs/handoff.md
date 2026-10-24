@@ -280,6 +280,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - 日程到点真触发（`tests/e2e_schedule.py`：真等 cron、真建任务、只建一条、超宽限只记跳过）；
   触屏与「软键盘顶起」用 CDP 触摸事件 + 420px 视口近似验过——**近似，不是真机**。
 - 多实例闸门：租约抢不到的一轮确认为「备用」且不触发（e2e 里两轮扫描验证计数不变）。
+- **CI（2026-10-24）**：.github/workflows/ci.yml 只跑冒烟：构建 app 镜像（gha 缓存）、cp .env.example .env、起 postgres/redis、用**网关不可达**的 LITELLM_BASE_URL=http://127.0.0.1:9 跑 	ests/test_smoke.py（本地等价命令实跑 PASS 511 checks，证明不依赖 litellm）；沙箱矩阵与付费 e2e 不进 CI。
 - **Kaggle 模板的骨架真跑过**（2026-10-22，任务 #61–#64，≈$0.17）：六阶段、九个门禁、人工出口
   都按数据走；Q1 被模型在 5 轮内修到通过，Q2 只差两个 lint 错误时循环次数用尽；`gate` 升级到
   人工审批点时验收脚本真的停下来等人。

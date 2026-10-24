@@ -1,0 +1,79 @@
+# 最小可用 CI：证明「别人 clone 下来，不装模型、不花钱，也能验到这套系统是活的」。
+#
+# 为什么只有冒烟、没有 e2e_sandbox：沙箱矩阵要构建 agent 镜像（819 MB，带 numpy/
+# pandas/scikit-learn），GitHub 免费额度下每次跑要 5–8 分钟；它更适合手动或 nightly。
+# 冒烟 511 条断言已经把「模板能加载、门禁映射对、db 往返、页面渲染、权限边界」都压住了。
+#
+# 为什么不起 litellm：它的 Prisma 自举要 Node 工具链和 2 GiB 内存，CI 里没意义。
+# 冒烟对网关的那一条断言是「形状对，且 ok 为假或 spend 是数字」——网关不在时
+# monitor.gateway_budget() 会走 except 分支返回 ok=false，断言照样成立。
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: 冒烟（PASS 511 checks）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      # gha 缓存要 buildx 的容器驱动，默认 docker 驱动不支持 cache-to=type=gha。
+      - name: 准备构建缓存
+        uses: docker/setup-buildx-action@v3
+
+      # 构建缓存：requirements.txt 不变就不重装依赖。
+      # 标签必须与 compose 构建出的名字一致（compose 项目名 work-as-team、无 image 字段
+      # → work-as-team-app），否则下一步 `compose run app` 会发现镜像不存在又自己构建一遍。
+      - name: 构建 app 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          tags: work-as-team-app:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # compose 的 ${POSTGRES_PASSWORD:?...} 需要 .env；CI 里用示例值即可。
+      - name: 准备 .env
+        run: cp .env.example .env
+
+      - name: 起 postgres 与 redis
+        run: docker compose up -d postgres redis
+
+      - name: 等 postgres 健康
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T postgres pg_isready -U wat -d wat >/dev/null 2>&1; then
+              echo "postgres ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "postgres 60s 内没 ready"; docker compose logs postgres; exit 1
+
+      # 复用 CI 构好的镜像，不再走 compose 的 build（--no-deps 跳过 litellm/app 依赖）。
+      - name: 跑冒烟
+        run: |
+          docker compose run --rm --no-deps \
+            -e LITELLM_BASE_URL=http://127.0.0.1:9 \
+            -e AGENT_IMAGE=work-as-team-agent \
+            app python tests/test_smoke.py
+
+      - name: 失败时留日志
+        if: failure()
+        run: docker compose logs --tail 120
+
+      - name: 收尾
+        if: always()
+        run: docker compose down -v
