@@ -186,9 +186,30 @@ services:
       DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-2}
       # 单个任务 key 的每分钟调用上限：防「一个 bug 在 60 秒里把一天额度打光」。
       TASK_RPM: ${TASK_RPM:-60}
+      # M0（公网身份）：Cloudflare Access 在隧道入口就要求登录，应用只信它转发的
+      # 这两个头。CF_ACCESS_TEAM_DOMAIN 留空 = 不认 Access（本机开发）。
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      # 兜底密码：只在没有 Access 头时用（比如 Access 挂了、或直连回环调试）。
+      WEB_USER: ${WEB_USER:-}
+      WEB_ACTOR: ${WEB_ACTOR:-}
+      WEB_PASSWORD: ${WEB_PASSWORD:-}
+      # 会话签名密钥。换掉它 = 所有已发出的 cookie 立即失效。
+      # 不强制必填：本机开发与 CI 冒烟没有 .env 也要能起栈，空的会退化成一个
+      # 写死的开发密钥（auth.secret()）。公网部署必须填，.env.example 里写了生成命令。
+      SECRET_KEY: ${SECRET_KEY:-}
+      # M2（QQ bot）：NapCat 不经过 Access，所以它自己的 token 就是门。
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      BOT_ACTOR: ${BOT_ACTOR:-}
+      BOT_ALLOWED_QQ: ${BOT_ALLOWED_QQ:-}
+      BOT_ALLOWED_GROUPS: ${BOT_ALLOWED_GROUPS:-}
+      NAPCAT_API_URL: ${NAPCAT_API_URL:-http://napcat:3000}
+      NAPCAT_TOKEN: ${NAPCAT_TOKEN:-}
+      SELF_BASE_URL: ${SELF_BASE_URL:-http://127.0.0.1:8010}
     ports:
-      # 0.0.0.0：这台机器上浏览器要看控制台。生产上前面的反代/Tunnel 再收一层。
-      - "${APP_PORT:-8010}:8010"
+      # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
+      # 公网上时，`/api/kill` 是不需要登录的真按钮。
+      - "127.0.0.1:${APP_PORT:-8010}:8010"
     volumes:
       # D3：config/ 要**可写**——第 ⑤ 页的「Key 输入」就是往这里的
       # config/providers.env 写。这一挂载同时把镜像里的 config/ 遮掉了，
@@ -229,7 +250,39 @@ services:
       retries: 5
       start_period: 20s
 
+  # M2（QQ bot）：NapCat = 一个跑在容器里的 QQ 客户端 ＋ OneBot v11 HTTP API。
+  # 为什么是 NapCat 而不是官方机器人平台：官方个人 robot 群聊权限要审核，
+  # 而这里只要「一个自己的群、一个专用小号」。封号风险由用户自担（README 写明）。
+  #
+  # 端口只绑回环，两个都不经过 Tunnel：WebUI 用 `ssh -L 6099:127.0.0.1:6099`
+  # 进来配一次 QQ 登录；3000 上的 OneBot API 只让同机 app 调。
+  # 首次启动后要在 WebUI 里：登录小号 → 网络配置 → HTTP 服务器（端口 3000、
+  # token 与 .env 的 NAPCAT_TOKEN 一致）→ HTTP 上报（url 填
+  # http://app:8010/api/bot/onebot、token 填 BOT_TOKEN）。
+  napcat:
+    image: mlikiowa/napcat-docker:latest
+    restart: unless-stopped
+    # 默认不启：`docker compose up -d` 是开发/CI 的日常动作，不该顺手拉一个
+    # 1GB 的 QQ 客户端。公网部署时用 `docker compose --profile bot up -d`。
+    profiles: ["bot"]
+    environment:
+      NAPCAT_UID: ${NAPCAT_UID:-0}
+      NAPCAT_GID: ${NAPCAT_GID:-0}
+    ports:
+      - "127.0.0.1:3000:3000"   # OneBot v11 HTTP（只给 app 用）
+      - "127.0.0.1:6099:6099"   # WebUI（只经 ssh 隧道进来）
+    volumes:
+      # QQ 本体与登录态。删掉 = 重新扫码登录一次，所以单独一个卷。
+      - napcat-qq:/app/.config/QQ
+      - napcat-config:/app/napcat/config
+    mem_limit: 768m
+    depends_on:
+      app:
+        condition: service_started
+
 volumes:
   pgdata:
   # D10：网关迁移用的私有 Node 运行时缓存（不含凭据，删掉只会导致一次重装）。
   litellm-nodeenv:
+  napcat-qq:
+  napcat-config:
