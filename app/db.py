@@ -596,7 +596,8 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
 
             cur.execute(
                 """
-                SELECT id, stage, tier, status, loops, cost_usd, started_at, ended_at
+                SELECT id, stage, tier, status, loops, cost_usd, started_at, ended_at,
+                       human_minutes, human_cost_usd
                 FROM runs WHERE task_id = %s ORDER BY id
                 """,
                 (task_id,),
@@ -607,6 +608,8 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
                     "cost_usd": float(r[5]),
                     "started_at": r[6].isoformat(),
                     "ended_at": r[7].isoformat() if r[7] else None,
+                    "human_minutes": float(r[8]) if r[8] is not None else None,
+                    "human_cost_usd": float(r[9]) if r[9] is not None else None,
                 }
                 for r in cur.fetchall()
             ]
@@ -742,7 +745,11 @@ def done_tasks(timeout: float = 3.0) -> list[dict]:
                 """
                 SELECT t.id, t.title, t.template, t.stage, t.spent_usd, t.updated_at,
                        (SELECT count(*) FROM artifacts a
-                         WHERE a.task_id = t.id AND a.kind ~ '^DOC[1-8]$') AS docs
+                         WHERE a.task_id = t.id AND a.kind ~ '^DOC[1-8]$') AS docs,
+                       (SELECT sum(r.human_minutes) FROM runs r WHERE r.task_id = t.id)
+                         AS human_minutes,
+                       (SELECT sum(r.human_cost_usd) FROM runs r WHERE r.task_id = t.id)
+                         AS human_cost_usd
                 FROM tasks t
                 WHERE t.status = 'done'
                 ORDER BY t.updated_at DESC
@@ -752,7 +759,19 @@ def done_tasks(timeout: float = 3.0) -> list[dict]:
             # NUMERIC 默认被编码成字符串（页面那边 `(t.spent_usd || 0).toFixed` 会直接
             # 抛 TypeError，整个轮询停摆）；recent_tasks 早就转成 float 了，这里对齐。
             return [
-                {**row, "spent_usd": float(row["spent_usd"])} for row in cur.fetchall()
+                {
+                    **row,
+                    "spent_usd": float(row["spent_usd"]),
+                    "human_minutes": (
+                        float(row["human_minutes"]) if row["human_minutes"] is not None else None
+                    ),
+                    "human_cost_usd": (
+                        float(row["human_cost_usd"])
+                        if row["human_cost_usd"] is not None
+                        else None
+                    ),
+                }
+                for row in cur.fetchall()
             ]
 
 def artifact_content(artifact_id: int, timeout: float = 3.0) -> dict | None:
@@ -1111,6 +1130,17 @@ def set_human_effort(
                 (minutes, cost_usd, run_id),
             )
             return cur.rowcount > 0
+
+
+def last_run_id(task_id: int, timeout: float = 3.0) -> int | None:
+    """任务最后一条 run 的 id——人工基线记在它上面。没有 run 时返回 None。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM runs WHERE task_id = %s ORDER BY id DESC LIMIT 1", (task_id,)
+            )
+            row = cur.fetchone()
+    return row[0] if row else None
 
 
 # ------------------------------------------------------ 日程（D11 · 第 ⑧ 页）

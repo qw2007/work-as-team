@@ -794,6 +794,29 @@ def api_run_human(run_id: int, body: HumanIn) -> dict:
     return {"ok": True, "run_id": run_id}
 
 
+@app.post("/api/task/{task_id}/human")
+def api_task_human(task_id: int, body: HumanIn) -> dict:
+    """按任务记人工基线（规格 L385 决策 C，页面上的「人工投入」）。
+
+    口径是**一个任务记一次**，挂在它最后一次调用上：人做完审批或复盘，记下「同样的活
+    我自己要花多久/多少钱」。按阶段逐条记会逼人猜每次调用的分摊，记出来的数不会比这个更真。
+    没有 run 的任务直接拒——把数字挂到一个不存在的执行上，比不记更糟。
+    """
+    try:
+        run_id = db.last_run_id(task_id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"读不到任务的调用记录：{type(exc).__name__}: {exc}") from exc
+    if run_id is None:
+        raise HTTPException(409, f"任务 {task_id} 还没有任何阶段运行过，没法记人工投入")
+    try:
+        changed = db.set_human_effort(run_id, minutes=body.minutes, cost_usd=body.cost_usd)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"写不进账本：{type(exc).__name__}: {exc}") from exc
+    if not changed:
+        raise HTTPException(409, "分钟和金额都是空的，等于什么也没记")
+    return {"ok": True, "task_id": task_id, "run_id": run_id}
+
+
 # ------------------------------------------------------------- 第 ④ 页：监控面板
 
 

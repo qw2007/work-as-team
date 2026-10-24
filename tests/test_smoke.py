@@ -1240,6 +1240,35 @@ check("scheduler_lease" in db.TABLES, "租约表也在健康检查的表清单�
 check("standby" in scheduler.scheduler.stats(), "调度线程的状态里能看出自己是不是备用")
 print("ok  schedule      cron 按时区算、间隔有下限、坏表达式被拒、表和路由都在")
 
+# --- 20. 人工基线的入口（D16） -------------------------------------------------
+# 决策 C 那两列只能由人填。这一节只验「入口会不会把脏数据写进去」和「没处可记时会不会
+# 假装记上了」，不造任务、不花钱。
+from fastapi import HTTPException  # noqa: E402
+from app.main import HumanIn, api_task_human  # noqa: E402
+
+try:
+    api_task_human(999999, HumanIn(minutes=1))
+    check(False, "不存在的任务不能记人工")
+except HTTPException as exc:
+    check(exc.status_code == 409 and "没有" in exc.detail,
+          "没有 run 的任务按 409 拒掉：数字挂不上执行就不算记过")
+
+try:
+    api_task_human(999999, HumanIn())
+    check(False, "两个字段都空也要被拒")
+except HTTPException as exc:
+    check(exc.status_code == 409, "两个字段都空：409，而不是「悄悄记了 0」")
+
+try:
+    HumanIn(minutes=-1)
+    check(False, "负数分钟必须被拒")
+except ValueError:
+    check(True, "负数分钟被 pydantic 拒掉")
+
+check(db.set_human_effort(999999, minutes=None, cost_usd=None) is False,
+      "底层也保持一致：什么都没填时返回 False，不是「改了 0 行」的成功")
+print("ok  human        人工基线的入口拒得干净：没 run、没填、负数都不写进账本")
+
 
 print()
 if failures:

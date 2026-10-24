@@ -35,6 +35,16 @@
     <div class="grid" id="stages"></div>
   </section>
 
+  <section class="block" id="human">
+    <h2>人工投入<span class="n" id="human-note">还没有记过</span></h2>
+    <p class="note">人做同样的活要花多久、多少钱（规格决策 C）。系统不会替你估这一列——不记就是「缺」，不是 0。记在该任务最后一次调用上，只填一项也行。</p>
+    <div class="newtask">
+      <input id="human-min" type="number" min="0" step="1" placeholder="分钟（例如 45）" autocomplete="off">
+      <input id="human-cost" type="number" min="0" step="0.01" placeholder="金额（美元，可空）" autocomplete="off">
+      <button id="human-save">记人工</button>
+    </div>
+  </section>
+
   <section class="block" id="approval" hidden></section>
 
   <section class="block">
@@ -338,6 +348,53 @@ function renderLedger(data) {
   }
 }
 
+function renderHuman(data) {
+  // 人工基线是「人做同样的活要多久」——它按任务记一次，挂在最后一次调用上。
+  // 没有就显示「还没有记过」，不要显示 0：0 分钟会让人以为机器成本能直接和人对标。
+  const note = $("#human-note");
+  const runs = (data.runs || []).filter(
+    (r) => r.human_minutes !== null || r.human_cost_usd !== null,
+  );
+  if (!runs.length) {
+    note.textContent = "还没有记过";
+    return;
+  }
+  const last = runs[runs.length - 1];
+  const parts = [];
+  if (last.human_minutes !== null) parts.push(last.human_minutes + " 分钟");
+  if (last.human_cost_usd !== null) parts.push("$" + last.human_cost_usd.toFixed(2));
+  note.textContent = "已记：" + parts.join(" / ") + "（run #" + last.id + "）";
+}
+
+async function saveHuman() {
+  const minutes = $("#human-min").value.trim();
+  const cost = $("#human-cost").value.trim();
+  const body = {};
+  if (minutes !== "") body.minutes = Number(minutes);
+  if (cost !== "") body.cost_usd = Number(cost);
+  if (!Object.keys(body).length) {
+    $("#human-note").textContent = "至少填一项";
+    return;
+  }
+  try {
+    const res = await fetch("/api/task/" + TASK_ID + "/human", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      $("#human-note").textContent = "记不上：" + (data.detail || res.status);
+      return;
+    }
+    $("#human-min").value = "";
+    $("#human-cost").value = "";
+    await tick();
+  } catch (err) {
+    $("#human-note").textContent = "记不上：" + err;
+  }
+}
+
 async function tick() {
   try {
     const res = await fetch("/api/task/" + TASK_ID + "?t=" + Date.now());
@@ -352,6 +409,7 @@ async function tick() {
     renderStages(data);
     renderSpans(data);
     renderArtifacts(data);
+    renderHuman(data);
     renderGates(data);
     renderLedger(data);
     const pulse = $("#pulse");
@@ -368,6 +426,7 @@ async function tick() {
 if (!Number.isFinite(TASK_ID)) {
   showError("URL 里没有任务号。");
 } else {
+  $("#human-save").addEventListener("click", saveHuman);
   tick();
   setInterval(tick, 2000);
 }
