@@ -170,7 +170,66 @@ scp -r root@<公网IP>:/root/work-as-team/tasks ./vps-tasks
 
 然后在控制台**停止/释放**实例。按量付费不停机就会一直计费。
 
-## 8. 租机之前要定的两件事
+## 8. 公网入口：Cloudflare Tunnel ＋ Access（M0）
+
+从这一版起 8010 **只绑 127.0.0.1**，公网入口只有 Tunnel 一条。裸端口暴露时
+`/api/kill` 是一个不需要登录的真按钮。
+
+```bash
+# 宿主机（不是容器里）
+curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+  -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared
+cloudflared tunnel login                      # 浏览器里授权你的 CF 账号
+cloudflared tunnel create wat                 # 记下 UUID 与 ~/.cloudflared/<UUID>.json
+cloudflared tunnel route dns wat wat.<你的域名>.com
+cloudflared tunnel run --token <tunnel-token> # 或按官方文档装成 systemd 服务
+```
+
+Zero Trust → Access → Applications：新建 self-hosted 应用，域名 `wat.<你的域名>.com`，
+策略只放你的邮箱（`Wang.qian_@outlook.com`）。它的 Application Audience (AUD) 填进 `.env`：
+
+```bash
+CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+CF_ACCESS_AUD=<AUD>
+```
+
+应用侧的行为（`app/auth.py` 顶部有完整说明）：
+
+1. 有 Access 头且配了 AUD → 验 JWKS 的 RS256 签名，邮箱进 `decisions` 账本的 actor；
+2. 光有头、没配 AUD → **只认头**（开发态，只适合本机）；
+3. `X-Bot-Token` → bot 身份（NapCat 用）；
+4. 登录会话 cookie → 本机口令登录；
+5. 本机回环 → 测试与 worker 自己调接口用。
+
+> 注意：经 `docker` 端口映射进来的请求，`client.host` 是 docker 网桥地址而不是
+> 127.0.0.1，所以**本机浏览器现在也要先登录**。口令写在 `.env` 的 `WEB_PASSWORD`，
+> 或换成 `WEB_PASSWORD_HASH`（`docker compose exec -T app python -m app.auth hash '<口令>'`）。
+
+## 9. QQ bot：NapCat（M2）
+
+```bash
+# 首次（会拉一个 ~1GB 镜像）
+docker compose --profile bot up -d napcat
+# WebUI 只绑回环，从本机隧道进来配一次
+ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
+```
+
+浏览器打开 <http://127.0.0.1:6099/webui>：
+
+1. 登录专用小号（扫码；手机上的 QQ 会被踢下线，这就是小号的意义）；
+2. 网络配置 → HTTP 服务器：端口 `3000`，token 与 `.env` 的 `NAPCAT_TOKEN` 一致；
+3. 网络配置 → HTTP 上报：URL `http://app:8010/api/bot/onebot`，token 与 `.env` 的
+   `BOT_TOKEN` 一致；
+4. `.env` 填 `BOT_ALLOWED_QQ=<你的 QQ 号>`、`BOT_ALLOWED_GROUPS=<自建单人群号>`。
+
+支持的命令：`/status`、`/tasks`、`/task 70`、`/approve 70 看着行`、`/reject 70 不行`，
+中文别名也行（`/批准 70`）。**私聊只认白名单里的号；群里必须 @ 机器人才回**——
+否则每条群消息都会触发一次账本查询。
+
+> 封号风险由使用者承担：这是非官方客户端（NapCat 基于 NTQQ 协议）。专用小号、
+> 自建单人群、不开自动回复营销，是把风险压到最低的做法。
+
+## 10. 租机之前要定的两件事
 
 1. **远端指向**：服务器从公网 clone 的话，本机两个远端（Gitea 内网 + GitHub）里用 GitHub；从内网
    clone 的话服务器必须能进内网。这件事不定，后面 `git pull` 会失败。

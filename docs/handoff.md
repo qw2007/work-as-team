@@ -21,7 +21,7 @@
 | --- | --- |
 | 状态自检 | `git log -1 --oneline` 与 `git rev-parse origin/main github/main` 三处相等即最新，`git status` 干净。**本表故意不写 HEAD 哈希与提交数**：写死的那一刻，这次提交本身就让表旧一格（冷启动演练实测差 1–8 个提交） |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key）；此后是 D11：⑧ 日程管理（规格 §3.7）补上，见第五节第 6 条 |
-| 冒烟测试 | 实测 `PASS 524 checks, 3 templates`（加日程、D12/D15 的门禁归属与口径断言、D16 的人工基线入口断言之后） |
+| 冒烟测试 | 实测 `PASS 560 checks, 3 templates`（D16 之后又加了 M0 的访问层与 M2 的 OneBot 适配层断言，逐条见第五节第 13 条） |
 | 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
 | 日程 e2e | `tests/e2e_schedule.py` 实测 **PASS**（2026-10-22）：真等一个 cron 到点、真建任务且只建一条、超宽限只记跳过、触发后有事件与决策。约 $0.001/次，不进自动化 |
 | 容器 | **4 个全 running/healthy**（app 8010、litellm 4000、postgres 5432、redis 6379），`/health` 200 且 `degraded: []` |
@@ -141,6 +141,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 | 写 `.stage/xxx` 报 `file no longer exists` | 目录被清过 | 先 `New-Item -ItemType Directory -Force .stage` |
 | `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
 | 云主机停机再开机后 SSH 报 `Connection refused`，`121.196.147.220:22` 打不通 | 阿里云**非弹性公网 IP 会变**（这次从 `.220` 变成 `.194`），不是 sshd 坏了 | 先看控制台「公网 IP」，再更新本地 `known_hosts` / 隧道命令；想固定就转弹性公网 IP |
+| 加了登录后本机浏览器一直 401/503，或容器反复重启、`exec` 报 exit 137 | ①经 docker 端口映射的请求 `client.host` 是网桥地址，**不算回环**，要先登录；②`.env` 没 `WEB_PASSWORD` 时登录页回 503；③装 `python-multipart` 之前，导入 `app/main.py` 就抛 `RuntimeError: Form data requires "python-multipart"`，容器表现为不停重启（exit 137 是重启后 exec 被杀，不是 OOM） | 从 `.env.example` 的 M0 段填 `WEB_PASSWORD`（或 `WEB_PASSWORD_HASH`）与 `SECRET_KEY`；`requirements.txt` 已加 `python-multipart`，改依赖后要 `docker compose build app` |
 | Docker VM 突然只有 4 vCPU / 7.76 GiB（原本 15 GiB） | 2026-10-22 为了模拟 4C8G 目标机，把 `%UserProfile%\.wslconfig` 写成 `[wsl2] memory=8GB processors=4 swap=2GB`，重启 Docker 后生效 | 要恢复就删掉或改成 `memory=15GB`；建议先保持 8 GiB，它更接近目标机（实测数据见第五节第 8 条） |
 
 还有两条**不是环境问题、但每次都会浪费半小时**的：
@@ -283,8 +284,23 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
       `POST /api/task/{id}/human`（内部仍是 D1 的 `db.set_human_effort`，没有新表）；
     - 交付物页加「人工」列，与机器成本并排——中间隔着这一列，`$0.0791` 才有对照物；
     - 三个拒法：没有 run 的任务 409、两个字段都空 409、负数被 pydantic 拒；没填就显示「—」不是 0。
-    - 实测 `#70` 记 10 分钟（下限估计，不是秒表），交付物页显示「10 分」；冒烟 524。
+    - 实测 `#70` 记 10 分钟（下限估计，不是秒表），交付物页显示「10 分」；当时冒烟 524。
 
+13. **公网身份与 QQ bot 的应用侧（M0/M2，2026-10-24）**：给「常开云主机 + Cloudflare Tunnel + Access + NapCat」
+    这条自用部署打底，只做了应用侧（Tunnel/Access 联调、真 QQ 登录都还没做）：
+    - `app/auth.py`：五种身份（Access 头／bot token／会话 cookie／本机回环／未登录），配了
+      `CF_ACCESS_AUD` 时验 Access 的 RS256 签名（JWKS 缓存一小时），没配只认头并写明取舍；
+      会话是 HMAC 签名 cookie（scrypt 口令，`python -m app.auth hash` 生成）；
+    - 中间件：未登录时 HTML 303 到 `/login`、`/api/*` 401；白名单只放 `/health`、`/metrics`、
+      `/app.css`、`/login`、`/logout`、`/api/bot/onebot`；
+    - 所有写身份的地方（审批、驳回、急停、日程增改删/触发）都改成**认证身份覆盖请求体自称**，
+      只有本机回环继续信 `actor`（冒烟与 worker 走这条）；
+    - `app/bot_onebot.py` + `POST /api/bot/onebot`：OneBot 11 的最小适配层，`/status`、`/tasks`、
+      `/task`、`/approve`、`/reject`（中文别名也行）；私聊只认 `BOT_ALLOWED_QQ`，群里必须 @ 且群号在白名单；
+    - compose：8010 只绑回环、`napcat` 服务进 `profile: bot`（默认 `up` 不拉 1GB 镜像）、新增
+      M0/M2 的十个 env；`.env.example` 与 `docs/deploy-vps.md` 第 8/9 节写了 Tunnel、Access、NapCat 的步骤；
+    - 冒烟 560（新增 auth/bot 两节：五种身份判定、会话签名、白名单、`/status` 与 `/approve` 走假 api）。
+    - **未做**：真 Tunnel + Access 端到端、真 NapCat 登录与收发、CF 跨境延迟实测。
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：
@@ -292,7 +308,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - 六阶段真跑通、门禁真跑在沙箱里、挂载矩阵真读真写、急停真能在调用中途生效、
   虚拟 Key 真被签发与回收、四道线真能拦住新任务、网关真会用 422 拒绝超预算、
   DOC1–DOC8 真在真数据上渲染过、A/B 裁判真跑过 3 对且 3/3 与外部判据一致。
-- 冒烟测试 **524 条断言**（纯数据 ＋ 假对象，只有一条到网关 `/key/info` 的只读 GET；D15 起还含 Q10 与 Q3 口径断言）。
+- 冒烟测试 **560 条断言**（纯数据 ＋ 假对象，只有一条到网关 `/key/info` 的只读 GET；D15 起含 Q10 与 Q3 口径断言，M0/M2 起含访问层与 OneBot 适配层断言）。
 - **default 模板六阶段真跑通**（2026-10-22，任务 **#60**，goal→design→prototype→dev→eng→deliver
   全 pass，dev 3 次尝试，`$0.0213`）；修掉的是三个循环缺陷：文件块被切走后评审看不见内容、
   重跑不带上一版原文、dev 产物撞 8192 输出上限。
