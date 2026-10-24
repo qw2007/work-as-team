@@ -26,7 +26,7 @@
 | 日程 e2e | `tests/e2e_schedule.py` 实测 **PASS**（2026-10-22）：真等一个 cron 到点、真建任务且只建一条、超宽限只记跳过、触发后有事件与决策。约 $0.001/次，不进自动化 |
 | 容器 | **4 个全 running/healthy**（app 8010、litellm 4000、postgres 5432、redis 6379），`/health` 200 且 `degraded: []` |
 | 数据库 | 同一个 postgres 实例里两个库：`wat`（应用）与 `litellm`（网关的 Prisma 库） |
-| 未落盘 | **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051）。staging 现有 **8 条**：MON2 读死端点、急停恢复把历史任务拖回队列、NULL 进 `CASE WHEN` 没类型、交付物卡在「永不写代码的阶段」、评审看不见被删掉的内容、handoff 引用自己的 HEAD 每提交即过期、容器静默重启实为内存上限（见第五节） |
+| 未落盘 | **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051）。staging 现有 **0 条**（D16 已全部落盘为 of-0053–of-0059）：MON2 读死端点、急停恢复把历史任务拖回队列、NULL 进 `CASE WHEN` 没类型、交付物卡在「永不写代码的阶段」、评审看不见被删掉的内容、handoff 引用自己的 HEAD 每提交即过期、容器静默重启实为内存上限（见第五节） |
 | 最近一轮 | 4C8G 模拟验收 ＋ dev 循环修复：在 4 vCPU / 7.76 GiB 的 Docker VM 上冒烟全过、沙箱矩阵 6 阶段全过，本项目容器峰值 ~505 MiB、无 OOM。dev 阶段撞到三个真问题并已修（文件块被切走后评审看不到内容、重跑不带上一版原文、产物撞 8192 输出上限），修完 `#60` 六阶段全绿（$0.0213）。随后 D12 实地验收 Kaggle 模板（任务 #61–#64）：撞到四个真问题，修掉三个，详见第五节第 9 条 |
 | 最近一轮（D14） | dev 循环不收敛的两个真因已修：文件块被内层代码围栏截断（外层改四个反引号、开闭等长）、评审把可修缺陷升格成 high_risk 人工暂停（判据收紧）。`default.dev` / `kaggle.experiment` 档位改 `planning`。回归任务 #65 `$0.0261` 全流程 done，`dev` 一轮通过——见第五节第 10 条 |
 | 最近一轮（D15） | Kaggle「实验执行」入口：门禁 Q10 在沙箱里跑 `src/run_experiments.py`，读数是门禁 stdout、随 Q8/Q9 进评审。任务 #66–#69 四个都因自己没料到的坑半途停下（共 $0.1838），修完口径后 **#70 六阶段首次全绿（done，$0.0791，16 次模型调用）**：Q10 打出 4 条路线真实 CV（0.78 / 0.94 / 0.9367 / 0.72），Q8 在迭代 4 抓到「文档声称与实测不一致」、迭代 5 判定通过。详见第五节第 11 条 |
@@ -154,7 +154,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 
 1. **journal 已落盘**（2026-10-21，`D:\DSh\offer` 提交 `8c49f94`）。17 条进了
    of-0035–of-0051，编号已按库当时的最大号整体重排，`MANIFEST.md` 与索引也重写了。
-   staging 现在有 **4 条**新条目：`a-panel-can-still-read-the-endpoint-that-was-fixed.md`（MON2 读死端点）、
+   staging 已清空（D16 把最后 7 条落盘为 of-0053–of-0059）；这一节保留的教训含：MON2 读死端点、
    `a-stop-flag-resume-can-drag-history-back.md`（急停恢复把历史任务拖回队列）、
    `a-null-inside-case-when-has-no-type.md`（NULL 在 `CASE WHEN` 里没有类型，只在跳过路径上炸）、
    `a-gate-hangs-on-the-stage-that-never-writes-code.md`（代码门禁挂在只产文档的阶段会安静空转），
