@@ -45,7 +45,7 @@
     </p>
     <table>
       <thead><tr>
-        <th>任务</th><th>模板</th><th>最后阶段</th><th class="num">已花</th>
+        <th>任务</th><th>模板</th><th>最后阶段</th><th class="num">已花</th><th class="num">人工</th>
         <th class="num">交接文档</th><th>更新</th><th>操作</th>
       </tr></thead>
       <tbody id="rows"></tbody>
@@ -161,6 +161,18 @@ function render(tasks) {
     money.className = "num";
     tr.appendChild(money);
 
+    // 人工基线（任务页记）与机器成本并排：没有「人工」那一列，成本数字就没有对照。
+    const human = el("td", null, "—");
+    human.className = "num";
+    if (t.human_minutes !== null && t.human_minutes !== undefined) {
+      human.textContent = t.human_minutes + " 分";
+    }
+    if (t.human_cost_usd !== null && t.human_cost_usd !== undefined) {
+      human.textContent = (human.textContent === "—" ? "" : human.textContent + " / ")
+        + "$" + t.human_cost_usd.toFixed(2);
+    }
+    tr.appendChild(human);
+
     const docs = el("td", null, String(t.docs || 0) + " / 8");
     docs.className = "num";
     tr.appendChild(docs);
@@ -177,7 +189,7 @@ function render(tasks) {
     docRow.className = "docrow";
     docRow.hidden = true;
     const slot = document.createElement("td");
-    slot.colSpan = 7;
+    slot.colSpan = 8;
     docRow.appendChild(slot);
     body.appendChild(docRow);
 
