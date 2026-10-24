@@ -12,3 +12,7 @@ docker
 # D11：日程用 APScheduler 的 cron / interval 触发器算下一次触发时刻（规格 §3.7 指定）。
 # 锁 3.x：4.x 把触发器挪进了 apscheduler.triggers，升级要改 import 与构造参数。
 apscheduler>=3.10,<4
+# M0：登录页是普通 <form method="post">（不引前端框架），FastAPI 收表单要它。
+# 不装的表现很吓人：导入 app 时就抛 RuntimeError，容器一直重启（exit 137 是容器
+# 反复重启后 exec 被杀，不是内存不够）。
+python-multipart

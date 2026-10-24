@@ -1269,6 +1269,153 @@ check(db.set_human_effort(999999, minutes=None, cost_usd=None) is False,
       "底层也保持一致：什么都没填时返回 False，不是「改了 0 行」的成功")
 print("ok  human        人工基线的入口拒得干净：没 run、没填、负数都不写进账本")
 
+# --- 21. 访问层（M0） -----------------------------------------------------------
+# 只验「进门身份」的判定，不起 HTTP、不发请求。最重要的两条：外人一律 None，
+# 以及认证身份会**覆盖**请求体里的自称（否则 decisions 账本可以被人随手改）。
+import os  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from app import auth  # noqa: E402
+
+stored = auth.hash_password("正确口令")
+check(auth.verify_password("正确口令", stored), "scrypt 口令能验过")
+check(not auth.verify_password("错口令", stored), "错口令验不过")
+check(not auth.verify_password("任意", "明文"), "存量不是 scrypt 串时返回 False，不抛异常")
+check(stored != auth.hash_password("正确口令"), "同一口令两次哈希不同（盐是随机的）")
+
+
+def fake_request(*, headers=None, cookies=None, host="203.0.113.9"):
+    return SimpleNamespace(headers=headers or {}, cookies=cookies or {},
+                           client=SimpleNamespace(host=host))
+
+
+env_bak = {k: os.environ.get(k) for k in
+           ("SECRET_KEY", "WEB_ACTOR", "BOT_TOKEN", "BOT_ACTOR", "ACCESS_ACTOR",
+            "CF_ACCESS_AUD", "CF_ACCESS_TEAM_DOMAIN")}
+try:
+    os.environ["SECRET_KEY"] = "smoke-secret"
+    for key in ("WEB_ACTOR", "BOT_ACTOR", "ACCESS_ACTOR", "CF_ACCESS_AUD",
+                "CF_ACCESS_TEAM_DOMAIN"):
+        os.environ.pop(key, None)
+
+    token = auth.make_session("owner")
+    check(auth.read_session(token) == "owner", "会话 cookie 能读回来")
+    head, sig = token.rsplit(".", 1)
+    check(auth.read_session(head + "." + "0" * len(sig)) is None, "改过签名的会话当没登录")
+    check(auth.read_session("不是会话") is None, "形状不对的 cookie 当没登录")
+
+    access = auth.identify(fake_request(headers={auth.ACCESS_HEADER: "owner@example.com"}))
+    check(access is not None and access.kind == "access"
+          and access.name == "owner@example.com",
+          "Access 头 → access 身份（没配 AUD 时只认头，见 auth.py 顶部的取舍）")
+
+    os.environ["BOT_TOKEN"] = "bot-secret"
+    os.environ["BOT_ACTOR"] = "owner"
+    bot_ident = auth.identify(fake_request(headers={auth.BOT_HEADER: "bot-secret"}))
+    check(bot_ident is not None and bot_ident.kind == "bot" and bot_ident.name == "owner",
+          "bot token → bot 身份，actor 取 BOT_ACTOR")
+    check(auth.identify(fake_request(headers={auth.BOT_HEADER: "wrong-token"})) is None,
+          "错的 bot token 不构成任何身份（除回环外没人能靠自报进门）")
+    check(auth.bot_token_ok("中文令牌") is False, "非 ASCII token 只返回 False，不抛 TypeError")
+
+    session = auth.identify(fake_request(cookies={auth.COOKIE: token}))
+    check(session is not None and session.kind == "session", "会话 cookie → session 身份")
+    check(auth.identify(fake_request()) is None, "外网、无凭据 → 未登录")
+    check(auth.identify(fake_request(host="127.0.0.1")).kind == "local", "回环 → local")
+
+    check(auth.actor_for(fake_request(host="127.0.0.1"), "自称") == "自称",
+          "本机继续信请求体里的 actor（冒烟与容器内脚本走这条）")
+    check(auth.actor_for(fake_request(host="127.0.0.1"), None) == "local",
+          "本机没写 actor 时写成 local，不写空串")
+    check(auth.actor_for(fake_request(headers={auth.ACCESS_HEADER: "owner@example.com"}),
+                         "假的我") == "owner@example.com",
+          "认证过就以认证身份为准，请求体的自称被覆盖")
+    try:
+        auth.actor_for(fake_request(), "自称")
+        check(False, "未登录时 actor_for 必须抛")
+    except PermissionError:
+        check(True, "未登录时 actor_for 抛 PermissionError")
+
+    check(auth.public("/health") and auth.public("/app.css") and auth.public("/api/bot/onebot"),
+          "健康、样式、bot 上报端点不经过登录门")
+    check(not auth.public("/api/kill"), "/api/kill 必须过登录门：它是一个真按钮")
+    check(not auth.public("/api/tasks"), "业务 API 一律要身份")
+finally:
+    for key, value in env_bak.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+print("ok  auth         口令/会话/Access/bot/回环五种身份判得清，认证身份会覆盖自称")
+
+# --- 22. OneBot 适配层（M2） ----------------------------------------------------
+# 纯函数 + 注入的假 api：不连 NapCat、不花钱。白名单是这里唯一的成本闸门。
+from app import bot_onebot  # noqa: E402
+
+
+def msg_event(*, kind="private", qq=10001, group=42, text="/status", at=False, self_id=999):
+    message = []
+    if at:
+        message.append({"type": "at", "data": {"qq": self_id}})
+    message.append({"type": "text", "data": {"text": text}})
+    return {"post_type": "message", "message_type": kind, "user_id": qq,
+            "group_id": group, "self_id": self_id, "message": message, "message_id": 1}
+
+
+ev = bot_onebot.parse_event(msg_event())
+check(ev is not None and ev["kind"] == "private" and ev["text"] == "/status",
+      "私聊文本事件解析出 kind/qq/text")
+check(bot_onebot.parse_event({"post_type": "meta_event"}) is None, "心跳等非消息事件直接丢")
+group_ev = bot_onebot.parse_event(msg_event(kind="group", at=True))
+check(group_ev is not None and group_ev["at_bot"], "群聊里 @ 机器人会被记下")
+group_no_at = bot_onebot.parse_event(msg_event(kind="group", at=False))
+
+check(not bot_onebot.allowed(ev, "", ""), "白名单空 → 一个人都不认")
+check(bot_onebot.allowed(ev, str(ev["qq"]), ""), "白名单命中 → 私聊放行")
+check(not bot_onebot.allowed(group_no_at, str(ev["qq"]), "42"), "群里没 @ 机器人 → 不响应")
+check(bot_onebot.allowed(group_ev, str(ev["qq"]), "42"), "群号 + @ 都对 → 响应")
+check(not bot_onebot.allowed(group_ev, str(ev["qq"]), "7"), "群号不在白名单 → 不响应")
+
+cmd, args = bot_onebot.parse_command("／批准 70 看着行")
+check(cmd == "approve" and args == ["70", "看着行"], "/批准 70 看着行 → approve [70, 看着行]")
+check(bot_onebot.parse_command("今天天气不错") == ("help", []), "不认识的话 → help")
+
+
+class FakeApi:
+    def __init__(self):
+        self.gets, self.posts = [], []
+
+    def get(self, path):
+        self.gets.append(path)
+        if path == "/health":
+            return {"status": "ok", "degraded": [], "components": {"worker": {"detail": "1 个"}}}
+        if path.startswith("/api/tasks"):
+            return {"queue": {"running": 1, "queued": 0, "waiting": 2}, "tasks": []}
+        if path.startswith("/api/task/"):
+            return {"task": {"title": "t", "status": "queued", "stage": "goal",
+                             "spent_usd": 0.01, "budget_usd": 20,
+                             "waiting_approval": "human:HG1"}}
+        return {}
+
+    def post(self, path, body):
+        self.posts.append((path, body))
+        return {"ok": True}
+
+
+fake = FakeApi()
+text = bot_onebot.answer(ev, fake, actor="owner")
+check("状态 ok" in text and "在等审批 2" in text, "/status 回健康、队列与 worker 三行")
+check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/tasks")), fake,
+                        actor="owner") == "队列是空的。", "没有任务时 /tasks 说明白是空的")
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve 70 看着行")), fake,
+                         actor="owner")
+check(fake.posts and fake.posts[-1][0] == "/api/task/70/approve"
+      and fake.posts[-1][1]["actor"] == "owner", "/approve 真的调了审批接口，actor 是配置名")
+check("已批准 #70" in text, "/approve 回复里带上任务号")
+check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve")), fake,
+                        actor="owner") == "要带任务号，例如 /task 70", "没带任务号时提示格式")
+print("ok  bot          OneBot 事件解析、单账号白名单、/status 与 /approve 都对（假 api，不联网）")
+
 
 print()
 if failures:

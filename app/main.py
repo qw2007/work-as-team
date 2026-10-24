@@ -22,6 +22,7 @@ worker 和 API 同进程：§5 的内存预算把自研 app 算成 500 MB **一�
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.request
@@ -29,14 +30,15 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import redis
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi import Body, FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import contract, db, docs, gateway, keys, kill, monitor, notify, registry, templates
+from . import auth, bot_onebot, contract, db, docs, gateway, keys, kill, monitor, notify, registry, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -206,6 +208,106 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Work as Team", lifespan=lifespan)
+
+
+def _actor(request: Request, claimed: str | None) -> str:
+    """M0：把请求体里的自称和认证身份对齐。
+
+    Cloudflare Access 头、bot token、登录会话都能给出身份；只有本机回环
+    才继续信请求体里的 `actor`（冒烟测试与容器内脚本走这条）。其余情况下
+    认证身份覆盖自称——否则「谁批的」这一列可以被请求体随手改掉。
+    """
+    try:
+        return auth.actor_for(request, claimed)
+    except PermissionError as exc:
+        raise HTTPException(401, "未登录") from exc
+
+
+@app.middleware("http")
+async def access_gate(request: Request, call_next):
+    """进门先定身份：没身份时 HTML 去登录页、API 回 401。
+
+    开这个门的原因写在 app/auth.py 顶部：8010 一旦挂到 Cloudflare Tunnel 上，
+    `/api/kill` 就是公网可调的真按钮。
+    """
+    if auth.public(request.url.path):
+        return await call_next(request)
+    if auth.identify(request) is None:
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": "未登录"}, status_code=401)
+        return RedirectResponse(f"/login?next={quote(request.url.path)}", status_code=303)
+    return await call_next(request)
+
+
+def _secure(request: Request) -> bool:
+    """Cookie 的 Secure 位：本地 http 会把它藏起来，隧道 https 才带上。"""
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    return proto == "https"
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):
+    return web.TemplateResponse(request, "login.html", {
+        "version": get_settings().version, "next": next, "error": "",
+    })
+
+
+@app.post("/login")
+def do_login(request: Request, password: str = Form(...), next: str = Form("/")):
+    """单账号口令登录。口令用 scrypt 存（`python -m app.auth hash <pw>` 生成）。"""
+    if not auth.password_configured():
+        return web.TemplateResponse(request, "login.html", {
+            "version": get_settings().version, "next": next,
+            "error": "服务端没配口令：WEB_PASSWORD 或 WEB_PASSWORD_HASH",
+        }, status_code=503)
+    if not auth.check_password(password):
+        return web.TemplateResponse(request, "login.html", {
+            "version": get_settings().version, "next": next, "error": "口令不对",
+        }, status_code=401)
+    user = os.environ.get("WEB_USER", "").strip() or "owner"
+    target = next if next.startswith("/") and not next.startswith("//") else "/"
+    response = RedirectResponse(target, status_code=303)
+    response.set_cookie(auth.COOKIE, auth.make_session(user), max_age=auth.SESSION_TTL,
+                        httponly=True, samesite="lax", secure=_secure(request))
+    return response
+
+
+@app.post("/logout")
+def do_logout():
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(auth.COOKIE)
+    return response
+
+
+@app.post("/api/bot/onebot")
+def api_bot_onebot(request: Request, event: dict = Body(...)):
+    """NapCat 的 HTTP 上报端点（M2）。
+
+    它不在登录门后面——NapCat 不会带 Access 头，所以鉴权只认 `X-Bot-Token`。
+    事件不是消息、发信人不在白名单时返回 200 空处理：给 NapCat 一个 4xx 只会让它
+    重试，而重试一条群聊广告没有意义。
+    """
+    if not auth.bot_token_ok(request.headers.get(auth.BOT_HEADER)):
+        raise HTTPException(401, "bot token 不对")
+    ev = bot_onebot.parse_event(event)
+    if ev is None:
+        return {"ok": True, "handled": False}
+    if not bot_onebot.allowed(ev, os.environ.get("BOT_ALLOWED_QQ", ""),
+                              os.environ.get("BOT_ALLOWED_GROUPS", "")):
+        return {"ok": True, "handled": False}
+    api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
+                             os.environ.get("BOT_TOKEN", ""))
+    actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
+    try:
+        text = bot_onebot.answer(ev, api, actor=actor)
+    except Exception as exc:  # noqa: BLE001 —— 一条命令失败不该让 NapCat 重试整条事件
+        text = f"处理失败：{type(exc).__name__}: {exc}"
+    try:
+        bot_onebot.send(os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
+                        os.environ.get("NAPCAT_TOKEN", ""), ev, text)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"回复发送失败：{type(exc).__name__}: {exc}"}
+    return {"ok": True, "handled": True}
 
 
 @app.get("/app.css", include_in_schema=False)
@@ -563,7 +665,7 @@ class ApproveIn(BaseModel):
 
 
 @app.post("/api/task/{task_id}/approve")
-def api_approve(task_id: int, body: ApproveIn) -> dict:
+def api_approve(task_id: int, body: ApproveIn, request: Request) -> dict:
     """批准。结局取决于它在等什么（见 `_resolve`）：
 
     - 阶段出口的人工确认（`human:HG#`）：阶段已经过门禁，前进到下一阶段；
@@ -572,17 +674,19 @@ def api_approve(task_id: int, body: ApproveIn) -> dict:
     后者不是「跳过这个阶段」——那样门禁和人都白做了；也不是「直接进下一阶段」——
     这个阶段还没产出通过门禁的东西。让 worker 重跑一遍是唯一诚实的选项。
     """
+    body = body.model_copy(update={"actor": _actor(request, body.actor)})
     return _resolve(task_id, body, status="queued", kind="approve",
                     note="人批准了卡住的阶段，任务回到队列")
 
 
 @app.post("/api/task/{task_id}/reject")
-def api_reject(task_id: int, body: ApproveIn) -> dict:
+def api_reject(task_id: int, body: ApproveIn, request: Request) -> dict:
     """驳回：判死这个任务。
 
     刻意不是「再跑一次」——驳回的意思是人已经看过产出并且不接受，再跑一次只会得到
     同一类东西。要重来就新建一个任务，这样账本上「旧的那个为什么停」不会被覆盖。
     """
+    body = body.model_copy(update={"actor": _actor(request, body.actor)})
     return _resolve(task_id, body, status="failed", kind="reject",
                     note="人驳回了卡住的阶段，任务就地终止")
 
@@ -917,19 +1021,19 @@ class KillIn(BaseModel):
 
 
 @app.post("/api/kill")
-def api_kill_switch(body: KillIn) -> dict:
+def api_kill_switch(body: KillIn, request: Request) -> dict:
     try:
         result = kill.cancel(scope=body.scope, target=body.target,
-                             actor=body.actor, reason=body.reason)
+                             actor=_actor(request, body.actor), reason=body.reason)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"ok": True, **result}
 
 
 @app.post("/api/kill/{cancel_id}/resume")
-def api_kill_resume(cancel_id: int, body: ApproveIn) -> dict:
+def api_kill_resume(cancel_id: int, body: ApproveIn, request: Request) -> dict:
     try:
-        result = kill.resume(cancel_id, actor=body.actor)
+        result = kill.resume(cancel_id, actor=_actor(request, body.actor))
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -1056,7 +1160,8 @@ def api_schedules() -> dict:
 
 
 @app.post("/api/schedules")
-def api_create_schedule(body: ScheduleIn) -> dict:
+def api_create_schedule(body: ScheduleIn, request: Request) -> dict:
+    actor = _actor(request, body.actor)
     checked = _check_schedule(body)
     try:
         created = db.create_schedule(
@@ -1071,25 +1176,26 @@ def api_create_schedule(body: ScheduleIn) -> dict:
             misfire_grace_sec=body.misfire_grace_sec,
             max_concurrent=body.max_concurrent,
             next_run_at=checked["next_run_at"] if body.enabled else None,
-            created_by=body.actor,
+            created_by=actor,
         )
     except (ScheduleError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 —— 唯一约束冲突也在这一类
         raise HTTPException(409, f"没建成：{type(exc).__name__}: {exc}") from exc
     db.add_event("schedule.create", box="SCH", schedule_id=created["id"], name=body.name)
-    db.add_decision("schedule", body.actor, f"新建日程「{body.name}」",
+    db.add_decision("schedule", actor, f"新建日程「{body.name}」",
                     schedule_id=created["id"], next_run_at=str(checked["next_run_at"]))
     return {"ok": True, **created}
 
 
 @app.put("/api/schedules/{schedule_id}")
-def api_update_schedule(schedule_id: int, body: ScheduleIn) -> dict:
+def api_update_schedule(schedule_id: int, body: ScheduleIn, request: Request) -> dict:
     """改一条日程。与新建同一套校验，区别只在「下次」按新表达式现算。
 
     改表达式后必须立刻重算 `next_run_at`：否则页面上写着 02:00，而线程还按旧时刻走，
     表现和「日程没生效」一模一样。暂停中的日程不填 next（关着的一条没有「下次」）。
     """
+    actor = _actor(request, body.actor)
     row = _schedule_row(schedule_id)
     checked = _check_schedule(body)
     following = checked["next_run_at"] if body.enabled else None
@@ -1110,14 +1216,15 @@ def api_update_schedule(schedule_id: int, body: ScheduleIn) -> dict:
     if not changed:
         raise HTTPException(409, "保存时这条日程已经不在了")
     db.add_event("schedule.update", box="SCH", schedule_id=schedule_id, name=body.name)
-    db.add_decision("schedule", body.actor, f"修改日程「{body.name}」",
+    db.add_decision("schedule", actor, f"修改日程「{body.name}」",
                     schedule_id=schedule_id, next_run_at=str(following))
     return {"ok": True, "id": schedule_id,
             "next_run_at": following.isoformat() if following else None}
 
 
 @app.post("/api/schedules/{schedule_id}/toggle")
-def api_toggle_schedule(schedule_id: int, body: ScheduleToggleIn) -> dict:
+def api_toggle_schedule(schedule_id: int, body: ScheduleToggleIn, request: Request) -> dict:
+    actor = _actor(request, body.actor)
     row = _schedule_row(schedule_id)
     if bool(row["enabled"]) == body.enabled:
         raise HTTPException(409, f"日程「{row['name']}」已经{'启用' if body.enabled else '暂停'}")
@@ -1130,7 +1237,7 @@ def api_toggle_schedule(schedule_id: int, body: ScheduleToggleIn) -> dict:
         raise HTTPException(409, f"恢复不了：{exc}（日程保持暂停）") from exc
     db.set_schedule_enabled(schedule_id, body.enabled, following)
     db.add_event("schedule.toggle", box="SCH", schedule_id=schedule_id, enabled=body.enabled)
-    db.add_decision("schedule", body.actor,
+    db.add_decision("schedule", actor,
                     f"{'启用' if body.enabled else '暂停'}日程「{row['name']}」",
                     schedule_id=schedule_id, next_run_at=str(following))
     return {"ok": True, "id": schedule_id, "enabled": body.enabled,
@@ -1138,21 +1245,23 @@ def api_toggle_schedule(schedule_id: int, body: ScheduleToggleIn) -> dict:
 
 
 @app.post("/api/schedules/{schedule_id}/run")
-def api_run_schedule(schedule_id: int, body: ApproveIn) -> dict:
+def api_run_schedule(schedule_id: int, body: ApproveIn, request: Request) -> dict:
     """立即触发一次（事件账本记成一次人工推到队首，不是「改时间」）。"""
+    actor = _actor(request, body.actor)
     row = _schedule_row(schedule_id)
     task = scheduler._create_task(row)
     following = schedmod.next_run(row["trigger"], row["expr"], row["timezone"])
     db.mark_schedule(schedule_id, task_id=task["id"], next_run_at=following)
     db.add_event("schedule.run", task_id=task["id"], box="SCH", schedule_id=schedule_id)
-    db.add_decision("schedule", body.actor, f"手动触发日程「{row['name']}」",
+    db.add_decision("schedule", actor, f"手动触发日程「{row['name']}」",
                     task_id=task["id"], schedule_id=schedule_id,
                     next_run_at=following.isoformat())
     return {"ok": True, "task_id": task["id"], "next_run_at": following.isoformat()}
 
 
 @app.delete("/api/schedules/{schedule_id}")
-def api_delete_schedule(schedule_id: int, actor: str) -> dict:
+def api_delete_schedule(schedule_id: int, actor: str, request: Request) -> dict:
+    actor = _actor(request, actor)
     row = _schedule_row(schedule_id)
     if not db.delete_schedule(schedule_id):
         raise HTTPException(409, "删除时这条日程已经不在了")
