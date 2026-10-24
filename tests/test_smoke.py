@@ -337,6 +337,13 @@ for stage in default["stages"]:
     for gid in stage.get("gates") or []:
         check(gid in by_gate_id, f"{stage['id']} 引用了不存在的门禁 {gid}")
 
+# D15：Q3 判的是模型写的代码，不是第三方包有没有类型存根。
+# 实测撞过：pandas 没带 store 时 mypy 报 import-untyped，模型无论怎么写都修不掉。
+q3 = next(g for g in gate_doc["gates"] if g["id"] == "Q3")
+check("--explicit-package-bases" in q3["command"] and "--ignore-missing-imports" in q3["command"] and any(
+    c.startswith("--disable-error-code") for c in q3["command"]),
+    "Q3 必须忽略第三方缺存根（import-untyped）：那不是在判模型写的代码")
+
 # 推理档的思考 token 和产出共用 `max_tokens`，所以两个 planning 阶段必须显式给宽。
 # 这条断言的意义是：如果哪天有人把手写数字删掉，默认的 8192 会让 design 悄悄截断
 # ——而截断的文档看起来是完整的，发现它得靠读者自己察觉。
@@ -878,6 +885,18 @@ check(kt["stages"][3]["gates"] == ["no-lb-read", "Q8"],
 check(kt["stages"][2]["gates"][:7] == ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"],
       "代码门禁要挂在写代码的实验阶段——挂在只产文档的验证阶段会每轮都失败，签名不变，循环空转")
 check(kt["stages"][5]["gates"] == ["no-lb-read"], "提交阶段也要扫一次：提交前是最后一次能拦住它的地方")
+# D15：实验阶段要能真的把实验跑起来，否则评审只能看到「推测」。
+exp = kt["stages"][2]
+check("Q10" in exp["gates"], "kaggle 实验阶段必须挂 Q10：读数要由门禁在沙箱里跑出来，不是模型写的")
+check(exp["gates"].index("Q10") < exp["gates"].index("no-lb-read") < exp["gates"].index("Q8"),
+      f"Q10 必须排在 no-lb-read/Q8 之前（读数是评审的输入），现在是 {exp['gates']}")
+q10 = next(g for g in gate_doc["gates"] if g["id"] == "Q10")
+check(q10["kind"] == "command" and q10["command"] == ["python", "-m", "src.run_experiments"],
+      "Q10 的判据是「真跑一遍实验脚本」，命令写错了整条门禁就没有意义")
+check(q10["applies"] == ["data"],
+      "Q10 的 applies 只能是 data：没数据时要记「不适用」，不能记「失败」")
+check("data" in (exp.get("workspace") or {}).get("ro", []),
+      "实验阶段要把 data/ 以只读挂进去，否则实验脚本读不到训练数据")
 for stage, replaced in (("experiment", "prototype"), ("evaluate", "dev"), ("submit", "deliver")):
     got = next(s for s in kt["stages"] if s["id"] == stage)
     check(got.get("replaces") == [replaced],
