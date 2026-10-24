@@ -183,6 +183,8 @@ cloudflared tunnel login                      # 浏览器里授权你的 CF 账�
 cloudflared tunnel create wat                 # 记下 UUID 与 ~/.cloudflared/<UUID>.json
 cloudflared tunnel route dns wat wat.<你的域名>.com
 cloudflared tunnel run --token <tunnel-token> # 或按官方文档装成 systemd 服务
+# 也可以把它放进 compose：.env 填 CF_TUNNEL_TOKEN 后
+#   docker compose --profile tunnel up -d       # 用 host 网络，因为 app 只绑 127.0.0.1
 ```
 
 Zero Trust → Access → Applications：新建 self-hosted 应用，域名 `wat.<你的域名>.com`，
