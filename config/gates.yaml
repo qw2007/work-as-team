@@ -32,7 +32,17 @@ gates:
   - id: Q3
     name: 类型检查
     kind: command
-    command: ["mypy", "--no-error-summary", "--no-color-output", "src"]
+    # --ignore-missing-imports 与 import-untyped 不只为了省事：agent 镜像是
+    # 运行时镜像，pandas/sklearn 没带类型存根，模型无论怎么写都会撞
+    # 「Library stubs not installed for pandas」。那条判的是**第三方包有没有
+    # 存根**，不是模型写的代码有没有类型错误——把它算进质量门禁，等于让模型去
+    # 修一个它改不了的东西（和 D12 的 Q1 错层同一种错）。自己代码的类型错误照旧拦。
+    #
+    # --explicit-package-bases：沙箱工作目录是 /work，代码在 /work/src，模型按
+    # `from src.features import ...` 写（`python -m src.run_experiments` 能跑）。
+    # 不带这个参数，mypy 会把 `src` 当搜索根、把同一份文件同时认成 `features` 与
+    # `src.features`，报 "Source file found twice"，模型同样修不掉。
+    command: ["mypy", "--no-error-summary", "--no-color-output", "--explicit-package-bases", "--ignore-missing-imports", "--disable-error-code=import-untyped", "src"]
     applies: [src]
 
   - id: Q4
@@ -64,6 +74,20 @@ gates:
     # 这也是 fail_if_output 存在的唯一理由：有些工具用输出而不是退出码报错。
     applies: [src]
     fail_if_output: true
+
+  - id: Q10
+    name: 跑实验（本地 CV）
+    kind: command
+    # D15：模型没有执行权，读数只能由门禁在沙箱里跑出来。
+    # 这条命令跑模型自己写的 src/run_experiments.py，stdout 里的读数 JSON 成为
+    # 门禁输出，随 Q8/Q9 一起进评审——评审才看得见真的数字，而不是模型转述的
+    # 「推测大概 0.78」。
+    #
+    # `applies: [data]` 是关键：没有数据时这条**不适用**，不是失败。把「环境里
+    # 没有东西」记成「质量不合格」，循环会去修一个不存在的问题（D12 门禁错层
+    # 就是这么来的）。
+    command: ["python", "-m", "src.run_experiments"]
+    applies: [data]
 
   - id: Q8
     name: Agent 评审
