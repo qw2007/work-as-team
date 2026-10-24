@@ -301,6 +301,8 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
       M0/M2 的十个 env；`.env.example` 与 `docs/deploy-vps.md` 第 8/9 节写了 Tunnel、Access、NapCat 的步骤；
     - 冒烟 560（新增 auth/bot 两节：五种身份判定、会话签名、白名单、`/status` 与 `/approve` 走假 api）。
     - **未做**：真 Tunnel + Access 端到端、真 NapCat 登录与收发、CF 跨境延迟实测。
+    - M1 的实施步骤已拆成 `docs/checklist-m1.md`：前置检查 → 装 cloudflared → 建 Tunnel → 配 Access →
+      接线 → F1–F6 六条验收 → 失败速查。租到机器后按它逐条勾选，不用再回来读本节。
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：

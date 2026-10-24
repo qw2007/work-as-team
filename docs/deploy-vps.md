@@ -175,6 +175,9 @@ scp -r root@<公网IP>:/root/work-as-team/tasks ./vps-tasks
 从这一版起 8010 **只绑 127.0.0.1**，公网入口只有 Tunnel 一条。裸端口暴露时
 `/api/kill` 是一个不需要登录的真按钮。
 
+> 逐条可勾选的执行清单在 [`docs/checklist-m1.md`](checklist-m1.md)：前置检查、装 cloudflared、
+> 建 Tunnel、配 Access、接线、六条验收与失败速查。
+
 ```bash
 # 宿主机（不是容器里）
 curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
