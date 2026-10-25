@@ -117,7 +117,7 @@ journalctl -u cloudflared -n 30 --no-pager | grep -i "registered\|error"
   - Application name：`wat`
   - Application domain：`wat.<你的域名>.com`（如果要覆盖整个域，用 `*.` 也行，但这里建议只绑定这台）
 - [ ] 在 **Policies** 里加一条，动作 `Allow`：
-  - Include → `Emails` → 你的邮箱（例如 `Wang.qian_@outlook.com`）——**只放这一个，别放 Everyone**。
+  - Include → `Emails` → 你的邮箱（例如 `Wang.qian__@outlook.com`）——**只放这一个，别放 Everyone**。
 - [ ] 保存后，在应用 **Overview** 页底部复制 **Application Audience (AUD)**：
 
 ```

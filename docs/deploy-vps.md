@@ -191,7 +191,7 @@ cloudflared tunnel run --token <tunnel-token> # 或按官方文档装成 systemd
 ```
 
 Zero Trust → Access → Applications：新建 self-hosted 应用，域名 `wat.<你的域名>.com`，
-策略只放你的邮箱（`Wang.qian_@outlook.com`）。它的 Application Audience (AUD) 填进 `.env`：
+策略只放你的邮箱（`Wang.qian__@outlook.com`）。它的 Application Audience (AUD) 填进 `.env`：
 
 ```bash
 CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
