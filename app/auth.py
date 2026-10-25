@@ -146,6 +146,22 @@ def bot_token_ok(token: str | None) -> bool:
     )
 
 
+def bot_header_token(headers) -> str | None:
+    """从请求头取 bot 令牌。
+
+    NapCat 的「HTTP 上报」只会带 `Authorization: Bearer <token>`；本项目的
+    `bot_onebot.HttpApi` 调自己的接口时带 `X-Bot-Token`。两个都认，否则要么
+    上报被拒、要么自己人进不来。
+    """
+    token = headers.get(BOT_HEADER)
+    if token:
+        return str(token)
+    authz = str(headers.get("authorization") or "")
+    if authz.lower().startswith("bearer "):
+        return authz[7:].strip() or None
+    return None
+
+
 def _is_local(host: str | None) -> bool:
     return str(host or "").split(":")[0] in LOCAL_HOSTS
 
@@ -246,7 +262,7 @@ def public(path: str) -> bool:
 
 
 __all__ = [
-    "ACCESS_HEADER", "BOT_HEADER", "COOKIE", "Identity", "SESSION_TTL",
+    "ACCESS_HEADER", "BOT_HEADER", "COOKIE", "Identity", "SESSION_TTL", "bot_header_token",
     "actor_for", "bot_token_ok", "check_password", "hash_password", "identify",
     "make_session", "password_configured", "public", "read_session", "verify_password",
 ]
