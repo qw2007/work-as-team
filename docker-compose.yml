@@ -23,6 +23,12 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    # 日志轮转：宿主机不配 daemon 级日志上限时，json-file 会无限长。10m × 3 份够查问题。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-wat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
@@ -54,6 +60,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # 日志轮转：宿主机不配 daemon 级日志上限时，json-file 会无限长。10m × 3 份够查问题。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # 只做分布式锁与缓存。规格 §4 的冻结修正删掉了「Redis 承载事件流」那句
     # 自相矛盾的表述——事件与 span 留在 PostgreSQL。
     # --save "" 关掉 RDB 落盘：这里的每一个键都是可重建的。
@@ -85,6 +97,12 @@ services:
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
+    # 日志轮转：宿主机不配 daemon 级日志上限时，json-file 会无限长。10m × 3 份够查问题。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # --num_workers 1：§5 只给了 400MB，多进程会各自复制一份内存。
     command:
       - --config
@@ -163,6 +181,12 @@ services:
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped
+    # 日志轮转：宿主机不配 daemon 级日志上限时，json-file 会无限长。10m × 3 份够查问题。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
       REDIS_URL: redis://redis:6379/0
