@@ -1348,6 +1348,66 @@ finally:
             os.environ[key] = value
 print("ok  auth         口令/会话/Access/bot/回环五种身份判得清，认证身份会覆盖自称")
 
+# Access JWT 真的验签（M0 的 F5 反证）：生成一把 RSA，伪造/错 aud 都不认。
+import base64 as _b64mod  # noqa: E402
+import json as _jsonmod  # noqa: E402
+import os as _os  # noqa: E402
+import time as _time  # noqa: E402
+
+from cryptography.hazmat.primitives import hashes as _hashes  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import padding as _padding, rsa as _rsa  # noqa: E402
+
+_key = _rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_nums = _key.public_key().public_numbers()
+
+
+def _b64u(data: bytes) -> str:
+    return _b64mod.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+_jwks = {"kid-test": {"kty": "RSA",
+                      "n": _b64u(_nums.n.to_bytes((_nums.n.bit_length() + 7) // 8, "big")),
+                      "e": _b64u(_nums.e.to_bytes((_nums.e.bit_length() + 7) // 8, "big"))}}
+
+
+def _sign(head: dict, body: dict) -> str:
+    ph = _b64u(_jsonmod.dumps(head).encode())
+    pb = _b64u(_jsonmod.dumps(body).encode())
+    sig = _key.sign(f"{ph}.{pb}".encode(), _padding.PKCS1v15(), _hashes.SHA256())
+    return f"{ph}.{pb}.{_b64u(sig)}"
+
+
+_saved = {k: _os.environ.get(k) for k in ("CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD")}
+_os.environ["CF_ACCESS_TEAM_DOMAIN"] = "test.cloudflareaccess.com"
+_os.environ["CF_ACCESS_AUD"] = "aud-test"
+_orig_keys = auth._access_keys
+auth._access_keys = lambda team: _jwks  # type: ignore[assignment]
+try:
+    _now = int(_time.time())
+    _good = _sign({"alg": "RS256", "kid": "kid-test"},
+                  {"aud": "aud-test", "email": "me@example.com", "exp": _now + 300})
+    _headers = {"cf-access-authenticated-user-email": "me@example.com",
+                "cf-access-jwt-assertion": _good}
+    check(auth._access_email(_headers) == "me@example.com", "签名正确的 Access JWT 认得出邮箱")
+    _bad_aud = _sign({"alg": "RS256", "kid": "kid-test"},
+                     {"aud": "another-app", "email": "me@example.com", "exp": _now + 300})
+    check(auth._access_email({**_headers, "cf-access-jwt-assertion": _bad_aud}) == "",
+          "aud 不是本应用 → 不认")
+    _expired = _sign({"alg": "RS256", "kid": "kid-test"},
+                     {"aud": "aud-test", "email": "me@example.com", "exp": _now - 10})
+    check(auth._access_email({**_headers, "cf-access-jwt-assertion": _expired}) == "", "过期 JWT 不认")
+    check(auth._access_email({**_headers, "cf-access-jwt-assertion": "a.b.c"}) == "", "伪造 JWT 不认")
+    check(auth._access_email({"cf-access-authenticated-user-email": "me@example.com"}) == "",
+          "只有邮箱头、没有签名 JWT 不认")
+finally:
+    auth._access_keys = _orig_keys  # type: ignore[assignment]
+    for _k, _v in _saved.items():
+        if _v is None:
+            _os.environ.pop(_k, None)
+        else:
+            _os.environ[_k] = _v
+print("ok  access       真 RSA 验签：好的认、换 aud 不认、过期不认、伪造不认、没 JWT 不认")
+
 # --- 22. OneBot 适配层（M2） ----------------------------------------------------
 # 纯函数 + 注入的假 api：不连 NapCat、不花钱。白名单是这里唯一的成本闸门。
 from app import bot_onebot  # noqa: E402
