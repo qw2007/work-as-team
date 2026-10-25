@@ -966,11 +966,12 @@ print("ok  docs          DOC1–DOC8 八份模板都能严格渲染，导出与�
 # --- 17. 通知分发 MON6（D8） ---------------------------------------------------
 # 这一节钉住三件事：系统认识哪些渠道、没配凭据时那一行是 `skipped` 而不是不写、
 # 以及页面拿到的说明里不许出现凭据。
-check(tuple(notify.CHANNELS) == ("web", "telegram"), "MON6 认识 web 与 telegram 两个渠道")
-check(notify.channels() == ["web", "telegram"], "channels() 是「认识的」，不是「能用的」")
+check(tuple(notify.CHANNELS) == ("web", "telegram", "qq"), "MON6 认识 web / telegram / qq 三个渠道")
+check(notify.channels() == ["web", "telegram", "qq"], "channels() 是「认识的」，不是「能用的」")
 check(notify.channels() is not notify.channels(), "channels() 返回副本，调用方改不坏模块状态")
 
-saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")}
+saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+                                        "BOT_ALLOWED_QQ", "NAPCAT_API_URL")}
 try:
     for key in saved:
         os.environ.pop(key, None)
@@ -978,12 +979,14 @@ try:
     check(empty["telegram"]["ok"] is False, "没配时 telegram.ok 必须是 False")
     check("没配" in empty["telegram"]["detail"], "没配时要说清是没配，不是『正常』")
     check(empty["enabled"] == ["web"], "没配时只有 web 能投递")
+    check(empty["qq"]["ok"] is False and "BOT_ALLOWED_QQ" in empty["qq"]["detail"],
+          "没配白名单时 qq 渠道必须说清缺哪一项")
 
     os.environ["TELEGRAM_BOT_TOKEN"] = "123456:AAH-secret-token"
     os.environ["TELEGRAM_CHAT_ID"] = "9988776655"
     full = notify.state()
     check(full["telegram"]["ok"] is True, "两个都配了才 ok")
-    check(full["enabled"] == ["web", "telegram"], "配好之后 telegram 才进 enabled")
+    check(full["enabled"] == ["web", "telegram"], "只配了 telegram 时 qq 不能混进 enabled")
     check(full["telegram"]["target"] == "…6655", "chat id 只留后四位")
     blob = json.dumps(full, ensure_ascii=False)
     check("AAH-secret-token" not in blob, "页面上的说明里不许出现 bot token")
@@ -993,6 +996,22 @@ try:
     half = notify.state()
     check(half["telegram"]["ok"] is False and "只配了一半" in half["telegram"]["detail"],
           "只配一半必须说出来，而不是当作已配置")
+
+    # qq 渠道：白名单里有号 + NapCat 地址在，才算能投递。只配一半仍要说清缺什么。
+    os.environ["BOT_ALLOWED_QQ"] = "100000000,10001"
+    os.environ["NAPCAT_API_URL"] = "http://napcat:3000"
+    qq = notify.state()
+    check(qq["qq"]["ok"] is True, "白名单 + NapCat 地址都在时 qq 才能投递")
+    check("qq" in qq["enabled"], "配好之后 qq 进 enabled")
+    check(qq["qq"]["target"] == "…1158", "QQ 号也只留后四位")
+    check("100000000" not in json.dumps(qq, ensure_ascii=False),
+          "白名单里的号不许原样出现在页面说明里")
+    check(notify._qq_target() == "100000000", "推给白名单里的第一个号，不是全部")
+
+    os.environ.pop("NAPCAT_API_URL", None)
+    half_qq = notify.state()
+    check(half_qq["qq"]["ok"] is False and "NAPCAT_API_URL" in half_qq["qq"]["detail"],
+          "QQ 只配一半（缺 NapCat 地址）也要说出来")
 finally:
     for key, value in saved.items():
         if value is None:
@@ -1000,8 +1019,8 @@ finally:
         else:
             os.environ[key] = value
 check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
-check(notify.channels() == ["web", "telegram"], "恢复现场后渠道清单不变")
-print("ok  notify       web + telegram 两个渠道，没配时是 skipped，凭据不进页面")
+check(notify.channels() == ["web", "telegram", "qq"], "恢复现场后渠道清单不变")
+print("ok  notify       web + telegram + qq 三个渠道，没配时是 skipped，凭据不进页面")
 
 # --- 18. 评测：口径与盲 A/B（D9） ---------------------------------------------
 # 这一节测的是**算法**，不是数据：真账本里有多少任务、花过多少钱都不是断言对象

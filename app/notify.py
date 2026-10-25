@@ -4,6 +4,9 @@ D7 只有 `web` 一个渠道——页面本身就是通知：告警落在 `alert
 D8 加了第二个渠道：Telegram。它和 `web` 的区别只有一个——**人不在页面前的时候，
 它还能找到人**。
 
+M3 之后加了第三个渠道：`qq`（NapCat 私聊）。它不是新机制，是把同一段「找到人」
+的代码换一个出口——`bot_onebot.send` 已经在那儿了，retcode 也已经校验过。
+
 三条纪律：
 
 1. **没配也留一行，状态是 `skipped`。** 一张只写「已发送」的通知表，和一个根本
@@ -26,18 +29,34 @@ import os
 import urllib.error
 import urllib.request
 
-from . import db
+from . import bot_onebot, db
 
 TELEGRAM_TIMEOUT_S = 10.0
 TEXT_LIMIT = 3500
 API = "https://api.telegram.org/bot%s/sendMessage"
 
 # 系统认识的全部渠道。**不是**「能用的渠道」——能用的那个由 `enabled()` 回答。
-CHANNELS = ("web", "telegram")
+CHANNELS = ("web", "telegram", "qq")
 
 
 def _telegram_ready() -> bool:
     return bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
+
+
+def _qq_target() -> str:
+    """告警推给谁：白名单里的**第一个** QQ 号。
+
+    只推私聊、只推一个人——告警是「叫你」用的，不是广播。群里必须 @ 机器人才回，
+    告警不该反过来打破那条纪律（一次告警在群里 @ 你，和广告没区别）。
+    `ponytail:` 不按人轮换也不看在线状态，多号需求出现时再说。
+    """
+    qqs = [x.strip() for x in os.environ.get("BOT_ALLOWED_QQ", "").split(",") if x.strip()]
+    return qqs[0] if qqs else ""
+
+
+def _qq_ready() -> bool:
+    """能推 QQ 的条件：有人可推 ＋ NapCat 的 HTTP 地址在。token 可以空（内网无鉴权）。"""
+    return bool(_qq_target() and os.environ.get("NAPCAT_API_URL"))
 
 
 def channels() -> list[str]:
@@ -47,7 +66,11 @@ def channels() -> list[str]:
 
 def enabled() -> list[str]:
     """真的能投递的渠道。`web` 永远在——它不需要任何凭据。"""
-    return ["web"] + (["telegram"] if _telegram_ready() else [])
+    return (
+        ["web"]
+        + (["telegram"] if _telegram_ready() else [])
+        + (["qq"] if _qq_ready() else [])
+    )
 
 
 def state() -> dict:
@@ -60,6 +83,13 @@ def state() -> dict:
         detail = "只配了一半：" + ("缺 TELEGRAM_CHAT_ID" if token else "缺 TELEGRAM_BOT_TOKEN")
     else:
         detail = "没配 Telegram，告警只落在第 ④ 页"
+    qq = _qq_target()
+    if _qq_ready():
+        qq_detail = "已配置（NapCat 在线与否由投递结果决定）"
+    elif qq:
+        qq_detail = "缺 NAPCAT_API_URL"
+    else:
+        qq_detail = "没配 BOT_ALLOWED_QQ，告警不会推到 QQ"
     return {
         "channels": channels(),
         "enabled": enabled(),
@@ -67,6 +97,11 @@ def state() -> dict:
             "ok": token and bool(chat),
             "detail": detail,
             "target": ("…" + chat[-4:]) if chat else None,
+        },
+        "qq": {
+            "ok": _qq_ready(),
+            "detail": qq_detail,
+            "target": ("…" + qq[-4:]) if qq else None,
         },
     }
 
@@ -95,6 +130,24 @@ def _post(text: str) -> tuple[str, str]:
         return "failed", f"{type(exc).__name__}: {exc}"
 
 
+def _post_qq(text: str) -> tuple[str, str]:
+    """发一条 QQ 私聊。返回 (status, note)。
+
+    不自己拼 HTTP：`bot_onebot.send` 已经会校验 `retcode`——NapCat 是「HTTP 200 ＋
+    retcode≠0」报错，自己写一份就会把「没发出去」记成 `sent`，而那正是这张表最没用的一种谎。
+    """
+    try:
+        bot_onebot.send(
+            os.environ["NAPCAT_API_URL"],
+            os.environ.get("NAPCAT_TOKEN", ""),
+            {"kind": "private", "qq": _qq_target(), "group": ""},
+            text[:TEXT_LIMIT],
+        )
+    except Exception as exc:  # noqa: BLE001 —— 投递失败只写一行，不影响告警成立
+        return "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
+    return "sent", "NapCat retcode 0"
+
+
 def dispatch(alert_id: int, message: str, *, severity: str = "warn") -> list[dict]:
     """把一个告警投递到所有渠道，每个渠道写一行 `notifications`。
 
@@ -102,21 +155,30 @@ def dispatch(alert_id: int, message: str, *, severity: str = "warn") -> list[dic
     """
     text = f"[{severity}] {message}"
     target = (os.environ.get("TELEGRAM_CHAT_ID") or "")[-4:] or None
+    qq = _qq_target()
+    targets = {"telegram": target, "qq": (qq[-4:] if qq else None)}
     ready = _telegram_ready()
+    qq_ready = _qq_ready()
     rows = []
     for channel in channels():
         if channel == "web":
             status, note = "sent", message
-        elif not ready:
-            status, note = "skipped", "没配 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID"
-        else:
-            status, note = _post(text)
+        elif channel == "telegram":
+            if not ready:
+                status, note = ("skipped", "没配 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
+            else:
+                status, note = _post(text)
+        else:  # qq
+            if not qq_ready:
+                status, note = ("skipped", "没配 BOT_ALLOWED_QQ / NAPCAT_API_URL")
+            else:
+                status, note = _post_qq(text)
         db.add_notification(
             alert_id=alert_id,
             channel=channel,
             status=status,
             note=note,
-            target=target if channel == "telegram" else None,
+            target=targets.get(channel),
         )
         rows.append({"channel": channel, "status": status, "note": note})
     return rows
