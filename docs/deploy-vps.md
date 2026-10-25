@@ -240,3 +240,28 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
    clone 的话服务器必须能进内网。这件事不定，后面 `git pull` 会失败。
 2. **用哪个模型档**：`config/litellm.yaml` 决定四个档位各打哪个模型。服务器上跑真任务会花真钱，
    建议第一次只跑 `e2e_sandbox.py`（不花钱）与 `e2e_task.py`（一次），确认链路通了再放开。
+
+### 8.1 实测记录与两个坑（2026-10-25）
+
+真机上按 `docs/checklist-m1.md` 走完一遍的事实：
+
+- 域名 `example.com` → NS 改成 CF 给的 `diva/simon.ns.cloudflare.com`，几分钟后生效（`dig NS example.com` 可确认）。
+- `cloudflared` 走 **apt 仓库**装（`pkg.cloudflare.com`）：GitHub release 直链在这台机器上 60 秒超时，apt 反而秒下；版本 2026.10.3。
+  `cloudflared tunnel login` 给的授权 URL 用本机浏览器打开即可，**不需要在本机装 cloudflared**。
+- tunnel 名 `wat`；`request access` → `route dns wat panel.example.com`；ingress 写在 `/etc/cloudflared/config.yml`
+  （`service: http://127.0.0.1:8010`），`cloudflared service install` 起来后 systemd 里是 `active (running)`。
+- Access 应用只允许指定邮箱；未登录访问域名会先跳到 `<team>.cloudflareaccess.com` 的登录页。
+
+**坑 1：Access 认的「你」是登录时用的那个邮箱，不是你在 CF 控制台的账号邮箱。**
+
+用 GitHub 登录 Cloudflare 控制台时，Access 登录页的 `Sign in with Cloudflare` 返回的是 **CF 账号邮箱**（例如 `abc@qq.com`），
+策略里只放 outlook 地址就会 `That account does not have access.`。两种修法：策略里把两个邮箱都放进 Include；
+或者改用 **One-time PIN** 登录（Zero Trust → Settings → Authentication → Login methods），输策略里的那个邮箱。
+
+**坑 2：`CF_ACCESS_AUD` 填了之后，应用会真验 RS256；镜像里缺 `cryptography` 时验签会静默失败。**
+
+现象极有迷惑性：Access 登录成功，但一进站点又被弹回 `/login`；日志只有一行 `Cloudflare Access JWT 校验失败`
+（`ModuleNotFoundError: No module named 'cryptography'` 被同一层 except 吃掉）。修法见提交 `dc13005`：
+`requirements.txt` 补 `cryptography`，冒烟加真 RSA 验签（换 aud / 过期 / 伪造 / 缺 JWT 都必须拒）。
+
+**坑 3（文档自身）：F3 验收 SQL 原来写的是 `decisions.note`，实际列名是 `reason`。** 已在 `docs/checklist-m1.md` 改掉。

@@ -300,7 +300,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
     - compose：8010 只绑回环、`napcat` 服务进 `profile: bot`（默认 `up` 不拉 1GB 镜像）、新增
       M0/M2 的十个 env；`.env.example` 与 `docs/deploy-vps.md` 第 8/9 节写了 Tunnel、Access、NapCat 的步骤；
     - 冒烟 572（新增 auth/bot 两节：五种身份判定、会话签名、白名单、`/status`、`/approve`、`/kill`、`/resume`、`/schedules` 走假 api）。\n    - bot 命令补齐到能远程运维：`/status`、`/tasks`、`/task`、`/approve`、`/reject`、`/kill <id>`（插 task 级旗子）、\n      `/resume <id>`（按任务号找生效旗子再撤销）、`/schedules`（开关与下次触发）。端点鉴权实测：无 token/错 token → 401，\n      对的 token + 已解析事件 → 200（NapCat 不在时返回 `回复发送失败`，不重试）。
-    - **未做**：真 Tunnel + Access 端到端、真 NapCat 登录与收发、CF 跨境延迟实测。
+    - 真 Tunnel + Access 端到端已在 **2026-10-25** 打通（证据在第九节）；**未做**：真 NapCat 登录与收发、CF 跨境延迟实测。
     - **M1 已真机打通**（2026-10-25）：`panel.example.com` → Cloudflare Tunnel → `127.0.0.1:8010`，Access 应用只放
       `Wang.qian__@outlook.com`；`CF_ACCESS_AUD` 填进 `.env` 后应用开始真验 RS256。踩到的坑：
       `requirements.txt` 漏 `cryptography`，验签分支每次抛 ModuleNotFoundError、被同一层 `except` 吃掉，
@@ -332,7 +332,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
   触屏与「软键盘顶起」用 CDP 触摸事件 + 420px 视口近似验过——**近似，不是真机**。
 - 多实例闸门：租约抢不到的一轮确认为「备用」且不触发（e2e 里两轮扫描验证计数不变）。
 - **CI（2026-10-24）**：.github/workflows/ci.yml 只跑冒烟：构建 app 镜像（gha 缓存）、cp .env.example .env、起 postgres/redis、用**网关不可达**的 LITELLM_BASE_URL=http://127.0.0.1:9 跑 `tests/test_smoke.py`（本地等价命令实跑 PASS 511 checks，证明不依赖 litellm）；沙箱矩阵与付费 e2e 不进 CI。
-- **Kaggle 模板的骨架真跑过**（2026-10-22，任务 #61–#64，≈$0.17）：六阶段、九个门禁、人工出口
+- **M1 公网入口真机打通（2026-10-25）**：panel.example.com → Cloudflare Tunnel → 127.0.0.1:8010；Access\n  登录后应用真验 RS256（cryptography 依赖是那次抓到的真 bug），写操作的身份进 decisions.actor\n  （实测 owner@example.com）；源站 8010 从公网不可达。明细见第九节。\n- **Kaggle 模板的骨架真跑过**（2026-10-22，任务 #61–#64，≈$0.17）：六阶段、九个门禁、人工出口
   都按数据走；Q1 被模型在 5 轮内修到通过，Q2 只差两个 lint 错误时循环次数用尽；`gate` 升级到
   人工审批点时验收脚本真的停下来等人。
 - **Kaggle 模板走到「全绿」**（2026-10-24，任务 #70，$0.0791）：`experiment` 新增门禁 Q10 在沙箱里
@@ -355,7 +355,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - **换会话、重装、冷启动这条路径**——2026-10-21 做过一次只读演练（新会话只读 `AGENTS.md` ＋ 本文件，
   按第三节实跑），结论「差一点」：开工清单能跑通，但状态表自引用、首页没有心跳、⑧ 日程管理缺口
   这三处会让人先考古半小时。前两处已在本轮改掉，第三处的日程已补、真机触屏与浏览器矩阵仍缺。
-- **真机触屏 / 软键盘、Firefox / Safari**。触屏与 420px 键盘视口是 CDP 模拟，Safari 的
+- **真 NapCat（M3）登录与收发**：应用侧 OneBot 适配层与 /api/bot/onebot 鉴权已实测，但还没让真的 QQ 号登录、\n  也没跑过「发一条消息 → 回一条状态」。\n- **真机触屏 / 软键盘、Firefox / Safari**。触屏与 420px 键盘视口是 CDP 模拟，Safari 的
   事件模型与 iOS 键盘顶起行为没验过。
 - **模板作者的手工纪律**：`replaces:` 只是声明，加载期只校验它指向的阶段 id 存在，
   说真话靠人。
@@ -375,3 +375,35 @@ compaction replay，**会话级粘住**，只有新会话能解除）。
 它只在两种时候更新：**交付路线新增一个阶段之后**、**又踩到一个环境坑之后**。
 改的时候保持第一节的「先读什么」和第三节的「开工清单」可用——那两节是这份文档的
 全部价值；其余部分宁可删掉，也不要写一段没人验证过的推测。
+
+## 九、M1 公网入口验收（2026-10-25）
+
+一句话：https://panel.example.com → Cloudflare Tunnel → 127.0.0.1:8010；Access 登录过的人才能进；进站后的写操作在账本里记的是 Access 邮箱。
+
+事实清单（都可复核）：
+
+- 域名 example.com，NS 已改到 CF（diva/simon.ns.cloudflare.com）；站点 panel.example.com。
+- Team domain：example-team.cloudflareaccess.com；tunnel 名 wat，id 72e0a31-179a-4a2f-aa82-d30227318422。
+- cloudflared 2026.10.3，systemd ctive (running)，ingress 在 /etc/cloudflared/config.yml（service: http://127.0.0.1:8010）。
+- .env 里的 CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD / SECRET_KEY / WEB_USER / WEB_ACTOR / WEB_PASSWORD 只在服务器上，没进仓库。
+
+验收（对着 docs/checklist-m1.md F1–F6 走）：
+
+| 项 | 结果 / 证据 |
+| --- | --- |
+| F1 未登录被 Access 拦 | 无痕窗口打开域名 → 跳 <team>.cloudflareaccess.com 登录页 |
+| F2 登录后进站 | 登录后回到面板，**没有再弹应用自己的 /login**（Access 头优先于口令门） |
+| F3 身份进账本 | decisions #44：kind=resume、ctor=owner@example.com、eason=恢复 task 5 |
+| F4 源站不对公网开放 | 本机 Test-NetConnection 121.196.169.10:8010 = False（超时） |
+| F5 只认签名头 | 本地真 RSA 验签冒烟：坏 aud / 过期 / 伪造 / 缺 JWT 全部拒（	ests/test_smoke.py 第 22 节） |
+| F6 Access 日志 | 留给用户在 Zero Trust → Logs → Access 里自查 |
+
+踩到的三个坑（修法都已落地）：
+
+1. **Access 认的是「登录时输入的邮箱」**，不是 CF 控制台账号邮箱。用 GitHub 登录 CF 的人，Sign in with Cloudflare 返回的是 CF 账号邮箱（owner@example.com），策略只放 outlook 地址就会 That account does not have access.——策略里两个邮箱都放，或改用 One-time PIN。
+2. **cryptography 缺依赖**：CF_ACCESS_AUD 填了后验签报 ModuleNotFoundError，被同一层 xcept 吞掉，表现是「Access 登录成功又弹回 /login」。已补依赖并加真 RSA 冒烟（dc13005）。
+3. **文档自坑**：F3 的验收 SQL 写的 decisions.note 不存在，实际列名是 eason；已在清单里改掉。
+
+成本后遗症：验收时把一条脏任务（#5）恢复并跑到了 deliver，花掉 $0.0500；已急停（cancels #2 生效中，任务 cancelled）。
+
+未做：F6 的日志自查、真实 SSH/公网延迟实测、真 NapCat 登录与收发（M3）。
