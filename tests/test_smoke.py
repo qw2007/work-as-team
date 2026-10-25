@@ -1318,6 +1318,12 @@ try:
           "错的 bot token 不构成任何身份（除回环外没人能靠自报进门）")
     check(auth.bot_token_ok("中文令牌") is False, "非 ASCII token 只返回 False，不抛 TypeError")
 
+    check(auth.bot_header_token({auth.BOT_HEADER: "bot-secret"}) == "bot-secret",
+          "X-Bot-Token 直接取")
+    check(auth.bot_header_token({"authorization": "Bearer bot-secret"}) == "bot-secret",
+          "NapCat 上报只带 Authorization: Bearer，也认")
+    check(auth.bot_header_token({"authorization": "Basic x"}) is None
+          and auth.bot_header_token({}) is None, "别的头和空头都不算令牌")
     session = auth.identify(fake_request(cookies={auth.COOKIE: token}))
     check(session is not None and session.kind == "session", "会话 cookie → session 身份")
     check(auth.identify(fake_request()) is None, "外网、无凭据 → 未登录")

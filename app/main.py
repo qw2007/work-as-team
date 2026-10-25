@@ -287,7 +287,7 @@ def api_bot_onebot(request: Request, event: dict = Body(...)):
     事件不是消息、发信人不在白名单时返回 200 空处理：给 NapCat 一个 4xx 只会让它
     重试，而重试一条群聊广告没有意义。
     """
-    if not auth.bot_token_ok(request.headers.get(auth.BOT_HEADER)):
+    if not auth.bot_token_ok(auth.bot_header_token(request.headers)):
         raise HTTPException(401, "bot token 不对")
     ev = bot_onebot.parse_event(event)
     if ev is None:
