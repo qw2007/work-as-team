@@ -146,6 +146,17 @@ def bot_token_ok(token: str | None) -> bool:
     )
 
 
+def signature_ok(secret: str, raw: bytes, header: str | None) -> bool:
+    """OneBot 11 的 HTTP 签名：`X-Signature: sha1=<hex(hmac_sha1(body, token))>`。
+
+    NapCat 的 HTTP 上报实测**只发 `X-Self-ID` + `X-Signature`**，不带任何 Bearer
+    头（2026-10-25 01:50 UTC 抓到的真实请求）。只认令牌头会永远 401。
+    """
+    if not secret or not header:
+        return False
+    want = "sha1=" + hmac.new(secret.encode(), raw or b"", hashlib.sha1).hexdigest()
+    return hmac.compare_digest(str(header).strip().lower(), want.lower())
+
 def bot_header_token(headers) -> str | None:
     """从请求头取 bot 令牌。
 
@@ -156,9 +167,10 @@ def bot_header_token(headers) -> str | None:
     token = headers.get(BOT_HEADER)
     if token:
         return str(token)
-    authz = str(headers.get("authorization") or "")
+    authz = str(headers.get("authorization") or "").strip()
     if authz.lower().startswith("bearer "):
         return authz[7:].strip() or None
+    return None
     return None
 
 
