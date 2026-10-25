@@ -49,6 +49,19 @@ tar -xzf /root/backups/config-<时间戳>.tgz -C .
 docker compose up -d --force-recreate app   # .env 变了必须重建容器
 ```
 
+### 恢复演练记录（2026-10-25 真做过一次）
+
+`ash
+# 临时库恢复，不碰生产
+docker compose exec -T postgres psql -U wat -d postgres -c "create database wat_restore_test owner wat;"
+docker compose exec -T postgres pg_restore -U wat -d wat_restore_test --no-owner < /root/backups/wat-<时间戳>.dump
+# 对行数：tasks/events/runs/decisions/schedules/cancels
+`
+
+结果：tasks 6=6、runs 54=54、decisions 47=47、cancels 2=2、schedules 0=0；
+events 生产 464 / 恢复 463 —— 差的 1 条是备份之后新产生的，属预期。
+配置包解压后 .env 与服务器逐字节相同。测完删掉临时库。
+
 ## 2. 日志
 
 - `docker compose logs -f app` / `litellm` / `postgres`，按服务看。
