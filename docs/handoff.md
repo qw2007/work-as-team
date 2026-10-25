@@ -438,3 +438,33 @@ eason；已在清单里改掉。
    同时 `bot_onebot.send()` 补 retcode 校验，避免「NapCat 拒发但 HTTP 200」被当成功。
 
 限制：NapCat 重启 → 登录态失效 → 重新扫码；扫码链接 2–3 分钟过期。
+
+## 十一、Kaggle 真数据真提交（D16，2026-10-25）
+
+一句话：用真实 Kaggle 数据（Titanic）把六阶段跑到 `done`，且提交文件由门禁生成并真提交成功。
+
+事实清单：
+
+- 数据：`data/train.csv`（891 行，目标列 `Survived`）/ `data/test.csv`（418 行），放在 `workspaces/task-76/data/`。
+- **新增两条门禁**（`config/gates.yaml`）：`Q11` 生成提交物（沙箱里跑 `src/train.py`，落 `reports/submission.csv`）、
+  `Q12` 校验形状（两列、0/1 标签、至少一行）。`templates/kaggle.yaml` 的 `submit` 阶段改成
+  `gates: [Q11, Q12, no-lb-read, Q8]`，`workspace.ro` 加 `data`。
+- 任务 #76：六阶段 `done`，`$0.0774`；提交阶段门禁记录 `Q11 exit=0 wrote 418 rows`、
+  `Q12 exit=0 submission ok 418 rows`、`no-lb-read exit=0`、`Q8 pass`、`Q9 pass`。
+- **真提交**：`reports/submission.csv` 上传 Kaggle `titanic`，ref `57633702`，public **0.77511**；
+  对照人工补跑的 #73 产物 ref `57632440`，public 0.76794。
+- 为什么原来会失败（任务 #73）：提交阶段没有任何门禁运行 `src/train.py`，`submission.csv` 不存在，
+  模型如实写「未验证」→ `Q9` 把它当隐瞒判失败。**诚实被扣分，根因是没有可核实的对象。**
+
+踩到的两个坑（都已修）：
+
+1. **Q11 的假设路径错了**：在门禁沙箱里模型把 CSV 写进 `reports/`（不是 `/work/submission.csv`），
+   第一版 `shutil.copyfile('submission.csv', ...)` 直接 `FileNotFoundError`。改为「根目录有就拷，
+   否则要求 `reports/submission.csv` 已存在」，两种写法都收。
+2. **模型自写的测试 fixture 缺列**：任务 #74 在 `experiment` 循环 8 轮，`Q4` 一直 `KeyError: 'Pclass'`——
+   `tests/_tiny_frame()` 只造了 Sex/SibSp/Parch，`add_features` 却要用 Pclass。解法不是改代码，
+   是把**真实列名写进任务简报**（PassengerId, Survived, Pclass, Name, Sex, Age, SibSp, Parch, Ticket, Fare, Cabin, Embarked），
+   并在简报里要求 fixture 含所有用到的列；任务 #75 之后 `experiment` 在一轮预算内通过。
+
+未验证：自动提交（现在仍需人工用 `kaggle competitions submit` 上传；OAuth token 只在本机）、
+多竞赛切换（Q12 的形状断言是二分类提交的通用形，回归/多分类要另写）。

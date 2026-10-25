@@ -184,3 +184,19 @@ docker compose up -d --force-recreate litellm
   标准库 `urllib` 够了；为了接一个单账号 bot 往 app 的依赖里塞一个 websocket 客户端不值。
 - **代价**：8010 只绑 127.0.0.1，经端口映射进来的本机浏览器也要先登录；`.env` 必须
   有 `WEB_PASSWORD`（或 hash）与 `SECRET_KEY`；多了 `python-multipart` 一个依赖。
+
+## 真 Kaggle 数据与真提交（D16）
+
+原来 `kaggle` 模板能跑到 `submit`，但那次「提交」是空的：`submit` 阶段只有 `no-lb-read` 与评审，
+**没有任何门禁去运行 `src/train.py`**，`submission.csv` 根本不存在。任务 #73 的结局很说明问题——
+模型如实写「提交物未验证」，`Q9` 判它失败；诚实被扣分，根因不是模型不老实，而是评审没有可核实的对象。
+
+改法是把提交物变成**门禁的产物**：`Q11` 在沙箱里跑训练脚本、把 CSV 落到 `reports/submission.csv`；
+`Q12` 只断言一眼可见的形状（两列、标签 0/1、至少一行）；评审与泄漏扫描排在它们之后。
+代价是提交阶段多了两条命令门禁、`data/` 要以只读挂进提交阶段、跑一轮约 $0.08。
+
+实测（任务 #76，2026-10-25）：六阶段 `done`，`Q11 wrote 418 rows`、`Q12 submission ok 418 rows`，
+产物上传到真实 `titanic` 竞赛，ref `57633702`，public **0.77511**（人工补跑的旧产物是 0.76794）。
+
+两道门禁的假设各错过一次，都记在交接文档第十一节：门禁沙箱里模型把 CSV 写进 `reports/` 而不是工作区根；
+模型自写的测试 fixture 缺 `Pclass`，`experiment` 循环 8 轮都过不了 `Q4`——把真实列名写进简报后一轮通过。
