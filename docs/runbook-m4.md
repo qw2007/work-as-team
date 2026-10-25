@@ -106,3 +106,48 @@ docker compose exec -T postgres psql -U wat -d wat -c "select count(*), max(ts) 
 - 只停栈：`docker compose --profile bot stop`（**同时保 NapCat 登录态**：`restart` 会丢，`stop → start` 也会丢，重建更会）。
 - 释放机器前：先跑一次 `INCLUDE_WORKSPACES=1 scripts/backup.sh`，把 `/root/backups` 拷回本机。
 - 阿里云按量付费实例释放后**公网 IP 会变**；域名走 Tunnel，不受影响。
+
+## 6. 异地备份（OSS，30 天保留）
+
+本地备份和数据在同一块盘上；机器释放或盘坏，备份跟着没。这一节把 `/root/backups` 往 OSS 放一份。
+
+### 6.1 控制台一次性准备（约 5 分钟）
+
+1. OSS → 创建 Bucket：名称如 `wat-backup-xxxx`、地域**华东 1（杭州）**（与 ECS 同地域，走内网免费不计流量）、
+   存储类型「标准」、读写权限「私有」、不开静态网站/CDN。
+2. RAM 控制台 → 用户 → 创建用户（访问方式勾 **OpenAPI 调用**）→ 记下 `AccessKeyId` / `AccessKeySecret`（Secret 只显示一次）。
+3. 给这个用户建**自定义策略**（JSON 粘贴进去，替换 bucket 名），再授权给它：
+
+```json
+{
+  "Version": "1",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["oss:PutObject", "oss:GetObject", "oss:ListObjects", "oss:DeleteObject"],
+    "Resource": ["acs:oss:*:*:wat-backup-xxxx", "acs:oss:*:*:wat-backup-xxxx/*"]
+  }]
+}
+```
+
+### 6.2 服务器上配置（一次）
+
+`setup-offsite.sh` 会写 `/root/.ossutilconfig`（600）、试传一个探针文件验证权限、并往
+`/etc/cron.d/wat-backup` 追加 03:30 的同步任务。凭据只在这条命令里出现一次：
+
+```bash
+cd /root/work-as-team
+scripts/setup-offsite.sh wat-backup-xxxx oss-cn-hangzhou-internal.aliyuncs.com <AccessKeyId> <AccessKeySecret>
+```
+
+注意 endpoint 必须用 **`-internal`** 的内网地址（同地域走内网，不花公网流量钱）。
+
+### 6.3 验证
+
+```bash
+BUCKET=wat-backup-xxxx scripts/offsite-backup.sh      # 手动跑一次
+BUCKET=wat-backup-xxxx /usr/local/bin/ossutil ls oss://wat-backup-xxxx/wat/ | head
+cat /var/log/wat-backup.log                           # 看 03:15 与 03:30 两段
+```
+
+远端保留 30 天（`KEEP_DAYS` 可改）；要恢复时把远端文件 `ossutil cp oss://.../wat-xxxx.dump /root/backups/` 拉回来，
+再按上面第 1 节的恢复步骤走。
