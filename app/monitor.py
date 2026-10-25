@@ -13,7 +13,7 @@
 | MON3 异常检测器 | `findings()`：死循环 / 连续失败 / 超时 / 无进展 |
 | MON4 成本监控器 | `mon_cost_daily` 的今日花费，阈值 `COST_WARN_USD` |
 | MON5 去重与合并 | `db.upsert_alert` 的静默窗口（`SILENCE_MINUTES`） |
-| MON6 通知分发 | `notify.dispatch`：`web`（页面就是通知）＋ Telegram（配了才发，没配记 `skipped`）|
+| MON6 通知分发 | `notify.dispatch`：`web`（页面就是通知）＋ Telegram ＋ QQ（NapCat 私聊），没配的渠道记 `skipped`|
 | MON7 升级与熔断 | `escalate()`：把分支停在新阶段开始之前 |
 | MON8 监控日志 | `alerts` ＋ `notifications` ＋ `decisions` 三张表本身就是日志 |
 

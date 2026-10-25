@@ -100,6 +100,8 @@ function usd(value) { return "$" + Number(value || 0).toFixed(4); }
 function boxes(n, scanner, limits, notify) {
   const channels = (notify && notify.channels) || ["web"];
   const tg = (notify && notify.telegram) || {};
+  const qq = (notify && notify.qq) || {};
+  const why = (c, fallback) => (c.ok ? "" : "（" + (c.detail || fallback) + "）");
   return [
     { id: "MON1", name: "事件采集器", detail: "events 表，只 INSERT",
       stat: n.events + " 条事件 / " + n.runs + " 次阶段执行", ok: n.events > 0 || n.runs === 0 },
@@ -119,7 +121,7 @@ function boxes(n, scanner, limits, notify) {
     { id: "MON5", name: "去重与合并", detail: "静默窗口 " + limits.silence_minutes + " 分钟",
       stat: n.alerts_open + " 条未关闭", ok: n.alerts_high === 0 },
     { id: "MON6", name: "通知分发", detail: "渠道：" + channels.join(" / ")
-        + (tg.ok ? "" : "（" + (tg.detail || "Telegram 未配置") + "）"),
+        + why(tg, "Telegram 未配置") + why(qq, "QQ 未配置"),
       stat: n.notifications + " 条通知", ok: channels.indexOf("web") !== -1 },
     { id: "MON7", name: "升级与熔断", detail: "把分支停在新阶段之前",
       stat: n.circuits + " 次熔断/升级决策", ok: true },
