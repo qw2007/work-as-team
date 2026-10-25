@@ -200,3 +200,5 @@ docker compose up -d --force-recreate litellm
 
 两道门禁的假设各错过一次，都记在交接文档第十一节：门禁沙箱里模型把 CSV 写进 `reports/` 而不是工作区根；
 模型自写的测试 fixture 缺 `Pclass`，`experiment` 循环 8 轮都过不了 `Q4`——把真实列名写进简报后一轮通过。
+
+下一步与已知缺口见 docs/handoff.md 第十二节（Kaggle 自动提交未接、Q12 只覆盖二分类；bot 的重启扫码、富媒体、会话记忆、告警推送都还没做）。
