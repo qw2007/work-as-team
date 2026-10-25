@@ -1395,6 +1395,16 @@ class FakeApi:
             return {"task": {"title": "t", "status": "queued", "stage": "goal",
                              "spent_usd": 0.01, "budget_usd": 20,
                              "waiting_approval": "human:HG1"}}
+        if path == "/api/kill":
+            return {"ok": True, "active": [{"id": 21, "scope": "task", "target": "70"}],
+                    "history": []}
+        if path == "/api/schedules":
+            return {"ok": True, "schedules": [
+                {"id": 2, "name": "nightly", "enabled": False, "next_run": None,
+                 "describe": "cron 0 2 * * *"},
+                {"id": 3, "name": "hourly", "enabled": True,
+                 "next_run": "2026-10-26T00:00:00+08:00", "expr": "* * * * *"},
+            ]}
         return {}
 
     def post(self, path, body):
@@ -1414,7 +1424,23 @@ check(fake.posts and fake.posts[-1][0] == "/api/task/70/approve"
 check("已批准 #70" in text, "/approve 回复里带上任务号")
 check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve")), fake,
                         actor="owner") == "要带任务号，例如 /task 70", "没带任务号时提示格式")
-print("ok  bot          OneBot 事件解析、单账号白名单、/status 与 /approve 都对（假 api，不联网）")
+
+check(bot_onebot.parse_command("急停 3") == ("kill", ["3"]), "中文别名 急停 → kill")
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱太快")), fake,
+                         actor="owner")
+check(fake.posts[-1][0] == "/api/kill" and fake.posts[-1][1]["target"] == "70"
+      and fake.posts[-1][1]["scope"] == "task", "/kill 真的插旗子，作用域是 task")
+check("已急停 #70" in text, "/kill 回复里带上任务号")
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
+                         actor="owner")
+check(fake.posts[-1][0] == "/api/kill/21/resume", "/resume 按任务号找到旗子再撤销")
+check("已恢复旗子 #21" in text, "/resume 回复里带上旗子号")
+check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fake,
+                        actor="owner") == "没有生效中的急停指向 #99。", "没有旗子时说明白")
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/schedules")), fake,
+                         actor="owner")
+check("#2 nightly · 暂停" in text and "#3 hourly · 开" in text, "/schedules 列出开关与名字")
+print("ok  bot          OneBot 事件解析、单账号白名单、/status /approve /kill /resume /schedules 都对（假 api，不联网）")
 
 
 print()
