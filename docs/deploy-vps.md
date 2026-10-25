@@ -234,6 +234,14 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
 > 封号风险由使用者承担：这是非官方客户端（NapCat 基于 NTQQ 协议）。专用小号、
 > 自建单人群、不开自动回复营销，是把风险压到最低的做法。
 
+**M3 实测要点（2026-10-25）**
+
+- 上报要 **HMAC-SHA1 `X-Signature`**（用 `BOT_TOKEN` 算），NapCat 不发 Bearer；两路都认才稳。
+- `BOT_ALLOWED_QQ` / `BOT_ALLOWED_GROUPS` **留空等于所有人被拒**，看着像「bot 不回」。
+- 回复走同一个 `3000` 端口；NapCat 失败是 `HTTP 200 + retcode≠0`，`send()` 必须看 `retcode`。
+- 登录态在容器内，`docker compose restart napcat` 就要**重新扫码**；扫码链接 2–3 分钟过期。
+
+
 ## 10. 租机之前要定的两件事
 
 1. **远端指向**：服务器从公网 clone 的话，本机两个远端（Gitea 内网 + GitHub）里用 GitHub；从内网

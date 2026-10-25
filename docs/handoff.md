@@ -332,7 +332,8 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
   触屏与「软键盘顶起」用 CDP 触摸事件 + 420px 视口近似验过——**近似，不是真机**。
 - 多实例闸门：租约抢不到的一轮确认为「备用」且不触发（e2e 里两轮扫描验证计数不变）。
 - **CI（2026-10-24）**：.github/workflows/ci.yml 只跑冒烟：构建 app 镜像（gha 缓存）、cp .env.example .env、起 postgres/redis、用**网关不可达**的 LITELLM_BASE_URL=http://127.0.0.1:9 跑 `tests/test_smoke.py`（本地等价命令实跑 PASS 511 checks，证明不依赖 litellm）；沙箱矩阵与付费 e2e 不进 CI。
-- **M1 公网入口真机打通（2026-10-25）**：panel.example.com → Cloudflare Tunnel → 127.0.0.1:8010；Access\n  登录后应用真验 RS256（cryptography 依赖是那次抓到的真 bug），写操作的身份进 decisions.actor\n  （实测 owner@example.com）；源站 8010 从公网不可达。明细见第九节。\n- **Kaggle 模板的骨架真跑过**（2026-10-22，任务 #61–#64，≈$0.17）：六阶段、九个门禁、人工出口
+- **M1 公网入口真机打通（2026-10-25）**：panel.example.com → Cloudflare Tunnel → 127.0.0.1:8010；Access\n  登录后应用真验 RS256（cryptography 依赖是那次抓到的真 bug），写操作的身份进 decisions.actor\n  （实测 owner@example.com）；源站 8010 从公网不可达。明细见第九节。\n- **M3 QQ bot 端到端真通（2026-10-25）**：专用小号 `omo`（100000001）经 NapCat 2.16.0 登录，OneBot v11 上报带 HMAC-SHA1 `X-Signature`；实测「服务端模拟上报 → handled:true → 手机 QQ 收到状态」，加上用户真发 `/status` 收到回复。踩掉三个真 bug：NapCat 发的是 X-Signature 不是 Bearer、白名单空串会把所有人滤掉、同步 urllib 在 async 处理器里堵死事件循环（`TimeoutError: timed out`）。
+- **Kaggle 模板的骨架真跑过**（2026-10-22，任务 #61–#64，≈$0.17）：六阶段、九个门禁、人工出口
   都按数据走；Q1 被模型在 5 轮内修到通过，Q2 只差两个 lint 错误时循环次数用尽；`gate` 升级到
   人工审批点时验收脚本真的停下来等人。
 - **Kaggle 模板走到「全绿」**（2026-10-24，任务 #70，$0.0791）：`experiment` 新增门禁 Q10 在沙箱里
@@ -355,7 +356,8 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - **换会话、重装、冷启动这条路径**——2026-10-21 做过一次只读演练（新会话只读 `AGENTS.md` ＋ 本文件，
   按第三节实跑），结论「差一点」：开工清单能跑通，但状态表自引用、首页没有心跳、⑧ 日程管理缺口
   这三处会让人先考古半小时。前两处已在本轮改掉，第三处的日程已补、真机触屏与浏览器矩阵仍缺。
-- **真 NapCat（M3）登录与收发**：应用侧 OneBot 适配层与 /api/bot/onebot 鉴权已实测，但还没让真的 QQ 号登录、\n  也没跑过「发一条消息 → 回一条状态」。\n- **真机触屏 / 软键盘、Firefox / Safari**。触屏与 420px 键盘视口是 CDP 模拟，Safari 的
+- **NapCat 重启要重新扫码**：登录态只活在容器里，重启即失效；没做持久化登录/自动登录，这是 M3 的已知限制。
+- **真机触屏 / 软键盘、Firefox / Safari**。触屏与 420px 键盘视口是 CDP 模拟，Safari 的
   事件模型与 iOS 键盘顶起行为没验过。
 - **模板作者的手工纪律**：`replaces:` 只是声明，加载期只校验它指向的阶段 id 存在，
   说真话靠人。
@@ -393,7 +395,8 @@ compaction replay，**会话级粘住**，只有新会话能解除）。
 | --- | --- |
 | F1 未登录被 Access 拦 | 无痕窗口打开域名 → 跳 <team>.cloudflareaccess.com 登录页 |
 | F2 登录后进站 | 登录后回到面板，**没有再弹应用自己的 /login**（Access 头优先于口令门） |
-| F3 身份进账本 | decisions #44：kind=resume、ctor=owner@example.com、eason=恢复 task 5 |
+| F3 身份进账本 | decisions #44：kind=resume、ctor=owner@example.com、
+eason=恢复 task 5 |
 | F4 源站不对公网开放 | 本机 Test-NetConnection 121.196.169.10:8010 = False（超时） |
 | F5 只认签名头 | 本地真 RSA 验签冒烟：坏 aud / 过期 / 伪造 / 缺 JWT 全部拒（	ests/test_smoke.py 第 22 节） |
 | F6 Access 日志 | 留给用户在 Zero Trust → Logs → Access 里自查 |
@@ -402,8 +405,35 @@ compaction replay，**会话级粘住**，只有新会话能解除）。
 
 1. **Access 认的是「登录时输入的邮箱」**，不是 CF 控制台账号邮箱。用 GitHub 登录 CF 的人，Sign in with Cloudflare 返回的是 CF 账号邮箱（owner@example.com），策略只放 outlook 地址就会 That account does not have access.——策略里两个邮箱都放，或改用 One-time PIN。
 2. **cryptography 缺依赖**：CF_ACCESS_AUD 填了后验签报 ModuleNotFoundError，被同一层 xcept 吞掉，表现是「Access 登录成功又弹回 /login」。已补依赖并加真 RSA 冒烟（dc13005）。
-3. **文档自坑**：F3 的验收 SQL 写的 decisions.note 不存在，实际列名是 eason；已在清单里改掉。
+3. **文档自坑**：F3 的验收 SQL 写的 decisions.note 不存在，实际列名是 
+eason；已在清单里改掉。
 
 成本后遗症：验收时把一条脏任务（#5）恢复并跑到了 deliver，花掉 $0.0500；已急停（cancels #2 生效中，任务 cancelled）。
 
-未做：F6 的日志自查、真实 SSH/公网延迟实测、真 NapCat 登录与收发（M3）。
+未做：F6 的日志自查、真实 SSH/公网延迟实测。
+
+## 十、QQ bot 端到端验收（M3，2026-10-25）
+
+一句话：QQ 发 `/status` → NapCat → `POST /api/bot/onebot`（HMAC-SHA1 验签）→ 应用查账本 → NapCat → QQ 收到回复。
+
+事实清单（都可复核）：
+
+- NapCat 容器 `mlikiowa/napcat-docker:latest`（2.16.0，镜像 2.16 GB），profile `bot` 启动；WebUI 6099 只绑回环。
+- OneBot v11 配置在容器内 `/app/napcat/config/onebot11_100000001.json`：`httpServers`(3000, token=`NAPCAT_TOKEN`) ＋
+  `httpClients`(上报 `http://app:8010/api/bot/onebot`, secret=`BOT_TOKEN`)。
+- **上报头是 `X-Signature: sha1=<hex>`，不是 `Authorization: Bearer`**（早期文档按 Bearer 写，实测全空）。
+  `app/auth.signature_ok` 与 `main.py` 的 `bot_token_ok(...) or signed` 两路都认，所以 NapCat 自带签名就能过。
+- `.env` 里 `BOT_ALLOWED_QQ=100000000`、`BOT_ALLOWED_GROUPS=1096147442`（原为空串，`allowed()` 拒了全部）；
+  `BOT_ACTOR=wang.qian`，写操作进 decisions 时用它。
+- 回复发送用同一 NapCat HTTP 服务；NapCat 用「HTTP 200 + retcode」报错，所以 `send()` 校验 `retcode`，
+  不能只看状态码。
+
+踩到的三个坑（都已修）：
+
+1. **NapCat 的签名是 `X-Signature`**，且带 `<token>` 前缀被拒；两路校验都收才稳。
+2. **白名单是空串时，任何人都发不进来**（看着像「bot 不回消息」，实际是 `allowed()` 直接 False）。
+3. **在 async 处理器里跑同步 urllib 会自己等自己**：`bot_onebot.answer()` 回打自己的 8010，
+   把 uvicorn 的事件循环堵死，日志 `TimeoutError: timed out`。改成 `asyncio.to_thread`。
+   同时 `bot_onebot.send()` 补 retcode 校验，避免「NapCat 拒发但 HTTP 200」被当成功。
+
+限制：NapCat 重启 → 登录态失效 → 重新扫码；扫码链接 2–3 分钟过期。
