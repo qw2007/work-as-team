@@ -226,6 +226,8 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
 3. 网络配置 → HTTP 上报：URL `http://app:8010/api/bot/onebot`，token 与 `.env` 的
    `BOT_TOKEN` 一致；
 4. `.env` 填 `BOT_ALLOWED_QQ=<你的 QQ 号>`、`BOT_ALLOWED_GROUPS=<自建单人群号>`。
+5. `.env` 填 `NAPCAT_ACCOUNT=100000001`（就是扫码登录的那个号）。**这一步决定重启要不要重扫码**：
+   镜像入口 `bash entrypoint.sh` 只读这个环境变量给 QQ 传 `-q`，写在 compose 的 `command:` 里无效。
 
 支持的命令：`/status`、`/tasks`、`/task 70`、`/approve 70 看着行`、`/reject 70 不行`，
 中文别名也行（`/批准 70`）。**私聊只认白名单里的号；群里必须 @ 机器人才回**——
@@ -240,6 +242,22 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
 - `BOT_ALLOWED_QQ` / `BOT_ALLOWED_GROUPS` **留空等于所有人被拒**，看着像「bot 不回」。
 - 回复走同一个 `3000` 端口；NapCat 失败是 `HTTP 200 + retcode≠0`，`send()` 必须看 `retcode`。
 - 登录态在容器内，`docker compose restart napcat` 就要**重新扫码**；扫码链接 2–3 分钟过期。
+
+**M3.5 实测补充（2026-10-25）**
+
+- 上面那条「重启就要重扫码」**已经修掉**：登录态一直躺在 `napcat-qq` 卷（`/app/.config/QQ/nt_qq_*`），
+  缺的是 `ACCOUNT`。补上之后重启日志是 `正在快速登录 100000001`，`/get_login_info` 回
+  `retcode 0 / nickname omo`，连重启两次都免扫。
+- **扫码后别急着重启**：一分钟内重启会被 QQ 要求「手Q验证」（`快速登录错误： 登录需要手Q验证。`）
+  再退回二维码。等 3–5 分钟让它把登录态写进卷里。
+- NapCat 的二维码**不是一直刷新**：某次登录失败后它会停下来，`/app/napcat/cache/qrcode.png`
+  的时间戳不再变，这时候反复复制那张图是没用的，`docker compose restart napcat` 才会出新码。
+- 容器 `Up` 不等于可用：OneBot 的 3000 端口**只在登录成功后才监听**。怀疑掉线时别看 `ps`，
+  `curl`（带 `Authorization: Bearer $NAPCAT_TOKEN`）打一次 `/get_login_info`：
+  拒绝连接=没登录，403=服务活着但没带 token。
+- 告警也能推到 QQ 了（`notify` 的第三个渠道）：`.env` 里 `BOT_ALLOWED_QQ` ＋ `NAPCAT_API_URL`
+  同时在就生效，推给白名单里的**第一个号**、只走私聊。第 ④ 页 MON6 卡片会显示
+  「渠道：web / telegram / qq」；NapCat 掉线时那一行记 `failed` 并带原始异常。
 
 
 ## 10. 租机之前要定的两件事

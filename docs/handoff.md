@@ -484,10 +484,25 @@ eason；已在清单里改掉。
 
 ### Bot（下一步开发面）
 
-- **NapCat 重启就要重扫码**：登录态失效后只能人工扫。`-q <uin>` 快速登录试过，日志报
-  `没有 -q 指令指定快速登录`，没生效；要么把 session 持久化做对，要么接受每次重启扫一次。
+- **重启免扫码：已解决（2026-10-25）**。病根不是登录态没持久化，是**没人告诉 QQ 用哪个号登录**：
+  镜像入口是 `bash entrypoint.sh`，它不把容器命令行参数转给 QQ，只读环境变量
+  `ACCOUNT`（末尾 `gosu napcat /opt/QQ/qq --no-sandbox -q $ACCOUNT`）。所以早先写的
+  `command: ["-q", "<uin>"]` 是摆设，日志那句「没有 -q 指令指定快速登录」就是它。
+  现在 compose 传 `ACCOUNT: ${NAPCAT_ACCOUNT:-}`、`.env` 写 `NAPCAT_ACCOUNT=100000001`，
+  登录态留在 `napcat-qq` 卷（`/app/.config/QQ/nt_qq_*`）里。实测：扫码登录后**等约 4 分钟**
+  再 `docker compose restart napcat`，日志是 `正在快速登录 100000001` 且
+  `/get_login_info` 返回 `retcode 0 / uin 100000001 / nickname omo`；连续重启两次都过。
+  **留下的坑**：扫码后 1 分钟内就重启会被 QQ 要求「手Q验证」（`快速登录错误： 登录需要手Q验证。`），
+  然后退回二维码；等几分钟让它落盘就没事。若哪天连等也不行了，退路是
+  `NAPCAT_QUICK_PASSWORD`（小号密码的 MD5，等于把密码放进 `.env`，默认不做）。
 - **只支持文本**：图片/文件/富媒体消息一律不进 `parse_command`，也不回复。
 - **没有会话记忆**：每条消息独立处理，`/help` 之外没有上下文；要做多轮就得先定「记在哪、留多久」。
-- **告警不推送到 QQ**：`alerts` 表里的东西仍要靠人去面板看；M3 只做了「查状态」。
+- **告警推 QQ：已做（M3.5，commit `f12298a`）**。`notify.CHANNELS` 加了第三个渠道 `qq`，
+  复用 `bot_onebot.send()` 私聊白名单里的**第一个**号；能投递的条件是 `BOT_ALLOWED_QQ` ＋
+  `NAPCAT_API_URL` 都非空，缺哪项 MON6 卡片上写哪项。实测一条真告警：
+  `qq sent / note="NapCat retcode 0"`（`alerts` id 3、id 4 两次），第 ④ 页 MON6 显示
+  「渠道：web / telegram / qq（没配 Telegram…）」。NapCat 掉登录态时那一行记 `failed`
+  并带原始异常（例如 `URLError: <urlopen error [Errno 111] Connection refused>`），
+  不会悄悄少一行。**只推私聊、只推一个人**：告警是叫人，不是广播。
 - **`NAPCAT_API_URL`/`BOT_TOKEN` 直接写在 `.env`**：没有轮换机制，泄漏后只能手动改两处并重启。
 - **WebUI 6099 只绑回环**，要管理只能 SSH 打隧道；这是有意的，别为了省事把它开公网。
