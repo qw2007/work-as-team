@@ -884,7 +884,13 @@ check(kt["stages"][3]["gates"] == ["no-lb-read", "Q8"],
       "验证阶段只产文档：它自己不用过 Q1–Q7，但仍要拦住读排行榜，并过一次评审")
 check(kt["stages"][2]["gates"][:7] == ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"],
       "代码门禁要挂在写代码的实验阶段——挂在只产文档的验证阶段会每轮都失败，签名不变，循环空转")
-check(kt["stages"][5]["gates"] == ["no-lb-read"], "提交阶段也要扫一次：提交前是最后一次能拦住它的地方")
+check(kt["stages"][5]["gates"] == ["Q11", "Q12", "no-lb-read", "Q8"],
+      "提交阶段必须由门禁生成提交物（Q11）并校验形状（Q12），再扫一次泄漏、过一遍评审")
+check("data" in (kt["stages"][5].get("workspace") or {}).get("ro", []),
+      "提交阶段要把 data/ 以只读挂进去，否则 Q11 跑 src/train.py 时读不到训练数据")
+q11 = next(g for g in gate_doc["gates"] if g["id"] == "Q11")
+check(q11["kind"] == "command" and "src.train" in " ".join(q11["command"]),
+      "Q11 的判据是「门禁自己跑训练脚本」——命令里没有 src.train 就等于什么都没生成")
 # D15：实验阶段要能真的把实验跑起来，否则评审只能看到「推测」。
 exp = kt["stages"][2]
 check("Q10" in exp["gates"], "kaggle 实验阶段必须挂 Q10：读数要由门禁在沙箱里跑出来，不是模型写的")

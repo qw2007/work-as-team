@@ -83,9 +83,12 @@ stages:
     name: 提交与复盘
     replaces: [deliver]
     tier: code-cheap
-    gates: [no-lb-read]
+    # D16：提交物由门禁生成（Q11 跑 src/train.py 并落到 reports/submission.csv，
+    # Q12 断言形状），不再让评审去判「模型有没有如实说未验证」——任务 #73 实测
+    # 那条路会把诚实判成失败。Q8 仍留着做一次泄漏/一致性复核。
+    gates: [Q11, Q12, no-lb-read, Q8]
     accept: 提交物清单、复现入口、CV 与规则的关系、配额使用、复盘各自成文
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/kaggle/06-submit.md
-    workspace: {rw: [deploy, scripts, reports, docs], ro: [src]}
+    workspace: {rw: [deploy, scripts, reports, docs], ro: [src, data]}
     approve: HG5

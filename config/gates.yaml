@@ -116,3 +116,22 @@ gates:
       - publicLB
       - privateLB
       - lb_score
+  - id: Q11
+    name: 生成提交物
+    kind: command
+    # 不是图上的新盒子（模板不许改图结构），灯亮在 Q10 上：两者都是「让门禁自己跑代码」。
+    box: Q10
+    # D16 实测：任务 #73 走到 submit，Q9 把「模型如实写未验证」判成失败——提交阶段
+    # 没有任何门禁真的运行 src/train.py，submission.csv 根本不存在。提交物必须是
+    # 门禁跑出来的；模型在文档里自我声明的东西评审没法核实。
+    command: ["python", "-c", "import os, runpy, shutil; runpy.run_module('src.train', run_name='__main__'); p='reports/submission.csv'; shutil.copyfile('submission.csv', p) if os.path.exists('submission.csv') else None; raise SystemExit(0 if os.path.exists(p) else 'no reports/submission.csv')"]
+    applies: [data]
+
+  - id: Q12
+    name: 提交物形状
+    kind: command
+    box: Q10
+    # 只断言一眼可见的形状：两列、标签是 0/1、至少有行。行数随竞赛变，写死的话
+    # 换一份数据这条门禁就变成噪音。
+    command: ["python", "-c", "import csv; rows=list(csv.reader(open('reports/submission.csv'))); assert rows and len(rows[0])==2, rows[0]; assert all(r[1] in ('0','1') for r in rows[1:]), 'labels'; print('submission ok', len(rows)-1, 'rows')"]
+    applies: [data]
