@@ -27,7 +27,10 @@ HELP = (
     "/tasks 最近的队列\n"
     "/task <id> 单任务详情\n"
     "/approve <id> [理由] 批准\n"
-    "/reject <id> [理由] 驳回"
+    "/reject <id> [理由] 驳回\n"
+    "/kill <id> [理由] 急停一个任务\n"
+    "/resume <id> 撤销指向该任务的急停\n"
+    "/schedules 日程列表"
 )
 
 ALIASES = {
@@ -36,6 +39,9 @@ ALIASES = {
     "task": "task", "详情": "task",
     "批准": "approve", "approve": "approve", "同意": "approve",
     "驳回": "reject", "reject": "reject", "拒绝": "reject",
+    "急停": "kill", "kill": "kill", "停": "kill",
+    "恢复": "resume", "resume": "resume",
+    "日程": "schedules", "schedules": "schedules", "schedule": "schedules",
     "help": "help", "帮助": "help",
 }
 
@@ -162,6 +168,52 @@ def answer(ev: dict, api, *, actor: str) -> str:
                  {"actor": actor, "reason": reason})
         verb = "批准" if cmd == "approve" else "驳回"
         return f"已{verb} #{task_id}（{waiting}）。"
+
+    if cmd == "kill":
+        if not args or not args[0].isdigit():
+            return "要带任务号，例如 /kill 70"
+        task_id = args[0]
+        reason = " ".join(args[1:]).strip() or "bot 急停"
+        try:
+            result = api.post("/api/kill", {"scope": "task", "target": task_id,
+                                            "actor": actor, "reason": reason})
+        except Exception as exc:  # noqa: BLE001 - 回复里报错，不要 500
+            return f"急停失败：{str(exc)[:200]}"
+        return (f"已急停 #{task_id}：{result.get('stopped', 0)} 个排队任务立刻停下"
+                f"（旗子 #{result.get('cancel_id')}）。")
+
+    if cmd == "resume":
+        if not args or not args[0].isdigit():
+            return "要带任务号，例如 /resume 70"
+        task_id = args[0]
+        try:
+            active = api.get("/api/kill").get("active") or []
+        except Exception as exc:  # noqa: BLE001
+            return f"读急停旗子失败：{str(exc)[:200]}"
+        hits = [r for r in active if r.get("scope") == "task" and str(r.get("target")) == task_id]
+        if not hits:
+            return f"没有生效中的急停指向 #{task_id}。"
+        cancel_id = hits[-1].get("id")
+        try:
+            result = api.post(f"/api/kill/{cancel_id}/resume", {"actor": actor, "reason": "bot 恢复"})
+        except Exception as exc:  # noqa: BLE001
+            return f"恢复失败：{str(exc)[:200]}"
+        return f"已恢复旗子 #{cancel_id}：{result.get('back', 0)} 个任务回到队列。"
+
+    if cmd == "schedules":
+        try:
+            rows = api.get("/api/schedules").get("schedules") or []
+        except Exception as exc:  # noqa: BLE001
+            return f"读日程失败：{str(exc)[:200]}"
+        if not rows:
+            return "还没有日程。"
+        lines = ["日程："]
+        for r in rows[:8]:
+            state = "开" if r.get("enabled") else "暂停"
+            nxt = r.get("next_run") or "—"
+            lines.append(f"#{r.get('id')} {r.get('name')} · {state} · 下次 {nxt}"
+                         f" · {r.get('describe') or r.get('expr')}")
+        return "\n".join(lines)
 
     return HELP
 
