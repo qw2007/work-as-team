@@ -262,7 +262,10 @@ def send(napcat: str, token: str, ev: dict, text: str) -> None:
                  **({"Authorization": f"Bearer {token}"} if token else {})},
     )
     with urllib.request.urlopen(req, timeout=10) as resp:
-        resp.read()
+        data = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    if data.get("status") != "ok" or int(data.get("retcode") or 0) != 0:
+        # NapCat 用 200 + retcode 报错；只看 HTTP 状态会把「没发出去」当成功。
+        raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
 
 
 __all__ = ["HELP", "HttpApi", "allowed", "answer", "parse_command", "parse_event", "send"]

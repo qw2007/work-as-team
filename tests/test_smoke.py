@@ -1322,6 +1322,16 @@ try:
           "X-Bot-Token 直接取")
     check(auth.bot_header_token({"authorization": "Bearer bot-secret"}) == "bot-secret",
           "NapCat 上报只带 Authorization: Bearer，也认")
+    import hashlib as _hashlib
+    import hmac as _hmac
+    raw = b'{"post_type":"message","user_id":100000000}'
+    good = "sha1=" + _hmac.new(b"bot-secret", raw, _hashlib.sha1).hexdigest()
+    check(auth.signature_ok("bot-secret", raw, good),
+          "OneBot 的 X-Signature（HMAC-SHA1）校验通过")
+    check(not auth.signature_ok("bot-secret", raw, good[:-1] + "0"),
+          "签名不对时拒绝")
+    check(not auth.signature_ok("", raw, good),
+          "没配密钥时，任何签名都不算通过")
     check(auth.bot_header_token({"authorization": "Basic x"}) is None
           and auth.bot_header_token({}) is None, "别的头和空头都不算令牌")
     session = auth.identify(fake_request(cookies={auth.COOKIE: token}))

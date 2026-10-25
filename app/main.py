@@ -21,9 +21,12 @@ worker 和 API 同进程：§5 的内存预算把自研 app 算成 500 MB **一�
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 import os
 import re
+import sys
 import time
 import urllib.request
 from contextlib import asynccontextmanager
@@ -280,14 +283,17 @@ def do_logout():
 
 
 @app.post("/api/bot/onebot")
-def api_bot_onebot(request: Request, event: dict = Body(...)):
+async def api_bot_onebot(request: Request, event: dict = Body(...)):
     """NapCat 的 HTTP 上报端点（M2）。
 
     它不在登录门后面——NapCat 不会带 Access 头，所以鉴权只认 `X-Bot-Token`。
     事件不是消息、发信人不在白名单时返回 200 空处理：给 NapCat 一个 4xx 只会让它
     重试，而重试一条群聊广告没有意义。
     """
-    if not auth.bot_token_ok(auth.bot_header_token(request.headers)):
+    raw = await request.body()
+    token = auth.bot_header_token(request.headers) or request.query_params.get("access_token")
+    signed = auth.signature_ok(os.environ.get("BOT_TOKEN", ""), raw, request.headers.get("x-signature"))
+    if not (auth.bot_token_ok(token) or signed):
         raise HTTPException(401, "bot token 不对")
     ev = bot_onebot.parse_event(event)
     if ev is None:
@@ -298,13 +304,18 @@ def api_bot_onebot(request: Request, event: dict = Body(...)):
     api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
                              os.environ.get("BOT_TOKEN", ""))
     actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
+    # 这些调用是同步 urllib，打进的是**本进程自己**的 8010。在 async 处理器里直接
+    # 调会把事件循环堵死（自己等自己），实测 TimeoutError: timed out。放到线程里。
     try:
-        text = bot_onebot.answer(ev, api, actor=actor)
+        text = await asyncio.to_thread(bot_onebot.answer, ev, api, actor=actor)
     except Exception as exc:  # noqa: BLE001 —— 一条命令失败不该让 NapCat 重试整条事件
+        import traceback
+        traceback.print_exc()
         text = f"处理失败：{type(exc).__name__}: {exc}"
     try:
-        bot_onebot.send(os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
-                        os.environ.get("NAPCAT_TOKEN", ""), ev, text)
+        await asyncio.to_thread(bot_onebot.send,
+                                os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
+                                os.environ.get("NAPCAT_TOKEN", ""), ev, text)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "detail": f"回复发送失败：{type(exc).__name__}: {exc}"}
     return {"ok": True, "handled": True}
