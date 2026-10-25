@@ -175,7 +175,13 @@ def bot_header_token(headers) -> str | None:
 
 
 def _is_local(host: str | None) -> bool:
-    return str(host or "").split(":")[0] in LOCAL_HOSTS
+    """本机判定。注意 IPv6：`::1` 用 split(":") 会得到空串，必须整串先比一次。"""
+    host = str(host or "")
+    if host in LOCAL_HOSTS:
+        return True
+    if "." in host:  # 只有 IPv4:port 才需要剥端口
+        return host.split(":")[0] in LOCAL_HOSTS
+    return False
 
 
 # -------------------------------------------------------------------------- Access

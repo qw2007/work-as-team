@@ -1283,6 +1283,12 @@ check(not auth.verify_password("错口令", stored), "错口令验不过")
 check(not auth.verify_password("任意", "明文"), "存量不是 scrypt 串时返回 False，不抛异常")
 check(stored != auth.hash_password("正确口令"), "同一口令两次哈希不同（盐是随机的）")
 
+# 本机判定：IPv6 回环曾因为 split(":") 变成空串而被当成「不是本机」，
+# 表现是 docker 发布的端口从宿主访问也 401。三种形态各钉一条。
+check(auth._is_local("::1"), "_is_local 认 IPv6 回环 ::1")
+check(auth._is_local("127.0.0.1:8010"), "_is_local 认带端口的 IPv4")
+check(not auth._is_local("10.0.0.5:8010"), "别的地址不算本机")
+
 
 def fake_request(*, headers=None, cookies=None, host="203.0.113.9"):
     return SimpleNamespace(headers=headers or {}, cookies=cookies or {},
