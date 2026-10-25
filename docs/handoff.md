@@ -21,7 +21,7 @@
 | --- | --- |
 | 状态自检 | `git log -1 --oneline` 与 `git rev-parse origin/main github/main` 三处相等即最新，`git status` 干净。**本表故意不写 HEAD 哈希与提交数**：写死的那一刻，这次提交本身就让表旧一格（冷启动演练实测差 1–8 个提交） |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key）；此后是 D11：⑧ 日程管理（规格 §3.7）补上，见第五节第 6 条 |
-| 冒烟测试 | 实测 `PASS 567 checks, 3 templates`（D16 之后又加了 M0 的访问层与 M2 的 OneBot 适配层断言，逐条见第五节第 13 条） |
+| 冒烟测试 | 实测 `PASS 572 checks, 3 templates`（D16 之后又加了 M0 的访问层与 M2 的 OneBot 适配层断言，逐条见第五节第 13 条） |
 | 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
 | 日程 e2e | `tests/e2e_schedule.py` 实测 **PASS**（2026-10-22）：真等一个 cron 到点、真建任务且只建一条、超宽限只记跳过、触发后有事件与决策。约 $0.001/次，不进自动化 |
 | 容器 | **4 个全 running/healthy**（app 8010、litellm 4000、postgres 5432、redis 6379），`/health` 200 且 `degraded: []` |
@@ -299,8 +299,12 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
       `/task`、`/approve`、`/reject`（中文别名也行）；私聊只认 `BOT_ALLOWED_QQ`，群里必须 @ 且群号在白名单；
     - compose：8010 只绑回环、`napcat` 服务进 `profile: bot`（默认 `up` 不拉 1GB 镜像）、新增
       M0/M2 的十个 env；`.env.example` 与 `docs/deploy-vps.md` 第 8/9 节写了 Tunnel、Access、NapCat 的步骤；
-    - 冒烟 567（新增 auth/bot 两节：五种身份判定、会话签名、白名单、`/status`、`/approve`、`/kill`、`/resume`、`/schedules` 走假 api）。\n    - bot 命令补齐到能远程运维：`/status`、`/tasks`、`/task`、`/approve`、`/reject`、`/kill <id>`（插 task 级旗子）、\n      `/resume <id>`（按任务号找生效旗子再撤销）、`/schedules`（开关与下次触发）。端点鉴权实测：无 token/错 token → 401，\n      对的 token + 已解析事件 → 200（NapCat 不在时返回 `回复发送失败`，不重试）。
+    - 冒烟 572（新增 auth/bot 两节：五种身份判定、会话签名、白名单、`/status`、`/approve`、`/kill`、`/resume`、`/schedules` 走假 api）。\n    - bot 命令补齐到能远程运维：`/status`、`/tasks`、`/task`、`/approve`、`/reject`、`/kill <id>`（插 task 级旗子）、\n      `/resume <id>`（按任务号找生效旗子再撤销）、`/schedules`（开关与下次触发）。端点鉴权实测：无 token/错 token → 401，\n      对的 token + 已解析事件 → 200（NapCat 不在时返回 `回复发送失败`，不重试）。
     - **未做**：真 Tunnel + Access 端到端、真 NapCat 登录与收发、CF 跨境延迟实测。
+    - **M1 已真机打通**（2026-10-25）：`panel.example.com` → Cloudflare Tunnel → `127.0.0.1:8010`，Access 应用只放
+      `Wang.qian__@outlook.com`；`CF_ACCESS_AUD` 填进 `.env` 后应用开始真验 RS256。踩到的坑：
+      `requirements.txt` 漏 `cryptography`，验签分支每次抛 ModuleNotFoundError、被同一层 `except` 吃掉，
+      表现是「Access 登录成功但被弹回登录页」——已补依赖并加了真 RSA 验签的冒烟。
     - M1 的实施步骤已拆成 `docs/checklist-m1.md`：前置检查 → 装 cloudflared → 建 Tunnel → 配 Access →
       接线 → F1–F6 六条验收 → 失败速查。租到机器后按它逐条勾选，不用再回来读本节。
 ## 六、已验证 / 未验证（别把这两栏混起来）
