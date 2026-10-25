@@ -227,8 +227,9 @@ def _access_email(headers) -> str:
             _b64(sig_s), f"{head_s}.{body_s}".encode(), padding.PKCS1v15(), hashes.SHA256()
         )
         payload = json.loads(_b64(body_s))
-    except Exception:  # noqa: BLE001 —— 验签失败、JWKS 拿不到，都按未登录处理
-        LOG.warning("Cloudflare Access JWT 校验失败", exc_info=True)
+    except Exception as exc:  # noqa: BLE001 —— 验签失败、JWKS 拿不到，都按未登录处理
+        # 不打印 traceback：畸形 JWT 是**预期内的拒绝路径**，带栈会让人误以为是 bug。
+        LOG.warning("Cloudflare Access JWT 校验失败：%s: %s", type(exc).__name__, exc)
         return ""
     audiences = payload.get("aud")
     audiences = audiences if isinstance(audiences, list) else [audiences]
