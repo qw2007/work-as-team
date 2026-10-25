@@ -333,7 +333,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - 多实例闸门：租约抢不到的一轮确认为「备用」且不触发（e2e 里两轮扫描验证计数不变）。
 - **CI（2026-10-24）**：.github/workflows/ci.yml 只跑冒烟：构建 app 镜像（gha 缓存）、cp .env.example .env、起 postgres/redis、用**网关不可达**的 LITELLM_BASE_URL=http://127.0.0.1:9 跑 `tests/test_smoke.py`（本地等价命令实跑 PASS 511 checks，证明不依赖 litellm）；沙箱矩阵与付费 e2e 不进 CI。
 - **M1 公网入口真机打通（2026-10-25）**：panel.example.com → Cloudflare Tunnel → 127.0.0.1:8010；Access\n  登录后应用真验 RS256（cryptography 依赖是那次抓到的真 bug），写操作的身份进 decisions.actor\n  （实测 owner@example.com）；源站 8010 从公网不可达。明细见第九节。\n- **M3 QQ bot 端到端真通（2026-10-25）**：专用小号 `omo`（100000001）经 NapCat 2.16.0 登录，OneBot v11 上报带 HMAC-SHA1 `X-Signature`；实测「服务端模拟上报 → handled:true → 手机 QQ 收到状态」，加上用户真发 `/status` 收到回复。踩掉三个真 bug：NapCat 发的是 X-Signature 不是 Bearer、白名单空串会把所有人滤掉、同步 urllib 在 async 处理器里堵死事件循环（`TimeoutError: timed out`）。
-- **M4 日常运营 runbook（2026-10-25）**：`scripts/backup.sh` 在 VPS 上真跑，产出 `wat-*.dump` 246K ＋ `config-*.tgz` 81K，`pg_restore --list` 能读；`/etc/cron.d/wat-backup` 每天 03:15 跑；app/litellm/postgres/redis 的 json-file 日志上限 10m×3（`docker inspect` 已确认生效）。恢复/更新/巡检步骤在 `docs/runbook-m4.md`。
+- **M4 日常运营 runbook（2026-10-25）**：`scripts/backup.sh` 在 VPS 上真跑，产出 `wat-*.dump` 246K ＋ `config-*.tgz` 81K，`pg_restore --list` 能读；`/etc/cron.d/wat-backup` 每天 03:15 跑；app/litellm/postgres/redis 的 json-file 日志上限 10m×3（`docker inspect` 已确认生效）。恢复/更新/巡检步骤在 `docs/runbook-m4.md`；异地那份（OSS bucket `wat-backup`）也已接通：每日 03:30 把 `/root/backups` 传 OSS（内网 endpoint，不计流量），远端留 30 天，失败时脚本 `exit=1`。
 - **Kaggle 模板的骨架真跑过**（2026-10-22，任务 #61–#64，≈$0.17）：六阶段、九个门禁、人工出口
   都按数据走；Q1 被模型在 5 轮内修到通过，Q2 只差两个 lint 错误时循环次数用尽；`gate` 升级到
   人工审批点时验收脚本真的停下来等人。
