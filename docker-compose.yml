@@ -304,6 +304,12 @@ services:
     environment:
       NAPCAT_UID: ${NAPCAT_UID:-0}
       NAPCAT_GID: ${NAPCAT_GID:-0}
+      # 免扫码登录的那把钥匙。镜像是 `bash entrypoint.sh`，它**不看**容器命令行参数，
+      # 只读这个环境变量：`gosu napcat /opt/QQ/qq --no-sandbox -q $ACCOUNT`。
+      # 早先 compose 里写 `command: ["-q", "<uin>"]` 是无效的（日志报「没有 -q 指令
+      # 指定快速登录」），登录态又确实留在 napcat-qq 卷里，于是每次重启都白扫一次码。
+      # 空 = 不快速登录，老老实实扫码。
+      ACCOUNT: ${NAPCAT_ACCOUNT:-}
     ports:
       - "127.0.0.1:3000:3000"   # OneBot v11 HTTP（只给 app 用）
       - "127.0.0.1:6099:6099"   # WebUI（只经 ssh 隧道进来）
