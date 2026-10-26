@@ -12,7 +12,8 @@
 
 ## 环境事实
 
-- VPS：`root@121.196.169.10`（**非弹性 IP，重启会变**），仓库 `/root/work-as-team`
+- VPS：`root@121.196.169.10`（没申请弹性 IP，随时可能变；但 2026-10-26 07:48 整机重启后实测**没变**，
+  别据此假设它稳定），仓库 `/root/work-as-team`
 - 本机私钥：`.ssh/vps3_ed25519`，`known_hosts`：`.ssh/known_hosts.vps2`
 - 小号 QQ `100000001`（昵称 omo）；容器 `work-as-team-napcat-1`（compose profile `bot`）
 - 面板：`https://panel.example.com`（Cloudflare Access，登录邮箱 `Wang.qian_@outlook.com`）
@@ -20,31 +21,53 @@
 
 ## 已踩过的坑（别再踩一遍）
 
-1. **NapCat 重启即掉登录态，只能重新扫码**；`-q <uin>` 快速登录实测无效。
+1. **NapCat 重启即掉登录态** —— **容器重启已修**（`ACCOUNT` 环境变量，见 §12 第 1 条）；
+   但**整机重启 / 隔夜仍要扫一次**：登录 token 会被 QQ 判失效
+   （`快速登录错误： 你的用户身份已失效…`）。`-q <uin>` 无效是因为镜像 entrypoint
+   压根不读命令行参数，只读 `ACCOUNT`。
 2. **OneBot 上报头是 `X-Signature: sha1=<hex>`，不是 `Authorization: Bearer`**。
 3. **回复发送要看 `retcode`**：NapCat 拒绝时也回 HTTP 200。
 4. **async 处理器里跑同步 urllib 会堵死事件循环**（回打自己的 8010），必须 `asyncio.to_thread`。
 5. **白名单是空串时谁都发不进来**（看着像「bot 不回消息」）。
+6. **`Up` ≠ 可用**：OneBot 的 3000 端口只在登录成功后才监听。`curl /get_login_info` 的
+   三种结果——拒绝连接＝没登录，403＝服务活着但没带 token，200＋`retcode 0`＝真的好了。
+7. **`POST /api/bot/onebot` 回 200 不代表处理了**：白名单拒绝、回复发送失败也都是 200，
+   真相在响应体（`{"ok":true,"handled":true}`）。
 
 ## 待办（按「收益 ÷ 成本」排序）
 
-1. **告警推送到 QQ**（推荐先做）：`alerts` 表已有人写、没人推。加一段「每分钟扫未关闭告警 → 走现有 bot 通道发到群」。
-   复用 `app/bot_onebot.py` 的 `send()`；注意去重（同一个 `dedup_key` 只在 `last_at` 更新时再推）。
+0. ~~**聊天模式**~~ —— **已做并实测**（M3.6，`9e5367a`）。落成的样子：私聊里不带 `/` 直接聊天，
+   `/` 开头（或第一个词正好是中文别名，如「急停 3」）仍是命令；人格在 `config/bot-persona.md`
+   （bind-mount，改完不用重建）；历史在 Redis（`wat:bot:hist:<kind>:<号>`，8 条 / 30 分钟过期，
+   与命令共用）；两道闸 `BOT_CHAT_DAILY_USD`（默认 0.5）与 `BOT_CHAT_RATE_SECONDS`（默认 10）。
+   聊天走后台任务（模型一轮十几秒，不能在 NapCat 的上报请求里 await），回复按 900 字切块最多 3 段。
+   实测（2026-10-26，app 容器内探针）：上报 `0.02s` 回 `{"ok":true,"handled":true,"mode":"chat"}`；
+   Redis 里落 `他/omo` 两条；第二轮记得第一轮内容；`wat:bot:spend:<日期>` 记 `0.00008205`；
+   限速第二次即 `True`（TTL 10）；`/reset` 后历史 `4 条 → 0 条`。冒烟第 23 节钉住这些纯函数。
+   群里仍只回命令、要 @——群聊高频回话是拿小号换封号。
+1. ~~**告警推送到 QQ**~~ —— **已完成**（M3.5，`f12298a`）：`notify.CHANNELS` 第三个渠道 `qq`，
+   推给 `BOT_ALLOWED_QQ` 里第一个号，掉线记 `failed` 带原始异常。
 2. **`/health` 自检 cron**：每 5 分钟打 `/health`，`degraded` 非空就推 QQ。和 1 共用发送路径。
 3. **富媒体与未知消息**：图片/文件现在被 `parse_command` 直接丢弃，至少回一句「只支持文本命令」。
 4. **会话记忆**：单账号单群最适合做多轮。先做「最近 N 轮上下文 + `/reset`」；存储建议 redis（已经在栈里）。
+   —— 这条已并入第 0 条一起做（聊天的上下文就是它）。
 5. **命令集扩展**：`/logs <task>`、`/backup`、`/cost today`、`/schedules`（已有）→ 全部走现成 API。
 6. **按群分权**：`BOT_ALLOWED_GROUPS` 只是白名单；加「只读群 / 操作群」两级，急停类命令只在操作群可用。
 7. **防刷与限频**：同一个人 3 秒内连发时合并；避免误触发重复建任务（与面板双击插两根旗子同源）。
 8. **token 轮换流程**：`BOT_TOKEN` / `NAPCAT_TOKEN` 现在写死在 `.env` 无轮换；做一次轮换演练并写进 runbook。
-9. **NapCat 快速登录**（可选）：如果能让 `-q` 生效，重启就不用扫码；先确认它在容器里为什么没生效。
+9. ~~**NapCat 快速登录**~~ —— **已解决**（`6f79582`）：`ACCOUNT` 环境变量，容器重启免扫码；
+   边界见上面坑 1。
 
 ## 边界（别越线）
 
 - 模型名只在 `config/litellm.yaml`；模板不许加阶段之外的节点。
 - 8010 只绑回环、NapCat WebUI 6099 只回环——别为了省事开公网。
 - 花钱的 e2e（`tests/e2e_*.py` 里带模型的）跑前先问用户。
+- 聊天模式**只对白名单私聊**。开群聊 = 拿小号换封号，别图省事。
 
 ## 开工建议
 
-先做第 1 条（告警推 QQ）：改动集中在 `app/bot_onebot.py` + 一个 60 秒的线程，验证方式是手动插一条 `alerts` 行看群里是否收到，再补冒烟断言。
+第 0 条（聊天模式）已完工并实测。接下来按收益排：第 2 条 `/health` 自检 cron（和告警共用
+发送路径，半小时能做完）→ 第 3 条富媒体至少回一句「只支持文本」→ 第 8 条 token 轮换演练。
+第 8 条那件事做不到零重启：`BOT_TOKEN` 同时是 NapCat 上报的签名密钥，改它必然动 NapCat 配置，
+而重启 NapCat 可能又要扫一次码——轮换要挑有人看着的时候做。
