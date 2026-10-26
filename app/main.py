@@ -323,10 +323,13 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
-    if ev["kind"] == "private" and not bot_onebot.is_command(ev["text"]):
-        # 只私聊聊天：群里高频回话是拿小号换封号，那条线不走。
-        _spawn(_chat_reply(ev))
-        return {"ok": True, "handled": True, "mode": "chat"}
+    if ev["kind"] == "private":
+        # 聊天是唯一的入口（M3.11）：命令藏在口令后面，不再按「是不是 / 开头」切两条路。
+        # 只私聊这样：群里高频回话是拿小号换封号，那条线不开。
+        action, says = await asyncio.to_thread(bot_chat.route, ev)
+        if action != "command":
+            _spawn(_chat_reply(ev, action, says))
+            return {"ok": True, "handled": True, "mode": action}
 
     api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
                              os.environ.get("BOT_TOKEN", ""))
@@ -347,6 +350,9 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         import traceback
         traceback.print_exc()
         text = f"处理失败：{type(exc).__name__}: {exc}"
+    if ev["kind"] == "private":
+        # 命令结果也进聊天记忆：「命令被聊天包含」靠的就是这一句，下一轮它才知道刚才查了什么。
+        await asyncio.to_thread(bot_chat.remember_command, ev, text)
     try:
         await asyncio.to_thread(bot_onebot.send,
                                 os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
@@ -373,16 +379,23 @@ def _forget(ev: dict) -> str:
     return f"好，忘了 {dropped} 条。" if dropped else "本来也没记着什么。"
 
 
-async def _chat_reply(ev: dict) -> None:
-    """聊天：取历史 → 打网关 → 按长度切块发回。失败只留日志，不重试（重试＝重复回话）。"""
+async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
+    """聊天或「一句话回复」：取话 → 按长度切块发回。失败只留日志，不重试（重试＝重复回话）。
+
+    `action == "reply"` 时 `says` 已经是要发的话（口令解锁、锁着时提示先解锁），
+    不调模型——那些话必须确定、必须不花钱。
+    """
     napcat = os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000")
     token = os.environ.get("NAPCAT_TOKEN", "")
-    try:
-        text = await asyncio.to_thread(bot_chat.reply, ev)
-    except Exception:  # noqa: BLE001
-        import traceback
-        traceback.print_exc()
-        return
+    if action == "reply":
+        text = says
+    else:
+        try:
+            text = await asyncio.to_thread(bot_chat.reply, ev)
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            return
     for piece in bot_chat.split(text):
         try:
             await asyncio.to_thread(bot_onebot.send, napcat, token, ev, piece)

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import datetime
+import hmac
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,15 @@ SPLIT_MAX = 3                      # 再长就截断，别刷屏
 DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 10
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
+
+# 两级口令（M3.11）：聊天是唯一的入口，命令藏在口令后面。
+# * 二级口令（`config/bot-triggers.json` 里的词，可增删）解锁「发命令」；
+# * 一级口令（环境变量 `BOT_ADMIN_PASSPHRASE`，只在 `.env` 里）解锁「改二级口令」。
+# 一级口令**不进源码**：仓库要推两个远端，写进源码等于写进 Git 历史，而改 `.env` 与改一行
+# 源码在运维上是一回事（都要重新部署），所以放 `.env` 严格比放源码好。
+DEFAULT_TRIGGERS = ("执行",)
+DEFAULT_UNLOCK_MINUTES = 30
+TRIGGERS_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-triggers.json"
 
 # 会改状态的命令：这些才需要防连发。读命令（/status、/tasks、/task、/schedules）不拦。
 WRITE_CMDS = bot_onebot.WRITE_COMMANDS  # 清单只有一份，在 bot_onebot 里（群分权也用它）
@@ -125,6 +135,165 @@ def reset(chat: str) -> int:
         return int(client.delete(_hist_key(chat)) or 0)
     except Exception:  # noqa: BLE001
         return 0
+
+
+# ------------------------------------------------------------------ 两级口令
+
+
+def unlock_minutes() -> float:
+    try:
+        return max(0.0, float(os.environ.get("BOT_UNLOCK_MINUTES") or DEFAULT_UNLOCK_MINUTES))
+    except (TypeError, ValueError):
+        return float(DEFAULT_UNLOCK_MINUTES)
+
+
+def _gate_key(chat: str) -> str:
+    return f"wat:bot:gate:{chat}"
+
+
+def gate(chat: str) -> str:
+    """这个会话当前解到哪一级：`""` 锁着、`"cmd"` 能发命令、`"admin"` 还能改二级口令。"""
+    client = _client()
+    if client is None:
+        return ""
+    try:
+        return (client.get(_gate_key(chat)) or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _unlock(chat: str, level: str) -> None:
+    minutes = unlock_minutes()
+    client = _client()
+    if client is None or minutes <= 0:
+        return
+    try:
+        client.set(_gate_key(chat), level, ex=max(1, int(round(minutes * 60))))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def triggers_path() -> Path:
+    raw = (os.environ.get("BOT_TRIGGERS_PATH") or "").strip()
+    return Path(raw) if raw else TRIGGERS_PATH
+
+
+def triggers() -> list[str]:
+    """二级口令词表。文件坏了/没有就用默认的那个——比「谁也解锁不了」好些。"""
+    try:
+        data = json.loads(triggers_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return list(DEFAULT_TRIGGERS)
+    words = data.get("words") if isinstance(data, dict) else data
+    if not isinstance(words, list):
+        return list(DEFAULT_TRIGGERS)
+    return [str(w).strip() for w in words if str(w).strip()]
+
+
+def set_triggers(words: list[str]) -> None:
+    path = triggers_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"words": words}, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8")
+
+
+def admin_passphrase() -> str:
+    return (os.environ.get("BOT_ADMIN_PASSPHRASE") or "").strip()
+
+
+def _same(a: str, b: str) -> bool:
+    """定长比较。口令是秘密，别用 `==` 给它一个按字节猜的计时旁路。"""
+    return bool(a) and bool(b) and hmac.compare_digest(a.encode(), b.encode())
+
+
+def _admin_manage(text: str) -> str | None:
+    """已解锁一级时，`口令 列表 / 口令加 <词> / 口令删 <词>` 改二级口令。None＝不是管理命令。"""
+    if not text.startswith("口令"):
+        return None
+    body = text[len("口令"):].lstrip(":： ").strip()
+    words = triggers()
+    if not body or body in ("列表", "list"):
+        return ("二级口令：" + ("、".join(words) if words else "（空——没有二级口令，命令只能靠一级解锁）")
+                + "\n改法：口令加 <词> / 口令删 <词>")
+    head, _, rest = body.partition(" ")
+    head, rest = head.rstrip(":："), rest.strip()
+    try:
+        if head in ("加", "add") and rest:
+            if rest in words:
+                return f"「{rest}」已经在里面了。"
+            set_triggers(words + [rest])
+            return "加好了，现在二级口令：" + "、".join(triggers())
+        if head in ("删", "remove", "del") and rest:
+            if rest not in words:
+                return f"「{rest}」不在列表里。"
+            kept = [w for w in words if w != rest]
+            set_triggers(kept)
+            return ("删好了，现在二级口令：" + "、".join(kept)) if kept else \
+                "删好了，二级口令现在是空的——命令只能靠一级口令解锁。"
+    except OSError as exc:
+        return f"写不进 {triggers_path()}：{type(exc).__name__}: {exc}"
+    return "没看懂。会的是：口令列表 / 口令加 <词> / 口令删 <词>"
+
+
+def remember_command(ev: dict, reply_text: str) -> None:
+    """命令结果也进聊天记忆——「命令被聊天包含」的落点就在这一句。"""
+    chat = chat_key(ev)
+    remember(chat, "user", (ev.get("text") or "").strip())
+    remember(chat, "bot", reply_text[:400])
+
+
+def route(ev: dict) -> tuple[str, str]:
+    """私聊的第一道分流：`("chat"|"command"|"reply", 直接要说的话)`。
+
+    聊天是唯一的入口，命令藏在口令后面。两种用法都支持：先发一次口令解锁 30 分钟，
+    或者当场写成「执行 /status」。解锁状态存 Redis（`wat:bot:gate:<chat>`），
+    所以机器重启就回到锁着——那正是我们要的保守方向。
+
+    **口令本身不进历史**：只记一句「已解锁」。Redis 里躺明文口令没有意义，
+    而历史会被拼进下一次 prompt 再发给模型。
+    """
+    text = (ev.get("text") or "").strip()
+    chat = chat_key(ev)
+    if not text:
+        return ("reply", bot_onebot.MEDIA_HINT if ev.get("media") else "（我没看到文字）")
+    if text.lower() in ("/reset", "／reset", "/help", "／help"):
+        return ("command", "")  # 这两条是「关于聊天自己」的，永远裸着能用
+
+    admin = admin_passphrase()
+    level = gate(chat)
+    words = triggers()
+    minutes = unlock_minutes()
+
+    if admin and _same(text, admin):
+        _unlock(chat, "admin")
+        return ("reply", f"管理员口令正确，{minutes:g} 分钟内可以改二级口令："
+                         "口令列表 / 口令加 <词> / 口令删 <词>。")
+    if text in words:
+        _unlock(chat, "admin" if level == "admin" else "cmd")
+        return ("reply", f"口令正确，{minutes:g} 分钟内直接发命令就行"
+                         f"（也可以「{words[0]} /status」这样带口令）。")
+    if level == "admin":
+        said = _admin_manage(text)
+        if said is not None:
+            return ("reply", said)
+
+    for word in words:  # 当场带口令：「执行 /status」
+        if text.startswith(word) and len(text) > len(word):
+            rest = text[len(word):].lstrip(":：,， ").strip()
+            if rest and (bot_onebot.is_command(rest)
+                         or bot_onebot.parse_command(rest)[0] != "help"):
+                _unlock(chat, "admin" if level == "admin" else "cmd")
+                ev["text"] = rest  # 下游按命令解析；历史里记的是干净的那一条
+                return ("command", "")
+
+    if bot_onebot.is_command(text):
+        if level:
+            return ("command", "")
+        if words:
+            return ("reply", f"这条是命令，得先解锁：先单独发一次口令，"
+                             f"或者写成「{words[0]} /status」这样。")
+        return ("reply", "这条是命令，但现在没有二级口令，解锁不了——先让管理员加一个。")
+    return ("chat", "")
 
 
 # ------------------------------------------------------------------ 两道闸

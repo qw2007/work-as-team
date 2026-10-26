@@ -1779,6 +1779,82 @@ check(bot_chat.write_guard({**dup_ev, "readonly": True}, "kill", ["3"]) is None,
 print("ok  bot2         /cost /logs /backup 三个读命令与群分权（只读群连接口都不碰）")
 
 
+# --- 23d. 两级口令（M3.11） ----------------------------------------------------------
+# 聊天是唯一的入口：锁着只聊天，发过二级口令才能发命令，发过一级口令才能改二级口令。
+# 二级口令落在 `config/bot-triggers.json`，所以测试指到临时文件——别动真那一份。
+_gate_word = "smoke-admin-" + hashlib.sha256(os.urandom(8)).hexdigest()[:8]
+with tempfile.TemporaryDirectory() as _trig_tmp:
+    _trig = os.path.join(_trig_tmp, "bot-triggers.json")
+    with open(_trig, "w", encoding="utf-8") as _fh:
+        json.dump({"words": ["执行"]}, _fh, ensure_ascii=False)
+    _saved_gate = {_k: os.environ.get(_k) for _k in
+                   ("BOT_TRIGGERS_PATH", "BOT_ADMIN_PASSPHRASE", "BOT_UNLOCK_MINUTES")}
+    os.environ["BOT_TRIGGERS_PATH"] = _trig
+    os.environ["BOT_ADMIN_PASSPHRASE"] = _gate_word
+    os.environ["BOT_UNLOCK_MINUTES"] = "30"
+    _gate_chat = "private:42"
+
+    def _priv(_text):
+        return {"kind": "private", "qq": "42", "group": "", "text": _text}
+
+    check(bot_chat.triggers() == ["执行"], "二级口令从 config/bot-triggers.json 读，不是写死在代码里")
+    check(bot_chat.route(_priv("/help"))[0] == "command", "/help 不用解锁——不然连口令怎么用都不知道")
+    check(bot_chat.route(_priv("/reset"))[0] == "command", "/reset 也不用解锁")
+
+    _gate_client = bot_chat._client()
+    if _gate_client is None:
+        print("skip  gate          redis 不在，口令解锁的真路径没验（容器里跑会验）")
+    else:
+        _gate_client.delete(bot_chat._gate_key(_gate_chat))
+        _action, _said = bot_chat.route(_priv("/status"))
+        check(_action == "reply" and "先解锁" in _said,
+              "锁着时发 /status 只回一句提示，不当命令执行（也不烧模型钱）")
+        check(bot_chat.route(_priv("你好"))[0] == "chat", "锁着时普通聊天照旧")
+        check(bot_chat.route(_priv("口令列表"))[0] == "chat",
+              "没解锁一级口令时「口令列表」只是句聊天，不是管理命令")
+
+        _action, _said = bot_chat.route(_priv("执行"))
+        check(_action == "reply" and "口令正确" in _said, "二级口令本身只回「口令正确」，不调模型")
+        check(bot_chat.gate(_gate_chat) == "cmd", "发过二级口令 → 这个会话能发命令了")
+        check(bot_chat.route(_priv("/status"))[0] == "command", "解锁后 /status 走命令")
+        check("执行" not in json.dumps(bot_chat.history(_gate_chat), ensure_ascii=False),
+              "口令本身不进历史（历史会被拼进下一次 prompt 发给模型）")
+
+        check(bot_chat.route(_priv(_gate_word))[0] == "reply", "一级口令也只回一句话")
+        check(bot_chat.gate(_gate_chat) == "admin", "一级口令把它解到 admin")
+        _action, _said = bot_chat.route(_priv("口令加 开工"))
+        check(_action == "reply" and "开工" in _said, "口令加 <词> 立刻回读列表")
+        check("开工" in bot_chat.triggers(), "新词真的写进文件了")
+        _action, _said = bot_chat.route(_priv("口令删 开工"))
+        check(_action == "reply" and "开工" not in bot_chat.triggers(), "口令删 <词> 真的删掉了")
+        check(json.loads(Path(_trig).read_text(encoding="utf-8"))["words"] == ["执行"],
+              "改动落在文件里（不是只在内存里，容器重启也不丢）")
+        check(bot_chat.route(_priv("口令"))[0] == "reply", "只说「口令」就是在问列表")
+
+        _gate_client.delete(bot_chat._gate_key(_gate_chat))
+        _inline = _priv("执行 /kill 9")
+        _action, _ = bot_chat.route(_inline)
+        check(_action == "command" and _inline["text"] == "/kill 9",
+              "「执行 /kill 9」当场生效，文本被改成干净的命令（历史里不记口令）")
+        _gate_client.delete(bot_chat._gate_key(_gate_chat))
+        check(bot_chat.route(_priv("执行 你好"))[0] == "chat", "「执行 你好」后面不是命令 → 照样聊天")
+
+        bot_chat.reset(_gate_chat)
+        bot_chat.remember_command(_priv("/status"), "状态 ok（degraded: 无）")
+        check(any("状态 ok" in row.get("text", "") for row in bot_chat.history(_gate_chat)),
+              "命令结果进聊天记忆——「命令被聊天包含」靠的就是这一句")
+        bot_chat.reset(_gate_chat)
+        _gate_client.delete(bot_chat._gate_key(_gate_chat))
+
+    for _k, _v in _saved_gate.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+print("ok  gate         两级口令：锁着只聊天，二级口令解锁命令，一级口令才能改二级")
+
+
+
 
 # ---------------------------------------------------------------- 重启清理（A1）
 print("== 重启清理（A1） ==")

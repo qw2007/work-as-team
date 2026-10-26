@@ -242,6 +242,10 @@ services:
       BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-10}
       # M3.9 写命令去重窗口（秒）。0 = 关掉。
       BOT_DUP_SECONDS: ${BOT_DUP_SECONDS:-5}
+      # M3.11 两级口令：一级口令只在 `.env`，二级口令在 config/bot-triggers.json。
+      # 这个文件不用 env_file 兜底，少一行容器里就读不到。
+      BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
+      BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-30}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
