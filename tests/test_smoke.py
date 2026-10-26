@@ -1547,6 +1547,23 @@ check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fa
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/schedules")), fake,
                          actor="owner")
 check("#2 nightly · 暂停" in text and "#3 hourly · 开" in text, "/schedules 列出开关与名字")
+
+
+def media_event(*, kind="private", qq=10001, group=42, caption=""):
+    """只有图/语音/文件的消息：OneBot 11 的 message 是一个段数组。"""
+    message = [{"type": "image", "data": {"file": "a.jpg", "url": "http://x/a.jpg"}}]
+    if caption:
+        message.append({"type": "text", "data": {"text": caption}})
+    return {"post_type": "message", "message_type": kind, "user_id": qq,
+            "group_id": group, "self_id": 999, "message": message, "message_id": 2}
+
+
+media_ev = bot_onebot.parse_event(media_event())
+check(media_ev["text"] == "" and media_ev["media"], "纯图片消息 → 文字为空、标了 media")
+check(bot_onebot.parse_event(media_event(caption="看看这个"))["media"], "图 + 一句话也算带媒体")
+check(not bot_onebot.parse_event(msg_event())["media"], "纯文字消息不算带媒体")
+check(bot_onebot.answer(media_ev, fake, actor="owner") == bot_onebot.MEDIA_HINT,
+      "只有图 → 回一句「只会看文字」，不沉默、也不拿空话去调模型")
 print("ok  bot          OneBot 事件解析、单账号白名单、/status /approve /kill /resume /schedules 都对（假 api，不联网）")
 
 # --- 23. 聊天模式（M3.6） --------------------------------------------------------
@@ -1585,6 +1602,9 @@ check(bot_chat.chat_key({"kind": "group", "qq": "42", "group": "7"}) == "group:7
 check("omo" in bot_chat.persona(), "人格文件读得到（config/bot-persona.md 是 bind-mount，改完不用重建）")
 check(bot_chat.CHAT_TIER in ("planning", "code-strong", "code-cheap", "judge"),
       "聊天用的是档位名，不是模型名")
+silent = {"kind": "private", "qq": "42", "group": "", "text": "", "media": True}
+check(bot_chat.reply(silent) == bot_onebot.MEDIA_HINT,
+      "只有图能走到聊天这条路时，也在调模型之前就返回提示（redis 都不碰）")
 print("ok  chat        聊天/命令分流、切块上限、历史拼装、人格与档位都合规（不联网、不花钱）")
 
 
@@ -1613,6 +1633,16 @@ with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
 print("ok  restart     重建清理只收 running、留 decisions、幂等（D16 之后的第一块运维地基）")
 
 
+# ---------------------------------------------------------------- D. 日预算闸门
+# 闸门的判定是纯函数，边界在这里钉死：上限 0 = 不设闸门；到上限用 `<` 就停
+# （spend == limit 时不再领新任务，否则「刚好花完」那一秒还能领一次）。
+print("== 日预算闸门（D） ==")
+check(worker.daily_allows(0.0, 0.0), "上限 0 = 不设闸门")
+check(worker.daily_allows(1.0, 2.0), "未到上限放行")
+check(not worker.daily_allows(2.0, 2.0), "恰好到上限就停（边界是 <，不是 <=）")
+check(not worker.daily_allows(5.0, 2.0), "超上限停")
+spend = db.today_spend()
+check(isinstance(spend, float) and spend >= 0, f"today_spend 返回数字：{spend!r}")
 print()
 if failures:
     print(f"FAIL  {len(failures)} of {checks} checks failed:")
