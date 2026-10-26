@@ -1007,6 +1007,15 @@ def monitor_page(request: Request):
     return web.TemplateResponse(request, "monitor.html", {"version": get_settings().version})
 
 
+def _daily_budget() -> dict:
+    """日预算闸门的两个数字。读不到库只影响展示，不影响闸门本身。"""
+    out = {"spend": None, "limit": float(os.environ.get("DAILY_BUDGET_USD") or 0)}
+    try:
+        out["spend"] = db.today_spend()
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
 @app.get("/api/monitor")
 def api_monitor() -> dict:
     """页面 ④ 的数据源：一份数字 ＋ 最近的告警 ＋ 网关自报的额度。"""
@@ -1018,6 +1027,7 @@ def api_monitor() -> dict:
             "detail": f"读监控数字失败：{type(exc).__name__}: {exc}",
             "numbers": {},
             "alerts": [],
+            "daily_budget": {},
             "scanner": scanner.stats(),
         }
     try:
@@ -1025,8 +1035,11 @@ def api_monitor() -> dict:
     except Exception as exc:  # noqa: BLE001
         alerts = []
         numbers["alerts_error"] = f"{type(exc).__name__}: {exc}"
+    # 日预算闸门（D）的状态：它把任务拦在队列里时，面板上必须能看见
+    # 「今天花了多少 / 上限多少」，否则和「worker 卡死」长得一模一样。
     return {
         "ok": True,
+        "daily_budget": _daily_budget(),
         "numbers": numbers,
         "alerts": alerts,
         "scanner": scanner.stats(),
@@ -1040,7 +1053,6 @@ def api_monitor() -> dict:
             "silence_minutes": monitor.SILENCE_MINUTES,
         },
     }
-
 
 @app.get("/metrics")
 def metrics() -> PlainTextResponse:

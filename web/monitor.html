@@ -148,7 +148,7 @@ function renderBoxes(list) {
   }
 }
 
-function renderLimits(scanner, n) {
+function renderLimits(scanner, n, daily) {
   const body = $("#limits");
   clear(body);
   const gw = scanner.gateway || {};
@@ -167,6 +167,20 @@ function renderLimits(scanner, n) {
   tr2.appendChild(el("td", "num", usd(n.cost_today_usd)));
   tr2.appendChild(el("td", "num", "—"));
   body.appendChild(tr2);
+
+  // 日预算闸门（D）：到上限后 worker 不再领新任务，任务会停在队列里。
+  // 这一行是唯一能把「闸门拦住了」和「worker 卡死」区分开的东西。
+  const d = daily || {};
+  const trd = document.createElement("tr");
+  trd.appendChild(el("td", null, "日预算闸门（本系统自记，今天）"));
+  const dstate = document.createElement("td");
+  const doomed = d.limit > 0 && (d.spend || 0) >= d.limit;
+  dstate.appendChild(pill(d.limit > 0 ? (doomed ? "已到上限，暂停领任务" : "未到上限") : "未设上限",
+                          d.limit > 0 ? (doomed ? "miss" : "ok") : "ok"));
+  trd.appendChild(dstate);
+  trd.appendChild(el("td", "num", d.spend == null ? "—" : usd(d.spend)));
+  trd.appendChild(el("td", "num", d.limit > 0 ? usd(d.limit) : "—"));
+  body.appendChild(trd);
 
   if (!gw.ok && gw.detail) {
     const tr3 = document.createElement("tr");
@@ -214,7 +228,7 @@ async function tick() {
     const scanner = data.scanner || {};
     const limits = data.limits || {};
     renderBoxes(boxes(n, scanner, limits, data.notify || {}));
-    renderLimits(scanner, n);
+    renderLimits(scanner, n, data.daily_budget);
     renderAlerts(data.alerts || []);
 
     // last_scan 是带时区的 ISO（容器是 UTC）。直接印 ISO 会让人以为「8 小时没扫了」，

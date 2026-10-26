@@ -295,3 +295,55 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
 `requirements.txt` 补 `cryptography`，冒烟加真 RSA 验签（换 aud / 过期 / 伪造 / 缺 JWT 都必须拒）。
 
 **坑 3（文档自身）：F3 验收 SQL 原来写的是 `decisions.note`，实际列名是 `reason`。** 已在 `docs/checklist-m1.md` 改掉。
+## 11. 从备份恢复与日预算闸门
+
+### 11.1 恢复演练（每季度一次，或换盘/迁机前）
+
+```bash
+cd /root/work-as-team
+bash scripts/restore-drill.sh                 # 用 /root/backups 里最新的 dump
+bash scripts/restore-drill.sh /root/backups/wat-20260101-000000.dump
+```
+
+它会：建临时库 `wat_drill_<ts>` → `pg_restore` → 逐表行数对账（线上 vs 恢复）
+→ 用 app 镜像的 db 层读恢复库的最近任务/队列深度 → 列出配置包内容 → **删临时库**。
+线上库 `wat` 全程不碰；失败时临时库也会被 trap 删掉。
+
+预期输出（2026-10-25 实测）：
+
+```
+tasks      live=6      restored=6
+runs       live=54     restored=54
+decisions  live=47     restored=47
+alerts     live=4      restored=1        # 备份之后新生成的告警，属预期
+gates      live=118    restored=118
+schedules  live=0      restored=0
+```
+
+判据：**表数一致就算备份可用；alerts/notifications 这种只追加的表允许「恢复 ≤ 线上」。**
+不一致要停下来查备份大小与 `pg_dump` 的退出码，别先怀疑脚本。
+
+脚本是 LF 的，别在 Windows 上改完直接覆盖上去（CRLF 会让 bash 报
+`set: pipefail: invalid option name`）。
+
+### 11.2 日预算闸门
+
+`.env` 里加一行（0 或不写 = 不设闸门）：
+
+```
+DAILY_BUDGET_USD=2.0
+```
+
+行为：worker 每轮领任务前先查「今天已花」（`runs.cost_usd` 按数据库本地日切求和），
+到上限就**不领新任务**——任务留在队列里，不失败、不取消，第二天自动继续；
+同时 10 分钟去重一次写一条 `alerts(kind=budget, dedup_key=budget:daily)`。
+
+监控页「四道线」表多一行「日预算闸门（D）」：显示今日已花 / 上限，
+到上限时状态变红。**这一行是区分「闸门拦住了」和「worker 卡死」的唯一证据**——
+看到任务排队但没动，先看这一行再查 worker。
+
+改完要重建容器：
+
+```bash
+docker compose up -d --force-recreate app
+```

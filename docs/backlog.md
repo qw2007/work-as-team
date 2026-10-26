@@ -7,9 +7,9 @@
 
 | 编号 | 方向 | 状态 | 备注 |
 | --- | --- | --- | --- |
-| A | 运维稳（自检告警、重启兜底、告警不留死信） | **进行中** | 本轮先做 |
-| C | 备份真恢复演练 | **进行中** | 本轮第二 |
-| D | 成本与配额闸门 | **进行中** | 本轮第三 |
+| A | 运维稳（自检告警、重启兜底、告警不留死信） | **已完成** | `25c0232` |
+| C | 备份真恢复演练 | **已完成** | 本轮，`scripts/restore-drill.sh` |
+| D | 成本与配额闸门 | **已完成** | 本轮，`DAILY_BUDGET_USD` |
 | B | 安全（MFA、密钥轮换、actor 映射、审计） | 待做 | 需用户给控制台权限/决策 |
 | E | 流水线能力（自动提交、Q12 泛化、阶段重跑、任务时间线） | 待做 | 自动提交要先定配额策略 |
 | F | 面板体验（真实浏览器矩阵、重跑入口、移动端密度） | 待做 | 低风险、可随时插 |
@@ -34,6 +34,15 @@
 - 验收：`docs/deploy-vps.md` 增加「从备份恢复」一节，含实测输出；OCI 上的 dump 与 config 包都能恢复。
 - 成本：半天。
 
+> **已完成（2026-10-25）**：`scripts/restore-drill.sh` 已在这台 VPS 上真跑过：
+> dump 251KB、临时库 `wat_drill_*`、pg_restore 退出码 0；行数对账 `tasks 6/6`、
+> `runs 54/54`、`decisions 47/47`、`alerts 4/1`（alerts 在备份之后新生成 3 条，
+> 属预期差异）、`gates 118/118`、`schedules 0/0`；随后用 app 镜像的 db 层读了
+> 恢复库的最近任务与队列深度，确认「备份能读」；配置包 `config-*.tgz` 能列出
+> `.env`、`docker-compose.yml`、`config/`。踩到的两个坑已修在脚本里：glob 写成
+> `config-*.tar.gz`（实际是 `.tgz`）、以及本机 PowerShell 把脚本改成 CRLF 后
+> bash 报 `set: pipefail: invalid option name`（这类脚本一律 LF）。
+
 ## D. 成本与配额闸门
 
 - 现状：有逐任务预算（`tiers.budget_usd`），没有全局日预算；Kaggle 配额与花费无联动。
@@ -43,6 +52,16 @@
   3. 冒烟用例：伪造今日花费超限 → 领取被拒。
 - 验收：超限后新任务不启动、既有任务不中断；`/api/monitor` 有当日读数。
 - 成本：半天。
+
+> **已完成（2026-10-25）**：`app/db.py` 加 `today_spend()`（`runs.cost_usd` 按
+> 数据库本地日切求和）；`app/worker.py` 加 `_daily_gate()` 与纯函数
+> `daily_allows(spend, limit)`（`limit <= 0` 视为不设闸门），在 `run_once()` 里
+> 先于 `_budget_gate()` 执行——到上限就**不领新任务**（任务留在队列，既不失败也
+> 不取消，第二天自然继续），并 10 分钟去重一次写 `alerts(kind=budget,
+> dedup_key=budget:daily)`。`/api/monitor` 多返回 `daily_budget{spend,limit}`，
+> 监控页「四道线」表多一行「日预算闸门（D）」——这一行是唯一能把「闸门拦住」和
+> 「worker 卡死」区分开的东西。冒烟加了 5 条断言（`daily_allows` 的三个边界 +
+> `today_spend` 是数字），并实测过「闸门为假 + 告警写入 + 回滚」，见提交说明。
 
 ## B. 安全
 
