@@ -372,6 +372,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
   逐表对账 `tasks 6/6`、`runs 54/54`、`decisions 47/47`、`gates 118/118`，配置包可解；
   脚本是 LF 的，Windows 上改完别直接覆盖（CRLF 会让 bash 报 `set: pipefail`）。
 - **日预算闸门（D）**：`DAILY_BUDGET_USD`（0=不设）→ worker 到上限就不领新任务
+- **真提交（E2）**：`POST /api/task/{id}/submit` `dry_run=false` 在 VPS 上 4.8 秒 200，回执 `ref: 57668681`，Kaggle 榜 `COMPLETE 0.76794`；`www.googleapis.com` 上传口需钉到可用的 Google 前端（`extra_hosts`，见 `docs/deploy-vps.md` 12.1）
   （任务留队列，第二天继续），10 分钟去重写 `alerts(budget:daily)`；
   `/api/monitor` 有 `daily_budget`，监控页「四道线」表有一行「日预算闸门」。
   VPS 现场自检：limit=0.006、造 0.05 花费 → 任务 25 秒未动、告警落库、面板可读，恢复后归零。

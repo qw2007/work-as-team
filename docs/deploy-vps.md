@@ -393,3 +393,29 @@ cd /root/work-as-team
 docker compose exec -T app kaggle competitions list -s titanic | head -3   # 凭据通
 docker compose exec -T app python -c "from app import submit; print(submit.enabled())"  # True
 ```
+
+### 12.1 国内 VPS 的上传口（2026-10-26 实测）
+
+`kaggle competitions submit` 不是把文件 POST 给 `www.kaggle.com`，而是先向 API 要一个
+**resumable upload URL**，再 PUT 到 `https://www.googleapis.com/upload/storage/v1/...`。
+
+在华东的 VPS 上，`www.googleapis.com` 被解析到 `172.217.x` / `142.250.x` 的国内入口，
+**TCP 443 全部超时**（实测 5 个 IP）；而 `storage.googleapis.com` 的前端 IP 对同一个 Host 是通的
+（证书校验的是 `*.googleapis.com`）。表现是：CLI 卡在 0%，600 秒后超时，
+`submissions` 记一行 `failed / 提交命令超时`，Kaggle 侧没有任何记录。
+
+修法在 `docker-compose.yml` 的 `app.extra_hosts`：
+
+```yaml
+extra_hosts:
+  - "www.googleapis.com:142.250.69.187"   # 换成当时 storage.googleapis.com 解析到的 IP
+```
+
+验证过的一步到位结果（2026-10-26）：`POST /api/task/39/submit` `dry_run=false` →
+4.8 秒返回 200，回执 `Submission ref: 57668681`，`submissions` 记 `ok`，
+Kaggle 榜单可见 `COMPLETE 0.76794`，当日剩余额度 8/10。
+
+维护提示：这个 IP 是 Google 前端，可能变。上传开始超时的时候先做两步定位——
+`docker compose exec -T app python -c "import socket;print(socket.getaddrinfo('storage.googleapis.com',443))"`
+拿一个新 IP，再 `docker compose up -d` 让 `extra_hosts` 生效。**别把它当成凭据或密钥**，
+它只是绕开一条走不通的路由。
