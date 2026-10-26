@@ -152,6 +152,31 @@ CREATE TABLE IF NOT EXISTS gate_runs (
 );
 CREATE INDEX IF NOT EXISTS gate_runs_task_idx ON gate_runs (task_id, id);
 
+-- ---------------------------------------------------------------- submissions
+-- E2：把 `submission.csv` 真交到比赛平台（当前只有 Kaggle）。这张表回答三件事：
+-- 交了没有、交了什么（文件指纹与行数）、谁让它交的（配额是人给的）。
+--
+-- `status` 三种结局：ok（平台受理）、failed（平台拒绝或命令非零）、dry_run
+-- （开关没开或没配上传命令，只登记不发送）。配额只数 ok/failed —— dry_run 不花钱，
+-- 不该占掉当天的次数。
+CREATE TABLE IF NOT EXISTS submissions (
+    id          BIGSERIAL PRIMARY KEY,
+    ts          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    task_id     BIGINT      NOT NULL,
+    competition TEXT        NOT NULL,
+    file        TEXT        NOT NULL,
+    sha256      TEXT        NOT NULL,
+    rows        INTEGER     NOT NULL,
+    status      TEXT        NOT NULL,       -- ok | failed | dry_run
+    message     TEXT,
+    lb_score    DOUBLE PRECISION,           -- 平台回给的分数；dry_run/failed 为空
+    actor       TEXT        NOT NULL,
+    reason      TEXT,
+    CONSTRAINT submissions_status_ck CHECK (status IN ('ok', 'failed', 'dry_run'))
+);
+CREATE INDEX IF NOT EXISTS submissions_day_idx ON submissions (competition, ts);
+CREATE INDEX IF NOT EXISTS submissions_task_idx ON submissions (task_id, id);
+
 -- ---------------------------------------------------------------- decisions
 -- 生长缝 4：判定 / 路由 / 升级 / 熔断 / 审批 **同一本账**。
 -- 同表是刻意的——控制台的「最近决策」、审计、eval 的输入都是同一份数据，

@@ -45,7 +45,23 @@
     </div>
   </section>
 
-  <section class="block" id="approval" hidden></section>
+  <!-- 提交（E2）：预演默认、真交要勾。三层闸门：勾选框（人的意思）、SUBMIT_ENABLED（这台机器允许）、日配额。 -->
+<section class="block" id="submit-block">
+  <h2>提交到比赛<span class="n" id="submit-note">还没有交过</span></h2>
+  <p class="note">先点预演：只登记、不碰平台。确认无误后勾「真的交」再点一次。</p>
+  <div class="row">
+    <input id="submit-actor" placeholder="你是谁（写进账本）" autocomplete="off">
+    <input id="submit-reason" placeholder="为什么交（可空）" autocomplete="off">
+    <label class="inline"><input id="submit-real" type="checkbox">真的交（不是预演）</label>
+    <button id="submit-go">提交</button>
+  </div>
+  <table>
+    <thead><tr><th>时间</th><th>结果</th><th>行数</th><th>LB</th><th>说明</th></tr></thead>
+    <tbody id="submit-rows"></tbody>
+  </table>
+  <p class="empty" id="submit-empty">还没有提交记录。</p>
+</section>
+<section class="block" id="approval" hidden></section>
 
   <!-- 重开：失败/取消的任务常常只差一句更清楚的简报。这里不复活旧任务，
        而是用同一模板、同一标题、改过的简报新开一条——旧任务的账、事件、
@@ -467,6 +483,50 @@ function renderTimeline(data) {
   }
 }
 
+// 提交记录表：把「交过几次、成没成、LB 多少」摊在任务页上。
+// 状态只做三档，不给颜色渐层——ok / failed / dry_run 已经够回答「要不要再交」。
+function renderSubmissions(data) {
+  const rows = data.submissions || [];
+  const tbody = $("#submit-rows");
+  tbody.replaceChildren();
+  rows.forEach((s) => {
+    const tr = el("tr");
+    tr.append(el("td", "num", new Date(s.ts).toLocaleTimeString("zh-CN", { hour12: false })));
+    tr.append(el("td", s.status === "ok" ? "ok" : s.status === "failed" ? "bad" : "", s.status));
+    tr.append(el("td", "num", String(s.rows)));
+    tr.append(el("td", "num", s.lb_score === null ? "—" : s.lb_score.toFixed(5)));
+    tr.append(el("td", "detail", s.message ? s.message.slice(0, 140) : ""));
+    tbody.append(tr);
+  });
+  $("#submit-empty").hidden = rows.length > 0;
+  const last = rows[0];
+  $("#submit-note").textContent = !last
+    ? "还没有交过"
+    : last.status === "ok" ? "最近一次：平台受理" : "最近一次：" + last.status;
+}
+
+async function submitNow() {
+  const note = $("#submit-note");
+  const actor = $("#submit-actor").value.trim();
+  if (!actor) { note.textContent = "先写「你是谁」——提交账本要记人"; return; }
+  note.textContent = "正在提交…";
+  try {
+    const res = await fetch("/api/task/" + TASK_ID + "/submit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        actor: actor,
+        reason: $("#submit-reason").value.trim(),
+        dry_run: !$("#submit-real").checked,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    note.textContent = res.ok ? "已登记：" + data.status : "交不上：" + (data.detail || res.status);
+    tick();
+  } catch (err) {
+    note.textContent = "交不上：" + err;
+  }
+}
 async function saveHuman() {  const minutes = $("#human-min").value.trim();
   const cost = $("#human-cost").value.trim();
   const body = {};
@@ -555,6 +615,7 @@ async function tick() {
     renderSpans(data);
     renderArtifacts(data);
     renderHuman(data);
+  renderSubmissions(data);
     renderGates(data);
     renderLedger(data);
     renderTimeline(data);
@@ -573,6 +634,7 @@ if (!Number.isFinite(TASK_ID)) {
   showError("URL 里没有任务号。");
 } else {
   $("#human-save").addEventListener("click", saveHuman);
+  $("#submit-go").addEventListener("click", submitNow);
   $("#reopen-go").addEventListener("click", reopenWithBrief);
   tick();
   setInterval(tick, 2000);

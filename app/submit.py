@@ -1,0 +1,161 @@
+"""把任务产出的 `submission.csv` 交到比赛平台（E2）。
+
+这一层只做三件在产品里必须存在、却在「直接调平台 API」的脚本里通常缺席的事：
+
+1. **前置条件**：最近一次 `Q11`（生成提交物）、`Q12`（校验表头/行数/ID 集合）、
+   `Q8`（评审）、`Q9`（风险判定）都必须是 pass。少一条就不交——提交是不可撤销的
+   外部动作，交一个自己都没验证过的东西，等于把「评测」这件事外包给了排行榜。
+2. **日配额**：`DAILY_SUBMIT_MAX`（默认 1）。配额按「今天就这个比赛真交了几次」算，
+   `dry_run` 不占额度。超了直接 429，不做「再试一次」。
+3. **留痕**：每次尝试（包括 dry_run 与失败）写 `submissions`，带文件 sha256 与行数。
+   事后要能回答「榜单上那条 0.77 是哪份文件、谁点的」。
+
+真正的上传动作交给 `SUBMIT_CMD`（例如 `kaggle competitions submit -c {competition} -f {file} -m {msg}`）。
+默认 `SUBMIT_ENABLED=0`，所以默认行为是 dry_run：把文件与前置条件检查完、记一行账、
+不碰任何外部平台。这是刻意的——打开开关是人的决定，不是部署的副作用。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shlex
+import subprocess
+
+from . import db, sandbox
+
+# 这四个门禁是「可以交」的最低要求。Q11/Q12 证明提交物本身对，Q8/Q9 证明产出被审过。
+REQUIRED_GATES = ("Q11", "Q12", "Q8", "Q9")
+
+
+class SubmitError(Exception):
+    """带 HTTP 语义的提交失败。`status` 给路由层直接透传。"""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def enabled() -> bool:
+    return os.environ.get("SUBMIT_ENABLED", "0").strip() == "1"
+
+
+def competition() -> str:
+    return (os.environ.get("KAGGLE_COMPETITION") or "titanic").strip()
+
+
+def preflight(task_id: int, *, timeout: float = 3.0) -> dict:
+    """返回 {ok, problems, file, rows, sha256}。不 raise，让路由层决定怎么说。"""
+    problems: list[str] = []
+    task = db.get_task(task_id)
+    if task is None:
+        return {"ok": False, "problems": [f"任务 #{task_id} 不存在"], "file": None}
+
+    passed = db.gates_passed(task_id, REQUIRED_GATES)
+    missing = [g for g in REQUIRED_GATES if g not in passed]
+    if missing:
+        problems.append(
+            "这些门禁最近一次不是 pass："
+            + "、".join(missing)
+            + "（提交要求 Q11/Q12/Q8/Q9 全过：它证明提交物本身对、且被审过）"
+        )
+
+    path = sandbox.task_dir(task_id) / "submission.csv"
+    rows = 0
+    sha = ""
+    if not path.is_file():
+        problems.append(f"工作区里没有 submission.csv（{path}）")
+    else:
+        data = path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        rows = max(0, len(data.decode("utf-8", "replace").strip().splitlines()) - 1)
+        if rows <= 0:
+            problems.append("submission.csv 只有表头，没有数据行")
+
+    return {"ok": not problems, "problems": problems,
+            "file": str(path), "rows": rows, "sha256": sha}
+
+
+def submit(
+    task_id: int,
+    *,
+    actor: str,
+    reason: str = "",
+    dry_run: bool = True,
+    timeout: float = 600.0,
+) -> dict:
+    """提交一次。返回 `submissions` 那一行的摘要。
+
+    - `SUBMIT_ENABLED != 1` 或 `dry_run=True`：只登记 `dry_run`，不碰平台；
+    - 有 `SUBMIT_CMD`：按命令执行，非零退出记 `failed`（含 stderr 尾部）；
+    - 没有 `SUBMIT_CMD`：记 `dry_run` 并说明「没配上传命令」。
+    """
+    comp = competition()
+    # 开关只管「真交」。dry_run 是预演：它不碰平台、不占额度，没有理由要求开关先打开。
+    if not dry_run and not enabled():
+        raise SubmitError(503, "提交开关没开：SUBMIT_ENABLED=1 才允许真提交（dry_run 随时可用）")
+
+    pre = preflight(task_id)
+    if not pre["ok"]:
+        raise SubmitError(409, "；".join(pre["problems"]))
+
+    limit = _int_env("DAILY_SUBMIT_MAX", 1)
+    used = db.submissions_today(comp)
+    if used >= limit and not dry_run:
+        raise SubmitError(
+            429,
+            f"{comp} 今天已经真交过 {used} 次（上限 DAILY_SUBMIT_MAX={limit}）。"
+            "要再交请先改上限——配额是人的决定，不该由重试次数绕过。",
+        )
+
+    cmd_tpl = os.environ.get("SUBMIT_CMD", "").strip()
+    status = "dry_run"
+    message = "dry_run：没有碰平台"
+    if dry_run:
+        message = "dry_run（调用方要求预演）：没有碰平台"
+    elif not cmd_tpl:
+        message = "没有配 SUBMIT_CMD，这次只登记不发送"
+    else:
+        cmd = shlex.split(cmd_tpl.format(competition=comp, file=pre["file"], task_id=task_id))
+        try:
+            proc = subprocess.run(  # noqa: S603 - 命令来自部署配置，不是模型输出
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            status, message = "failed", f"提交命令超时（{timeout:.0f}s）"
+        except OSError as exc:
+            status, message = "failed", f"提交命令起不来：{exc}"
+        else:
+            if proc.returncode == 0:
+                status, message = "ok", (proc.stdout or "平台受理").strip()[-500:]
+            else:
+                tail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-500:]
+                status, message = "failed", f"退出码 {proc.returncode}：{tail or '（无输出）'}"
+
+    row_id = db.record_submission(
+        task_id,
+        competition=comp,
+        file=pre["file"],
+        sha256=pre["sha256"],
+        rows=pre["rows"],
+        status=status,
+        actor=actor,
+        message=message,
+        reason=reason,
+    )
+    note = f"提交到 {comp}（{status}，{pre['rows']} 行）" + (f"：{reason}" if reason else "")
+    db.add_decision("submit", actor, note, task_id=task_id, status=status, rows=pre["rows"])
+    db.add_event("submit", task_id=task_id, box="E", status=status, rows=pre["rows"])
+    return {"ok": status != "failed", "id": row_id, "status": status,
+            "competition": comp, "rows": pre["rows"], "message": message}
