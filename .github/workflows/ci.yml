@@ -123,10 +123,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # workspaces 目录由 runner 用户建、挂在容器里；镜像里的 app 用户是 uid 10001，
+      # 对 0755 的宿主目录没有写权限（本机 Windows 绑定挂载不看 POSIX 权限，所以
+      # 只有 CI 会撞到）。777 是这里最小可行的权限：目录里只有一次性自检产物。
       - name: 准备 .env 与 workspaces 目录
         run: |
           cp .env.example .env
           mkdir -p workspaces
+          chmod 777 workspaces
 
       - name: 起 postgres 与 redis
         run: docker compose up -d postgres redis
