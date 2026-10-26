@@ -49,7 +49,13 @@
    群里仍只回命令、要 @——群聊高频回话是拿小号换封号。
 1. ~~**告警推送到 QQ**~~ —— **已完成**（M3.5，`f12298a`）：`notify.CHANNELS` 第三个渠道 `qq`，
    推给 `BOT_ALLOWED_QQ` 里第一个号，掉线记 `failed` 带原始异常。
-2. **`/health` 自检 cron**：每 5 分钟打 `/health`，`degraded` 非空就推 QQ。和 1 共用发送路径。
+2. ~~**`/health` 自检 cron**~~ —— **已做**（M3.8）：宿主 cron `/etc/cron.d/wat-health` 每 5 分钟跑
+   `scripts/healthcheck.sh`；`DOWN` / `DEGRADED` / `status != ok` 三种情况都会调
+   `docker compose run --rm -T --no-deps app python -m app.alerts --kind health …`。
+   **不走 HTTP 端点、不另写一套投递**：`app/alerts.py` 直接调 `db.upsert_alert` + `notify.dispatch`，
+   和监控线程同一个函数（面板第 ④ 页亮、QQ 收到私聊、静默窗口内重复的只 `count +1`）。
+   用 `compose run` 而不是 `exec`，是为了 app 容器自己躺着时也能发——那正是最要紧的场景。
+   `--dry-run` 只落库不叫人，测管道用。
 3. ~~**富媒体与未知消息**~~ —— **已做**（M3.7）：`parse_event` 给事件加了 `media` 标记
    （`_has_media()`：除 `text`/`at`/`reply` 之外的段都算），只用来决定「要不要回一句」，
    **不解析内容、不下载**。文字为空且带媒体的消息回 `MEDIA_HINT`（「我只会看文字：图片、语音、
@@ -74,7 +80,7 @@
 
 ## 开工建议
 
-第 0 条（聊天模式）与第 3 条（富媒体回一句）已完工。接下来按收益排：第 2 条 `/health` 自检 cron
-（和告警共用发送路径，半小时能做完）→ 第 8 条 token 轮换演练。
+第 0 条（聊天模式）、第 2 条（`/health` 自检 cron）、第 3 条（富媒体回一句）已完工。接下来：
+第 8 条 token 轮换演练。
 第 8 条那件事做不到零重启：`BOT_TOKEN` 同时是 NapCat 上报的签名密钥，改它必然动 NapCat 配置，
 而重启 NapCat 可能又要扫一次码——轮换要挑有人看着的时候做。
