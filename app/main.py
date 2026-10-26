@@ -41,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_onebot, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_onebot, brain, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -1162,6 +1162,9 @@ def api_monitor() -> dict:
         "alerts": alerts,
         "scanner": scanner.stats(),
         "notify": notify.state(),
+        # M3.12：聊天是走 app 内那个单轮接口，还是转给了 DSH 那个大脑。
+        # 灰度期间必须能一眼看出来——「它答得不像人」和「它压根没被接上」是两回事。
+        "brain": brain.state(),
         "limits": {
             "loop": monitor.LOOP_LIMIT,
             "fail_streak": monitor.FAIL_STREAK_LIMIT,

@@ -1460,6 +1460,20 @@ finally:
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
+# Access 邮箱 → 账本短名：映射只改显示，不改身份；没配映射时按 ACCESS_ACTOR 兜底。
+_old_map = os.environ.get("ACCESS_ACTOR_MAP")
+_old_actor = os.environ.get("ACCESS_ACTOR")
+os.environ["ACCESS_ACTOR_MAP"] = "a@x.com=qw, b@y.com=colleague"
+os.environ.pop("ACCESS_ACTOR", None)
+check(auth.access_name("A@X.com") == "qw", "邮箱映射到短名（大小写不敏感）")
+check(auth.access_name("b@y.com") == "colleague", "映射里第二个也能命中（不是只看第一个）")
+check(auth.access_name("c@z.com") == "c@z.com", "没配映射时原样返回邮箱，不编一个名字")
+os.environ["ACCESS_ACTOR"] = "fixed"
+check(auth.access_name("c@z.com") == "fixed", "ACCESS_ACTOR 仍是全体兜底名")
+if _old_map is None: os.environ.pop("ACCESS_ACTOR_MAP", None)
+else: os.environ["ACCESS_ACTOR_MAP"] = _old_map
+if _old_actor is None: os.environ.pop("ACCESS_ACTOR", None)
+else: os.environ["ACCESS_ACTOR"] = _old_actor
 print("ok  auth         口令/会话/Access/bot/回环五种身份判得清，认证身份会覆盖自称")
 
 # Access JWT 真的验签（M0 的 F5 反证）：生成一把 RSA，伪造/错 aud 都不认。
@@ -1852,6 +1866,48 @@ with tempfile.TemporaryDirectory() as _trig_tmp:
         else:
             os.environ[_k] = _v
 print("ok  gate         两级口令：锁着只聊天，二级口令解锁命令，一级口令才能改二级")
+
+
+# --- 23e. 大脑（M3.12）：接没接、接了就用它、它挂了退回老路 ---------------------------
+print("== 大脑（M3.12） ==")
+from app import brain  # noqa: E402  —— 只在这一节用，放前面会和下面的导入顺序打架
+_saved_brain = {k: os.environ.get(k) for k in ("BOT_BRAIN_URL", "BOT_BRAIN_TIMEOUT", "BOT_BRAIN_DAILY_MSGS")}
+for _k in _saved_brain:
+    os.environ.pop(_k, None)
+
+check(bot_chat.brain.ready() is False, "没配 BOT_BRAIN_URL 就是没接")
+check(bot_chat.brain.state()["ok"] is False and "BOT_BRAIN_URL" in bot_chat.brain.state()["detail"],
+      "没接时 state 说清为什么，不装作接上了")
+os.environ["BOT_BRAIN_URL"] = "http://brain:8080/"
+check(bot_chat.brain.ready() is True, "配了就是接了")
+check(bot_chat.brain.state()["url"] == "http://brain:8080", "末尾斜杠被吃掉，不拼出 //ask")
+os.environ["BOT_BRAIN_TIMEOUT"] = "abc"
+check(bot_chat.brain.timeout() == brain.DEFAULT_TIMEOUT, "超时写错就退回默认，别抛在消息线程里")
+
+_brain_ev = {"kind": "private", "qq": "100000000", "group": "", "text": "你在吗", "media": False}
+_orig_brain_ask = bot_chat.brain.ask
+_orig_agent_ask = bot_chat.agent.ask
+try:
+    bot_chat.brain.ask = lambda chat, text: {"reply": "在。", "ms": 4000, "usage": {}}
+    check(bot_chat.reply(_brain_ev) == "在。", "接了大脑就用它回，不再调 app 内那个单轮接口")
+
+    def _boom(chat, text):
+        raise RuntimeError("Connection refused")
+
+    bot_chat.brain.ask = _boom
+    bot_chat.agent.ask = lambda tier, system, user, **kw: ("兜底", type("C", (), {"cost_usd": 0.0})())
+    check(bot_chat.reply(_brain_ev) == "兜底", "大脑挂了退回老路，聊天不会整个消失")
+finally:
+    bot_chat.brain.ask = _orig_brain_ask
+    bot_chat.agent.ask = _orig_agent_ask
+
+for _k, _v in _saved_brain.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+print("ok  brain        接没接说得清、接了就用它、它挂了退回老路（不联网、不花钱）")
+
 
 
 
