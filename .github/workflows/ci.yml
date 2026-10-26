@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   smoke:
-    name: 冒烟（PASS 634 checks）
+    name: 冒烟（PASS 673 checks）
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
