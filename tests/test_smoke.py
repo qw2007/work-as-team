@@ -1022,6 +1022,42 @@ check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不�
 check(notify.channels() == ["web", "telegram", "qq"], "恢复现场后渠道清单不变")
 print("ok  notify       web + telegram + qq 三个渠道，没配时是 skipped，凭据不进页面")
 
+# --- 17b. 告警的运维入口 `python -m app.alerts`（healthcheck cron 用） --------------
+# 真库、假投递：把 notify.dispatch 换掉，不然每次冒烟都往 QQ 发一条真消息。
+from app import alerts  # noqa: E402
+
+def _drop_smoke_alerts():
+    """冒烟造的那几条别留在面板上。"""
+    with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
+        _cur.execute("DELETE FROM alerts WHERE kind LIKE 'smoke%'")
+
+
+_sent: list = []
+_real_dispatch = notify.dispatch
+notify.dispatch = lambda alert_id, message, **kw: _sent.append((alert_id, message)) or [
+    {"channel": "web", "status": "sent"}, {"channel": "qq", "status": "sent"}]
+try:
+    got = alerts.raise_alert("smoke", "冒烟：健康自检的告警入口", severity="info")
+    check(got["created"] is True and got["alert_id"] > 0, "新建的告警拿得到 id")
+    check(len(got["notify"]) == 2 and len(_sent) == 1, "新建时才投递，一次投递覆盖两个渠道")
+    again = alerts.raise_alert("smoke", "冒烟：健康自检的告警入口", severity="info")
+    check(again["created"] is False and again["count"] >= 2, "静默窗口里同一条只加 count")
+    check(len(_sent) == 1, "重复的告警不再发第二遍——通知风暴会把真告警淹掉")
+    try:
+        alerts.raise_alert("smoke", "   ")
+        check(False, "空 detail 应该被挡住")
+    except ValueError:
+        check(True, "空 detail 被挡住（没有内容的告警只会教人忽略告警）")
+    long_one = alerts.raise_alert("smoke-long", "字" * (alerts.DETAIL_LIMIT + 100))
+    check(long_one["created"] is True, "超长 detail 截断后照样落库，不整条丢掉")
+finally:
+    notify.dispatch = _real_dispatch
+    _drop_smoke_alerts()
+check(alerts.main(["--kind", "smoke-cli", "--detail", "跑的是一次 dry-run",
+                   "--dry-run"]) == 0, "命令行入口能跑通（--dry-run 不叫人）")
+_drop_smoke_alerts()
+print("ok  alerts      告警命令行入口：新建才投递、重复只加 count、空内容被挡、超长截断（假投递，不发 QQ）")
+
 # --- 18. 评测：口径与盲 A/B（D9） ---------------------------------------------
 # 这一节测的是**算法**，不是数据：真账本里有多少任务、花过多少钱都不是断言对象
 # （写死一个数，下一个任务跑完就红了）。所以汇总函数喂假行。
