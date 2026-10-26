@@ -41,8 +41,11 @@ bash scripts/rotate-token.sh --apply --bot      # 只换 BOT_TOKEN
 2. 生成新值（`openssl rand -hex 32`，没有就 `secrets.token_hex(32)`）。
 3. **先两边都改完再重启**——只改一边会留下「app 拿旧 token 调新 NapCat」这种半状态。
 4. `docker compose up -d app` ＋ `docker compose restart NapCat`。
-5. 轮询最多 120 秒：用**新** `NAPCAT_TOKEN` 打 `/get_login_info`。
-6. 通了就发一条真告警（`python -m app.alerts`）验证端到端；不通就**自动回滚**（还原 `.env` 与 JSON，再重启）。
+5. 轮询最多 120 秒：用**新** `NAPCAT_TOKEN` 打 `/get_login_info`，结果分三种——
+   `ok`（200，成功）／`auth`（401/403，新 token 真没被接受）／`down`（连接被拒＝NapCat 没登录）。
+6. `ok` 就发一条真告警（`python -m app.alerts`）验证端到端；`auth` 就**自动回滚**（还原 `.env` 与 JSON，
+   再重启）；`down` **不回滚**（未登录时端口不监听，与 token 无关），提示你扫码后跑一次
+   `bash scripts/rotate-token.sh --verify` 补验。
 
 手工回滚也一样：
 
@@ -57,7 +60,8 @@ bash scripts/rotate-token.sh --rollback /root/wat-rotate-<时间戳>
       或直接看 `docker compose logs --tail 20 NapCat` 有没有二维码
 - [ ] 挑一个人在场的时段（可能要扫码）
 - [ ] `bash scripts/rotate-token.sh --apply`
-- [ ] 看输出：`NapCat 用新 token 应答了` → QQ 应该收到一条 `[info] token 轮换完成…`
+- [ ] 看输出：`NapCat 用新 token 应答了` → QQ 应该收到一条 `[info] token 轮换完成…`；
+      若是 `NapCat 还在等扫码登录` → 扫码，然后 `bash scripts/rotate-token.sh --verify`
 - [ ] 复核 `/api/monitor` 的 `notify` 一栏：`qq.ok == true`
 - [ ] 收尾：`rm -rf /root/wat-rotate-<时间戳>`（或留着当回滚点，下次轮换前删）
 
@@ -78,4 +82,33 @@ bash scripts/rotate-token.sh --rollback /root/wat-rotate-<时间戳>
 
 ## 六、演练记录
 
-（执行后补：日期、耗时、是否要扫码、遇到的意外）
+### 2026-10-26 20:07（真跑，首次）
+
+- 起因：宿主重启换了 IP（`121.196.169.10` → `121.41.195.96`），NapCat 登录态本来就又过期了、
+  正停在二维码上。**趁「反正要扫一次」的窗口做轮换**，不多付一次扫码代价。
+- `bash scripts/rotate-token.sh --apply` → 两边都写新值、重启 app 与 napcat、轮询 120 秒后
+  判定 `down`（未登录，端口不监听），**没有回滚**，退出码 0。
+  备份目录 `/root/wat-rotate-20261026-200729/`（`.env` + `onebot11.json`，旧值 `8a4163ae8d…` / `109f69d36c…`）。
+- 复核：`.env` 与容器内 `onebot11_100000001.json` 的 `httpServers[0].token` / `httpClients[0].token`
+  两边一致（`acb14e2e6f…` / `6495fbfecb…`），app 起在 `healthy`。
+- 扫码阶段被**账号侧**挡住，与本脚本无关：
+  ```
+  10-26 20:10:35 [Core] [Login] 二维码已被扫描，等待确认...
+  10-26 20:10:42 [Core] [Login] Login Error , ErrInfo: [1,{"account":"100000001","serverErrorCode":168,
+  "message":"你的账号近期存在安全风险，部分功能使用受限，请登录最新手机QQ并根据提示恢复账号使用。"}]
+  ```
+  之后 `qrcode.png` 停在 20:09 不再刷新（NapCat 登录失败后会停止刷码，要重启容器才出新码）。
+  → 端到端那一步（`--verify` 发真告警）**待账号解除风控后补做**。
+- 这次演练暴露并修掉了脚本一个真 bug：原来只用「打 `/get_login_info` 成不成」判成败，而 NapCat
+  **未登录时 OneBot 端口根本不监听**，会被误判成「新 token 被拒」然后自动回滚——等于把一次正常的
+  「要扫码」变成一次假的「轮换失败」。现在分 `ok` / `auth`（HTTP 401/403，真失败才回滚）/
+  `down`（连接被拒，未登录，不回滚），并加了 `--verify` 供扫完码后单独补验。
+
+### 扫码被拒的两种情形别混
+
+| 现象 | 含义 | 处置 |
+| --- | --- | --- |
+| `--verify` 回 `down`、`Connection refused` | NapCat 没登录，OneBot 端口没起 | 扫码（必要时先 `docker compose restart napcat` 出新码） |
+| `--verify` 回 `auth`、HTTP 403 | `.env` 与 NapCat 配置的 token 不一致 | `--rollback <备份目录>` 或把两边改一致 |
+| 日志 `Login Error … serverErrorCode:168 账号存在安全风险` | QQ 侧风控，跟 token、跟 NapCat 都无关 | 用手机 QQ 登录该号，按提示恢复（短信/人脸/改密），再重启 napcat 扫码 |
+

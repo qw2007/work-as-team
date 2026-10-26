@@ -13,7 +13,13 @@
 #     bash scripts/rotate-token.sh --apply            # 真换两个 token
 #     bash scripts/rotate-token.sh --apply --napcat   # 只换 NAPCAT_TOKEN
 #     bash scripts/rotate-token.sh --apply --bot      # 只换 BOT_TOKEN
+#     bash scripts/rotate-token.sh --verify           # 换完/扫完码后验一次（会发一条真告警）
 #     bash scripts/rotate-token.sh --rollback /root/wat-rotate-20261026-0930   # 回滚
+#
+# 换完之后的三种结果要分清，否则会把「要扫码」误当成「token 换错了」：
+#   ok   = 新 token 被接受（HTTP 200）—— 成功
+#   auth = 新 token 被拒（HTTP 401/403）—— 真失败，自动回滚
+#   down = NapCat 没应答（连接被拒）—— 未登录时它根本不监听 3000，与 token 无关，**不回滚**
 #
 # 重启 napcat 之后如果日志出现「请扫描下面的二维码」，说明登录态也过期了——那不是轮换
 # 造成的，扫码即可（见 docs/runbook-token-rotation.md）。
@@ -34,6 +40,7 @@ for arg in "$@"; do
         --napcat) WHICH="napcat" ;;
         --bot) WHICH="bot" ;;
         --rollback) ACTION="rollback" ;;
+        --verify) ACTION="verify" ;;
         /root/wat-rotate-*) BACKUP="$arg" ;;
         *) echo "不认识的参数：$arg" >&2; exit 2 ;;
     esac
@@ -43,6 +50,27 @@ say() { printf '%s\n' "$*"; }
 new_token() {
     if command -v openssl >/dev/null 2>&1; then openssl rand -hex 32
     else python3 -c 'import secrets; print(secrets.token_hex(32))'; fi
+}
+
+# 用容器里当前 .env 的 token 探一次 NapCat，只回三种话之一：ok / auth / down。
+probe_napcat() {
+    local out
+    out="$(docker compose exec -T app python -c '
+import os, urllib.error as e, urllib.request as u
+url = os.environ["NAPCAT_API_URL"].rstrip("/") + "/get_login_info"
+req = u.Request(url, headers={"Authorization": "Bearer " + os.environ.get("NAPCAT_TOKEN", "")})
+try:
+    u.urlopen(req, timeout=5)
+    print("ok")
+except e.HTTPError as exc:
+    print("auth" if exc.code in (401, 403) else "down")
+except Exception:
+    print("down")
+' 2>/dev/null | tr -d '\r')"
+    case "$out" in
+        ok|auth|down) printf '%s' "$out" ;;
+        *) printf 'down' ;;
+    esac
 }
 
 # ---- 回滚 --------------------------------------------------------------------
@@ -59,6 +87,25 @@ if [ "$ACTION" = "rollback" ]; then
     docker compose restart napcat >/dev/null 2>&1
     say "回滚完成（容器已重启）。若 napcat 日志要二维码，扫一次即可。"
     exit 0
+fi
+
+# ---- 事后验证 ----------------------------------------------------------------
+if [ "$ACTION" = "verify" ]; then
+    say "用容器里当前 .env 的 token 探一次 NapCat…"
+    case "$(probe_napcat)" in
+        ok)
+            say "ok：新 token 被接受，NapCat 已登录。"
+            docker compose exec -T app python -m app.alerts --kind health --severity info \
+                --detail "token 轮换验证：新 token 已被 NapCat 接受，两个容器都读到了新值" \
+                || say "（端到端告警没发出去，看 /api/monitor 的 notify 一栏）"
+            exit 0 ;;
+        auth)
+            say "auth：新 token 被拒（HTTP 403）。说明 .env 与 NapCat 配置不一致，检查或回滚。" >&2
+            exit 1 ;;
+        *)
+            say "down：NapCat 没应答。未登录时 OneBot 端口不监听，与 token 无关 —— 扫码后再跑一次 --verify。"
+            exit 3 ;;
+    esac
 fi
 
 # ---- 计划 --------------------------------------------------------------------
@@ -144,15 +191,15 @@ docker compose up -d app >/dev/null 2>&1
 docker compose restart napcat >/dev/null 2>&1
 
 say "等 NapCat 起来（最多 120 秒）…"
-ok=0
+state="down"
 for _ in $(seq 1 40); do
-    if docker compose exec -T app python -c \
-        "import os,urllib.request as u; r=u.Request(os.environ['NAPCAT_API_URL'].rstrip('/')+'/get_login_info', headers={'Authorization':'Bearer '+os.environ.get('NAPCAT_TOKEN','')}); print(u.urlopen(r, timeout=5).status)" \
-        >/dev/null 2>&1; then ok=1; break; fi
+    state="$(probe_napcat)"
+    [ "$state" = "auth" ] && break
+    [ "$state" = "ok" ] && break
     sleep 3
 done
 
-if [ "$ok" = "1" ]; then
+if [ "$state" = "ok" ]; then
     say "NapCat 用新 token 应答了。再验一条端到端（会往 QQ 发一条真消息）…"
     docker compose exec -T app python -m app.alerts --kind health --severity info \
         --detail "token 轮换完成：NAPCAT_TOKEN / BOT_TOKEN 已换新并验证" \
@@ -161,7 +208,15 @@ if [ "$ok" = "1" ]; then
     exit 0
 fi
 
-say "新 token 没被 NapCat 接受，开始回滚…"
+if [ "$state" = "down" ]; then
+    say "新 token 已写进 .env 与 NapCat 配置，但 NapCat 还在等扫码登录。"
+    say "未登录时 OneBot 端口根本不监听，所以这不是 token 的问题，不回滚。"
+    say "扫完码再跑：bash scripts/rotate-token.sh --verify   （通了会发一条真告警）"
+    say "旧值在 $BK，确认无事后可删。"
+    exit 0
+fi
+
+say "新 token 被 NapCat 拒绝（HTTP 403），开始回滚…"
 cp "$BK/.env" "$ENV_FILE"
 docker compose cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" >/dev/null 2>&1
 docker compose up -d app >/dev/null 2>&1
