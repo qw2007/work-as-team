@@ -1,8 +1,13 @@
 # 最小可用 CI：证明「别人 clone 下来，不装模型、不花钱，也能验到这套系统是活的」。
 #
-# 为什么只有冒烟、没有 e2e_sandbox：沙箱矩阵要构建 agent 镜像（819 MB，带 numpy/
-# pandas/scikit-learn），GitHub 免费额度下每次跑要 5–8 分钟；它更适合手动或 nightly。
-# 冒烟 511 条断言已经把「模板能加载、门禁映射对、db 往返、页面渲染、权限边界」都压住了。
+# 两个 job：
+#   smoke        —— 纯数据断言，每次 push/PR 都跑（约 1 分钟）
+#   e2e-sandbox  —— 真起 agent 容器验挂载矩阵，只在 push 到 main 与手动触发时跑
+#                   （要构建 819 MB 的 agent 镜像，首次 5–8 分钟；之后走 gha 缓存）
+#
+# 为什么 e2e-sandbox 不进 PR：它证明的是「声明 ↔ 实际挂载」一致，属于发布前的
+# 证据；每条 PR 都构建一遍 819 MB 镜像换不来额外信息。为什么它值得进 CI 而不是
+# 等 nightly：这是唯一会真起容器的测试，挂载写错时冒烟是绿的。
 #
 # 为什么不起 litellm：它的 Prisma 自举要 Node 工具链和 2 GiB 内存，CI 里没意义。
 # 冒烟对网关的那一条断言是「形状对，且 ok 为假或 spend 是数字」——网关不在时
@@ -22,7 +27,7 @@ concurrency:
 
 jobs:
   smoke:
-    name: 冒烟（PASS 511 checks）
+    name: 冒烟（PASS 634 checks）
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -69,6 +74,79 @@ jobs:
             -e LITELLM_BASE_URL=http://127.0.0.1:9 \
             -e AGENT_IMAGE=work-as-team-agent \
             app python tests/test_smoke.py
+
+      - name: 失败时留日志
+        if: failure()
+        run: docker compose logs --tail 120
+
+      - name: 收尾
+        if: always()
+        run: docker compose down -v
+
+  # ---------------------------------------------------------------------------
+  # 真起容器验「声明 ↔ 挂载」一致。冒烟看到的是模板与挂载矩阵这两份数据是否自洽，
+  # 这里看到的是它们真的变成了容器的读写权限——两种错法彼此测不到。
+  #
+  # 与冒烟一样不起 litellm：这条路径一次模型调用都没有。
+  # 用 `compose run --no-deps app` 而不是 `up app`：不需要 app 长期活着，也不需要
+  # 它的 depends_on 把 litellm 一起拉起来。
+  # ---------------------------------------------------------------------------
+  e2e-sandbox:
+    name: 沙箱挂载矩阵（真起容器）
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备构建缓存
+        uses: docker/setup-buildx-action@v3
+
+      - name: 构建 app 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          tags: work-as-team-app:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 819 MB，带 numpy/pandas/scikit-learn——沙箱自检要在里面跑 python。
+      - name: 构建 agent 镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.agent
+          tags: work-as-team-agent:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 准备 .env 与 workspaces 目录
+        run: |
+          cp .env.example .env
+          mkdir -p workspaces
+
+      - name: 起 postgres 与 redis
+        run: docker compose up -d postgres redis
+
+      - name: 等 postgres 健康
+        run: |
+          for i in $(seq 1 60); do
+            if docker compose exec -T postgres pg_isready -U wat -d wat >/dev/null 2>&1; then
+              echo "postgres ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "postgres 60s 内没 ready"; docker compose logs postgres; exit 1
+
+      - name: 跑沙箱挂载矩阵
+        run: |
+          docker compose run --rm --no-deps \
+            -e LITELLM_BASE_URL=http://127.0.0.1:9 \
+            -e AGENT_IMAGE=work-as-team-agent \
+            app python tests/e2e_sandbox.py
 
       - name: 失败时留日志
         if: failure()

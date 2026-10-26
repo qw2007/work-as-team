@@ -21,16 +21,19 @@
 | --- | --- |
 | 状态自检 | `git log -1 --oneline` 与 `git rev-parse origin/main github/main` 三处相等即最新，`git status` 干净。**本表故意不写 HEAD 哈希与提交数**：写死的那一刻，这次提交本身就让表旧一格（冷启动演练实测差 1–8 个提交） |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key）；此后是 D11：⑧ 日程管理（规格 §3.7）补上，见第五节第 6 条 |
-| 冒烟测试 | 实测 `PASS 572 checks, 3 templates`（D16 之后又加了 M0 的访问层与 M2 的 OneBot 适配层断言，逐条见第五节第 13 条） |
+| 冒烟测试 | 实测 `PASS 634 checks, 3 templates`（含 D16 的提交门禁、M0 的访问层、M2 的 OneBot 适配层、A 的重启兜底、D 的日预算闸门） |
 | 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
 | 日程 e2e | `tests/e2e_schedule.py` 实测 **PASS**（2026-10-22）：真等一个 cron 到点、真建任务且只建一条、超宽限只记跳过、触发后有事件与决策。约 $0.001/次，不进自动化 |
 | 容器 | **4 个全 running/healthy**（app 8010、litellm 4000、postgres 5432、redis 6379），`/health` 200 且 `degraded: []` |
 | 数据库 | 同一个 postgres 实例里两个库：`wat`（应用）与 `litellm`（网关的 Prisma 库） |
-| 未落盘 | **已在 2026-10-21 落盘**（`offer` 库 `8c49f94`，of-0035–of-0051）。staging 现有 **0 条**（D16 已全部落盘为 of-0053–of-0059）：MON2 读死端点、急停恢复把历史任务拖回队列、NULL 进 `CASE WHEN` 没类型、交付物卡在「永不写代码的阶段」、评审看不见被删掉的内容、handoff 引用自己的 HEAD 每提交即过期、容器静默重启实为内存上限（见第五节） |
+| 未落盘 | 已落盘 **of-0035–of-0059**（`offer` 库 `f0d89b1`）。staging 现有 **8 条**（2026-10-25/26 累积，等你说「落盘」再搬） |
 | 最近一轮 | 4C8G 模拟验收 ＋ dev 循环修复：在 4 vCPU / 7.76 GiB 的 Docker VM 上冒烟全过、沙箱矩阵 6 阶段全过，本项目容器峰值 ~505 MiB、无 OOM。dev 阶段撞到三个真问题并已修（文件块被切走后评审看不到内容、重跑不带上一版原文、产物撞 8192 输出上限），修完 `#60` 六阶段全绿（$0.0213）。随后 D12 实地验收 Kaggle 模板（任务 #61–#64）：撞到四个真问题，修掉三个，详见第五节第 9 条 |
 | 最近一轮（D14） | dev 循环不收敛的两个真因已修：文件块被内层代码围栏截断（外层改四个反引号、开闭等长）、评审把可修缺陷升格成 high_risk 人工暂停（判据收紧）。`default.dev` / `kaggle.experiment` 档位改 `planning`。回归任务 #65 `$0.0261` 全流程 done，`dev` 一轮通过——见第五节第 10 条 |
 | 最近一轮（D15） | Kaggle「实验执行」入口：门禁 Q10 在沙箱里跑 `src/run_experiments.py`，读数是门禁 stdout、随 Q8/Q9 进评审。任务 #66–#69 四个都因自己没料到的坑半途停下（共 $0.1838），修完口径后 **#70 六阶段首次全绿（done，$0.0791，16 次模型调用）**：Q10 打出 4 条路线真实 CV（0.78 / 0.94 / 0.9367 / 0.72），Q8 在迭代 4 抓到「文档声称与实测不一致」、迭代 5 判定通过。详见第五节第 11 条 |
 | 最近一轮（云主机） | 2026-10-23 在**真 4C8G 阿里云 ECS**（Ubuntu 22.04、经济型 e）上起栈：冒烟 `PASS 507`、沙箱矩阵 PASS；两个真任务都停在 `dev`（`$0.0334` / `$0.0359`），宿主内存峰值 1.18 GiB used、`available` 最低 6.0 GiB，CPU 峰值 app 24% / litellm 8%。litellm 的 640m 在云主机上会被 OOM（`die exit=137`），已提到 2g。**栈已 `docker compose down`，实例待释放** |
+| 最近一轮（D16–D19 / M0–M4） | 2026-10-25/26：Kaggle 真数据能跑到 `done` 并自动产出 `submission.csv`（#76，门禁 Q11/Q12）；公网入口 = Cloudflare Tunnel + Access（源站 8010 不对公网开放，实测 `Test-NetConnection` False）；QQ bot 端到端通（NapCat + OneBot 反向上报，签名是 `X-Signature` 不是 Bearer）；备份/恢复演练/OSS 异地副本就位（`scripts/backup.sh`、`restore-drill.sh`、`setup-offsite.sh`） |
+| 最近一轮（A / C / D） | 2026-10-26：重启兜底 `db.abandon_running()` + 宿主 cron 每 5 分钟 `/health` 自检（`scripts/healthcheck.sh`，告警真发到 bot）；备份**真恢复**演练（独立库对账 6 张表）；日预算闸门 `DAILY_BUDGET_USD` 到上限后不再派发、面板显示今日已花/上限。冒烟 634 |
+| 最近一轮（F 部分） | 任务页「用这份简报重开」（`#46 → #82` 实测，简报带过去、不复活旧任务）；≤520px 触屏密度（按钮 44px、390px 无横向溢出）。**真机截图待用户** |
 
 ### 提交对照
 
