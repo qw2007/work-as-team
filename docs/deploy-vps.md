@@ -232,6 +232,12 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
    登录态失效时（隔夜、换 IP、整机重启）NapCat 会用它 `requestPasswordLogin` 兜底，省掉一次扫码。
    **只填 MD5 不填明文**；`NAPCAT_QUICK_PASSWORD`（明文）那条变量留着空。
    QQ 可能要设备验证，那时还是会退回二维码——别把它当成万能。
+7. `chmod 777 config`。机器人要能改 `config/bot-triggers.json`（二级口令）才谈得上「口令加/删」，
+   而那个文件是宿主上 root 建的 0644、容器里跑的是 uid 10001 → 不放开就是
+   `PermissionError: [Errno 13] Permission denied`（2026-10-26 真机上撞到过）。
+   **改的是目录不是文件**：文件权限每次 `git checkout` 都会被重置回 644，目录权限 Git 根本不存
+   （它只记可执行位），所以这一条改一次就长期有效。`set_triggers()` 也因此写成
+   「同目录临时文件 + `os.replace`」——只需要目录可写。
 
 支持的命令：`/status`、`/tasks`、`/task 70`、`/approve 70 看着行`、`/reject 70 不行`，
 中文别名也行（`/批准 70`）。**私聊只认白名单里的号；群里必须 @ 机器人才回**——

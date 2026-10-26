@@ -558,6 +558,27 @@ eason；已在清单里改掉。
   填了则只有这些群能发写命令，其余群回「这个群只能看，不能批也不能停」。写命令清单只有一份：
   `bot_onebot.WRITE_COMMANDS`，`bot_chat.WRITE_CMDS` 引用它。只读群的事件**不烧**去重键
   （`write_guard()` 先看 `readonly`），否则第一句回的是「刚发过」而不是「你不能动手」。
+- **聊天是唯一入口，命令藏在两级口令后面：已做（M3.11，commit `98c3f06`）**。在这之前私聊被切成
+  两条互斥的路（`/` 开头走命令、其余走聊天），于是命令没有记忆、拿不到人格，而聊天里说
+  「帮我停了 3」它只会礼貌地说做不到。现在的分流在 `bot_chat.route(ev) -> (action, says)`：
+  `chat` / `command` / `reply` 三种，`main.py` 只按它决定要不要 `_spawn`。
+  - **二级口令**（能发命令）在 `config/bot-triggers.json`（默认 `["执行"]`），解锁 30 分钟
+    （`BOT_UNLOCK_MINUTES`）；也可以当场写「执行 /status」。改词两种都行：私聊里
+    「口令列表 / 口令加 <词> / 口令删 <词>」（要先解一级），或者直接编辑那个文件（bind-mount，
+    改完立刻生效）。**不写死在代码里、也不放 Redis**——compose 的 redis 带 `--save ""`，重启就没了。
+  - **一级口令**是 `.env` 的 `BOT_ADMIN_PASSPHRASE`，解锁后能改二级口令。不进源码的理由：
+    这个仓库推两个远端，进源码等于进 Git 历史；而改 `.env` 与改一行源码在运维上是同一件事。
+  - `/reset` `/help` 永远不用解锁（这两条是「关于聊天自己」的）。锁定状态在 Redis
+    `wat:bot:gate:<chat>`，机器重启回到锁着——保守方向。命令结果进聊天记忆
+    （`remember_command`），口令本身不进历史（历史会被拼进 prompt 发给模型）。
+  - **真机验收（2026-10-26）**：锁着发 `/status` → 「这条是命令，得先解锁…」；发「执行」→
+    「口令正确…」且 `gate='cmd'`；`/status` 走命令；发一级口令 → `gate='admin'`；
+    「口令加 开工」/「口令删 开工」改了文件；「执行 /cost」当场生效。
+  - **踩到一个只在真机出现的权限坑**：`config/bot-triggers.json` 是宿主 root 建的 0644，
+    容器里跑的是 uid 10001，`write_text` 直接 `PermissionError: [Errno 13] Permission denied`。
+    修法是两件：`set_triggers()` 改成「写同目录临时文件再 `os.replace`」（只需要目录可写），
+    宿主上 `chmod 777 config` 一次（**目录权限不进 Git**，所以 git merge 不会把它重置回去；
+    文件权限会被 checkout 重置，那条路修不了）。
 - **`NAPCAT_API_URL`/`BOT_TOKEN` 写在 `.env`，轮换走脚本**：`scripts/rotate-token.sh`
   （`45ea3ff`，2026-10-26 真跑过，全过程见 `docs/runbook-token-rotation.md`）。做不到零重启：
   两个值都在 NapCat 的 `onebot11_100000001.json` 里、它只在启动时读，`.env` 也是进程启动时读。

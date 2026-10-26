@@ -191,10 +191,19 @@ def triggers() -> list[str]:
 
 
 def set_triggers(words: list[str]) -> None:
+    """原子替换着写：先写同目录的临时文件再 `replace`，**只需要目录可写**。
+
+    直接 `write_text` 要求「那个文件本身可写」，而它在宿主上是 root 建的 0644，
+    容器里跑的是 uid 10001——实测真机报 `PermissionError: [Errno 13] Permission
+    denied: '/srv/config/bot-triggers.json'`。目录权限不进 Git（Git 不存目录位），
+    所以把 `config/` 给 777 一次就够，之后每次 git merge 都不会把这件事重置回去。
+    """
     path = triggers_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"words": words}, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8")
+    body = json.dumps({"words": words}, ensure_ascii=False, indent=2) + "\n"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    tmp.replace(path)
 
 
 def admin_passphrase() -> str:

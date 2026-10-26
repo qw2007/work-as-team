@@ -85,6 +85,14 @@
    `ok` 并发真告警 `alert_id=16`（web + qq 都 sent）。全过程见 `docs/runbook-token-rotation.md` 第六节。
 9. ~~**NapCat 快速登录**~~ —— **已解决**（`6f79582`）：`ACCOUNT` 环境变量，容器重启免扫码；
    边界见上面坑 1。
+10. ~~**命令状态被聊天状态包含（两级口令）**~~ —— **已做并真机验收**（M3.11，`98c3f06`）：
+   私聊不再按「是不是 `/` 开头」切成两条互斥的路，`bot_chat.route(ev)` 统一分流成
+   `chat` / `command` / `reply`。命令藏在二级口令后（`config/bot-triggers.json`，默认
+   `["执行"]`，解锁 `BOT_UNLOCK_MINUTES` 默认 30 分钟，也支持当场写「执行 /status」），
+   改二级口令要先解一级口令（`.env` 的 `BOT_ADMIN_PASSPHRASE`，故意不进源码）。命令结果
+   也进聊天记忆，口令本身不进历史。`/reset` `/help` 永远不用解锁。真机坑：`config/` 里的
+   文件是宿主 root 的 0644、容器是 uid 10001 → `set_triggers()` 改成「临时文件 + `os.replace`」
+   （只需目录可写），宿主 `chmod 777 config` 一次（目录权限不进 Git，merge 不会重置它）。
 
 ## 边界（别越线）
 
@@ -97,5 +105,5 @@
 
 第 0 条（聊天模式）、第 2 条（`/health` 自检 cron）、第 3 条（富媒体回一句）、第 5 条（`/cost`
 `/logs` `/backup`）、第 6 条（按群分权）、第 7 条（写命令防连发）、第 8 条（token 轮换）、
-第 9 条（NapCat 快速登录）都已完工——**这张表现在是空的**，新需求请先改
+第 9 条（NapCat 快速登录）、第 10 条（两级口令）都已完工——**这张表现在是空的**，新需求请先改
 `docs/requirements-v1.0.md` 再回来加条目。
