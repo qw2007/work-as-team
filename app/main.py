@@ -202,7 +202,14 @@ def _scheduler() -> dict:
 async def lifespan(_: FastAPI):
     # 进程重启后 tasks.status 里可能还留着上一次的 running（worker 的「在跑」是进程内状态）。
     # 不收拾就会永远挂一个假在跑的任务，并且把预算闸门一起骗过去。
-    abandoned = db.abandon_running("应用重启：运行中的任务无法跨进程恢复，已就地标停")
+    # 但清理失败**不能**把服务拖进崩溃循环：这里是启动路径，`raise` 的后果是整站不可用
+    # （实测过一次：函数里写错一个名字，app 每 3 秒重启一次，面板与 bot 一起没了）。
+    # 收拾不干净最坏是面板上多一个假「在跑」，比整站下线轻得多。
+    try:
+        abandoned = db.abandon_running("应用重启：运行中的任务无法跨进程恢复，已就地标停")
+    except Exception:  # noqa: BLE001
+        log.exception("重启清理失败（不影响启动，但面板上可能留着一个假『在跑』）")
+        abandoned = []
     if abandoned:
         log.warning("重启清理：%d 个任务停在 running，已标为 failed：%s", len(abandoned), [r["id"] for r in abandoned])
     worker.start()
