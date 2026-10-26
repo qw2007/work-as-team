@@ -19,3 +19,6 @@ python-multipart
 # M0：验 Cloudflare Access 的 RS256 签名要它。没装时不会报错——只是每次验签都失败、
 # 真登录被当未登录，app 里表现为「登录完又跳回登录页」，日志里是 ModuleNotFoundError。
 cryptography
+# E2：真提交走 kaggle CLI（SUBMIT_CMD）。不装的表现是：开关打开、门禁全过，
+# 提交命令起不来 → 每次提交都记 failed，看起来像「平台拒绝」。
+kaggle>=2.0,<3
