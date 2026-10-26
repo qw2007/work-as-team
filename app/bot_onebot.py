@@ -36,6 +36,11 @@ HELP = (
     "不带 / 直接说话就是聊天。"
 )
 
+MEDIA_HINT = (
+    "我只会看文字：图片、语音、文件、表情都不认（也下载不了）。\n"
+    "要看系统状态发 /help；想聊天就直接打字。"
+)
+
 ALIASES = {
     "状态": "status", "status": "status",
     "任务": "tasks", "tasks": "tasks", "队列": "tasks",
@@ -65,8 +70,22 @@ def parse_event(event: dict) -> dict | None:
         "group": str(event.get("group_id") or "") if kind == "group" else "",
         "text": text.strip(),
         "at_bot": at_bot,
+        "media": _has_media(message),
         "message_id": event.get("message_id"),
     }
+
+
+def _has_media(message) -> bool:
+    """这条消息里有没有文字之外的东西（图片、语音、文件、表情、转发…）。
+
+    只用来决定「要不要回一句我只会看文字」——**不解析内容**，也不下载。
+    `at` 不算：群里 @ 一下不算发了图。注意带图带字的情况 `text` 非空，
+    这时走聊天，模型看不到图也答不上，只能靠人格里那句「只处理文字」兜住。
+    """
+    if not isinstance(message, list):
+        return False
+    ignored = {"text", "at", "reply"}
+    return any(isinstance(seg, dict) and seg.get("type") not in ignored for seg in message)
 
 
 def _text_of(message, self_id) -> tuple[str, bool]:
@@ -133,6 +152,12 @@ def _money(value) -> str:
 
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
+    if not ev["text"] and ev.get("media"):
+        # 进到这里说明消息里只有图/语音/文件，一个字都没有。原样返回 HELP 会被当成
+        # 「你没听懂」；更糟的是以前它会被当成聊天（空字符串）去调一次模型——白花钱
+        # 还答非所问。发一句说清楚的提示，比沉默强：沉默看起来像 bot 挂了。
+        return MEDIA_HINT
+
     cmd, args = parse_command(ev["text"])
 
     if cmd == "help":
@@ -289,5 +314,5 @@ def send(napcat: str, token: str, ev: dict, text: str) -> None:
         raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
 
 
-__all__ = ["HELP", "HttpApi", "allowed", "answer", "is_command", "parse_command",
-           "parse_event", "send"]
+__all__ = ["HELP", "MEDIA_HINT", "HttpApi", "allowed", "answer", "is_command",
+           "parse_command", "parse_event", "send"]

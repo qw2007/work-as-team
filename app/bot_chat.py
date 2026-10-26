@@ -23,7 +23,7 @@ from pathlib import Path
 
 import redis
 
-from . import agent
+from . import agent, bot_onebot
 from .config import get_settings
 
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
@@ -204,6 +204,12 @@ def split(text: str) -> list[str]:
 
 def reply(ev: dict) -> str:
     """一条聊天消息 → 一段要发回去的话。失败也返回人话，不抛。"""
+    text = (ev.get("text") or "").strip()
+    if not text:
+        # 只有图/语音/文件的消息文字是空的。放它进模型等于花一次钱问一句空话，
+        # 还得不出一句像样的答复；沉默又像 bot 挂了，所以回一句固定的提示。
+        return bot_onebot.MEDIA_HINT if ev.get("media") else "（我没看到文字）"
+
     chat = chat_key(ev)
     if rate_limited(chat):
         return f"慢点，{os.environ.get('BOT_CHAT_RATE_SECONDS') or DEFAULT_RATE_SECONDS} 秒一条。"
@@ -211,7 +217,6 @@ def reply(ev: dict) -> str:
     if budget_left() <= 0:
         return "今天的聊天额度用完了（BOT_CHAT_DAILY_USD）。要查系统照旧发 /help。"
 
-    text = (ev.get("text") or "").strip()
     try:
         content, call = agent.ask(CHAT_TIER, persona(), render(history(chat), text))
     except Exception as exc:  # noqa: BLE001 —— 回复里报错，不要 500 让 NapCat 重试
