@@ -228,6 +228,10 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
 4. `.env` 填 `BOT_ALLOWED_QQ=<你的 QQ 号>`、`BOT_ALLOWED_GROUPS=<自建单人群号>`。
 5. `.env` 填 `NAPCAT_ACCOUNT=100000001`（就是扫码登录的那个号）。**这一步决定重启要不要重扫码**：
    镜像入口 `bash entrypoint.sh` 只读这个环境变量给 QQ 传 `-q`，写在 compose 的 `command:` 里无效。
+6. 可选但建议：`.env` 填 `NAPCAT_QUICK_PASSWORD_MD5=<小号密码的 md5>`（`echo -n '密码' | md5sum`）。
+   登录态失效时（隔夜、换 IP、整机重启）NapCat 会用它 `requestPasswordLogin` 兜底，省掉一次扫码。
+   **只填 MD5 不填明文**；`NAPCAT_QUICK_PASSWORD`（明文）那条变量留着空。
+   QQ 可能要设备验证，那时还是会退回二维码——别把它当成万能。
 
 支持的命令：`/status`、`/tasks`、`/task 70`、`/approve 70 看着行`、`/reject 70 不行`，
 中文别名也行（`/批准 70`）。**私聊只认白名单里的号；群里必须 @ 机器人才回**——
