@@ -1722,8 +1722,11 @@ check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/日志")), fake,
                         actor="wang.qian").endswith("例如 /logs 70"), "没带任务号时提示格式")
 
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/backup")), fake, actor="wang.qian")
-check("wat-20260101-000000.dump" in text and "10-25 21:04" in text,
-      "/backup 给出最近一份的时间与文件名")
+check("wat-20260101-000000.dump" in text and "0.2 MB" in text,
+      "/backup 给出最近一份的文件名与大小（时间就在文件名里，是宿主本地时间）")
+check("（下面的时间是 UTC" in bot_onebot.answer(
+          bot_onebot.parse_event(msg_event(text="/logs 70")), fake, actor="wang.qian"),
+      "/logs 明说时间是 UTC——数据库和容器都是 UTC，宿主是 CST，不标就是让人自己踩")
 check("共 2 个文件" in text, "/backup 顺带说一共有几份")
 
 

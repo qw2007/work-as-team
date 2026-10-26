@@ -261,7 +261,7 @@ def answer(ev: dict, api, *, actor: str) -> str:
         task_id = int(args[0])
         detail = api.get(f"/api/task/{task_id}")
         task = detail.get("task") or {}
-        lines = [f"#{task_id} {task.get('title')} · {task.get('status')}"]
+        lines = [f"#{task_id} {task.get('title')} · {task.get('status')}（下面的时间是 UTC，面板上也是它）"]
         for e in (detail.get("events") or [])[-6:]:
             lines.append(f"· {_when(e.get('ts'))} {e.get('kind')} {_brief(e.get('payload'))}".rstrip())
         for g in [g for g in (detail.get("gates") or []) if g.get("result") == "fail"][-3:]:
@@ -286,7 +286,7 @@ def answer(ev: dict, api, *, actor: str) -> str:
             return f"备份目录是空的（{data.get('dir')}）——一份都没有，等于没备份。"
         lines = ["最近的备份："]
         for r in rows[:3]:
-            lines.append(f"{_when(r.get('ts'))} · {r.get('name')} · {r.get('mb')} MB")
+            lines.append(f"{r.get('name')} · {r.get('mb')} MB")  # 文件名里已经有宿主本地时间，别再叠一个 UTC
         lines.append(f"共 {data.get('count')} 个文件，目录 {data.get('dir')}")
         return "\n".join(lines)
 
