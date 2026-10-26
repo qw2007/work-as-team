@@ -1,0 +1,224 @@
+"""聊天模式（M3.6）：直接说话就聊天，`/` 开头才是命令。
+
+三件事挤在一个文件里，是因为它们共用同一个「这个会话」的概念，拆开只是多两次导入：
+
+* **记忆**：Redis 里每个会话一条 list（`wat:bot:hist:<chat>`），LPUSH + LTRIM + EXPIRE，
+  只留最近 8 条、30 分钟过期。**不建表**——聊天记录不值得进 Postgres，过期由 Redis 管。
+  与命令共用同一份历史，这样「刚才那个任务」在两种模式下指的是同一件事。
+* **两道闸**：日花费上限（`BOT_CHAT_DAILY_USD`，读 `agent.ask` 返回的 `Call.cost_usd` 累加）
+  与每人限速（`BOT_CHAT_RATE_SECONDS`）。没有这两道闸，被刷就是真金白银。
+* **回复**：拼「人格 + 最近几轮 + 这一句」成一段 prompt 打网关。**不改 `agent._chat`
+  的签名**（它还被各阶段用着），历史直接铺在 user 消息里——多轮靠文本表达，够用。
+
+模型不在这里：`CHAT_TIER` 是档位名，真模型在 `config/litellm.yaml`。
+人格在 `config/bot-persona.md`（`config/` 是 bind-mount，改完不用重建镜像）。
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+from pathlib import Path
+
+import redis
+
+from . import agent
+from .config import get_settings
+
+CHAT_TIER = "code-cheap"          # 档位名，不是模型名
+PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
+HISTORY_TURNS = 8                  # 留几轮（一问一答算两轮）
+HISTORY_TTL = 30 * 60              # 闲置半小时就忘
+SPLIT_CHARS = 900                  # QQ 单条别太长；实测超长 NapCat 会拒
+SPLIT_MAX = 3                      # 再长就截断，别刷屏
+DEFAULT_DAILY_USD = 0.5
+DEFAULT_RATE_SECONDS = 10
+
+FALLBACK_PERSONA = (
+    "你叫 omo，是跑在一台 VPS 上的小助手，通过 QQ 跟主人说话。"
+    "说话简短自然，像熟人聊天；不知道就说不知道，不要编。"
+    "不主动提模型、不要输出表格或代码块。需要查系统时提醒对方用 /help 看命令。"
+)
+
+_client_cache: redis.Redis | None = None
+
+
+def _client() -> redis.Redis | None:
+    """Redis 连不上就返回 None——聊天是加菜，不该因为它把命令也带崩。"""
+    global _client_cache
+    if _client_cache is None:
+        try:
+            _client_cache = redis.Redis.from_url(
+                get_settings().redis_url, decode_responses=True,
+                socket_connect_timeout=3, socket_timeout=3,
+            )
+        except Exception:  # noqa: BLE001
+            return None
+    return _client_cache
+
+
+def _hist_key(chat: str) -> str:
+    return f"wat:bot:hist:{chat}"
+
+
+def _spend_key() -> str:
+    return "wat:bot:spend:" + datetime.date.today().isoformat()
+
+
+def _rate_key(chat: str) -> str:
+    return f"wat:bot:rate:{chat}"
+
+
+def chat_key(ev: dict) -> str:
+    """一个会话 = 私聊的号，或群聊的群号。私聊与群聊不共享记忆。"""
+    return f"{ev['kind']}:{ev['group'] or ev['qq']}"
+
+
+# ------------------------------------------------------------------ 记忆
+
+
+def remember(chat: str, role: str, text: str) -> None:
+    client = _client()
+    if client is None or not text.strip():
+        return
+    try:
+        client.lpush(_hist_key(chat), json.dumps({"role": role, "text": text[:2000]}, ensure_ascii=False))
+        client.ltrim(_hist_key(chat), 0, HISTORY_TURNS - 1)
+        client.expire(_hist_key(chat), HISTORY_TTL)
+    except Exception:  # noqa: BLE001
+        pass  # 记不住不影响这一轮
+
+
+def history(chat: str) -> list[dict]:
+    """最近几轮，**老的在前**（拼 prompt 时按时间顺序读最自然）。"""
+    client = _client()
+    if client is None:
+        return []
+    try:
+        raw = client.lrange(_hist_key(chat), 0, HISTORY_TURNS - 1)
+    except Exception:  # noqa: BLE001
+        return []
+    rows = []
+    for item in reversed(raw or []):
+        try:
+            row = json.loads(item)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(row, dict) and row.get("text"):
+            rows.append(row)
+    return rows
+
+
+def reset(chat: str) -> int:
+    """忘掉这个会话的历史，返回删掉几条。"""
+    client = _client()
+    if client is None:
+        return 0
+    try:
+        return int(client.delete(_hist_key(chat)) or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+# ------------------------------------------------------------------ 两道闸
+
+
+def rate_limited(chat: str) -> bool:
+    seconds = int(os.environ.get("BOT_CHAT_RATE_SECONDS") or DEFAULT_RATE_SECONDS)
+    if seconds <= 0:
+        return False
+    client = _client()
+    if client is None:
+        return False
+    try:
+        return not client.set(_rate_key(chat), "1", nx=True, ex=seconds)
+    except Exception:  # noqa: BLE001
+        return False  # 闸坏了就放行，比把人锁在外面强
+
+
+def spent_today() -> float:
+    client = _client()
+    if client is None:
+        return 0.0
+    try:
+        return float(client.get(_spend_key()) or 0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def add_spend(usd: float) -> None:
+    if not usd or usd <= 0:
+        return
+    client = _client()
+    if client is None:
+        return
+    try:
+        client.incrbyfloat(_spend_key(), usd)
+        client.expire(_spend_key(), 2 * 24 * 3600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def budget_left() -> float:
+    limit = float(os.environ.get("BOT_CHAT_DAILY_USD") or DEFAULT_DAILY_USD)
+    return limit - spent_today()
+
+
+# ------------------------------------------------------------------ 回复
+
+
+def persona() -> str:
+    try:
+        text = PERSONA_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        text = ""
+    return text or FALLBACK_PERSONA
+
+
+def render(turns: list[dict], text: str) -> str:
+    """历史铺成一段话。多轮不靠 messages 数组，靠这里——`agent.ask` 只收 system+user。"""
+    if not turns:
+        return text
+    lines = ["（之前聊过的，别复述，只当背景）"]
+    for row in turns:
+        who = "用户" if row.get("role") == "user" else "你"
+        lines.append(f"{who}：{row['text']}")
+    lines.append(f"\n用户：{text}")
+    return "\n".join(lines)
+
+
+def split(text: str) -> list[str]:
+    """按 `SPLIT_CHARS` 切块，最多 `SPLIT_MAX` 段；最后一段带截断提示。"""
+    body = (text or "").strip()
+    if not body:
+        return []
+    if len(body) <= SPLIT_CHARS:
+        return [body]
+    chunks = [body[i:i + SPLIT_CHARS] for i in range(0, len(body), SPLIT_CHARS)]
+    if len(chunks) > SPLIT_MAX:
+        chunks = chunks[:SPLIT_MAX]
+        chunks[-1] = chunks[-1][: SPLIT_CHARS - 12] + "\n…（先说到这）"
+    return chunks
+
+
+def reply(ev: dict) -> str:
+    """一条聊天消息 → 一段要发回去的话。失败也返回人话，不抛。"""
+    chat = chat_key(ev)
+    if rate_limited(chat):
+        return f"慢点，{os.environ.get('BOT_CHAT_RATE_SECONDS') or DEFAULT_RATE_SECONDS} 秒一条。"
+
+    if budget_left() <= 0:
+        return "今天的聊天额度用完了（BOT_CHAT_DAILY_USD）。要查系统照旧发 /help。"
+
+    text = (ev.get("text") or "").strip()
+    try:
+        content, call = agent.ask(CHAT_TIER, persona(), render(history(chat), text))
+    except Exception as exc:  # noqa: BLE001 —— 回复里报错，不要 500 让 NapCat 重试
+        return f"模型那头出错了：{type(exc).__name__}: {str(exc)[:200]}"
+
+    add_spend(getattr(call, "cost_usd", 0) or 0)
+    answer = (content or "").strip() or "（我没想出该说什么）"
+    remember(chat, "user", text)
+    remember(chat, "bot", answer)
+    return answer

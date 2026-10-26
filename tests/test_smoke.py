@@ -1549,6 +1549,44 @@ text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/schedules")), f
 check("#2 nightly · 暂停" in text and "#3 hourly · 开" in text, "/schedules 列出开关与名字")
 print("ok  bot          OneBot 事件解析、单账号白名单、/status /approve /kill /resume /schedules 都对（假 api，不联网）")
 
+# --- 23. 聊天模式（M3.6） --------------------------------------------------------
+# 只测纯函数：分流闸门、切块、历史拼装、人格文件在不在。真调模型不在这里——那要花钱。
+from app import bot_chat  # noqa: E402
+
+check(bot_onebot.is_command("/status") and bot_onebot.is_command("／批准 70"),
+      "斜杠（半角/全角）开头的一定是命令")
+check(bot_onebot.is_command("状态") and bot_onebot.is_command("急停 3"),
+      "中文别名不带斜杠也还是命令——老用法不能因为加了聊天就废掉")
+check(not bot_onebot.is_command("在吗") and not bot_onebot.is_command("今天天气不错"),
+      "不是别名的普通句子 → 聊天")
+check(not bot_onebot.is_command("") and not bot_onebot.is_command("   "), "空消息不算命令")
+check(bot_onebot.is_command("/reset") and bot_onebot.parse_command("清空对话")[0] == "reset",
+      "/reset 与「清空对话」都指向 reset")
+
+check(bot_chat.split("") == [] and bot_chat.split("  ") == [], "空回复不发")
+check(bot_chat.split("在") == ["在"], "短回复不切块")
+long_text = "字" * (bot_chat.SPLIT_CHARS * 3 + 50)
+chunks = bot_chat.split(long_text)
+check(len(chunks) == bot_chat.SPLIT_MAX, "超长回复最多切 3 段（不发一串刷屏）")
+check(chunks[-1].endswith("…（先说到这）"), "最后一段带截断提示，不假装说完了")
+check(all(len(c) <= bot_chat.SPLIT_CHARS for c in chunks), "每段都不超过 SPLIT_CHARS")
+
+check(bot_chat.render([], "在吗") == "在吗", "没有历史 → prompt 就是这一句")
+prompt = bot_chat.render([{"role": "user", "text": "今天怎么样"},
+                          {"role": "bot", "text": "挺稳的"}], "那队列呢")
+check("用户：今天怎么样" in prompt and "你：挺稳的" in prompt
+      and prompt.rstrip().endswith("用户：那队列呢"), "历史按时间顺序铺进 prompt，当前这句在最后")
+
+check(bot_chat.chat_key({"kind": "private", "qq": "42", "group": ""}) == "private:42",
+      "私聊的会话 key 是号")
+check(bot_chat.chat_key({"kind": "group", "qq": "42", "group": "7"}) == "group:7",
+      "群聊的会话 key 是群号——私聊和群聊不共享记忆")
+
+check("omo" in bot_chat.persona(), "人格文件读得到（config/bot-persona.md 是 bind-mount，改完不用重建）")
+check(bot_chat.CHAT_TIER in ("planning", "code-strong", "code-cheap", "judge"),
+      "聊天用的是档位名，不是模型名")
+print("ok  chat        聊天/命令分流、切块上限、历史拼装、人格与档位都合规（不联网、不花钱）")
+
 
 print()
 if failures:

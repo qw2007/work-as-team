@@ -41,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_onebot, contract, db, docs, gateway, keys, kill, monitor, notify, registry, templates
+from . import auth, bot_chat, bot_onebot, contract, db, docs, gateway, keys, kill, monitor, notify, registry, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -200,6 +200,11 @@ def _scheduler() -> dict:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # 进程重启后 tasks.status 里可能还留着上一次的 running（worker 的「在跑」是进程内状态）。
+    # 不收拾就会永远挂一个假在跑的任务，并且把预算闸门一起骗过去。
+    abandoned = db.abandon_running("应用重启：运行中的任务无法跨进程恢复，已就地标停")
+    if abandoned:
+        log.warning("重启清理：%d 个任务停在 running，已标为 failed：%s", len(abandoned), [r["id"] for r in abandoned])
     worker.start()
     scanner.start()
     scheduler.start()
@@ -289,6 +294,10 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     它不在登录门后面——NapCat 不会带 Access 头，所以鉴权只认 `X-Bot-Token`。
     事件不是消息、发信人不在白名单时返回 200 空处理：给 NapCat 一个 4xx 只会让它
     重试，而重试一条群聊广告没有意义。
+
+    M3.6 起这里是一个分流口：`/` 开头（或第一个词是别名）走命令，**其他私聊走聊天**。
+    聊天不能在这里 await——模型一轮十几秒，NapCat 的上报请求等不了那么久，它一超时
+    就会重发，重发就是聊两遍。所以聊天丢进后台任务，先回 200。
     """
     raw = await request.body()
     token = auth.bot_header_token(request.headers) or request.query_params.get("access_token")
@@ -301,13 +310,22 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     if not bot_onebot.allowed(ev, os.environ.get("BOT_ALLOWED_QQ", ""),
                               os.environ.get("BOT_ALLOWED_GROUPS", "")):
         return {"ok": True, "handled": False}
+
+    if ev["kind"] == "private" and not bot_onebot.is_command(ev["text"]):
+        # 只私聊聊天：群里高频回话是拿小号换封号，那条线不走。
+        _spawn(_chat_reply(ev))
+        return {"ok": True, "handled": True, "mode": "chat"}
+
     api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
                              os.environ.get("BOT_TOKEN", ""))
     actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
     # 这些调用是同步 urllib，打进的是**本进程自己**的 8010。在 async 处理器里直接
     # 调会把事件循环堵死（自己等自己），实测 TimeoutError: timed out。放到线程里。
     try:
-        text = await asyncio.to_thread(bot_onebot.answer, ev, api, actor=actor)
+        if bot_onebot.is_command(ev["text"]) and bot_onebot.parse_command(ev["text"])[0] == "reset":
+            text = await asyncio.to_thread(_forget, ev)
+        else:
+            text = await asyncio.to_thread(bot_onebot.answer, ev, api, actor=actor)
     except Exception as exc:  # noqa: BLE001 —— 一条命令失败不该让 NapCat 重试整条事件
         import traceback
         traceback.print_exc()
@@ -319,6 +337,42 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "detail": f"回复发送失败：{type(exc).__name__}: {exc}"}
     return {"ok": True, "handled": True}
+
+
+_BG: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    """后台任务要留个引用：不留的话 CPython 可能在它跑完前把它回收掉。"""
+    task = asyncio.create_task(coro)
+    _BG.add(task)
+    task.add_done_callback(_BG.discard)
+
+
+def _forget(ev: dict) -> str:
+    """/reset：忘掉这个会话的历史。放在这里而不是 `bot_onebot.answer`——那是个纯函数，
+    不碰 Redis，才能被冒烟测试直接喂假事件。"""
+    dropped = bot_chat.reset(bot_chat.chat_key(ev))
+    return f"好，忘了 {dropped} 条。" if dropped else "本来也没记着什么。"
+
+
+async def _chat_reply(ev: dict) -> None:
+    """聊天：取历史 → 打网关 → 按长度切块发回。失败只留日志，不重试（重试＝重复回话）。"""
+    napcat = os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000")
+    token = os.environ.get("NAPCAT_TOKEN", "")
+    try:
+        text = await asyncio.to_thread(bot_chat.reply, ev)
+    except Exception:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        return
+    for piece in bot_chat.split(text):
+        try:
+            await asyncio.to_thread(bot_onebot.send, napcat, token, ev, piece)
+        except Exception:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            return
 
 
 @app.get("/app.css", include_in_schema=False)
