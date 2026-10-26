@@ -1964,6 +1964,15 @@ check(rows[0]["task_id"] == sid and rows[0]["competition"] == submitmod.competit
       "留痕带任务与比赛名")
 check(rows[0]["rows"] == 3 and len(rows[0]["sha256"]) == 64, "留痕带行数与 sha256")
 
+# 提交物的位置不该靠「模型把文件写在哪」决定：根目录与 reports/ 都认，
+# 否则 Q11 明明跑出了 418 行，前置检查却说「没有 submission.csv」。
+target.unlink()  # 故意只留 reports/ 那份，验证查找顺序不是死认根目录
+alt = target.parent / "reports" / "submission.csv"
+alt.parent.mkdir(parents=True, exist_ok=True)
+alt.write_text("PassengerId,Survived\n1,0\n2,1\n", encoding="utf-8")
+pre = submitmod.preflight(sid)
+check(pre["ok"] and pre["rows"] == 2, f"reports/ 下的 submission.csv 也认：{pre['problems'] or pre['file']}")
+check(pre["file"].endswith("reports/submission.csv"), f"找到的是 reports/ 那份：{pre['file']}")
 shutil.rmtree(target.parent, ignore_errors=True)  # 只删这个任务的目录：workspaces/ 下别的任务不归测试管
 with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
     _cur.execute("DELETE FROM submissions WHERE task_id = %s", (sid,))
