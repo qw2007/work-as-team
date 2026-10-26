@@ -542,5 +542,21 @@ eason；已在清单里改掉。
   「渠道：web / telegram / qq（没配 Telegram…）」。NapCat 掉登录态时那一行记 `failed`
   并带原始异常（例如 `URLError: <urlopen error [Errno 111] Connection refused>`），
   不会悄悄少一行。**只推私聊、只推一个人**：告警是叫人，不是广播。
-- **`NAPCAT_API_URL`/`BOT_TOKEN` 直接写在 `.env`**：没有轮换机制，泄漏后只能手动改两处并重启。
+- **`/cost` `/logs` `/backup` 三个读命令：已做（M3.10，commit `fe90211`）**。都只是转调现成接口：
+  `/api/monitor`（费用与日上限）、`/api/task/{id}`（尾 6 条事件 + 失败门禁 + 出错调用，最多 12 行）、
+  新加的 `/api/backup`。备份在**宿主** `/root/backups`，容器看不到，所以 compose 把
+  `${BACKUP_HOST_DIR:-/root/backups}` 只读挂到 `/srv/backups`——不挂的话 bot 只能说「看不到」，
+  而「看不到」正是备份悄悄没跑时唯一的表现（这台机上最近一份停在 10-25 21:04：机器夜里是关的，
+  03:15 的 cron 落在关机窗口，不是 cron 坏了）。**时间显示**：容器与 PostgreSQL 都是 UTC，
+  宿主是 CST，`/logs` 因此在标题里明说「下面的时间是 UTC」；`/backup` 反过来只留文件名
+  （文件名里已经是宿主本地时间），不再叠一个容器算的 UTC 上去。
+- **按群分权：已做（M3.10，commit `fe90211`）**。`BOT_OPERATOR_GROUPS` 留空 = 白名单群都能动手
+  （沿用老行为；留空变成「谁都不能写」的话，升级后群里喊急停毫无反应，那种沉默像 bot 挂了）；
+  填了则只有这些群能发写命令，其余群回「这个群只能看，不能批也不能停」。写命令清单只有一份：
+  `bot_onebot.WRITE_COMMANDS`，`bot_chat.WRITE_CMDS` 引用它。只读群的事件**不烧**去重键
+  （`write_guard()` 先看 `readonly`），否则第一句回的是「刚发过」而不是「你不能动手」。
+- **`NAPCAT_API_URL`/`BOT_TOKEN` 写在 `.env`，轮换走脚本**：`scripts/rotate-token.sh`
+  （`45ea3ff`，2026-10-26 真跑过，全过程见 `docs/runbook-token-rotation.md`）。做不到零重启：
+  两个值都在 NapCat 的 `onebot11_100000001.json` 里、它只在启动时读，`.env` 也是进程启动时读。
+  重启 NapCat 可能又要扫码，所以轮换要挑有人看着的时候做。
 - **WebUI 6099 只绑回环**，要管理只能 SSH 打隧道；这是有意的，别为了省事把它开公网。
