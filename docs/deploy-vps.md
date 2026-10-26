@@ -432,3 +432,50 @@ Kaggle 榜单可见 `COMPLETE 0.76794`，当日剩余额度 8/10。
   与 Kaggle 榜单 `COMPLETE 0.76794` 一致。
 - 解析用 csv 模块：榜单的 description 里可能有逗号，按逗号切会错列；
   空分数不写成 0——0 在排行榜里是合法分数。
+
+---
+
+## 13. M3.12 omo 的脑子（brain sidecar，2026-10-26 首次上线）
+
+私聊聊天从「app 内一次模型调用」换成「DSH headless 会话」。它是一份**可选**服务
+（`profiles: ["bot"]`），跟 napcat 一起起；不装它时把 `.env` 的 `BOT_BRAIN_URL` 留空，
+聊天照旧走老路。
+
+```bash
+# 1. 基础镜像：这台 VPS 直连 Docker Hub 是 000，先借镜像源拉下来打成本地名
+docker pull docker.m.daocloud.io/library/node:22-bookworm-slim
+docker tag docker.m.daocloud.io/library/node:22-bookworm-slim node:22-bookworm-slim
+
+# 2. 构建（npm 也走国内源；Dockerfile 里刻意没有 apt 层）
+docker compose --profile bot build --build-arg NPM_REGISTRY=https://registry.npmmirror.com brain
+
+# 3. 起服务，并把记忆目录的属主交给容器里的 uid 10001
+docker compose --profile bot up -d brain
+chown -R 10001:10001 brain
+
+# 4. 自检
+curl -s localhost:8088/health
+curl -s localhost:8088/ask -H 'Content-Type: application/json' -d '{"chat":"100000000","text":"在吗"}'
+
+# 5. 灰度开：.env 写 BOT_BRAIN_URL=http://brain:8080，再重建 app（app 只在启动时读环境变量）
+docker compose up -d app
+```
+
+要的变量（都在 `.env`）：`BRAIN_DEEPSEEK_API_KEY`（大脑自己的 key，空则退回
+`DEEPSEEK_API_KEY`；两个都空也能起，只是每次调用都失败）、`BOT_BRAIN_URL`、
+`BOT_BRAIN_TIMEOUT`（默认 100 秒）、`BRAIN_TIMEOUT_MS`（shim 那侧，默认 90000）、
+`BOT_BRAIN_DAILY_MSGS`（默认 200 条/天）。
+
+**每次 `git merge`/`checkout` 之后要再 `chown -R 10001:10001 brain`**：bind-mount 进来的文件
+是宿主 root 的 0644，容器里写不动（症状：`EACCES: permission denied, open '/brain/memory/journal/…'`，
+而目录本身是可写的——rw 挂载不等于可写）。
+
+**内存**：实测 `brain` 容器 RSS 只有 14 MB，`/home/omo/.dsh` 156 KB；`mem_limit: 1536m`
+是给「多轮 + 压缩」留的余量，别按它算容量。
+
+**记忆回传**（brain 在 VPS 上写的是工作树里的未提交改动；`journal/` 已被 gitignore）：
+
+```bash
+scp -r root@<vps>:/root/work-as-team/brain/memory ./brain/
+git add brain && git commit -m "memory: <日期>"
+```

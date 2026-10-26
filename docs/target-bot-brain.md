@@ -1,17 +1,21 @@
 # 目标：bot 的「脑子」搬到 DSH（可持续记忆 ＋ 像人）
 
-> **状态：目标文档，未开工。**
-> 开工信号只有一个：用户说「读 `target-bot-brain` 开工」。在那之前不要动代码。
+> **状态：第一步已跑通（2026-10-26，M3.12，commit `8a89804` / `6fc99fc`）。**
+> 已经能用的：私聊聊天转给 `brain` 服务（DSH headless），记忆读 `brain/memory/*`，会话在
+> `brain-home` 卷里，`BOT_BRAIN_URL` 灰度开关，大脑挂了自动退回老路。
+> **还没做的**：主动说话、每日 04:00 归纳、记忆回传（见 §11）。
 >
 > 已拍板（用户 m02275 与 m02296，2026-10-26）：
-> - **记忆进 git，且跟代码一起 review** → 落成主仓库的 `brain/` 子目录（**开工中**）；
+> - **记忆进 git，且跟代码一起 review** → 落成主仓库的 `brain/` 子目录（已落地）；
 > - **人格按「朋友」来**（会插话、会敷衍、记得你上次说累；不是客服），不合适再调；
 > - **要能主动说话**，每天上限 **10 条**（在 2–18 之间可调）；
 > - **锁 `@deepseek-ai/dsh@0.2.0-rc.2`**，升级单独一次；
 > - **聊的范围不限定**（系统、工作、随便聊都行）。
 >
-> ⚠ 隐私提醒（用户已知情并选择）：`brain/memory/journal/` 与 `people/` 会有用户原话，
-> 而主仓库会推到 `origin` 与 `github`。如果哪天仓库要公开，这两个目录必须先处理。
+> ⚠ 隐私提醒（用户已知情并选择）：`brain/memory/people/` 会有用户原话，而主仓库会推到
+> `origin` 与 `github`。`journal/` 那层已经改成**不入库**（机器流水、天天变），
+> 入库的是归纳后的 `state.md` / `facts.md` / `people/*.md`。仓库要公开之前先处理 `people/`。
+
 >
 > 与 [`target-agentification.md`](target-agentification.md) 的关系：那份是**流水线阶段内部**的 agent 化；
 > 这份是 **bot 那条路**。两者共用「工具白名单 / 循环上限 / 记账」这三条纪律，但代码不交叉。
@@ -187,9 +191,52 @@ QQ ─▶ NapCat ─▶ app(FastAPI) ─▶ bot_chat.route()（chat / command / 
 
 | 风险 | 应对 |
 |---|---|
-| VPS 冷启动比 3.6s 慢得多 | 开工第一步就实测；超过 8 秒就上「两段式应声」，并考虑常驻会话（复用同一进程） |
+| VPS 冷启动比 3.6s 慢得多 | **已实测**：冷 5.4s、热 1.8–4.0s，可以接受；真要更快就等「两段式应声」 |
 | 记忆被写歪（模型自己乱改 facts） | 归纳任务只允许**追加或明确替换**，且 `git diff` 可回滚；每天归纳后看一眼 diff |
 | 会话文件无限增长 | 每 QQ 一个 session ＋ 定期压缩（DSH 自带 compaction）＋ 每月归档 |
 | DSH 升级换 CLI/SDK | 锁版本；升级单独一次提交 ＋ 冒烟 |
-| 隐私（用户原话落盘） | 只在本机卷与私有仓库；不进主仓库、不推远端 |
-| 成本失控 | 独立 key ＋ 每分钟/每日上限 ＋ 主动消息上限 ＋ 三次失败自动降级 |
+| 隐私（用户原话落盘） | `journal/` 不入库；`people/` 随主仓库推远端（用户已知情选择） |
+| 成本失控 | 独立 key ＋ 每分钟/每日上限 ＋ 主动消息上限 ＋ 条数闸 `BOT_BRAIN_DAILY_MSGS`（200）＋ 大脑挂了自动退回老路 |
+
+---
+
+## 12. 运维手册（第一步上线时踩出来的）
+
+**部署**
+
+```bash
+# 国内 VPS 拉不到 Docker Hub 时，先手动拉基础镜像再打成本地名（compose 就不必再拉）
+docker pull docker.m.daocloud.io/library/node:22-bookworm-slim
+docker tag docker.m.daocloud.io/library/node:22-bookworm-slim node:22-bookworm-slim
+docker compose --profile bot build --build-arg NPM_REGISTRY=https://registry.npmmirror.com brain
+docker compose --profile bot up -d brain
+chown -R 10001:10001 brain          # 每次 git merge/checkout 之后都要做一次
+docker run --rm -v work-as-team_brain-home:/h alpine:3.20 chown -R 10001:10001 /h   # 只在卷第一次建时
+```
+
+**灰度**
+
+```bash
+# 开：写进 .env 再重建 app（app 只在启动时读环境变量）
+BOT_BRAIN_URL=http://brain:8080  →  docker compose up -d app
+# 关：清空那一行 → docker compose up -d app     （记忆文件不会丢）
+curl -s localhost:8088/health           # {"ok":true,"profile":"headless",…}
+curl -s localhost:8088/ask -d '{"chat":"100000000","text":"在吗"}'
+```
+
+**记忆回传**（brain 在 VPS 上写的是工作树里的未提交改动，`journal/` 被 gitignore）
+
+```bash
+# 在本地仓库根执行，把归纳后的记忆拉回来再提交
+scp -r root@<vps>:/root/work-as-team/brain/memory ./brain/
+git add brain && git commit -m "memory: <日期> 的记忆"
+```
+
+**坑（都踩过）**
+
+- `headless` 是 DSH **自带** profile，`--from-default-profile headless` 会报
+  `profile "headless" is shipped and cannot be a custom profile target`；直接 `dsh headless …`。
+- 卷首次创建是 root 属主 → `EACCES: mkdir '/home/omo/.dsh/profiles/headless'`；镜像里先建目录并 chown。
+- bind-mount 进来的文件是 root 的 0644，容器里 uid 10001 写不动 → `chown -R 10001:10001 brain`。
+- **别在 Dockerfile 里 `apt-get`**：这台 VPS 上一次 `apt-get update` 卡了 13 分钟；
+  `node:22-bookworm-slim` 自带 ca-certificates，一个包都不用装。

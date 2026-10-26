@@ -581,18 +581,44 @@ eason；已在清单里改掉。
     修法是两件：`set_triggers()` 改成「写同目录临时文件再 `os.replace`」（只需要目录可写），
     宿主上 `chmod 777 config` 一次（**目录权限不进 Git**，所以 git merge 不会把它重置回去；
     文件权限会被 checkout 重置，那条路修不了）。
+- **omo 的脑子搬到 DSH：已跑通（M3.12，commit `8a89804` / `6fc99fc`）**。私聊聊天不再走
+  app 内那个单轮 `agent.ask`，而是转给一个 node sidecar（compose 服务 `brain`，`brain/` 目录）：
+  `bot_chat.reply()` → `app/brain.py` → `POST brain:8080/ask` → `spawn dsh --profile headless --json`
+  → 解析 `final.text`。记忆在仓库里（`brain/AGENTS.md` 人格与纪律、`memory/state.md`、
+  `memory/facts.md`、`memory/people/<qq>.md`；`memory/journal/` 是机器写的流水、**不入库**）。
+  会话在 DSH 自己的卷里（`brain-home`，`bot-sessions.json` 记 chat→sessionId），所以多轮上下文
+  与记忆文件是两回事：删卷只丢上下文，记忆还在。
+  - 实测（2026-10-26 真机）：`/ask` 冷启动 5.4s、热 1.8–4.0s；问「我叫什么、我们上次在忙什么」
+    答出「王谦。上次在把 bot 的脑子搬进独立进程…」（读的是记忆文件，不是会话）；
+    `reply()` 整条链回的话是人格里的朋友语气；条数闸 `BOT_BRAIN_DAILY_MSGS`（200）200→199；
+    `brain` 容器 RSS 只有 **14 MB**、`/home/omo/.dsh` 156 KB。
+  - 灰度：`BOT_BRAIN_URL` 留空 = 老路。**大脑挂了 `reply()` 会记一条 warning 再退回老路**，
+    聊天不会整个消失。
+  - 三个只在真机出现的坑：①`headless` 是 DSH **自带**的 profile，不能 `--from-default-profile headless`
+    （报 `profile "headless" is shipped and cannot be a custom profile target`），直接 `dsh headless` 就行；
+    ②`brain-home` 卷首次创建是 root 属主 → `EACCES: mkdir '/home/omo/.dsh/profiles/headless'`，
+    镜像里先 `mkdir -p /home/omo/.dsh && chown -R 10001:10001 /home/omo` 再建卷（已有卷要
+    `docker run --rm -v work-as-team_brain-home:/h alpine:3.20 chown -R 10001:10001 /h`）；
+    ③bind-mount 进 `.dsh`/`brain/` 的文件是宿主 root 的 644 → 容器里 uid 10001 写不动，
+    部署后要 `chown -R 10001:10001 brain`（**目录权限不进 Git，文件属主也不进**，每次 checkout 都会回退）。
+  - 构建注意：这台 VPS 拉 `registry-1.docker.io` 是 000（国内），要先用镜像源
+    `docker pull docker.m.daocloud.io/library/node:22-bookworm-slim` 再 `docker tag` 成本地名；
+    npm 走 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。**别在 Dockerfile 里 apt-get**：
+    实测一次 `apt-get update` 卡了 13 分钟（node:22-bookworm-slim 自带 ca-certificates，一个包都不用装）。
+  - 还没做：主动说话（`BOT_PROACTIVE_DAILY=10` 已定数没实现）、每天 04:00 归纳记忆的 cron、
+    记忆回传脚本（brain 在 VPS 上写的是工作树里的未提交改动，要 `scp` 回本地再 commit）。
 - **`NAPCAT_API_URL`/`BOT_TOKEN` 写在 `.env`，轮换走脚本**：`scripts/rotate-token.sh`
   （`45ea3ff`，2026-10-26 真跑过，全过程见 `docs/runbook-token-rotation.md`）。做不到零重启：
   两个值都在 NapCat 的 `onebot11_100000001.json` 里、它只在启动时读，`.env` 也是进程启动时读。
   重启 NapCat 可能又要扫码，所以轮换要挑有人看着的时候做。
 - **WebUI 6099 只绑回环**，要管理只能 SSH 打隧道；这是有意的，别为了省事把它开公网。
 
-### 两个「下一个大方向」（都还没开工，都是目标文档）
+### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | 「读 `target-agentification` 开工」（开工第一步是改规格 §13 的说明，不是改 `app/`） |
-| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | 「读 `target-bot-brain` 开工」（开工第一步是在 VPS 上实测 DSH 冷启动与内存） |
+| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已开工并跑通第一步（M3.12）**：记忆、会话、灰度、降级都在了。剩下主动说话、每日归纳、记忆回传 |
 
-**两张都是目标不是待办**：看见了不等于要动手。已拍板的决定（记忆进 git、人格按朋友、要能主动说话）
+**两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）
 写在 `target-bot-brain.md` 的开头，改决定就改那一段。
