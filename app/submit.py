@@ -51,6 +51,20 @@ def competition() -> str:
     return (os.environ.get("KAGGLE_COMPETITION") or "titanic").strip()
 
 
+# 提交物可能落在工作区根，也可能落在 agent 习惯的 reports/ 下（Q11 只要求「跑得出文件」，
+# 没规定目录）。查找顺序固定，避免两份都存在时结果随目录遍历顺序漂移。
+_SUBMISSION_PATHS = ("submission.csv", "reports/submission.csv", "output/submission.csv")
+
+
+def _find_submission(task_id: int):
+    root = sandbox.task_dir(task_id)
+    for rel in _SUBMISSION_PATHS:
+        path = root / rel
+        if path.is_file():
+            return path
+    return root / "submission.csv"
+
+
 def preflight(task_id: int, *, timeout: float = 3.0) -> dict:
     """返回 {ok, problems, file, rows, sha256}。不 raise，让路由层决定怎么说。"""
     problems: list[str] = []
@@ -67,7 +81,7 @@ def preflight(task_id: int, *, timeout: float = 3.0) -> dict:
             + "（提交要求 Q11/Q12/Q8/Q9 全过：它证明提交物本身对、且被审过）"
         )
 
-    path = sandbox.task_dir(task_id) / "submission.csv"
+    path = _find_submission(task_id)
     rows = 0
     sha = ""
     if not path.is_file():
