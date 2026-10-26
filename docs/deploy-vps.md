@@ -365,3 +365,31 @@ docker compose up -d --force-recreate app
 `/api/monitor` 的 `daily_budget` = `{"spend":0.05,"limit":0.006}`，
 `/monitor` 页面能读到「日预算闸门」这一行。随后恢复 `.env`（现值 2.0）、
 删掉测试任务与那条告警，`daily_budget` 回到 `{"spend":0.0,"limit":2.0}`。
+## 12. E2 真提交（把 submission.csv 交到 Kaggle）
+
+默认是**关的**：`SUBMIT_ENABLED=0` 时只能 dry_run（把文件与前置条件检查完、记一行账、不碰平台）。
+打开它需要三样东西同时到位，缺一样都不该开：
+
+1. **平台凭据**：kaggle CLI 2.x 用 `KAGGLE_API_TOKEN`（https://www.kaggle.com/settings/api →
+   Create New Token，`kgat_` 开头，只显示一次）。写进 VPS 的 `.env`，**不进 Git**。
+2. **上传命令**：`SUBMIT_CMD`，模板里可用 `{competition}` `{file}` `{task_id}`。例如
+   `kaggle competitions submit -c {competition} -f {file} -m "wat task {task_id}"`。
+3. **已接受该比赛的规则**（比赛页 → Join Competition / I Understand and Accept），否则平台回 403。
+
+另外两层闸门由产品自己把关，不靠人记：
+
+- **前置门禁**：`Q11`（生成提交物）、`Q12`（校验表头/行数/ID 集合）、`Q8`（评审）、`Q9`（风险判定）
+  最近一次必须全是 pass；有一项不过直接 409，不交。
+- **日配额**：`DAILY_SUBMIT_MAX`（默认 1），只数 `ok`/`failed`；`dry_run` 不占额度。用满回 429。
+
+每次尝试（含 dry_run 与失败）都写 `submissions`：文件、sha256、行数、状态、谁点的、为什么。
+任务页「提交到比赛」区显示最近几条。**LB 分数目前不回填**——CLI 提交成功只回执，
+不返回分数；要看分去比赛页，后续可以把「拉榜单」做成定时任务。
+
+配置好后自检：
+
+```bash
+cd /root/work-as-team
+docker compose exec -T app kaggle competitions list -s titanic | head -3   # 凭据通
+docker compose exec -T app python -c "from app import submit; print(submit.enabled())"  # True
+```
