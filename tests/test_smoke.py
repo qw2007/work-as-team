@@ -1588,6 +1588,31 @@ check(bot_chat.CHAT_TIER in ("planning", "code-strong", "code-cheap", "judge"),
 print("ok  chat        聊天/命令分流、切块上限、历史拼装、人格与档位都合规（不联网、不花钱）")
 
 
+# ---------------------------------------------------------------- 重启清理（A1）
+print("== 重启清理（A1） ==")
+stamp = hashlib.sha256(os.urandom(8)).hexdigest()[:12]
+tag = "smoke-abandon-" + stamp
+stuck = db.create_task(title=tag, brief=tag, template="noop")
+with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
+    _cur.execute("UPDATE tasks SET status = 'running', stage = 'goal' WHERE id = %s", (stuck["id"],))
+abandoned = db.abandon_running("冒烟：模拟应用重启")
+check(any(r["id"] == stuck["id"] for r in abandoned),
+      "running 的任务会被重启清理收走（否则面板上会永远挂一个假在跑）")
+check(db.get_task(stuck["id"])["status"] == "failed",
+      "清理后的状态是 failed；留在 running 会让日预算闸门把它一直算进去")
+with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
+    _cur.execute(
+        "SELECT count(*) FROM decisions WHERE task_id = %s AND kind = 'restart'",
+        (stuck["id"],),
+    )
+    check(_cur.fetchone()[0] == 1, "重启清理要留下一条 decisions（kind=restart），不是悄悄改状态")
+check(not db.abandon_running("冒烟：第二次"), "再跑一次不重复收（幂等）")
+with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
+    _cur.execute("DELETE FROM decisions WHERE task_id = %s", (stuck["id"],))
+    _cur.execute("DELETE FROM tasks WHERE id = %s", (stuck["id"],))
+print("ok  restart     重建清理只收 running、留 decisions、幂等（D16 之后的第一块运维地基）")
+
+
 print()
 if failures:
     print(f"FAIL  {len(failures)} of {checks} checks failed:")
