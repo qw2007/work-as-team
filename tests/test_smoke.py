@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import jinja2  # noqa: E402
 from app import (agent, contract, db, docs, gates, gateway, judge, keys, kill,  # noqa: E402
                  monitor, notify, policies, prompts, registry, scheduler, sandbox,
-                 templates, worker)
+                 submit as submitmod, templates, worker)
 from app import eval as evalmod  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
@@ -1891,6 +1891,88 @@ check(not worker.daily_allows(2.0, 2.0), "恰好到上限就停（边界是 <，
 check(not worker.daily_allows(5.0, 2.0), "超上限停")
 spend = db.today_spend()
 check(isinstance(spend, float) and spend >= 0, f"today_spend 返回数字：{spend!r}")
+# ---------------------------------------------------------------- E2. 提交
+# 这一节测的是「交之前会不会先拒」：前置门禁、日配额、开关默认关。
+# 真上传动作本身不进冒烟（它要外部平台），只测 dry_run 与拒绝分支。
+print("== 提交（E2） ==")
+stamp = hashlib.sha256(os.urandom(8)).hexdigest()[:12]
+tag = "smoke-submit-" + stamp
+sub_task = db.create_task(title=tag, brief=tag, template="kaggle")
+sid = sub_task["id"]
+target = sandbox.task_dir(sid) / "submission.csv"
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text("PassengerId,Survived\n1,0\n2,0\n3,0\n", encoding="utf-8")
+
+pre = submitmod.preflight(sid)
+check(not pre["ok"], "门禁没过时 preflight 不放行")
+check(any("Q11" in p for p in pre["problems"]), f"拒因要点名缺哪个门禁：{pre['problems']}")
+for gate in submitmod.REQUIRED_GATES:
+    db.add_gate_run(task_id=sid, run_id=None, stage="submit", gate=gate,
+                    kind="command", result="pass")
+pre = submitmod.preflight(sid)
+check(pre["ok"], f"四道门禁都 pass 且文件在时放行：{pre['problems']}")
+check(pre["rows"] == 3, f"行数按数据行算（表头不算）：{pre['rows']}")
+check(len(pre["sha256"]) == 64, "preflight 带 sha256（事后要对上榜单那条是哪份文件）")
+
+passed = db.gates_passed(sid, submitmod.REQUIRED_GATES)
+check(passed == set(submitmod.REQUIRED_GATES), f"gates_passed 取最近一次 pass：{sorted(passed)}")
+db.add_gate_run(task_id=sid, run_id=None, stage="submit", gate="Q12",
+                kind="command", result="fail")
+passed = db.gates_passed(sid, submitmod.REQUIRED_GATES)
+check("Q12" not in passed, "同一门禁后来 fail 了，就不算「最近一次 pass」")
+db.add_gate_run(task_id=sid, run_id=None, stage="submit", gate="Q12",
+                kind="command", result="pass")
+
+saved = {k: os.environ.get(k) for k in ("SUBMIT_ENABLED", "DAILY_SUBMIT_MAX", "SUBMIT_CMD")}
+try:
+    os.environ.pop("SUBMIT_ENABLED", None)
+    row = submitmod.submit(sid, actor="smoke", reason="开关关着也要能预演", dry_run=True)
+    check(row["status"] == "dry_run", "开关没开时 dry_run 仍然可用（预演不碰平台）")
+    try:
+        submitmod.submit(sid, actor="smoke", dry_run=False)
+        check(False, "开关没开时不许真交")
+    except submitmod.SubmitError as exc:
+        check(exc.status == 503, f"开关没开 + 真交 → 503：{exc.status} {exc}")
+
+    os.environ["SUBMIT_ENABLED"] = "1"
+    os.environ.pop("SUBMIT_CMD", None)
+    os.environ["DAILY_SUBMIT_MAX"] = "1"
+    row = submitmod.submit(sid, actor="smoke", reason="冒烟预演", dry_run=True)
+    check(row["status"] == "dry_run", f"dry_run 只登记：{row['status']}")
+    check(db.submissions_today(submitmod.competition()) == 0,
+          "dry_run 不占日配额（否则预演会把真交的额度用掉）")
+    row = submitmod.submit(sid, actor="smoke", reason="冒烟：没配上传命令", dry_run=False)
+    check(row["status"] in ("dry_run", "failed"),
+          f"没配 SUBMIT_CMD 时不假装成功：{row['status']}")
+
+    os.environ["DAILY_SUBMIT_MAX"] = "0"
+    try:
+        submitmod.submit(sid, actor="smoke", dry_run=False)
+        check(False, "配额用尽必须拒")
+    except submitmod.SubmitError as exc:
+        check(exc.status == 429, f"配额用尽 → 429：{exc.status} {exc}")
+finally:
+    for key, val in saved.items():
+        if val is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = val
+
+rows = db.list_submissions(sid)
+check(len(rows) >= 2, f"每次尝试都留痕（含 dry_run 与失败）：{len(rows)}")
+check(rows[0]["task_id"] == sid and rows[0]["competition"] == submitmod.competition(),
+      "留痕带任务与比赛名")
+check(rows[0]["rows"] == 3 and len(rows[0]["sha256"]) == 64, "留痕带行数与 sha256")
+
+shutil.rmtree(target.parent, ignore_errors=True)  # 只删这个任务的目录：workspaces/ 下别的任务不归测试管
+with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
+    _cur.execute("DELETE FROM submissions WHERE task_id = %s", (sid,))
+    _cur.execute("DELETE FROM gate_runs WHERE task_id = %s", (sid,))
+    _cur.execute("DELETE FROM decisions WHERE task_id = %s", (sid,))
+    _cur.execute("DELETE FROM events WHERE task_id = %s", (sid,))
+    _cur.execute("DELETE FROM tasks WHERE id = %s", (sid,))
+print("ok  submit      前置四门禁、dry_run 不占额度、默认关、每次尝试留痕（E2）")
+
 print()
 if failures:
     print(f"FAIL  {len(failures)} of {checks} checks failed:")

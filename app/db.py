@@ -23,7 +23,7 @@ from .config import get_settings
 # 而不是「有几张表」——LiteLLM 用的是同一个 database，它会加自己的表。
 TABLES = (
     "tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs",
-    "alerts", "notifications", "cancels", "schedules", "scheduler_lease",
+    "alerts", "notifications", "cancels", "schedules", "scheduler_lease", "submissions",
 )
 
 _pool: ConnectionPool | None = None
@@ -1454,3 +1454,82 @@ def today_spend(timeout: float = 3.0) -> float:
                 "WHERE started_at >= date_trunc('day', now())"
             )
             return float(cur.fetchone()[0])
+
+def submissions_today(competition: str, *, timeout: float = 3.0) -> int:
+    """今天已经真交了几次（`ok` 与 `failed` 都算）。
+
+    `dry_run` 不算：它没碰平台，不该吃掉当天的额度。失败的也照算，
+    因为「多试几次总有一次成」正是配额要挡的那种花法。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM submissions WHERE competition = %s "
+                "AND ts >= date_trunc('day', now()) AND status IN ('ok', 'failed')",
+                (competition,),
+            )
+            return int(cur.fetchone()[0])
+
+
+def record_submission(
+    task_id: int,
+    *,
+    competition: str,
+    file: str,
+    sha256: str,
+    rows: int,
+    status: str,
+    actor: str,
+    message: str | None = None,
+    lb_score: float | None = None,
+    reason: str = "",
+    timeout: float = 3.0,
+) -> int:
+    """记一次提交。返回新行 id。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO submissions
+                    (task_id, competition, file, sha256, rows, status, message, lb_score, actor, reason)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (task_id, competition, file, sha256, rows, status, message, lb_score, actor, reason),
+            )
+            return int(cur.fetchone()[0])
+
+
+def list_submissions(task_id: int, limit: int = 10, *, timeout: float = 3.0) -> list[dict]:
+    """某任务的提交记录，新的在上。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT id, ts, task_id, competition, status, rows, sha256, lb_score, message, actor "
+                "FROM submissions WHERE task_id = %s ORDER BY id DESC LIMIT %s",
+                (task_id, limit),
+            )
+            return [{**r, "lb_score": None if r["lb_score"] is None else float(r["lb_score"])}
+                    for r in cur.fetchall()]
+
+
+def gates_passed(task_id: int, gates: tuple[str, ...], *, timeout: float = 3.0) -> set[str]:
+    """这些门禁里，哪些最近一次的结果是 pass。
+
+    看「最近一次」而不是「曾经通过过」：一轮修复之后门禁可能又失败，
+    用历史最好成绩做提交前置条件等于让旧证据替新结果背书。
+    """
+    if not gates:
+        return set()
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT ON (gate) gate, result
+                  FROM gate_runs
+                 WHERE task_id = %s AND gate = ANY(%s)
+                 ORDER BY gate, id DESC
+                """,
+                (task_id, list(gates)),
+            )
+            return {row[0] for row in cur.fetchall() if row[1] == "pass"}

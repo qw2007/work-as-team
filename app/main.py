@@ -41,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_onebot, contract, db, docs, gateway, keys, kill, monitor, notify, registry, templates
+from . import auth, bot_chat, bot_onebot, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -745,7 +745,41 @@ def api_task(task_id: int) -> dict:
     except Exception as exc:  # noqa: BLE001
         stages = []
         detail["stages_error"] = f"{type(exc).__name__}: {exc}"
+    # 提交记录跟着任务一起给：页面上「交过几次、成没成」来自这张表，
+    # 单独再拉一次会让首屏多一个空窗期。
+    try:
+        detail["submissions"] = db.list_submissions(task_id)
+    except Exception:  # noqa: BLE001 - 表还没建时不该让任务页 500
+        detail["submissions"] = []
     return {"ok": True, "stages": stages, **detail}
+
+
+class SubmitIn(BaseModel):
+    """请求把任务产物交到比赛平台。
+
+    `dry_run` 默认 True：真交是不可撤销的外部动作，必须由调用方显式说「不是预演」，
+    再叠一层部署侧的 `SUBMIT_ENABLED=1`。两层都是刻意的——一层是「这个人想交」，
+    另一层是「这台机器允许交」。
+    """
+
+    actor: str = Field(..., min_length=1, description="谁让它交的")
+    reason: str = Field("", description="为什么交；写清对照关系更好")
+    dry_run: bool = Field(True, description="True = 只登记不发送")
+
+
+@app.post("/api/task/{task_id}/submit")
+def api_submit(task_id: int, body: SubmitIn, request: Request) -> dict:
+    """提交一次（E2）。配额与前置条件在 `app/submit.py` 里，这里只做身份与透传。"""
+    actor = _actor(request, body.actor)
+    try:
+        return submitmod.submit(task_id, actor=actor, reason=body.reason, dry_run=body.dry_run)
+    except submitmod.SubmitError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+@app.get("/api/task/{task_id}/submissions")
+def api_submissions(task_id: int) -> dict:
+    return {"ok": True, "items": db.list_submissions(task_id)}
 
 
 class ApproveIn(BaseModel):
