@@ -21,13 +21,16 @@ from __future__ import annotations
 import datetime
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 
 import redis
 
-from . import agent, bot_onebot
+from . import agent, bot_onebot, brain
 from .config import get_settings
+
+log = logging.getLogger("wat.bot_chat")
 
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
@@ -448,6 +451,19 @@ def reply(ev: dict) -> str:
 
     if budget_left() <= 0:
         return "今天的聊天额度用完了（BOT_CHAT_DAILY_USD）。要查系统照旧发 /help。"
+
+    if brain.ready():
+        try:
+            out = brain.ask(chat, text)
+        except Exception as exc:  # noqa: BLE001 —— 大脑挂了也别让聊天整个消失
+            log.warning("大脑没答上来，退回 app 内单轮：%s: %s", type(exc).__name__, exc)
+        else:
+            answer = out["reply"]
+            # 记忆不在 Redis 了：大脑自己写 brain/memory/journal，会话在 DSH 那边。
+            # 这里只留一句「刚才聊过」，好让老路万一被切回来时不至于完全失忆。
+            remember(chat, "user", text)
+            remember(chat, "bot", answer)
+            return answer
 
     try:
         content, call = agent.ask(CHAT_TIER, persona(), render(history(chat), text))
