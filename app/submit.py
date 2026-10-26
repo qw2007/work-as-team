@@ -17,8 +17,11 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import os
+import re
 import shlex
 import subprocess
 
@@ -166,6 +169,7 @@ def submit(
         status=status,
         actor=actor,
         message=message,
+        ref=_parse_ref(message) if status == "ok" else None,
         reason=reason,
     )
     note = f"提交到 {comp}（{status}，{pre['rows']} 行）" + (f"：{reason}" if reason else "")
@@ -173,3 +177,63 @@ def submit(
     db.add_event("submit", task_id=task_id, box="E", status=status, rows=pre["rows"])
     return {"ok": status != "failed", "id": row_id, "status": status,
             "competition": comp, "rows": pre["rows"], "message": message}
+
+# 平台回执有两种写法：`"ref": 57668681`（新版客户端 JSON）与 `ref: 57668681`（人的可读行）。
+_REF_RE = re.compile(r'"ref"\s*:\s*(\d{5,12})|ref[:\s]+(\d{5,12})', re.IGNORECASE)
+
+
+def _parse_ref(text: str) -> int | None:
+    """从回执里取平台提交号；取不到就返回 None（不猜）。"""
+    m = _REF_RE.search(text or "")
+    if m is None:
+        return None
+    return int(m.group(1) or m.group(2))
+
+
+def _parse_scores(text: str) -> dict[int, float]:
+    """解析 `kaggle competitions submissions --csv` 的输出为 {ref: publicScore}。
+
+    只收能转成数字的分数：空分数不写 0——0 在排行榜里是一个合法分数，
+    把「没有分」写成 0 就是编。
+    """
+    rows = list(csv.reader(io.StringIO(text or "")))
+    if len(rows) < 2:
+        return {}
+    header = [h.strip() for h in rows[0]]
+    try:
+        i_ref = header.index("ref")
+        i_score = header.index("publicScore")
+    except ValueError:
+        return {}
+    scores: dict[int, float] = {}
+    for cols in rows[1:]:
+        if len(cols) <= max(i_ref, i_score):
+            continue
+        ref, score = cols[i_ref].strip(), cols[i_score].strip()
+        if not ref.isdigit() or not score:
+            continue
+        try:
+            scores[int(ref)] = float(score)
+        except ValueError:
+            continue
+    return scores
+
+
+def refresh_scores(task_id: int, *, timeout: float = 180.0) -> dict:
+    """拉一次榜单，把提交记录的 `lb_score` 补齐。不改提交状态、不碰文件。"""
+    cmd_tpl = (os.environ.get("SCORES_CMD") or "kaggle competitions submissions -c {competition} --csv").strip()
+    cmd = shlex.split(cmd_tpl.format(competition=competition(), task_id=task_id))
+    try:
+        proc = subprocess.run(  # noqa: S603 - 命令来自部署配置，不是模型输出
+            cmd, capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise SubmitError(504, f"拉分数超时（{timeout:.0f}s）")
+    except OSError as exc:
+        raise SubmitError(502, f"拉分数命令起不来：{exc}")
+    if proc.returncode != 0:
+        tail = ((proc.stderr or "") + (proc.stdout or "")).strip()[-300:]
+        raise SubmitError(502, f"拉分数失败（退出码 {proc.returncode}）：{tail or '（无输出）'}")
+    scores = _parse_scores(proc.stdout)
+    updated = db.set_submission_scores(scores)
+    return {"ok": True, "rows": len(scores), "updated": updated}

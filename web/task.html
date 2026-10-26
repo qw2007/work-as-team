@@ -54,6 +54,7 @@
     <input id="submit-reason" placeholder="为什么交（可空）" autocomplete="off">
     <label class="inline"><input id="submit-real" type="checkbox">真的交（不是预演）</label>
     <button id="submit-go">提交</button>
+    <button id="scores-go" type="button">拉分数</button>
   </div>
   <table>
     <thead><tr><th>时间</th><th>结果</th><th>行数</th><th>LB</th><th>说明</th></tr></thead>
@@ -505,6 +506,20 @@ function renderSubmissions(data) {
     : last.status === "ok" ? "最近一次：平台受理" : "最近一次：" + last.status;
 }
 
+async function refreshScores() {
+  const note = $("#submit-note");
+  note.textContent = "正在拉榜单…";
+  try {
+    const res = await fetch("/api/task/" + TASK_ID + "/scores", { method: "POST" });
+    const body = await res.json();
+    if (!res.ok) { note.textContent = "拉分数失败：" + (body.detail || res.status); return; }
+    note.textContent = "榜单回填：" + body.updated + " 条";
+  } catch (err) {
+    note.textContent = "拉分数失败：" + err;
+  }
+  tick();
+}
+
 async function submitNow() {
   const note = $("#submit-note");
   const actor = $("#submit-actor").value.trim();
@@ -635,6 +650,7 @@ if (!Number.isFinite(TASK_ID)) {
 } else {
   $("#human-save").addEventListener("click", saveHuman);
   $("#submit-go").addEventListener("click", submitNow);
+$("#scores-go").addEventListener("click", refreshScores);
   $("#reopen-go").addEventListener("click", reopenWithBrief);
   tick();
   setInterval(tick, 2000);

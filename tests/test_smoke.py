@@ -1964,6 +1964,28 @@ check(rows[0]["task_id"] == sid and rows[0]["competition"] == submitmod.competit
       "留痕带任务与比赛名")
 check(rows[0]["rows"] == 3 and len(rows[0]["sha256"]) == 64, "留痕带行数与 sha256")
 
+# 回执号与榜单解析是「拉榜回填」的两根钉子：解析错一位，分数就挂在别人头上。
+check(submitmod._parse_ref('{"message": "Successfully submitted", "ref": 57668681}') == 57668681,
+      "能从 JSON 形状的回执里取提交号")
+check(submitmod._parse_ref("Submission ref: 57668681") == 57668681, "能从可读行里取提交号")
+check(submitmod._parse_ref("没有号") is None, "取不到号时返回 None，不要瞎猜")
+scores = submitmod._parse_scores(
+    'ref,fileName,date,description,status,publicScore,privateScore\n'
+    '57668681,submission.csv,"2026-10-26 13:59:39","wat task 39, one",SubmissionStatus.COMPLETE,0.76794,\n'
+    '57600000,submission.csv,"2026-10-25 10:00:00",d2,SubmissionStatus.COMPLETE,,\n'
+)
+check(scores == {57668681: 0.76794},
+      "榜单解析：描述里的逗号不能错列，空分数不能写成 0")
+rid = db.record_submission(
+    sid, competition=submitmod.competition(), file="/x/submission.csv", sha256="0" * 64,
+    rows=3, status="ok", actor="smoke", message="ref: 57668681", ref=57668681,
+)
+check(db.set_submission_scores({57668681: 0.76794}) >= 1, "按平台提交号回填 lb_score")
+back = [r for r in db.list_submissions(sid) if r["id"] == rid][0]
+check(back["ref"] == 57668681 and abs(back["lb_score"] - 0.76794) < 1e-9,
+      f"回填后能读回分数：{back['lb_score']}")
+check(db.set_submission_scores({99999999: 0.5}) == 0, "回填只动对得上的号，不误伤别的行")
+
 # 提交物的位置不该靠「模型把文件写在哪」决定：根目录与 reports/ 都认，
 # 否则 Q11 明明跑出了 418 行，前置检查却说「没有 submission.csv」。
 target.unlink()  # 故意只留 reports/ 那份，验证查找顺序不是死认根目录

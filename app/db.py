@@ -1482,6 +1482,7 @@ def record_submission(
     actor: str,
     message: str | None = None,
     lb_score: float | None = None,
+    ref: int | None = None,
     reason: str = "",
     timeout: float = 3.0,
 ) -> int:
@@ -1491,11 +1492,11 @@ def record_submission(
             cur.execute(
                 """
                 INSERT INTO submissions
-                    (task_id, competition, file, sha256, rows, status, message, lb_score, actor, reason)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (task_id, competition, file, sha256, rows, status, message, lb_score, ref, actor, reason)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (task_id, competition, file, sha256, rows, status, message, lb_score, actor, reason),
+                (task_id, competition, file, sha256, rows, status, message, lb_score, ref, actor, reason),
             )
             return int(cur.fetchone()[0])
 
@@ -1505,12 +1506,33 @@ def list_submissions(task_id: int, limit: int = 10, *, timeout: float = 3.0) -> 
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                "SELECT id, ts, task_id, competition, status, rows, sha256, lb_score, message, actor "
+                "SELECT id, ts, task_id, competition, status, rows, sha256, lb_score, ref, message, actor "
                 "FROM submissions WHERE task_id = %s ORDER BY id DESC LIMIT %s",
                 (task_id, limit),
             )
             return [{**r, "lb_score": None if r["lb_score"] is None else float(r["lb_score"])}
                     for r in cur.fetchall()]
+
+
+def set_submission_scores(scores: dict[int, float], *, timeout: float = 3.0) -> int:
+    """按平台提交号回填 `lb_score`，返回真正被改的行数。
+
+    为什么要按 ref 对而不是按任务：一个任务可能交过多次，榜单上每条都有自己的分数；
+    「最近一次交的那份」不一定是「榜单上最高那份」。回填只认平台给的号。
+    """
+    if not scores:
+        return 0
+    refs = list(scores.keys())
+    values = list(scores.values())
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE submissions AS s SET lb_score = v.score "
+                "FROM unnest(%s::bigint[], %s::double precision[]) AS v(ref, score) "
+                "WHERE s.ref = v.ref AND (s.lb_score IS NULL OR s.lb_score <> v.score)",
+                (refs, values),
+            )
+            return int(cur.rowcount or 0)
 
 
 def gates_passed(task_id: int, gates: tuple[str, ...], *, timeout: float = 3.0) -> set[str]:
