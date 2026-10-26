@@ -98,6 +98,14 @@
       <tbody id="ledger"></tbody>
     </table>
   </section>
+
+  <!-- 时间线：把「门禁在两次调用之间失败」「阶段被重跑」这类顺序关系放进一条流里。
+       上面几个表各自按表排序，单看任何一张都看不出谁先谁后。 -->
+  <section class="block" id="timeline-block">
+    <h2>时间线<span class="n" id="timeline-note"></span></h2>
+    <ol class="timeline" id="timeline"></ol>
+    <p class="note" id="timeline-empty">还没有事件。</p>
+  </section>
 </main>
 
 <script>
@@ -383,8 +391,54 @@ function renderHuman(data) {
   note.textContent = "已记：" + parts.join(" / ") + "（run #" + last.id + "）";
 }
 
-async function saveHuman() {
-  const minutes = $("#human-min").value.trim();
+// 时间线：把「阶段起止 / 门禁 / 事件 / 决策」排进同一条流。上面几张表各自按表排序，
+// 单看任何一张都看不出顺序关系——比如「Q8 在第二轮调用之后才失败」。
+// 上限 120 条：一条长任务的 spans/events 能有几百条，全画出来只会把关键那几条埋掉。
+const TIMELINE_MAX = 120;
+
+function renderTimeline(data) {
+  const list = $("#timeline");
+  clear(list);
+  const items = [];
+  for (const r of data.runs || []) {
+    items.push({ ts: r.started_at, tag: "run", text: "阶段开始 · " + r.stage + "（" + r.tier + "）" });
+    if (r.ended_at) {
+      items.push({ ts: r.ended_at, tag: "run", text: "阶段结束 · " + r.stage + " → " + r.status });
+    }
+  }
+  for (const g of data.gates || []) {
+    items.push({
+      ts: g.ts,
+      tag: "gate",
+      text: "门禁 " + g.gate + "（第 " + ((g.iteration || 0) + 1) + " 轮）→ " + g.result +
+        (g.exit_code == null ? "" : " · exit=" + g.exit_code),
+    });
+  }
+  for (const e of data.events || []) items.push({ ts: e.ts, tag: "event", text: e.kind });
+  for (const d of data.decisions || []) {
+    items.push({
+      ts: d.ts,
+      tag: "decision",
+      text: "决策 · " + d.kind + (d.actor ? " · " + d.actor : "") +
+        (d.reason ? "：" + d.reason : ""),
+    });
+  }
+  items.sort((a, b) => (a.ts < b.ts ? 1 : -1));
+  const shown = items.slice(0, TIMELINE_MAX);
+  $("#timeline-note").textContent = items.length > shown.length
+    ? "最近 " + shown.length + " / 共 " + items.length + " 条"
+    : items.length + " 条";
+  $("#timeline-empty").hidden = items.length > 0;
+  for (const it of shown) {
+    const li = el("li", "t-" + it.tag);
+    li.appendChild(el("time", "mono", hhmmss(it.ts)));
+    li.appendChild(el("span", "tflag", it.tag));
+    li.appendChild(el("span", "ttext", it.text));
+    list.appendChild(li);
+  }
+}
+
+async function saveHuman() {  const minutes = $("#human-min").value.trim();
   const cost = $("#human-cost").value.trim();
   const body = {};
   if (minutes !== "") body.minutes = Number(minutes);
@@ -474,6 +528,7 @@ async function tick() {
     renderHuman(data);
     renderGates(data);
     renderLedger(data);
+    renderTimeline(data);
     const pulse = $("#pulse");
     pulse.textContent = "同步于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
     pulse.classList.remove("stale");

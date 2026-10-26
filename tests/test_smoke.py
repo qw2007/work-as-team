@@ -681,6 +681,16 @@ check(
 )
 print("ok  create        模板清单 / 建任务 / 任务详情页三个入口都在，default 在清单里")
 
+# 任务页的时间线（E4）：起止、门禁、决策的顺序关系只有排进一条流才看得出来。
+# 只查「区块在」不够——区块在而渲染函数没被调用时，页面看起来只是空着。
+_task_page = (prompts.ROOT / "web" / "task.html").read_text(encoding="utf-8")
+check('id="timeline"' in _task_page, "任务页没有时间线区块：谁先谁后看不出来")
+check(
+    _task_page.count("renderTimeline(") >= 2,
+    "时间线有区块却没有渲染调用（定义与调用各要出现一次）",
+)
+print("ok  timeline      任务页时间线区块与渲染调用都在")
+
 # 标题与任务内容是两个字段。合成一个的失败很安静：任务能建、能跑，只是列表那一列
 # 被撑爆，而模型收到的那段东西被叫作「标题」。所以这里既查 schema、也查提示词。
 _schema = (prompts.ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")

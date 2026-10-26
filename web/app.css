@@ -206,3 +206,15 @@ pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; backg
   .topnav a { padding: .5rem .55rem; }
   main { padding: 0 .5rem; }
 }
+/* 任务页时间线（E4）：阶段起止 / 门禁 / 事件 / 决策排成一条流。
+   三列的宽度是固定的：时间与类型对齐，正文自己换行——顺序关系靠竖直对齐看出来，
+   不是靠读每一行文字。 */
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { display: grid; grid-template-columns: 5.2rem 4.2rem 1fr; gap: .6rem;
+  padding: .28rem 0; border-bottom: 1px solid #1e222a; font-size: .82rem; }
+.timeline li time { color: #7c8595; }
+.timeline .tflag { font-size: .68rem; letter-spacing: .04em; color: #8b98ab; }
+.timeline .t-run .tflag { color: #78a6d6; }
+.timeline .t-gate .tflag { color: #d7b072; }
+.timeline .t-decision .tflag { color: #b58ad8; }
+.timeline .ttext { color: #c9d2df; overflow-wrap: anywhere; }
