@@ -313,6 +313,8 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：
+- **E2 自动提交（2026-10-27）**：submissions 表 + 前置门禁（Q11/Q12/Q8/Q9 最近一次全 pass）+ DAILY_SUBMIT_MAX 日配额（dry_run 不占额度）+ SUBMIT_ENABLED 默认关；任务页有「提交到比赛」区（行数、sha256、状态留痕）。冒烟 **709 checks**；现场验过 503（开关关）与 409（无 submission.csv）两条拒绝分支，真上传仍未打开。
+- **面板 E3/E4（2026-10-26）**：失败任务从指定阶段重跑（工作区不清空，只给已跑过的阶段）、任务时间线（阶段起止 / 门禁 / 事件 / 决策合成一条按时间排序的流，CDP 实测通过）。
 
 - 六阶段真跑通、门禁真跑在沙箱里、挂载矩阵真读真写、急停真能在调用中途生效、
   虚拟 Key 真被签发与回收、四道线真能拦住新任务、网关真会用 422 拒绝超预算、
@@ -477,8 +479,7 @@ eason；已在清单里改掉。
    `tests/_tiny_frame()` 只造了 Sex/SibSp/Parch，`add_features` 却要用 Pclass。解法不是改代码，
    是把**真实列名写进任务简报**（PassengerId, Survived, Pclass, Name, Sex, Age, SibSp, Parch, Ticket, Fare, Cabin, Embarked），
    并在简报里要求 fixture 含所有用到的列；任务 #75 之后 `experiment` 在一轮预算内通过。
-
-未验证：自动提交（现在仍需人工用 `kaggle competitions submit` 上传；OAuth token 只在本机）、
+未验证：自动提交的真上传（E2 只把路径、配额、留痕做进了产品；SUBMIT_CMD 与平台凭据要在部署里单独配，本机没验过）、
 多竞赛切换（Q12 的形状断言是二分类提交的通用形，回归/多分类要另写）。
 
 ## 十二、待做与代做（截至 D16，2026-10-25）
