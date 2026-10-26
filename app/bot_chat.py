@@ -41,6 +41,7 @@ SPLIT_MAX = 3                      # 再长就截断，别刷屏
 DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 10
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
+DEFAULT_BRAIN_MSGS = 200           # 大脑（DSH）那条路一天最多回几条
 
 # 两级口令（M3.11）：聊天是唯一的入口，命令藏在口令后面。
 # * 二级口令（`config/bot-triggers.json` 里的词，可增删）解锁「发命令」；
@@ -352,6 +353,34 @@ def budget_left() -> float:
     return limit - spent_today()
 
 
+# 大脑那条路的钱在 DSH 自己的账本里（usage-ledger.json），美元数在 app 这边算不出来，
+# 所以不套美元闸，只数条数——够挡住「一个人跟它聊了一整天」。
+def _brain_key() -> str:
+    return f"wat:bot:brain:{datetime.date.today().isoformat()}"
+
+
+def brain_msgs_left() -> int:
+    limit = int(os.environ.get("BOT_BRAIN_DAILY_MSGS") or DEFAULT_BRAIN_MSGS)
+    client = _client()
+    if client is None:
+        return limit  # 闸坏了放行：记忆和回复比限额重要
+    try:
+        return limit - int(float(client.get(_brain_key()) or 0))
+    except Exception:  # noqa: BLE001
+        return limit
+
+
+def add_brain_msg() -> None:
+    client = _client()
+    if client is None:
+        return
+    try:
+        client.incr(_brain_key())
+        client.expire(_brain_key(), 2 * 24 * 3600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ------------------------------------------------------------------ 写命令去重
 
 
@@ -453,12 +482,15 @@ def reply(ev: dict) -> str:
         return "今天的聊天额度用完了（BOT_CHAT_DAILY_USD）。要查系统照旧发 /help。"
 
     if brain.ready():
+        if brain_msgs_left() <= 0:
+            return "今天跟我聊得够多了（BOT_BRAIN_DAILY_MSGS），明天再接着聊。要查系统照旧发 /help。"
         try:
             out = brain.ask(chat, text)
         except Exception as exc:  # noqa: BLE001 —— 大脑挂了也别让聊天整个消失
             log.warning("大脑没答上来，退回 app 内单轮：%s: %s", type(exc).__name__, exc)
         else:
             answer = out["reply"]
+            add_brain_msg()
             # 记忆不在 Redis 了：大脑自己写 brain/memory/journal，会话在 DSH 那边。
             # 这里只留一句「刚才聊过」，好让老路万一被切回来时不至于完全失忆。
             remember(chat, "user", text)

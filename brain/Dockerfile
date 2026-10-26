@@ -20,7 +20,8 @@ RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi 
  && dsh --version
 
 # 和 app 容器同一个 uid：bind-mount 进来的 brain/ 才不会因为属主不同写不进去
-RUN useradd -u 10001 -m -s /bin/bash omo
+RUN useradd -u 10001 -m -s /bin/bash omo \
+ && mkdir -p /home/omo/.dsh && chown -R 10001:10001 /home/omo
 USER 10001
 
 ENV HOME=/home/omo \
