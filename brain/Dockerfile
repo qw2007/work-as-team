@@ -13,7 +13,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 ARG DSH_VERSION=0.2.0-rc.2
-RUN npm i -g "@deepseek-ai/dsh@${DSH_VERSION}" \
+# 国内机器拉 npmjs 很慢时，用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。
+# 默认留空 = 用 npm 自己的官方源，别把镜像源的偏好写死进仓库。
+ARG NPM_REGISTRY=
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
+ && npm i -g "@deepseek-ai/dsh@${DSH_VERSION}" \
  && dsh --version
 
 # 和 app 容器同一个 uid：bind-mount 进来的 brain/ 才不会因为属主不同写不进去
