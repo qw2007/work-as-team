@@ -47,3 +47,7 @@ desktop.ini
 
 # 本机 VPS 访问用的私钥，不入库
 .ssh/
+
+# brain 的流水是机器写的，天天变；入库的是归纳后的 state/facts/people
+brain/memory/journal/*.md
+!brain/memory/journal/.gitkeep
