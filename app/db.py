@@ -1391,3 +1391,28 @@ def scheduler_lease_holder(timeout: float = 3.0) -> str | None:
             )
             row = cur.fetchone()
             return row[0] if row else None
+
+def abandon_running(reason: str) -> list[dict]:
+    """把重启前仍处于 running 的任务标成 failed，并各写一条 decisions。
+
+    为什么必须做：worker 的「在跑」是**进程内状态**，app 重启后那个进程已经不存在，
+    但 tasks.status 还停在 running。不收拾的话，面板上会永远挂一个「在跑」的任务，
+    预算与配额闸门也会一直把它算进去（D16 之后要加日预算闸门，这是前置条件）。
+
+    单实例部署下这是安全的：app 容器重启后，之前那次 running 不可能还活着。
+    多实例部署要先看 scheduler_lease 的思路——本函数**不做**跨实例判断。
+    """
+    with get_conn() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "UPDATE tasks SET status = 'failed', updated_at = now() "
+                "WHERE status = 'running' RETURNING id, stage"
+            )
+            rows = list(cur.fetchall())
+            for row in rows:
+                cur.execute(
+                    "INSERT INTO decisions (task_id, kind, actor, reason, payload) "
+                    "VALUES (%s, 'restart', 'auto', %s, %s::jsonb)",
+                    (row["id"], reason, '{"stage": ' + str(row["stage"]) + '}'),
+                )
+        return [dict(r) for r in rows]
