@@ -141,9 +141,13 @@ jobs:
           done
           echo "postgres 60s 内没 ready"; docker compose logs postgres; exit 1
 
+      # --user root 不是图省事：镜像里的 app 用户（uid 10001）打不开宿主
+      # 1000:docker 的 /var/run/docker.sock，报 PermissionError(13)。本机 Docker Desktop
+      # 的 socket 权限宽松所以看不见，GitHub runner 上必然踩到（实测 run 4025… 失败在此）。
+      # 这里的 root 只用于「起兄弟容器做挂载自检」，不改镜像本身的运行用户。
       - name: 跑沙箱挂载矩阵
         run: |
-          docker compose run --rm --no-deps \
+          docker compose run --rm --no-deps --user root \
             -e LITELLM_BASE_URL=http://127.0.0.1:9 \
             -e AGENT_IMAGE=work-as-team-agent \
             app python tests/e2e_sandbox.py
