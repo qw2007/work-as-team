@@ -61,7 +61,8 @@
 > dedup_key=budget:daily)`。`/api/monitor` 多返回 `daily_budget{spend,limit}`，
 > 监控页「四道线」表多一行「日预算闸门（D）」——这一行是唯一能把「闸门拦住」和
 > 「worker 卡死」区分开的东西。冒烟加了 5 条断言（`daily_allows` 的三个边界 +
-> `today_spend` 是数字），并实测过「闸门为假 + 告警写入 + 回滚」，见提交说明。
+> `today_spend` 是数字），并实测过「闸门为假 + 告警写入 + 回滚」，见提交说明。VPS 现场自检（2026-10-26）：临时 limit=0.006、造 0.05 当日花费 → 任务停在 queued 25 秒不动、
+> 告警 `budget:daily` 落库、`/api/monitor` 返回 `{spend:0.05, limit:0.006}`，恢复后回到 `{0.0, 2.0}`。
 
 ## B. 安全
 

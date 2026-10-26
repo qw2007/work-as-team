@@ -347,3 +347,11 @@ DAILY_BUDGET_USD=2.0
 ```bash
 docker compose up -d --force-recreate app
 ```
+
+现场自检（2026-10-26 这台 VPS 实测）：把 `DAILY_BUDGET_USD` 临时改成 `0.006`，
+再造一条 0.05 的当日花费（测试任务 id=13，`status=queued`）——
+25 秒后任务**仍停在 queued**（worker 拒绝领取），
+`alerts` 多一行 `budget | count=1 | spend_today=0.05 | limit=0.006`，
+`/api/monitor` 的 `daily_budget` = `{"spend":0.05,"limit":0.006}`，
+`/monitor` 页面能读到「日预算闸门」这一行。随后恢复 `.env`（现值 2.0）、
+删掉测试任务与那条告警，`daily_budget` 回到 `{"spend":0.0,"limit":2.0}`。
