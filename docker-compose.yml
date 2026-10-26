@@ -208,6 +208,17 @@ services:
       # D10：§3.11 的四道线读的是日额度（§6：$60–80/月 ≈ 每天 $2）。它被写成
       # 网关上一个「团队」的 max_budget，按天自动重置；0 = 不设日上限。
       DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-2}
+      # E2：自动提交。SUBMIT_ENABLED 只管「真交」，dry_run 随时可用；DAILY_SUBMIT_MAX
+      # 只数 ok/failed 两种结局。SUBMIT_CMD 里的 {competition}/{file}/{task_id} 会被替换。
+      # Kaggle 凭据走 kaggle CLI 自己的环境变量（KAGGLE_USERNAME/KAGGLE_KEY 或
+      # KAGGLE_API_TOKEN）。凭据没配时提交命令会失败并记 failed——不会假装成功。
+      SUBMIT_ENABLED: ${SUBMIT_ENABLED:-0}
+      DAILY_SUBMIT_MAX: ${DAILY_SUBMIT_MAX:-1}
+      KAGGLE_COMPETITION: ${KAGGLE_COMPETITION:-titanic}
+      SUBMIT_CMD: ${SUBMIT_CMD:-}
+      KAGGLE_USERNAME: ${KAGGLE_USERNAME:-}
+      KAGGLE_KEY: ${KAGGLE_KEY:-}
+      KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       # 单个任务 key 的每分钟调用上限：防「一个 bug 在 60 秒里把一天额度打光」。
       TASK_RPM: ${TASK_RPM:-60}
       # M0（公网身份）：Cloudflare Access 在隧道入口就要求登录，应用只信它转发的
