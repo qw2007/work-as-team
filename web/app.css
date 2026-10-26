@@ -198,3 +198,11 @@ tr.paused td:first-child { border-left: 2px solid #6a5a30; }
 pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; background: #14161a;
   border: 1px solid #23272e; border-radius: 6px; padding: .7rem;
   font: .78rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+
+/* 真机触屏（F）：390px 宽的手机上，按钮至少 44px 高才不容易点错；
+   导航链接同理。桌面不受影响（只在窄屏生效）。 */
+@media (max-width: 520px) {
+  button { min-height: 44px; padding: .5rem .9rem; }
+  .topnav a { padding: .5rem .55rem; }
+  main { padding: 0 .5rem; }
+}
