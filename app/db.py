@@ -347,6 +347,30 @@ def advance_task(
             )
 
 
+def rerun_stage(task_id: int, stage: str, *, timeout: float = 3.0) -> bool:
+    """把已判死的任务放回队列，从指定阶段重跑。返回有没有改到行。
+
+    这是第三个「人改任务状态」的入口，与 `resolve_approval` 并列：
+    批准是「阶段卡住了，放它重跑一次」；这里是「任务已经 failed/cancelled，
+    人让它从某个阶段再来」。两者都**不清 `spent_usd`**——那是钱已花掉的记录，
+    重跑不是撤销；也都不动 `kill` 旗子，急停由 `kill.resume` 管。
+
+    带 `AND status IN (...)` 是故意的：worker 正在跑的任务、或已经 done 的任务
+    不能被人在背后改回队列，否则同一次执行会出现两条互相矛盾的记录。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks
+                   SET status='queued', stage=%s, waiting_approval=NULL, updated_at=now()
+                 WHERE id=%s AND status IN ('failed', 'cancelled', 'blocked')
+                """,
+                (stage, task_id),
+            )
+            return cur.rowcount > 0
+
+
 def resolve_approval(
     task_id: int,
     *,

@@ -226,12 +226,14 @@ function renderStages(data) {
   clear(box);
   const stages = data.stages || [];
   const passed = new Set(data.runs.filter((r) => r.status === "pass").map((r) => r.stage));
+  const ended = ["failed", "cancelled", "blocked"].includes(data.task.status);
+  const currentPos = stages.findIndex((s) => s.id === data.task.stage);
   $("#stages-note").textContent = data.stages_error ? "模板读不到：" + data.stages_error : stages.length + " 个";
   if (!stages.length) {
     box.appendChild(el("p", "note", "模板里没有可显示的阶段。"));
     return;
   }
-  for (const s of stages) {
+  stages.forEach((s, i) => {
     const done = passed.has(s.id);
     const current = s.id === data.task.stage && !done;
     const card = el("div", "card");
@@ -240,12 +242,39 @@ function renderStages(data) {
     row.appendChild(el("code", null, s.id));
     if (current) row.appendChild(pill("进行中", "warn"));
     else if (done) row.appendChild(pill("已通过", "ok"));
+    // 任务已经判死时，跑过的每个阶段都可以作为「从这儿重跑」的入口。
+    // 不提供「重跑到未来的阶段」：那等于跳过门禁，等于把没跑过的东西当成跑过。
+    if (ended && currentPos >= 0 && i <= currentPos) {
+      const again = el("button", null, "重跑");
+      again.style.marginLeft = "auto";
+      again.onclick = () => rerunStage(s.id);
+      row.appendChild(again);
+    }
     card.appendChild(row);
     card.appendChild(el("div", "name", s.name || s.id));
     card.appendChild(el("div", "detail", "档位 " + (s.tier || "—")
       + (s.gates && s.gates.length ? " · 门禁 " + s.gates.join(" ") : "")));
     box.appendChild(card);
-  }
+  });
+}
+
+// 重跑只对已经判死的任务有意义；它是「再做一次」而不是「撤销」——
+// 已花的钱留在账上，工作区里的产物也留在原地（模型能看到上一版自己写的）。
+async function rerunStage(stage) {
+  const actor = (localStorage.getItem("wat.actor") || prompt("你是谁（写进账本）") || "").trim();
+  if (!actor) { showError("先写你是谁：账本里必须有「谁决定的」。"); return; }
+  localStorage.setItem("wat.actor", actor);
+  const reason = prompt("为什么从「" + stage + "」重跑？（可留空）") || "";
+  const id = location.pathname.split("/").pop();
+  const res = await fetch("/api/task/" + id + "/rerun", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actor: actor, reason: reason, stage: stage }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+  clearError();
+  tick();
 }
 
 function renderSpans(data) {
