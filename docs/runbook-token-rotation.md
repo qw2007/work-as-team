@@ -1,6 +1,6 @@
 # Token 轮换演练（NapCat 与 bot 两侧）
 
-> 状态：脚本与流程就位，**尚未在真机上执行过**（2026-10-26 用户选择「先只写脚本和 runbook，不重启 NapCat」）。
+> 状态：**2026-10-26 已在真机上真跑过一次**——包含一次被 QQ 风控（`serverErrorCode:168`）拦下的失败、以及随后扫码成功后的端到端闭环，记录见第六节。
 > 执行时请照「四、真跑一次」逐条打勾，把实际耗时和是否要扫码补在文末。
 
 ## 一、为什么做不到零重启
@@ -98,7 +98,14 @@ bash scripts/rotate-token.sh --rollback /root/wat-rotate-<时间戳>
   "message":"你的账号近期存在安全风险，部分功能使用受限，请登录最新手机QQ并根据提示恢复账号使用。"}]
   ```
   之后 `qrcode.png` 停在 20:09 不再刷新（NapCat 登录失败后会停止刷码，要重启容器才出新码）。
-  → 端到端那一步（`--verify` 发真告警）**待账号解除风控后补做**。
+- 账号解限后 `docker compose restart napcat` 出新码（`20:15:53`），再扫一次：
+  `20:16:40 [Core] [Login] 二维码已被扫描，等待确认...` → 登录通过。
+  `bash scripts/rotate-token.sh --verify` → `ok：新 token 被接受，NapCat 已登录。`
+  → 真告警 `alert_id=16 created=True / web: sent / telegram: skipped / qq: sent`（QQ 实收）。
+  至此**端到端闭环**（.env、NapCat 配置、上报签名三处都用新值）。
+- 同时复核的三件事：`/api/monitor` 的 `notify.qq = {"ok": true, "target": "…1158"}`；
+  用新 `BOT_TOKEN` 算 `X-Signature` 打一条 `/status` 入站 → `200 {"ok":true,"handled":true}`；
+  容器内冒烟 `PASS 634 checks`。
 - 这次演练暴露并修掉了脚本一个真 bug：原来只用「打 `/get_login_info` 成不成」判成败，而 NapCat
   **未登录时 OneBot 端口根本不监听**，会被误判成「新 token 被拒」然后自动回滚——等于把一次正常的
   「要扫码」变成一次假的「轮换失败」。现在分 `ok` / `auth`（HTTP 401/403，真失败才回滚）/
