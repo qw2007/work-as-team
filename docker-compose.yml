@@ -235,6 +235,8 @@ services:
       # （0.5 USD / 10 秒），这里只是让运维能在 .env 里改。
       BOT_CHAT_DAILY_USD: ${BOT_CHAT_DAILY_USD:-0.5}
       BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-10}
+      # M3.9 写命令去重窗口（秒）。0 = 关掉。
+      BOT_DUP_SECONDS: ${BOT_DUP_SECONDS:-5}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。

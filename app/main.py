@@ -329,10 +329,15 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 这些调用是同步 urllib，打进的是**本进程自己**的 8010。在 async 处理器里直接
     # 调会把事件循环堵死（自己等自己），实测 TimeoutError: timed out。放到线程里。
     try:
-        if bot_onebot.is_command(ev["text"]) and bot_onebot.parse_command(ev["text"])[0] == "reset":
+        cmd, args = (bot_onebot.parse_command(ev["text"])
+                     if bot_onebot.is_command(ev["text"]) else ("", []))
+        if cmd == "reset":
             text = await asyncio.to_thread(_forget, ev)
         else:
-            text = await asyncio.to_thread(bot_onebot.answer, ev, api, actor=actor)
+            # 写命令去重：手抖连发两次「急停 3」会插两根旗子、恢复两次会互相抵消。
+            # 放在 answer() 前面，这样被拦下的那次连 api 都不碰。
+            blocked = await asyncio.to_thread(bot_chat.write_guard, ev, cmd, args)
+            text = blocked or await asyncio.to_thread(bot_onebot.answer, ev, api, actor=actor)
     except Exception as exc:  # noqa: BLE001 —— 一条命令失败不该让 NapCat 重试整条事件
         import traceback
         traceback.print_exc()
