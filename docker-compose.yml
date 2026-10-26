@@ -230,6 +230,11 @@ services:
       NAPCAT_API_URL: ${NAPCAT_API_URL:-http://napcat:3000}
       NAPCAT_TOKEN: ${NAPCAT_TOKEN:-}
       SELF_BASE_URL: ${SELF_BASE_URL:-http://127.0.0.1:8010}
+      # M3.6 聊天模式的闸门。显式列在这里，是因为本文件不用 env_file 兜底——
+      # 少一行，容器里就永远读不到默认值以外的数。代码里另有同名默认值
+      # （0.5 USD / 10 秒），这里只是让运维能在 .env 里改。
+      BOT_CHAT_DAILY_USD: ${BOT_CHAT_DAILY_USD:-0.5}
+      BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-10}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。

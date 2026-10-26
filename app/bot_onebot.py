@@ -30,7 +30,10 @@ HELP = (
     "/reject <id> [理由] 驳回\n"
     "/kill <id> [理由] 急停一个任务\n"
     "/resume <id> 撤销指向该任务的急停\n"
-    "/schedules 日程列表"
+    "/schedules 日程列表\n"
+    "/reset 忘掉之前的对话\n"
+    "\n"
+    "不带 / 直接说话就是聊天。"
 )
 
 ALIASES = {
@@ -42,6 +45,7 @@ ALIASES = {
     "急停": "kill", "kill": "kill", "停": "kill",
     "恢复": "resume", "resume": "resume",
     "日程": "schedules", "schedules": "schedules", "schedule": "schedules",
+    "reset": "reset", "清空对话": "reset", "重置对话": "reset",
     "help": "help", "帮助": "help",
 }
 
@@ -104,6 +108,23 @@ def parse_command(text: str) -> tuple[str, list[str]]:
     if not cmd:
         return "help", []
     return cmd, [x for x in rest.split() if x]
+
+
+def is_command(text: str) -> bool:
+    """这句话算「命令」还是「聊天」（M3.6 的分流闸门）。
+
+    命令 = `/` 或 `／` 开头，**或**第一个词正好是别名——中文别名（「批准 70」）历史上
+    就不带斜杠，不能因为加了聊天就把它们废掉。其余一律当聊天。
+
+    留下的歧义：单独发「状态」是命令（老用法），说「状态如何」是聊天。宁可这样，
+    也不要为了好心里舒服去猜意图——猜错的代价是把一条命令变成一次模型调用。
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    if body[0] in "/／":
+        return True
+    return body.partition(" ")[0].lower() in ALIASES
 
 
 def _money(value) -> str:
@@ -268,4 +289,5 @@ def send(napcat: str, token: str, ev: dict, text: str) -> None:
         raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
 
 
-__all__ = ["HELP", "HttpApi", "allowed", "answer", "parse_command", "parse_event", "send"]
+__all__ = ["HELP", "HttpApi", "allowed", "answer", "is_command", "parse_command",
+           "parse_event", "send"]
