@@ -1547,7 +1547,23 @@ class FakeApi:
         if path.startswith("/api/task/"):
             return {"task": {"title": "t", "status": "queued", "stage": "goal",
                              "spent_usd": 0.01, "budget_usd": 20,
-                             "waiting_approval": "human:HG1"}}
+                             "waiting_approval": "human:HG1"},
+                    "events": [{"ts": "2026-10-26T08:00:00", "kind": "stage.start",
+                                "payload": {"message": "开始 goal"}},
+                               {"ts": "2026-10-26T08:01:00", "kind": "gate.run",
+                                "payload": {"stage": "goal"}}],
+                    "gates": [{"gate": "lint", "result": "fail", "exit_code": 2}],
+                    "spans": [{"stage": "code", "tier": "code-cheap", "status": "error",
+                               "error": "timeout 600s"}]}
+        if path == "/api/monitor":
+            return {"ok": True,
+                    "numbers": {"cost_today_usd": 0.42, "cost_total_usd": 3.5},
+                    "daily_budget": {"spend": 0.42, "limit": 2.0}}
+        if path == "/api/backup":
+            return {"ok": True, "dir": "/srv/backups", "count": 2, "files": [
+                {"name": "wat-20260101-000000.dump", "mb": 0.2, "ts": "2026-10-25T21:04:27"},
+                {"name": "config-20261025-210427.tgz", "mb": 0.1, "ts": "2026-10-25T21:04:27"},
+            ]}
         if path == "/api/kill":
             return {"ok": True, "active": [{"id": 21, "scope": "task", "target": "70"}],
                     "history": []}
@@ -1690,6 +1706,53 @@ else:
     check(bot_chat.write_guard(dup_ev, "status", []) is None, "同一个人紧接着查状态不被连累")
     _dup_client.delete(bot_chat.dup_key(dup_ev, "kill", ["3"]))
     print("ok  dup         写命令连发只做一次，读命令与换目标不受影响")
+
+# --- 23c. 新命令与群分权（M3.10） --------------------------------------------------
+# `/cost` `/logs` `/backup` 全是读操作；群分权只看 `BOT_OPERATOR_GROUPS` 一句话。
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/cost")), fake, actor="wang.qian")
+check("$0.4200" in text and "日上限 $2.0000" in text and "剩 $1.5800" in text,
+      "/cost 说清楚今天花了多少、上限多少、还剩多少")
+check("累计 $3.5000" in text, "/cost 顺带给出累计花费")
+
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/logs 70")), fake, actor="wang.qian")
+check("开始 goal" in text, "/logs 列出最近的事件，而不是让人去面板翻")
+check("门禁 lint exit 2" in text, "/logs 把失败的门禁挑出来")
+check("timeout 600s" in text, "/logs 把出错的模型调用挑出来")
+check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/日志")), fake,
+                        actor="wang.qian").endswith("例如 /logs 70"), "没带任务号时提示格式")
+
+text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/backup")), fake, actor="wang.qian")
+check("wat-20260101-000000.dump" in text and "10-25 21:04" in text,
+      "/backup 给出最近一份的时间与文件名")
+check("共 2 个文件" in text, "/backup 顺带说一共有几份")
+
+
+class _NoTouchApi:
+    """只读群里发写命令时，一个 api 都不该碰——碰了就说明守卫放行得太靠后了。"""
+
+    def get(self, path):  # noqa: ARG002
+        raise AssertionError("只读群的写命令不该读接口")
+
+    def post(self, path, body):  # noqa: ARG002
+        raise AssertionError("只读群的写命令不该打接口")
+
+
+group_ev = bot_onebot.parse_event(msg_event(kind="group", at=True))
+check(bot_onebot.can_operate("private", "", ""), "私聊永远能动手（白名单已经卡住了人）")
+check(bot_onebot.can_operate("group", "42", ""),
+      "BOT_OPERATOR_GROUPS 留空 = 沿用老行为，白名单群都能动手")
+check(bot_onebot.can_operate("group", "42", "42,43"), "列在操作群里的群能动手")
+check(not bot_onebot.can_operate("group", "42", "43"), "没列进去的白名单群降级只看")
+for _cmd in ("/approve 70", "/reject 70", "/kill 70", "/resume 70"):
+    _readonly = {**group_ev, "readonly": True, "text": _cmd}
+    check(bot_onebot.answer(_readonly, _NoTouchApi(), actor="wang.qian") == bot_onebot.READONLY_HINT,
+          f"只读群里 {_cmd} 只回一句提示，不读不打接口（旗子不会被插上）")
+_readonly_ev = {**group_ev, "readonly": True, "text": "/status"}
+check("状态" in bot_onebot.answer(_readonly_ev, fake, actor="wang.qian"),
+      "只读群照样能查状态——只是不能动手")
+check(bot_chat.write_guard({**dup_ev, "readonly": True}, "kill", ["3"]) is None,
+      "只读群的写命令不去烧去重键（否则第二次发的是「刚发过」而不是「你不能动手」）")
+print("ok  bot2         /cost /logs /backup 三个读命令与群分权（只读群连接口都不碰）")
 
 
 

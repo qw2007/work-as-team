@@ -227,6 +227,11 @@ services:
       BOT_ACTOR: ${BOT_ACTOR:-}
       BOT_ALLOWED_QQ: ${BOT_ALLOWED_QQ:-}
       BOT_ALLOWED_GROUPS: ${BOT_ALLOWED_GROUPS:-}
+      # M3.10 群分权：留空 = 白名单里的群都能动手；填了 = 只有这些群能批/停，
+      # 其余群降级只看。两边都空 → 谁都不能动手（白名单已经先拦一道）。
+      BOT_OPERATOR_GROUPS: ${BOT_OPERATOR_GROUPS:-}
+      # M3.10 `/backup`：备份在宿主上，容器看不到，所以只读挂进来（见 volumes）。
+      BACKUP_DIR: ${BACKUP_DIR:-/srv/backups}
       NAPCAT_API_URL: ${NAPCAT_API_URL:-http://napcat:3000}
       NAPCAT_TOKEN: ${NAPCAT_TOKEN:-}
       SELF_BASE_URL: ${SELF_BASE_URL:-http://127.0.0.1:8010}
@@ -250,6 +255,9 @@ services:
       # 的来源，而 named volume 的 Source 是守护进程内部的路径，挂给兄弟容器
       # 属于未定义行为。实测确认可以直接传宿主 Windows 路径，所以不需要绕。
       - ./workspaces:/srv/workspaces
+      # M3.10：宿主的备份目录**只读**挂进来，只为 `/backup` 能回答「最近一份是哪个」。
+      # 不挂的话 bot 只能说「我看不到」，而「看不到」正是备份悄悄没跑时唯一的表现。
+      - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
       # D4b：起兄弟容器要套接字。这等于把宿主 root 交给 app —— 它是「一个镜像 ＋
       # 容器按需启停」（L265）这条要求的代价。README 里明写，不藏起来。
       - /var/run/docker.sock:/var/run/docker.sock
