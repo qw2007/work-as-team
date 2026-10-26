@@ -187,6 +187,12 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # 真提交的上传口在 www.googleapis.com 的 resumable upload。国内解析到的
+    # 172.217.x / 142.250.x「中国入口」在 VPS 上 TCP 全超时（实测 5 个 IP），
+    # 而 storage.googleapis.com 的前端 IP 对同一个 Host 是通的（SNI 校验 *.googleapis.com）。
+    # 所以只把上传域名钉到可用的 GFE；解析变了就改这一行，再 up -d 让 extra_hosts 生效。
+    extra_hosts:
+      - "www.googleapis.com:142.250.69.187"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
       REDIS_URL: redis://redis:6379/0
