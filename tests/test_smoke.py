@@ -691,6 +691,27 @@ check(
 )
 print("ok  timeline      任务页时间线区块与渲染调用都在")
 
+# 阶段重跑（E3）：任务判死之后，人能不能从某个阶段再来一次。
+# 只查路由不够：真行为是「status 从 failed 回到 queued 且 stage 指到该阶段」，
+# 而「SQL 写的 UPDATE 命中了 0 行」在页面上只表现为「点了没反应」。
+for path in ("/api/task/{task_id}/rerun",):
+    check(path in routes, f"重跑接口 {path} 不在路由表里")
+check("rerun_stage" in dir(db), "db 里少了 rerun_stage：判死的任务没法放回队列")
+check(
+    "rerunStage(" in _task_page and "重跑" in _task_page,
+    "任务页没有重跑入口（函数或按钮缺一个，按钮点了只会报错）",
+)
+_rt = db.create_task("重跑冒烟", template="default")
+db.advance_task(_rt["id"], status="failed", stage="dev")
+check(db.rerun_stage(_rt["id"], "design") is True, "rerun_stage 没改到行（任务还是 failed）")
+_rt_after = db.get_task(_rt["id"])
+check(_rt_after["status"] == "queued", f"重跑后状态应为 queued，实际 {_rt_after['status']}")
+check(_rt_after["stage"] == "design", f"重跑后阶段应为 design，实际 {_rt_after['stage']}")
+check(db.rerun_stage(_rt["id"], "design") is False, "queued 的任务不该被重跑第二次")
+# 别让这条冒烟任务真被 worker 捞走（会花钱）：原地判取消，账本留着。
+db.advance_task(_rt["id"], status="cancelled")
+print("ok  rerun         判死的任务能从指定阶段回到队列，正在排队的任务不会再被重跑")
+
 # 标题与任务内容是两个字段。合成一个的失败很安静：任务能建、能跑，只是列表那一列
 # 被撑爆，而模型收到的那段东西被叫作「标题」。所以这里既查 schema、也查提示词。
 _schema = (prompts.ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")

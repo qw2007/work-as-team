@@ -773,6 +773,58 @@ def api_reject(task_id: int, body: ApproveIn, request: Request) -> dict:
                     note="人驳回了卡住的阶段，任务就地终止")
 
 
+class RerunIn(BaseModel):
+    """让一个已经判死的任务从某个阶段重跑。
+
+    `actor` 与 `reason` 都进 `decisions` 账本：重跑会再花一次钱，事后必须能回答
+    「是谁、为什么让它再花一次」。
+    """
+
+    actor: str = Field(..., min_length=1, description="谁做的这个决定")
+    reason: str = Field("", description="为什么重跑")
+    stage: str = Field(..., min_length=1, description="从这个阶段开始重跑")
+
+
+@app.post("/api/task/{task_id}/rerun")
+def api_rerun(task_id: int, body: RerunIn, request: Request) -> dict:
+    """失败/取消/阻塞的任务，指定一个阶段放回队列。
+
+    刻意不复用 `/approve`：批准问的是「这个卡住的阶段要不要再跑一次」（任务本身还活着），
+    重跑问的是「这个任务已经判死了，从哪一阶段再来」（前面阶段的产物仍在工作区里，
+    不清空——模型能看到上一版自己写的东西，修起来比从零开始更容易）。
+    """
+    actor = _actor(request, body.actor)
+    task = db.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"任务 #{task_id} 不存在")
+    if task["status"] not in ("failed", "cancelled", "blocked"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"只有 failed / cancelled / blocked 的任务能重跑，现在是 {task['status']}",
+        )
+    doc = templates.load_template(task["template"])
+    ids = [s["id"] for s in (doc.get("stages") or [])]
+    if body.stage not in ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"模板 {task['template']} 里没有阶段 {body.stage}；可选：{', '.join(ids)}",
+        )
+    reason = kill.stop_reason(task_id, body.stage)
+    if reason:
+        raise HTTPException(
+            status_code=409,
+            detail=f"这个任务还有生效的急停旗子（{reason}），先恢复再重跑",
+        )
+    if not db.rerun_stage(task_id, body.stage):
+        raise HTTPException(
+            status_code=409, detail="状态在检查之后变了（可能被别的会话改过），刷新再看"
+        )
+    note = f"人让任务从「{body.stage}」重跑" + (f"：{body.reason}" if body.reason else "")
+    db.add_decision("retry", actor, note, task_id=task_id, stage=body.stage)
+    db.add_event("task.rerun", task_id=task_id, box="KS", stage=body.stage, actor=actor)
+    return {"ok": True, "task_id": task_id, "stage": body.stage, "status": "queued"}
+
+
 def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str) -> dict:
     """两类等待，两种结局。
 
