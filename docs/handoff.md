@@ -586,9 +586,12 @@ eason；已在清单里改掉。
   重启 NapCat 可能又要扫码，所以轮换要挑有人看着的时候做。
 - **WebUI 6099 只绑回环**，要管理只能 SSH 打隧道；这是有意的，别为了省事把它开公网。
 
-### 下一个大方向：阶段内工具调用（还没开工）
+### 两个「下一个大方向」（都还没开工，都是目标文档）
 
-[`target-agentification.md`](target-agentification.md) 是讨论完的目标文档：把「一个阶段一次模型调用」
-升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、
-四步实施与判据、三条铁律都在里面。**它是目标不是待办**：用户说「读 `target-agentification` 开工」才动，
-别因为看见了就去改代码。要做的话第一步改规格 §13 第 2 条那段说明，不是改 `app/`。
+| 文档 | 讲什么 | 开工信号 |
+| --- | --- | --- |
+| [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | 「读 `target-agentification` 开工」（开工第一步是改规格 §13 的说明，不是改 `app/`） |
+| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | 「读 `target-bot-brain` 开工」（开工第一步是在 VPS 上实测 DSH 冷启动与内存） |
+
+**两张都是目标不是待办**：看见了不等于要动手。已拍板的决定（记忆进 git、人格按朋友、要能主动说话）
+写在 `target-bot-brain.md` 的开头，改决定就改那一段。
