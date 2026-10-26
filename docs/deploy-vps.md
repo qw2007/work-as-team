@@ -384,7 +384,7 @@ docker compose up -d --force-recreate app
 
 每次尝试（含 dry_run 与失败）都写 `submissions`：文件、sha256、行数、状态、谁点的、为什么。
 任务页「提交到比赛」区显示最近几条。**LB 分数目前不回填**——CLI 提交成功只回执，
-不返回分数；要看分去比赛页，后续可以把「拉榜单」做成定时任务。
+不返回分数；任务页有「拉分数」按钮（见 12.2），也可以挂 cron 定时拉。
 
 配置好后自检：
 
@@ -419,3 +419,16 @@ Kaggle 榜单可见 `COMPLETE 0.76794`，当日剩余额度 8/10。
 `docker compose exec -T app python -c "import socket;print(socket.getaddrinfo('storage.googleapis.com',443))"`
 拿一个新 IP，再 `docker compose up -d` 让 `extra_hosts` 生效。**别把它当成凭据或密钥**，
 它只是绕开一条走不通的路由。
+
+### 12.2 拉榜回填分数（2026-10-26 实测）
+
+提交成功后 `submissions.ref` 记平台提交号；`POST /api/task/{id}/scores` 拉一次
+`kaggle competitions submissions -c <comp> --csv`，按 ref 对齐回填 `lb_score`。
+
+- 任务页「提交到比赛」旁边有「拉分数」按钮；也可以挂 cron：
+  `0 9 * * * docker compose exec -T app python -c "from app import submit; print(submit.refresh_scores(0))"`
+- 只读平台、只写 `lb_score`，**不占提交配额**；`SCORES_CMD` 可覆盖默认命令。
+- 实测：任务 39 回填后 `submissions` 那行 `ref=57668681, lb_score=0.76794`，
+  与 Kaggle 榜单 `COMPLETE 0.76794` 一致。
+- 解析用 csv 模块：榜单的 description 里可能有逗号，按逗号切会错列；
+  空分数不写成 0——0 在排行榜里是合法分数。

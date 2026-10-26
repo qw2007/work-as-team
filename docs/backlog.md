@@ -67,6 +67,8 @@
 ## B. 安全
 
 - Access 无 MFA、会话 24 小时；`ACCESS_ACTOR` 没映射成短名；`BOT_TOKEN`/`NAPCAT_TOKEN`/`WEB_PASSWORD`/`LITELLM_MASTER_KEY` 无轮换流程。
+
+> **B 进展（2026-10-26）**：代码侧已完成两件——①ACCESS_ACTOR_MAP（邮箱→账本短名，只改显示不改身份，冒烟 722）；②docs/security-rotation.md 写了五项密钥的轮换步骤与验证命令（含回滚）。**剩下的在控制台**：开 MFA、会话 24h→8h，需要在 CF 控制台点两下；页面上的操作步骤已写在 runbook 第 1 节。
 - 验收：开启 MFA 并把会话降到 8 小时；一次密钥轮换演练写进 runbook；`decisions.actor` 显示短名。
 
 ## E. 流水线能力

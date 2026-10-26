@@ -32,6 +32,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -251,7 +252,7 @@ def identify(request) -> Identity | None:
     headers = getattr(request, "headers", {})
     email = _access_email(headers)
     if email:
-        return Identity("access", _env("ACCESS_ACTOR", email))
+        return Identity("access", access_name(email))
 
     if bot_token_ok(headers.get(BOT_HEADER)):
         return Identity("bot", _env("BOT_ACTOR", _env("WEB_ACTOR", "bot")))
@@ -264,6 +265,24 @@ def identify(request) -> Identity | None:
     if _is_local(getattr(client, "host", None)):
         return Identity("local", "local")
     return None
+
+
+def access_name(raw: str) -> str:
+    """把 Access 的邮箱映射成账本里用的短名。
+
+    `ACCESS_ACTOR_MAP="a@b.com=qw,a2@b.com=colleague"`；没配映射时按 `ACCESS_ACTOR`，
+    再没有就原样用邮箱。只做「显示名」替换：登录身份仍是 Access 认的那个邮箱，
+    所以映射错了也不会多出一个人，只是账本上的名字不好看。
+    """
+    email = (raw or "").strip().lower()
+    mapping = os.environ.get("ACCESS_ACTOR_MAP", "").strip()
+    for pair in re.split(r"[;,]", mapping):
+        if "=" not in pair:
+            continue
+        who, name = pair.split("=", 1)
+        if who.strip().lower() == email and name.strip():
+            return name.strip()
+    return _env("ACCESS_ACTOR", raw)
 
 
 def actor_for(request, claimed: str | None) -> str:

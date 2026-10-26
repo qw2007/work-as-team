@@ -1,0 +1,112 @@
+# 安全基线：MFA、会话时长、密钥轮换、审计
+
+这份文档只写「怎么做、怎么验、做坏了怎么回」。原则一条：**每次轮换都先能验证，
+再关旧值**——先关旧的再换新的，中间那段时间系统是坏的，而坏的时间正好覆盖你验证的时间。
+
+## 1. Cloudflare Access：MFA 与 8 小时会话（一次性，控制台）
+
+1. Zero Trust → Settings → **Authentication**：至少留一个可用的登录方式。
+2. Access → Applications → `wat` → **Authentication → MFA**：打开 `One-time PIN` 或
+   `Authenticator application`（族里已经配了邮箱验证的话，前者最省事）。
+3. 同一页面 **Session Duration** 改成 **8 hours**（现在是 24 小时）。
+4. Applications → `wat` → Policies → `for gatedship`：`Include → Emails` 只留你自己的邮箱。
+
+验收：无痕窗口打开 `https://panel.example.com` → 要求 MFA；登录后
+`curl -I https://panel.example.com` 在未登录上下文返回 302（到
+`*.cloudflareaccess.com`），而不是 200。
+
+> 关掉 MFA 或改回 24 小时只需把同一页的两个开关调回去——这一节不碰任何密钥。
+
+## 2. 应用侧短名：`ACCESS_ACTOR_MAP`
+
+`decisions.actor` 记的是 Access 认的邮箱。想在账本里看到 `wang.qian` 而不是
+`owner@example.com`，在 VPS `.env` 加一行（注意是「邮箱=短名」，逗号或分号分隔）：
+
+```bash
+ACCESS_ACTOR_MAP=owner@example.com=wang.qian
+```
+
+然后 `docker compose up -d app`（不用重建镜像）。**它只改显示名，不改身份**：
+登录仍然是 Access 校验的邮箱，映射配错不会多出一个人，只会让账本上的名字难看。
+验收：随便点一次审批/急停，`select actor from decisions order by id desc limit 1;`
+应显示 `wang.qian`。
+
+## 3. 密钥轮换（每一项都给了「怎么验证」）
+
+轮换顺序固定为：**先生成新值 → 写到机器上 → 验证新值可用 → 再删旧值**。
+每一步都在 VPS 的 `/root/work-as-team` 下执行。
+
+### 3.1 `WEB_PASSWORD`（面板第二因素）
+
+```bash
+# 新口令（不要用历史口令）
+NEW=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
+sed -i "s|^WEB_PASSWORD=.*|WEB_PASSWORD=$NEW|" .env
+docker compose up -d --force-recreate app
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://panel.example.com/login \
+  -d "password=$NEW&next=/"   # 期望 303/302；旧口令应 401
+```
+
+副作用：**所有现有会话失效**（会话签名里没有口令，但口令变了意味着你知道旧口令的人
+已经不该再用）。手机 bot 不受影响。
+
+### 3.2 `SECRET_KEY`（会话签名）
+
+```bash
+NEW=$(openssl rand -hex 32)
+sed -i "s|^SECRET_KEY=.*|SECRET_KEY=$NEW|" .env
+docker compose up -d --force-recreate app
+```
+
+验收：登录一次，浏览器拿到新 cookie；旧 cookie 立即 401。副作用同上：所有人重登。
+
+### 3.3 `BOT_TOKEN` / `NAPCAT_TOKEN`（QQ 通道）
+
+这两个必须**同时换**，否则 NapCat 与 app 互相不认：
+
+```bash
+NB=$(openssl rand -hex 32)
+sed -i "s|^BOT_TOKEN=.*|BOT_TOKEN=$NB|" .env
+sed -i "s|^NAPCAT_TOKEN=.*|NAPCAT_TOKEN=$NB|" .env
+sed -i "s|$OLD_NAPCAT|$NB|" napcat/config/onebot11_*.json 2>/dev/null || true
+docker compose up -d --force-recreate app napcat
+```
+
+验收：QQ 里给 bot 发 `/status`，应回一段状态；app 日志里 `bot` 相关请求 200。
+轮换后旧的 `X-Signature` 全部失效——这是特性不是故障。
+
+### 3.4 `LITELLM_MASTER_KEY`
+
+只有 litellm 与 app 两边同时改才通：
+
+```bash
+NEW=sk-$(openssl rand -hex 20)
+sed -i "s|^LITELLM_MASTER_KEY=.*|LITELLM_MASTER_KEY=$NEW|" .env
+docker compose up -d --force-recreate litellm app
+curl -s -H "authorization: Bearer $NEW" http://127.0.0.1:4000/key/info | head -c 120
+```
+
+验收：`/health` 的 `scanner.gateway.ok` 为 true（面板 MON2 正常）。
+
+### 3.5 `KAGGLE_API_TOKEN`
+
+`www.kaggle.com/settings/api` → 重新生成，替换 `.env` 的 `KAGGLE_API_TOKEN`，
+`docker compose up -d --force-recreate app`，然后：
+
+```bash
+docker compose exec -T app kaggle competitions list -s titanic | head -2
+```
+
+## 4. 审计：现在能查什么
+
+```sql
+-- 谁在什么时候做了什么决定（审批/急停/提交/重跑）
+select ts, kind, actor, task_id, status, reason from decisions order by id desc limit 20;
+-- 失败访问（401/403）看 app 日志（容器内已经按行带 path 与 user-agent）
+docker compose logs --tail 200 app | grep -E ' 401 | 403 '
+```
+
+## 5. 轮换记录
+
+`docs/security-rotation.md` 这些步骤不需要额外表格：轮换完在 `decisions` 里留一行
+（`kind=note`，`reason` 写换了什么、为什么），下次谁接手都能查到「上一次换是什么时候」。
