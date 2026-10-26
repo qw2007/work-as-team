@@ -1,0 +1,242 @@
+// omo 的大脑 shim：HTTP /ask → `dsh --profile headless --json`
+//
+// 为什么要这一层：DSH 的 CLI 一次调用要 3.6 秒、只认 stdin 任务、事件是 NDJSON。
+// 让 Python 那侧直接解析 CLI 会把「换模型/换宿主」的成本摊到业务代码里。
+// 这里只做四件事：串行、注入时间、解析 final.text、记流水与 usage。
+//
+// 不做的：不做鉴权（只在 compose 内网）、不做重试循环（失败就如实回 error）、
+// 不把 sessionId 回给调用方（会话编号是内部状态，泄漏出去没好处）。
+
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const PORT = Number(process.env.BRAIN_PORT || 8080);
+const ROOT = process.env.BRAIN_DIR || '/brain';
+const DSH_HOME =
+  process.env.DSH_HOME || path.join(process.env.HOME || '/home/brain', '.dsh');
+const PROFILE = process.env.BRAIN_PROFILE || 'headless';
+const TIMEOUT_MS = Number(process.env.BRAIN_TIMEOUT_MS || 90000);
+const MAX_BODY = 64 * 1024;
+const MAX_TEXT = 4000;
+const SESSIONS = path.join(DSH_HOME, 'bot-sessions.json');
+
+const started = Date.now();
+const chains = new Map(); // chat -> Promise，保证同一个人的消息不乱序
+
+function cst(date = new Date()) {
+  return date.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+}
+
+async function loadSessions() {
+  try {
+    return JSON.parse(await readFile(SESSIONS, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+async function saveSessions(map) {
+  try {
+    await mkdir(path.dirname(SESSIONS), { recursive: true });
+    await writeFile(SESSIONS, JSON.stringify(map, null, 2) + '\n', 'utf8');
+  } catch (err) {
+    console.error("sessions 写不进去：", err.message);
+  }
+}
+
+// 一次 dsh 调用。返回 { reply, usage, sessionId } 或抛错。
+function runDsh(task, sessionId) {
+  return new Promise((resolve, reject) => {
+    const args = ['--profile', PROFILE, '--json'];
+    if (sessionId) args.push('--session-id', sessionId);
+    args.push('-');
+
+    const child = spawn('dsh', args, {
+      cwd: ROOT,
+      env: { ...process.env, DSH_HOME, NO_COLOR: '1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let out = '';
+    let err = '';
+    let reply = null;
+    let session = null;
+    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(Object.assign(new Error('超时'), { code: 'timeout' }));
+    }, TIMEOUT_MS);
+
+    child.stdout.on('data', (buf) => {
+      out += buf.toString('utf8');
+      let idx;
+      while ((idx = out.indexOf('\n')) >= 0) {
+        const line = out.slice(0, idx).trim();
+        out = out.slice(idx + 1);
+        if (!line.startsWith('{')) continue;
+        try {
+          const ev = JSON.parse(line);
+          if (ev.type === 'session' && ev.sessionId) session = ev.sessionId;
+          if (ev.type === 'status' && ev.usage) {
+            usage.inputTokens += ev.usage.inputTokens || 0;
+            usage.outputTokens += ev.usage.outputTokens || 0;
+            usage.cacheReadTokens += ev.usage.cacheReadTokens || 0;
+          }
+          if (ev.type === 'final' && typeof ev.text === 'string') reply = ev.text;
+        } catch {
+          /* 不是 JSON 就跳过：DSH 偶尔会往 stdout 混诊断行 */
+        }
+      }
+    });
+    child.stderr.on('data', (buf) => {
+      err += buf.toString('utf8');
+      if (err.length > 8000) err = err.slice(-8000);
+    });
+    child.on('error', (exc) => {
+      clearTimeout(timer);
+      reject(exc);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (reply !== null) {
+        resolve({ reply: reply.trim(), usage, sessionId: session || sessionId || null, code });
+      } else {
+        reject(
+          Object.assign(new Error(err.trim() || `dsh 退出码 ${code}，没有 final 事件`), {
+            code: 'dsh',
+            exit: code,
+            stderr: err.trim(),
+          })
+        );
+      }
+    });
+
+    child.stdin.end(task.endsWith('\n') ? task : task + '\n');
+  });
+}
+
+async function appendJournal(chat, said, reply) {
+  const now = new Date();
+  const stamp = now.toISOString().slice(0, 7); // YYYY-MM
+  const line =
+    `- ${cst(now).slice(0, 16)} [${chat}] 用户：${said.replace(/\s+/g, ' ').slice(0, 120)}` +
+    ` ｜ omo：${reply.replace(/\s+/g, ' ').slice(0, 120)}\n`;
+  const file = path.join(ROOT, 'memory', 'journal', `${stamp}.md`);
+  try {
+    await mkdir(path.dirname(file), { recursive: true });
+    await appendFile(file, line, 'utf8');
+  } catch (err) {
+    console.error('journal 写不进去：', err.message);
+  }
+}
+
+async function ask(chat, text) {
+  const task =
+    `（现在是 ${cst()}，北京时间）\n` +
+    `先读 brain/AGENTS.md 与 memory/state.md；如果 memory/people/${chat}.md 存在也读它。\n` +
+    `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
+    text;
+
+  const sessions = await loadSessions();
+  let sid = sessions[chat] || null;
+  let res;
+  try {
+    res = await runDsh(task, sid);
+  } catch (exc) {
+    // 会话过期/不存在：DSH 会直接报错，丢掉旧编号重来一次
+    if (sid && /session|未知|unknown|not found/i.test(exc.stderr || exc.message || '')) {
+      sid = null;
+      res = await runDsh(task, null);
+    } else {
+      throw exc;
+    }
+  }
+  if (res.sessionId && res.sessionId !== sessions[chat]) {
+    sessions[chat] = res.sessionId;
+    await saveSessions(sessions);
+  }
+  await appendJournal(chat, text, res.reply);
+  return res;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let raw = '';
+    req.on('data', (buf) => {
+      size += buf.length;
+      if (size > MAX_BODY) {
+        reject(new Error('body 太大'));
+        req.destroy();
+        return;
+      }
+      raw += buf.toString('utf8');
+    });
+    req.on('end', () => resolve(raw));
+    req.on('error', reject);
+  });
+}
+
+const server = createServer(async (req, res) => {
+  const send = (code, obj) => {
+    const body = JSON.stringify(obj);
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(body);
+  };
+
+  if (req.method === 'GET' && req.url === '/health') {
+    return send(200, {
+      ok: true,
+      profile: PROFILE,
+      uptime_s: Math.round((Date.now() - started) / 1000),
+      dsh_home: DSH_HOME,
+    });
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask' });
+
+  let payload;
+  try {
+    payload = JSON.parse((await readBody(req)) || '{}');
+  } catch (exc) {
+    return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+  }
+  const chat = String(payload.chat || '').trim();
+  const text = String(payload.text || '').trim();
+  if (!chat) return send(400, { ok: false, detail: 'chat 必填' });
+  if (!text) return send(400, { ok: false, detail: 'text 必填' });
+  if (text.length > MAX_TEXT) return send(400, { ok: false, detail: '太长' });
+
+  const prev = chains.get(chat) || Promise.resolve();
+  const job = prev.then(async () => {
+    const t0 = Date.now();
+    try {
+      const out = await ask(chat, text);
+      return {
+        ok: true,
+        reply: out.reply,
+        ms: Date.now() - t0,
+        usage: out.usage,
+      };
+    } catch (exc) {
+      console.error('ask 失败：', exc.code || '', exc.message);
+      return {
+        ok: false,
+        detail: String(exc.message || exc).slice(0, 300),
+        ms: Date.now() - t0,
+      };
+    }
+  });
+  chains.set(
+    chat,
+    job.catch(() => {})
+  );
+  const result = await job;
+  return send(result.ok ? 200 : 502, result);
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`omo brain listening :${PORT} profile=${PROFILE} dir=${ROOT}`);
+});

@@ -257,6 +257,11 @@ services:
       # 这个文件不用 env_file 兜底，少一行容器里就读不到。
       BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
       BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-30}
+      # M3.12 omo 的大脑：留空 = 走老路（app 内单轮聊天）；填 `http://brain:8080`
+      # = 私聊转给 DSH，记忆在仓库的 brain/memory/。灰色期间两边都在，出问题就把
+      # 这一行清空再 up -d app（见 docs/target-bot-brain.md 的降级路径）。
+      BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
+      BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
@@ -358,9 +363,36 @@ services:
       app:
         condition: service_started
 
+  # omo 的大脑：DSH headless 跑在一个 node sidecar 里，取代 app 内那个单轮聊天接口。
+  # 单独一个容器是因为 DSH 是 Node 程序，而 app 是 Python 镜像；两者也各有各的 key 与记账。
+  # 灰度开关是 app 侧的 BOT_BRAIN_URL —— 空着就还是走老路（agent.ask），填了才把聊天转过来。
+  brain:
+    build:
+      context: ./brain
+    restart: unless-stopped
+    profiles: ["bot"]
+    environment:
+      # 独立 key：与项目的 config/providers.env（厂 key）、LITELLM_MASTER_KEY 互不相干。
+      # 留空 = 每分钟失败一次，日志里能看出来，不会悄悄假装回答。
+      DEEPSEEK_API_KEY: ${BRAIN_DEEPSEEK_API_KEY:-${DEEPSEEK_API_KEY:-}}
+      BRAIN_PROFILE: headless
+      BRAIN_PORT: "8080"
+      BRAIN_TIMEOUT_MS: ${BRAIN_TIMEOUT_MS:-90000}
+      TZ: Asia/Shanghai
+    volumes:
+      # 记忆就在仓库里：AGENTS.md、memory/。宿主上是 /root/work-as-team/brain。
+      # 注意：rw 挂载不等于可写——写记忆要宿主上 `chmod 777 brain/memory`（目录）。
+      - ./brain:/brain
+      # DSH 自己的会话、凭据缓存、usage 账本。删掉 = 丢掉多轮上下文（记忆文件还在）。
+      - brain-home:/home/omo/.dsh
+    mem_limit: 1536m
+    ports:
+      - "127.0.0.1:8088:8080"   # 只给本机调试：curl :8088/health
+
 volumes:
   pgdata:
   # D10：网关迁移用的私有 Node 运行时缓存（不含凭据，删掉只会导致一次重装）。
   litellm-nodeenv:
   napcat-qq:
   napcat-config:
+  brain-home:
