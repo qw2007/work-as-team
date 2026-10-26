@@ -1402,7 +1402,7 @@ def abandon_running(reason: str) -> list[dict]:
     单实例部署下这是安全的：app 容器重启后，之前那次 running 不可能还活着。
     多实例部署要先看 scheduler_lease 的思路——本函数**不做**跨实例判断。
     """
-    with get_conn() as conn:
+    with get_pool().connection(timeout=3.0) as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 "UPDATE tasks SET status = 'failed', updated_at = now() "
@@ -1412,7 +1412,7 @@ def abandon_running(reason: str) -> list[dict]:
             for row in rows:
                 cur.execute(
                     "INSERT INTO decisions (task_id, kind, actor, reason, payload) "
-                    "VALUES (%s, 'restart', 'auto', %s, %s::jsonb)",
-                    (row["id"], reason, '{"stage": ' + str(row["stage"]) + '}'),
+                    "VALUES (%s, 'restart', 'auto', %s, %s)",
+                    (row["id"], reason, Jsonb({"stage": row["stage"]})),
                 )
-        return [dict(r) for r in rows]
+    return [dict(r) for r in rows]
