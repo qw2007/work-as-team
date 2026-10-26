@@ -39,7 +39,7 @@ DEFAULT_RATE_SECONDS = 10
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
 
 # 会改状态的命令：这些才需要防连发。读命令（/status、/tasks、/task、/schedules）不拦。
-WRITE_CMDS = frozenset({"approve", "reject", "kill", "resume"})
+WRITE_CMDS = bot_onebot.WRITE_COMMANDS  # 清单只有一份，在 bot_onebot 里（群分权也用它）
 
 FALLBACK_PERSONA = (
     "你叫 omo，是跑在一台 VPS 上的小助手，通过 QQ 跟主人说话。"
@@ -201,6 +201,8 @@ def write_guard(ev: dict, cmd: str, args: list[str]) -> str | None:
 
     闸坏了（redis 连不上、值写不进去）一律放行：宁可重复执行，也别让人在急停时被拦住。
     """
+    if ev.get("readonly"):
+        return None  # 只读群的写命令会被 answer() 挡下，别在这里把去重键空烧掉
     seconds = dup_seconds()
     if seconds <= 0 or not needs_guard(cmd):
         return None

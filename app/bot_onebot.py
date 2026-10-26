@@ -26,6 +26,9 @@ HELP = (
     "/status 系统状态\n"
     "/tasks 最近的队列\n"
     "/task <id> 单任务详情\n"
+    "/logs <id> 这个任务最后几条线\n"
+    "/cost 今天花了多少\n"
+    "/backup 最近的备份\n"
     "/approve <id> [理由] 批准\n"
     "/reject <id> [理由] 驳回\n"
     "/kill <id> [理由] 急停一个任务\n"
@@ -41,10 +44,19 @@ MEDIA_HINT = (
     "要看系统状态发 /help；想聊天就直接打字。"
 )
 
+# 会改系统状态的命令。两处都用它：群分权（M3.10）拦它们，写命令去重（M3.9）
+# 也只拦它们。放在这里而不是各写一份，是因为「哪几条算写」正是两份清单会漂移的地方。
+WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume"})
+
+READONLY_HINT = "这个群只能看，不能批也不能停。要动手请私聊我。"
+
 ALIASES = {
     "状态": "status", "status": "status",
     "任务": "tasks", "tasks": "tasks", "队列": "tasks",
     "task": "task", "详情": "task",
+    "日志": "logs", "记录": "logs", "logs": "logs", "log": "logs",
+    "花费": "cost", "费用": "cost", "成本": "cost", "cost": "cost",
+    "备份": "backup", "backup": "backup",
     "批准": "approve", "approve": "approve", "同意": "approve",
     "驳回": "reject", "reject": "reject", "拒绝": "reject",
     "急停": "kill", "kill": "kill", "停": "kill",
@@ -53,6 +65,7 @@ ALIASES = {
     "reset": "reset", "清空对话": "reset", "重置对话": "reset",
     "help": "help", "帮助": "help",
 }
+
 
 
 def parse_event(event: dict) -> dict | None:
@@ -117,6 +130,20 @@ def allowed(ev: dict, allowed_qq: str, allowed_groups: str) -> bool:
     return True
 
 
+def can_operate(kind: str, group: str, operator_groups: str) -> bool:
+    """这个群能不能执行写命令（批准/驳回/急停/恢复）。
+
+    私聊永远能——白名单已经把人卡住了，一个号就是一个人。群里要显式授权：
+    `BOT_OPERATOR_GROUPS` **留空 = 沿用老行为**（白名单里的群都能操作），填了 =
+    只有这几个群能写，其余白名单群降级只看。留空不能变成「谁都不能写」，
+    否则升级到这一版会让人在群里发急停却毫无反应，而那种沉默会被当成 bot 挂了。
+    """
+    if kind != "group":
+        return True
+    listed = {x.strip() for x in operator_groups.split(",") if x.strip()}
+    return not listed or group in listed
+
+
 def parse_command(text: str) -> tuple[str, list[str]]:
     """`/status`、`批准 70 理由` 之类 → (命令, 参数)。不认识的返回 ("help", [])。"""
     body = text.strip().lstrip("/／").strip()
@@ -150,6 +177,25 @@ def _money(value) -> str:
     return f"${value:.4f}" if isinstance(value, (int, float)) else "—"
 
 
+def _when(stamp) -> str:
+    """`2026-10-25T21:04:27` → `10-25 21:04`。QQ 里没有地方放完整时间戳。"""
+    text = str(stamp or "")
+    return f"{text[5:10]} {text[11:16]}" if len(text) >= 16 else text or "—"
+
+
+def _brief(payload, limit: int = 70) -> str:
+    """事件 payload 摘一句人话。找不到 message/detail 就把 JSON 截断。"""
+    if isinstance(payload, dict):
+        for key in ("message", "detail", "note", "reason", "stage"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()[:limit]
+        text = json.dumps(payload, ensure_ascii=False)
+    else:
+        text = str(payload or "")
+    return text[:limit]
+
+
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
     if not ev["text"] and ev.get("media"):
@@ -159,6 +205,11 @@ def answer(ev: dict, api, *, actor: str) -> str:
         return MEDIA_HINT
 
     cmd, args = parse_command(ev["text"])
+
+    if ev.get("readonly") and cmd in WRITE_COMMANDS:
+        # 群里只读：连 api 都不碰。这时回一句「我不动」比「刚才没说清」重要——
+        # 群里@@机器人 喊急停却什么都没发生，看起来像 bot 挂了。
+        return READONLY_HINT
 
     if cmd == "help":
         return HELP
@@ -187,6 +238,56 @@ def answer(ev: dict, api, *, actor: str) -> str:
                 f"#{t.get('id')} {t.get('title')} · {t.get('status')}"
                 f" · {t.get('stage') or '—'} · 已花 {_money(t.get('spent_usd'))}"
             )
+        return "\n".join(lines)
+
+    if cmd == "cost":
+        mon = api.get("/api/monitor")
+        if not mon.get("ok", True):
+            return f"读不到成本：{mon.get('detail') or '未知原因'}"
+        numbers = mon.get("numbers") or {}
+        budget = mon.get("daily_budget") or {}
+        spend, limit = budget.get("spend"), budget.get("limit")
+        if isinstance(limit, (int, float)) and limit > 0:
+            room = f"，剩 {_money(max(0.0, float(limit) - float(spend or 0)))}"
+            cap = f" / 日上限 {_money(limit)}{room}"
+        else:
+            cap = "（没设日上限）"
+        return (f"今天 {_money(numbers.get('cost_today_usd'))}{cap}\n"
+                f"累计 {_money(numbers.get('cost_total_usd'))}")
+
+    if cmd == "logs":
+        if not args or not args[0].isdigit():
+            return "要带任务号，例如 /logs 70"
+        task_id = int(args[0])
+        detail = api.get(f"/api/task/{task_id}")
+        task = detail.get("task") or {}
+        lines = [f"#{task_id} {task.get('title')} · {task.get('status')}"]
+        for e in (detail.get("events") or [])[-6:]:
+            lines.append(f"· {_when(e.get('ts'))} {e.get('kind')} {_brief(e.get('payload'))}".rstrip())
+        for g in [g for g in (detail.get("gates") or []) if g.get("result") == "fail"][-3:]:
+            lines.append(f"! 门禁 {g.get('gate')} exit {g.get('exit_code')}")
+        for s in [s for s in (detail.get("spans") or []) if s.get("status") not in (None, "ok")][-2:]:
+            lines.append(f"! {s.get('stage')}/{s.get('tier')} {str(s.get('error') or s.get('status'))[:60]}")
+        if len(lines) == 1:
+            lines.append("这条任务还没有事件。")
+        return "\n".join(lines[:12])
+
+    if cmd == "backup":
+        # 备份文件在宿主的 /root/backups 里，容器看不到；compose 把它只读挂到
+        # /srv/backups，由 `/api/backup` 列目录。没有那份挂载时这里会说「读不了」。
+        try:
+            data = api.get("/api/backup")
+        except Exception as exc:  # noqa: BLE001
+            return f"读备份失败：{str(exc)[:200]}"
+        if not data.get("ok"):
+            return f"备份目录读不了：{data.get('detail') or '未知原因'}"
+        rows = data.get("files") or []
+        if not rows:
+            return f"备份目录是空的（{data.get('dir')}）——一份都没有，等于没备份。"
+        lines = ["最近的备份："]
+        for r in rows[:3]:
+            lines.append(f"{_when(r.get('ts'))} · {r.get('name')} · {r.get('mb')} MB")
+        lines.append(f"共 {data.get('count')} 个文件，目录 {data.get('dir')}")
         return "\n".join(lines)
 
     if cmd in ("task", "approve", "reject"):
@@ -314,5 +415,6 @@ def send(napcat: str, token: str, ev: dict, text: str) -> None:
         raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
 
 
-__all__ = ["HELP", "MEDIA_HINT", "HttpApi", "allowed", "answer", "is_command",
-           "parse_command", "parse_event", "send"]
+__all__ = ["HELP", "MEDIA_HINT", "READONLY_HINT", "WRITE_COMMANDS", "HttpApi",
+           "allowed", "answer", "can_operate", "is_command", "parse_command",
+           "parse_event", "send"]

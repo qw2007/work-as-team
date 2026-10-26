@@ -317,6 +317,11 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     if not bot_onebot.allowed(ev, os.environ.get("BOT_ALLOWED_QQ", ""),
                               os.environ.get("BOT_ALLOWED_GROUPS", "")):
         return {"ok": True, "handled": False}
+    # 群分权（M3.10）：白名单只回答「要不要理这个群」，这里回答「能不能动手」。
+    # 判据读环境变量（`BOT_OPERATOR_GROUPS`），结果挂在事件上——answer() 是纯函数，
+    # 不读环境变量才测得住。
+    ev["readonly"] = not bot_onebot.can_operate(
+        ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
     if ev["kind"] == "private" and not bot_onebot.is_command(ev["text"]):
         # 只私聊聊天：群里高频回话是拿小号换封号，那条线不走。
@@ -1058,6 +1063,31 @@ def api_monitor() -> dict:
             "silence_minutes": monitor.SILENCE_MINUTES,
         },
     }
+
+@app.get("/api/backup")
+def api_backup() -> dict:
+    """最近几份备份（M3.10）。
+
+    备份是宿主上的 `scripts/backup.sh` 写的（`/root/backups`），容器里看不到，
+    所以 compose 把那个目录**只读**挂进来。读不到就说读不到：一份都没有的时候
+    「备份正常」和「cron 从来没跑过」长得一模一样，那正是这条要防的。
+    """
+    directory = os.environ.get("BACKUP_DIR", "/srv/backups")
+    rows = []
+    try:
+        for path in Path(directory).iterdir():
+            if path.is_file():
+                st = path.stat()
+                rows.append({"name": path.name, "mb": round(st.st_size / 1048576, 1),
+                             "ts": datetime.fromtimestamp(st.st_mtime).isoformat()})
+    except FileNotFoundError:
+        return {"ok": False, "dir": directory,
+                "detail": "目录不存在——宿主上还没备份过，或者没挂进来"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "dir": directory, "detail": f"{type(exc).__name__}: {exc}"}
+    rows.sort(key=lambda r: r["ts"], reverse=True)
+    return {"ok": True, "dir": directory, "count": len(rows), "files": rows[:5]}
+
 
 @app.get("/metrics")
 def metrics() -> PlainTextResponse:
