@@ -207,3 +207,16 @@ docker compose up -d --force-recreate litellm
 重启扫码已修、富媒体已回一句提示、会话记忆与聊天模式已做、告警推送已做，剩下的见 bot-backlog）。
 
 bot（QQ 单账号）的待办与接手须知单独放在 docs/bot-backlog.md，由管 bot 的对话接手；本仓库主线不再处理它。
+
+## 运维地基（A / C / D）
+
+- **告警要能找到人（A）**。`app/alerts.py` 把「落库 + 投递 + 去重」收成一个入口；
+  宿主 cron 每 5 分钟跑 `scripts/healthcheck.sh`，发现 `/health` 不对就用
+  `docker compose run` 调它——用 run 而不是 exec，因为 app 容器自己躺下的那一刻
+  正是最需要它能发出声音的时候。没有这一步，日志里那行 DOWN 永远不会有人看。
+- **备份要能恢复，不是能生成（C）**。`scripts/restore-drill.sh` 把最新 dump 恢复进
+  临时库，逐表行数对账、用 app 自己的 db 层读一遍，再删临时库。只验证
+  `pg_dump` 退出码 0 是不够的——那只能证明它写了文件。
+- **钱要有一道闸（D）**。`DAILY_BUDGET_USD`（0=不设）到上限后 worker 不再领新任务，
+  任务留在队列里、第二天继续；`/api/monitor` 与监控页都显示今日已花 / 上限。
+  这条闸门在面板上必须有自己的一行，否则「闸门拦住」和「worker 卡死」长得一模一样。

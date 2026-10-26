@@ -47,6 +47,18 @@
 
   <section class="block" id="approval" hidden></section>
 
+  <!-- 重开：失败/取消的任务常常只差一句更清楚的简报。这里不复活旧任务，
+       而是用同一模板、同一标题、改过的简报新开一条——旧任务的账、事件、
+       交付物全都留在原地，新旧两条在列表里都能看见。 -->
+  <section class="block" id="reopen" hidden>
+    <h2>重开<span class="n" id="reopen-note">用这份简报新开一条</span></h2>
+    <p class="note">旧任务不会复活：新任务从第一阶段开始，旧任务的账与交付物留在原地。</p>
+    <div class="newtask">
+      <textarea id="reopen-brief" rows="3" placeholder="任务内容（模型读到的原文）"></textarea>
+      <button id="reopen-go">用这份简报重开</button>
+    </div>
+  </section>
+
   <section class="block">
     <h2>调用<span class="n" id="spans-note"></span></h2>
     <table>
@@ -112,6 +124,9 @@ function statusPill(status) {
   return pill(status || "—", kind);
 }
 
+// 当前任务对象：重开/人工投入都要用它，避免各函数自己再 fetch 一遍。
+let currentTask = null;
+
 function showError(message) {
   const node = $("#error");
   node.hidden = false;
@@ -121,6 +136,7 @@ function clearError() { $("#error").hidden = true; }
 
 function renderHead(data) {
   const t = data.task;
+  currentTask = t;
   $("#task-id").textContent = "#" + t.id;
   $("#summary").textContent = (t.template || "") + " · " + (t.status || "");
   const line = $("#task-line");
@@ -147,6 +163,7 @@ function renderHead(data) {
     line.appendChild(brief);
   }
   renderApproval(t);
+  renderReopen(t);
 }
 
 // 审批区只在真的要人决定时出现。常驻两个按钮会让「等人」和「在跑」看起来一样，
@@ -395,6 +412,51 @@ async function saveHuman() {
   }
 }
 
+
+// 只在「已经停下」的任务上出现：在跑的、等审批的任务各有自己的动作区，
+// 多一个「重开」按钮只会让人犹豫该点哪个。
+const REOPENABLE = ["failed", "blocked", "cancelled"];
+
+function renderReopen(t) {
+  const box = $("#reopen");
+  const open = REOPENABLE.indexOf(t.status) >= 0;
+  box.hidden = !open;
+  if (!open) return;
+  const brief = $("#reopen-brief");
+  // 只在第一次出现时预填：轮询会重跑这个函数，每次都覆盖会擦掉人正在改的字。
+  if (brief.dataset.task !== String(t.id)) {
+    brief.value = t.brief || "";
+    brief.dataset.task = String(t.id);
+  }
+  $("#reopen-note").textContent = "模板 " + t.template + " · 从第一阶段开始";
+}
+
+async function reopenWithBrief() {
+  const t = currentTask;
+  if (!t) return;
+  const brief = $("#reopen-brief").value.trim();
+  if (!brief) {
+    showError("简报是空的：模型读到的就是这段文字，别让它猜。");
+    return;
+  }
+  const button = $("#reopen-go");
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: t.title, brief: brief, template: t.template }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.detail || res.status);
+    location.href = "/task/" + data.task.id;
+  } catch (err) {
+    showError("重开失败：" + err);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function tick() {
   try {
     const res = await fetch("/api/task/" + TASK_ID + "?t=" + Date.now());
@@ -427,6 +489,7 @@ if (!Number.isFinite(TASK_ID)) {
   showError("URL 里没有任务号。");
 } else {
   $("#human-save").addEventListener("click", saveHuman);
+  $("#reopen-go").addEventListener("click", reopenWithBrief);
   tick();
   setInterval(tick, 2000);
 }
