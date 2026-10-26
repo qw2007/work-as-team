@@ -204,3 +204,5 @@ docker compose up -d --force-recreate litellm
 模型自写的测试 fixture 缺 `Pclass`，`experiment` 循环 8 轮都过不了 `Q4`——把真实列名写进简报后一轮通过。
 
 下一步与已知缺口见 docs/handoff.md 第十二节（Kaggle 自动提交未接、Q12 只覆盖二分类；bot 的重启扫码、富媒体、会话记忆、告警推送都还没做）。
+
+bot（QQ 单账号）的待办与接手须知单独放在 docs/bot-backlog.md，由管 bot 的对话接手；本仓库主线不再处理它。
