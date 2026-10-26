@@ -1653,6 +1653,45 @@ check(bot_chat.reply(silent) == bot_onebot.MEDIA_HINT,
       "只有图能走到聊天这条路时，也在调模型之前就返回提示（redis 都不碰）")
 print("ok  chat        聊天/命令分流、切块上限、历史拼装、人格与档位都合规（不联网、不花钱）")
 
+# --- 23b. 写命令去重（M3.9） ------------------------------------------------------
+# 只拦会改状态的命令；读命令哪怕 redis 里有键也不拦（这里连键都不建）。
+dup_ev = {"kind": "private", "qq": "42", "group": "", "text": "/kill 3"}
+check(bot_chat.needs_guard("kill") and bot_chat.needs_guard("resume")
+      and bot_chat.needs_guard("approve") and bot_chat.needs_guard("reject"),
+      "急停/恢复/批准/驳回都要防连发")
+check(not bot_chat.needs_guard("status") and not bot_chat.needs_guard("tasks")
+      and not bot_chat.needs_guard("help"), "读命令不拦——查状态被限流只会让人以为 bot 挂了")
+check(bot_chat.dup_key(dup_ev, "kill", ["3"]) == "wat:bot:dup:42:kill:3",
+      "去重键 = 人 + 命令 + 目标，所以 /kill 3 之后 /kill 4 照常执行")
+check(bot_chat.dup_key(dup_ev, "kill", []) == "wat:bot:dup:42:kill:-",
+      "没带目标也有一把键，不会和带目标的撞上")
+check(bot_chat.write_guard(dup_ev, "status", []) is None, "读命令直接放行，redis 都不碰")
+_saved_dup = os.environ.get("BOT_DUP_SECONDS")
+os.environ["BOT_DUP_SECONDS"] = "0"
+check(bot_chat.dup_seconds() == 0 and bot_chat.write_guard(dup_ev, "kill", ["3"]) is None,
+      "BOT_DUP_SECONDS=0 等于关掉这道闸")
+os.environ["BOT_DUP_SECONDS"] = "abc"
+check(bot_chat.dup_seconds() == bot_chat.DEFAULT_DUP_SECONDS, "填了不是数字的值 → 退回默认 5 秒，不炸")
+if _saved_dup is None:
+    os.environ.pop("BOT_DUP_SECONDS", None)
+else:
+    os.environ["BOT_DUP_SECONDS"] = _saved_dup
+_dup_client = bot_chat._client()
+if _dup_client is None:
+    print("skip  dup           redis 不在，去重闸的真路径没验（容器里跑会验）")
+else:
+    _dup_client.delete(bot_chat.dup_key(dup_ev, "kill", ["3"]))
+    first = bot_chat.write_guard(dup_ev, "kill", ["3"])
+    second = bot_chat.write_guard(dup_ev, "kill", ["3"])
+    check(first is None, "第一次急停放行")
+    check(second is not None and "刚发过" in second and "只做一次" in second,
+          "两秒内再发同一条急停只回一句提示，不执行第二次（否则插两根旗子）")
+    check(bot_chat.write_guard(dup_ev, "kill", ["4"]) is None, "换个目标不受影响")
+    check(bot_chat.write_guard(dup_ev, "status", []) is None, "同一个人紧接着查状态不被连累")
+    _dup_client.delete(bot_chat.dup_key(dup_ev, "kill", ["3"]))
+    print("ok  dup         写命令连发只做一次，读命令与换目标不受影响")
+
+
 
 # ---------------------------------------------------------------- 重启清理（A1）
 print("== 重启清理（A1） ==")

@@ -7,6 +7,8 @@
   与命令共用同一份历史，这样「刚才那个任务」在两种模式下指的是同一件事。
 * **两道闸**：日花费上限（`BOT_CHAT_DAILY_USD`，读 `agent.ask` 返回的 `Call.cost_usd` 累加）
   与每人限速（`BOT_CHAT_RATE_SECONDS`）。没有这两道闸，被刷就是真金白银。
+* **写命令去重**（`BOT_DUP_SECONDS`，默认 5 秒）：同一个人对同一个目标连发两次急停/恢复/
+  批准/驳回，只执行一次。这条与聊天无关，但同样需要「这个会话」的状态，所以放这里。
 * **回复**：拼「人格 + 最近几轮 + 这一句」成一段 prompt 打网关。**不改 `agent._chat`
   的签名**（它还被各阶段用着），历史直接铺在 user 消息里——多轮靠文本表达，够用。
 
@@ -34,6 +36,10 @@ SPLIT_CHARS = 900                  # QQ 单条别太长；实测超长 NapCat �
 SPLIT_MAX = 3                      # 再长就截断，别刷屏
 DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 10
+DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
+
+# 会改状态的命令：这些才需要防连发。读命令（/status、/tasks、/task、/schedules）不拦。
+WRITE_CMDS = frozenset({"approve", "reject", "kill", "resume"})
 
 FALLBACK_PERSONA = (
     "你叫 omo，是跑在一台 VPS 上的小助手，通过 QQ 跟主人说话。"
@@ -163,6 +169,52 @@ def add_spend(usd: float) -> None:
 def budget_left() -> float:
     limit = float(os.environ.get("BOT_CHAT_DAILY_USD") or DEFAULT_DAILY_USD)
     return limit - spent_today()
+
+
+# ------------------------------------------------------------------ 写命令去重
+
+
+def dup_seconds() -> float:
+    """同一个写命令打同一个目标，隔多少秒才算「又来一次」。<=0 表示关掉这道闸。"""
+    try:
+        return max(0.0, float(os.environ.get("BOT_DUP_SECONDS") or DEFAULT_DUP_SECONDS))
+    except (TypeError, ValueError):
+        return float(DEFAULT_DUP_SECONDS)
+
+
+def needs_guard(cmd: str) -> bool:
+    """只有会改状态的命令才拦。`/status`、`/tasks` 这类读命令永远不拦。"""
+    return cmd in WRITE_CMDS
+
+
+def dup_key(ev: dict, cmd: str, args: list[str]) -> str:
+    target = args[0] if args else "-"
+    return f"wat:bot:dup:{ev['qq']}:{cmd}:{target}"
+
+
+def write_guard(ev: dict, cmd: str, args: list[str]) -> str | None:
+    """写命令的去重闸：返回 None = 放行；返回字符串 = 别执行，直接把这句话回给用户。
+
+    拦的是「手抖连发两次」：急停两次会插两根旗子、恢复两次会互相抵消，
+    而面板上双击插两根旗子是同源的病。判据是「同一个人 + 同一个命令 + 同一个目标」，
+    所以 `/kill 3` 之后 `/kill 4` 照常执行——那是另一件事。
+
+    闸坏了（redis 连不上、值写不进去）一律放行：宁可重复执行，也别让人在急停时被拦住。
+    """
+    seconds = dup_seconds()
+    if seconds <= 0 or not needs_guard(cmd):
+        return None
+    client = _client()
+    if client is None:
+        return None
+    try:
+        fresh = client.set(dup_key(ev, cmd, args), "1", nx=True, ex=max(1, int(round(seconds))))
+    except Exception:  # noqa: BLE001
+        return None
+    if fresh:
+        return None
+    target = args[0] if args else ""
+    return f"{cmd} {target}".strip() + f" 刚发过，{seconds:g} 秒内只做一次。真要再来一遍，等一下再发。"
 
 
 # ------------------------------------------------------------------ 回复
