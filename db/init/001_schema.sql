@@ -170,10 +170,13 @@ CREATE TABLE IF NOT EXISTS submissions (
     status      TEXT        NOT NULL,       -- ok | failed | dry_run
     message     TEXT,
     lb_score    DOUBLE PRECISION,           -- 平台回给的分数；dry_run/failed 为空
+    ref         BIGINT,                     -- 平台回执里的提交号；拉分数靠它对上
     actor       TEXT        NOT NULL,
     reason      TEXT,
     CONSTRAINT submissions_status_ck CHECK (status IN ('ok', 'failed', 'dry_run'))
 );
+-- 老库补列：CREATE TABLE IF NOT EXISTS 不会改已存在的表。
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS ref BIGINT;
 CREATE INDEX IF NOT EXISTS submissions_day_idx ON submissions (competition, ts);
 CREATE INDEX IF NOT EXISTS submissions_task_idx ON submissions (task_id, id);
 

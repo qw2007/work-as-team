@@ -782,6 +782,15 @@ def api_submissions(task_id: int) -> dict:
     return {"ok": True, "items": db.list_submissions(task_id)}
 
 
+@app.post("/api/task/{task_id}/scores")
+def api_task_scores(task_id: int) -> dict:
+    """拉一次榜单回填分数。只读平台、只写 `lb_score`，不占提交配额。"""
+    try:
+        return submitmod.refresh_scores(task_id)
+    except submitmod.SubmitError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
 class ApproveIn(BaseModel):
     """批准或驳回一个等着的任务。
 
