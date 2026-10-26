@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import logging
 import threading
 import time
@@ -64,6 +65,13 @@ IDLE_SLEEP_S = 2.0
 # 四道线读一次网关账本，管这么久。理由见 `_budget_gate`：它是分钟级的判断，
 # 而 worker 每 2 秒扫一次队列。
 BUDGET_TTL_S = 30.0
+
+# 日预算闸门的上限来自环境变量；0 或没设 = 不设闸门（默认）。
+DAILY_BUDGET_ENV = "DAILY_BUDGET_USD"
+
+def daily_allows(spend: float, limit: float) -> bool:
+    """日预算闸门的判定本身。单独拎出来是为了能被冒烟直接断言。"""
+    return limit <= 0 or spend < limit
 
 
 def entry_box(position: int) -> str | None:
@@ -90,6 +98,8 @@ class Worker:
         # 「还剩 6%」会把真正有用的那几行淹掉。
         self._budget_text = ["unknown"]
         self._budget_at = 0.0
+        # 日预算告警的去重时刻：同一根告警 10 分钟只响一次。
+        self._day_alert_at = 0.0
 
     # ---------------------------------------------------------------- 生命周期
     def start(self) -> None:
@@ -139,6 +149,8 @@ class Worker:
         # §3.11 的四道线里有一条是**调度侧**的决定：「剩余不足 10% 就停止接新任务」。
         # 它不是网关的字段，所以查在这里——但读的是网关的账本（keys.team），
         # 不是自己另记一份。这就是「不自建额度监控器」的边界。
+        if not self._daily_gate():
+            return False
         if not self._budget_gate():
             return False
         task = db.claim_task()
@@ -168,6 +180,41 @@ class Worker:
         return True
 
     # ------------------------------------------------------- 预算四道线 ／ 虚拟 Key
+    def _daily_gate(self) -> bool:
+        """今天的总花费到上限了吗。到点就不再领新任务。
+
+        与 `_budget_gate` 的分工：那条读网关的团队账本（按 budget_duration 滚动，
+        可能跨天），这条读自己的 `runs`（只算今天）。网关管单次请求，这里管一天
+        的总量——两者互补，不能互相替代。
+
+        读不到数据库时**放行**，理由同 `_budget_gate`：这是省钱闸门，不是安全
+        边界，不该拥有让整个流水线停摆的否决权。
+        """
+        limit = float(os.environ.get(DAILY_BUDGET_ENV) or 0)
+        if limit <= 0:
+            return True
+        try:
+            spend = db.today_spend()
+        except Exception as exc:  # noqa: BLE001 —— 见上面的理由
+            self.last_error = f"日预算读不到：{type(exc).__name__}: {exc}"
+            log.warning("日预算读不到，本轮回退为放行：%s", self.last_error)
+            return True
+        if daily_allows(spend, limit):
+            return True
+        now = time.monotonic()
+        if now - self._day_alert_at > 600:
+            self._day_alert_at = now
+            log.warning("今日已花 %.4f / 上限 %.2f，暂停领取新任务", spend, limit)
+            try:
+                db.upsert_alert(
+                    kind="budget",
+                    dedup_key="budget:daily",
+                    severity="warn",
+                    detail={"spend_today": spend, "limit": limit},
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("日预算告警没写进库：%s", exc)
+        return False
     def _budget_gate(self) -> bool:
         """还能不能接新任务。网关的管理接口坏掉时**放行**并留一条 error 事件。
 

@@ -1415,4 +1415,18 @@ def abandon_running(reason: str) -> list[dict]:
                     "VALUES (%s, 'restart', 'auto', %s, %s)",
                     (row["id"], reason, Jsonb({"stage": row["stage"]})),
                 )
-    return [dict(r) for r in rows]
+    return [dict(r) for r in rows]# ---------------------------------------------------------------- 日预算闸门（D）
+def today_spend(timeout: float = 3.0) -> float:
+    """今天（按数据库本地日切）已花的钱，runs.cost_usd 求和。
+
+    为什么不用 LiteLLM 的账本：那个账本是「团队周期预算」，按 budget_duration
+    滚动、可能跨天；日闸门要的是「今天花了多少」，只有自己的 runs 能回答。
+    两者互不替代——网关管单次请求，这里管一天的总量。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT coalesce(sum(cost_usd), 0) FROM runs "
+                "WHERE started_at >= date_trunc('day', now())"
+            )
+            return float(cur.fetchone()[0])
