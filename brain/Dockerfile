@@ -7,10 +7,9 @@
 
 FROM node:22-bookworm-slim
 
-# git 留给 DSH 自己的仓库工具；ca-certificates 打 DeepSeek 的 HTTPS 用
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git \
- && rm -rf /var/lib/apt/lists/*
+# 不额外装包：node:22-bookworm-slim 自带 ca-certificates，够打 DeepSeek 的 HTTPS。
+# 别在这里加 git/curl —— 在国内 VPS 上一次 apt-get update 能等到天荒地老，
+# 而这一层本来一个包都不用。
 
 ARG DSH_VERSION=0.2.0-rc.2
 # 国内机器拉 npmjs 很慢时，用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。
