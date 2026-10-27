@@ -356,6 +356,14 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
     代码里已无比赛名；冒烟断言「配置里至少登记 titanic 与 spaceship-titanic」「Q12 命令含 `SANDBOX_LABELS`」。
     部署侧步骤见 `docs/deploy-vps.md` §13。
 
+14. **Spaceship 特征对比的结论（D24，2026-10-28）**：真数据 8693/4277 行、5 折 CV，
+    A 基础 0.7268±0.0064、B(+群体) 0.7262±0.0079（**−0.06pp，等于噪音**）、
+    C(+舱位) 0.7551±0.0101（**+2.83pp**）。结论：群体特征没用，舱位拆分才是那一跳；
+    Q10 的读数落盘走的是同一套 `dump_gate_outputs`，报告里能直接引。
+    同轮暴露两个提交侧缺陷（未修）：`Q11` 在缺 `data/sample_submission.csv` 时直接
+    `FileNotFoundError`（应从 `data/test.csv` 取 Id 列）；模型 `pd.qcut` 遇重复边界
+    `ValueError: Bin edges must be unique`（提示词要写 `duplicates='drop'`）。
+
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：
