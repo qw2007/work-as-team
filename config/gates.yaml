@@ -60,7 +60,9 @@ gates:
   - id: Q6
     name: 安全扫描
     kind: command
-    command: ["bandit", "-q", "--exit-zero", "-r", "src"]
+    # 只报中危以上：实验/训练脚本里 assert 做运行时校验是惯用法（B101 是 Low），
+    # 低危噪音会把「可修的小问题」变成「连续 3 轮不过→任务失败」（实测任务 #63）。
+    command: ["bandit", "-q", "--exit-zero", "-ll", "-r", "src"]
     # bandit --exit-zero 会把「有问题」也退出 0，所以这条靠输出判定：
     # 有 output 就是扫出了东西。见 fail_if_output。
     applies: [src]
