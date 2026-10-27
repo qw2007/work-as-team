@@ -657,11 +657,43 @@ eason；已在清单里改掉。
   重启 NapCat 可能又要扫码，所以轮换要挑有人看着的时候做。
 - **WebUI 6099 只绑回环**，要管理只能 SSH 打隧道；这是有意的，别为了省事把它开公网。
 
+### 流水线阶段内工具：A 步已上线（2026-10-27）
+
+`docs/target-agentification.md` 的 A 步：阶段内部从「一次调用」变成「最多 N 轮的循环」，
+但门禁仍在外面。这一版只开了**只读**那一半。
+
+- `app/tools.py`（新，`d59ccf6`）：`read_file` / `list_files` / `grep` 三条，一条工具一条记录
+  （与 `registry.py` 同一条纪律：加工具＝加一行，不在阶段代码里长 if）。
+  三条安全边界：①相对路径 + `resolve()` 后复查前缀（只查形状的话，一个指向外面的符号链接就绕过）；
+  ②输出截断到 `TOOL_OUTPUT_LIMIT`（默认 8000），头 2/3 ＋ 尾，中间明说省了多少——只留头部会让模型
+  以为文件到那里就结束了；③含 NUL 的二进制不读（别把半张图片喂进上下文）。
+- `app/agent.py`：新增与 `run_stage` **并列**的 `run_stage_agent(...)`，不是给 `run_stage` 加参数。
+  理由：`run_stage` 是这条路的对照组，回滚应该是「把模板里的 `tools` 清空」，而不是在一个函数里改 if。
+  抽出 `_post`（唯一 HTTP 出口）/`_record_call`/`_finish` 让两条路共用记账与「空内容/被砍断算失败」的判断。
+  三条纪律：验证不进来（`status` 只表示有没有交出东西）、每轮前 `before_round()` 查一次急停、
+  工具错误原样回模型（`tools.execute` 把异常变成文本，不抛）。轮次用完追加一句「不要再要工具」
+  强制收尾——否则模型会在「我还想再看一个文件」里把预算烧完，然后什么都不交。
+- `app/templates.py` + `templates/default.yaml`：阶段可声明 `tools:`（白名单键，未注册的名字加载期就拒；
+  静默跳过会让「我给了它 grep」变成「它其实只有两个工具」）。**只给 `dev` 阶段开**——灰度要能一眼看出开在哪。
+  写盘不走工具：```file: 块已经能落盘，而且落盘要过 rw 矩阵（工具绕过去就是漏洞）。
+- `app/worker.py`：`stage.get("tools") and agent.tool_rounds() > 0` 时走循环，工具调用记 `stage.tool`
+  事件（模型「自己读过代码」和「凭空写的」在产物上长得一样，事后只能靠这条账分辨）。
+  `MAX_TOOL_ROUNDS` 默认 6，`0` = 回到单轮。
+- 实测（真网关，不是 mock）：`status: pass`、工具 3 次（`list_files` → `read_file` ×2）、模型 3 轮、
+  `cost_usd 0.00122836`、产出 `probe.md` 2333 字符、备注写「轮次用完后收尾」。
+- 冒烟加一节 `ok  tools`（越界/绝对路径、二进制、截断标记、模板白名单、轮次上限的环境语义、
+  假 `_post` 走「要一眼 → 交付」、急停一次都没花、轮次用完收尾）；容器内 `PASS 787 checks`。
+- 还没做：①§6 的判据（拿 3 个历史任务比门禁失败轮次／每任务 $／人工介入次数）没测；
+  ②T1 沙箱写与 T2 `run_cmd`（受 `policies.RULES` 与 `can_approve`）没开；
+  ③**构建缓存坑**：`docker compose build app` 打印 `Built`、容器 `healthy`，里面却可能还是老代码
+  （`COPY app ./app` 那层全 `CACHED`，镜像 ID 却是新的）。装新模块必须
+  `docker compose build --no-cache app`，装完用 `python -c "import app.xxx"` 验一句。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
-| [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | 「读 `target-agentification` 开工」（开工第一步是改规格 §13 的说明，不是改 `app/`） |
+| [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账，`dev` 阶段已开。下一段要先定做 B（沙箱写/`run_cmd`）还是先测 §6 判据 |
 | [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通三步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话都在了。只剩记忆回传脚本化 |
 
 **两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）

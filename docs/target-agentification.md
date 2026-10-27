@@ -3,9 +3,13 @@
 > bot 那条路的同类改造见 [`target-bot-brain.md`](target-bot-brain.md)：那份把「脑子」整个搬到 DSH，
 > 因而不用自己写工具注册表与循环；这份是**流水线阶段内部**的改造，两者共用「白名单／轮次上限／记账」三条纪律。
 
-> **状态：目标文档，未开工。**
-> 开工信号只有一个：用户说「读 `target-agentification` 开工」。
-> 在那之前，这份文档是**讨论结论的存档**，不是待办——不要因为看见了它就去改代码。
+> **状态：A 步已开工并上线（2026-10-27，commit `d59ccf6`）。**
+> 已落地的是**只读**那一半：`app/tools.py` 三条工具（`read_file` / `list_files` / `grep`）、
+> `agent.run_stage_agent` 带轮次上限的循环、模板按阶段声明 `tools:`、`dev` 阶段已开、
+> 每次工具调用记 `stage.tool` 事件。写盘与 `run_cmd`（T1/T2）仍未做——写盘目前不需要：
+> ```file: 块已经能落盘，并且要过 rw 矩阵。
+> 下一段的开工信号：用户说「读 target-agentification 开工」并指定做到哪一步（B 还是 A 的判据部分）。
+> 判据（§6）还没测：要拿三个历史任务比「门禁失败轮次／每任务 $／人工介入次数」。
 >
 > 依据的规格缝：`docs/requirements-v1.0.md` §13 生长缝第 2 条——「`StageIO` / `StageResult` 不可变，
 > **阶段内部可换 CrewAI/AutoGen/自研子图**」。也就是说，这件事**不需要**动冻结契约，
