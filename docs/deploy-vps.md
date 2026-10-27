@@ -522,3 +522,42 @@ print(proactive.tick())"
 ```
 
 注意 `22:00–08:00`（北京时间）它一定不说话，`blocked()` 会告诉你现在卡在哪条闸上。
+
+### 13.3 只读 MCP 工具（M3.12 第五步）
+
+大脑（DSH headless）现在能自己查 app 的接口：`brain/mcp-wat.py` 是个纯标准库的 MCP server，
+stdio 一行一条 JSON-RPC，五个只读工具 `health`/`status`/`tasks`/`task`/`schedules`
+（公开名 `mcp__wat__*`）。**一个能动手的都没有**，这是设计。
+
+镜像要 `python3`（`node:22-bookworm-slim` 里没有），所以构建多一层 apt，**必须给镜像源**：
+
+```bash
+docker compose --profile bot build \
+  --build-arg APT_MIRROR=mirrors.cloud.aliyuncs.com \
+  --build-arg NPM_REGISTRY=https://registry.npmmirror.com brain
+docker compose --profile bot up -d brain
+docker compose --profile bot logs --tail 5 brain   # 应看到 "MCP patch 已装入 …"
+```
+
+接线在 **patch 层**：`headless` 是 shipped profile，不能 `--from-default-profile` 成目标，
+所以 `brain/mcp.patch.yml` 用 `- insert:` 往 `@deepseek-ai/dsh-mcp-client` 追一行；
+`brain/entrypoint.sh` 每次启动把它复制成 `$DSH_HOME/profiles/headless/cordis.patch.yml`。
+**改 patch 或 `mcp-wat.py` 只需 `docker compose --profile bot restart brain`。**
+
+自检三招：
+
+```bash
+# 1) 容器里 python3 与 token 到了没
+docker compose --profile bot exec -T brain bash -lc 'python3 -V; echo ${#BOT_TOKEN}'
+
+# 2) 直接问大脑它有哪几个工具（应列出 health, status, tasks, task, schedules）
+curl -sS -m 180 -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
+  -d '{"chat":"probe","text":"你手上现在有哪些工具？只列名字。"}'
+
+# 3) 让它查一件只有接口才知道的事，和对端数字比
+curl -sS -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
+  -d '{"chat":"probe","text":"用工具查 60 号任务的标题和状态，一句话说完。"}'
+```
+
+排错要点：`mcp-wat.py` 的 token 环境变量叫 `WAT_BOT_TOKEN`（patch 里映射自 `BOT_TOKEN`），
+手工在容器里直跑要自己传；没 token 时工具会**报错而不是返回空**——这正是想要的行为。

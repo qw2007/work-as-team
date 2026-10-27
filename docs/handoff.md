@@ -613,8 +613,10 @@ eason；已在清单里改掉。
     部署后要 `chown -R 10001:10001 brain`（**目录权限不进 Git，文件属主也不进**，每次 checkout 都会回退）。
   - 构建注意：这台 VPS 拉 `registry-1.docker.io` 是 000（国内），要先用镜像源
     `docker pull docker.m.daocloud.io/library/node:22-bookworm-slim` 再 `docker tag` 成本地名；
-    npm 走 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。**别在 Dockerfile 里 apt-get**：
-    实测一次 `apt-get update` 卡了 13 分钟（node:22-bookworm-slim 自带 ca-certificates，一个包都不用装）。
+    npm 走 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。apt 只在装 `python3`
+    那一层用（MCP server 要它），并且**必须给镜像源**：
+    `--build-arg APT_MIRROR=mirrors.cloud.aliyuncs.com`（阿里云 ECS 内网镜像，走内网不花钱）。
+    不给的话一次 `apt-get update` 实测卡过 13 分钟；默认留空＝官方源。
   - 记忆不是只读的：让它「记住一件事」它会真写文件——实测一句「我喝咖啡只喝冰美式，不加糖」
     之后 `brain/memory/people/100000000.md` 多出 `- 喝的（2026-10-27）：咖啡只喝冰美式，不加糖。`。
     所以「记得住」靠两层：DSH 会话（多轮上下文、删卷就没）＋ 记忆文件（跨会话、进 git）。
@@ -633,6 +635,22 @@ eason；已在清单里改掉。
     `tick()` 发出「哎，39 号那个 Kaggle 真提交冒烟跑完了，才花五分钱，跟你说一声。」
   - 还没做：记忆回传还是手工 `scp -r root@<vps>:/root/work-as-team/brain/memory/* brain/memory/`
     再 commit（§12 有命令），没脚本化。
+- **人格改名 妲霏雨 ＋ 只读 MCP 工具（M3.12 第五步，commit `127124c`）**。人格名从 omo 改成
+  **妲霏雨**（`brain/AGENTS.md` 的标题、`config/bot-persona.md`、`bot_chat.FALLBACK`、文档与冒烟断言；
+  `/home/omo` 路径、容器用户 `omo`、小号 QQ 的昵称、`memory/journal/` 历史流水都不动——后两个是事实和日志）。
+  - 工具面：`brain/mcp-wat.py`（纯标准库、stdio 一行一条 JSON-RPC）把 app 的只读接口翻成
+    **五个工具**：`health`/`status`/`tasks`/`task`/`schedules`，公开名 `mcp__wat__*`。
+    鉴权用 `WAT_BOT_TOKEN`（容器里由 compose 传 `BOT_TOKEN`），token 不进模型上下文。
+    **一个能动手的都没有**——模型喊「帮我停掉」时它手里没有那种工具，这是设计不是遗漏。
+  - 接线在 **patch 层**：`headless` 是 shipped profile、不能当 `--from-default-profile` 的目标，
+    所以 `brain/mcp.patch.yml` 用 `- insert:` 往 `@deepseek-ai/dsh-mcp-client` 追一行，
+    `brain/entrypoint.sh` 每次启动复制到 `$DSH_HOME/profiles/headless/cordis.patch.yml`。
+    **改了 patch 或 `mcp-wat.py` 只要 `docker compose --profile bot restart brain`**。
+  - 镜像补了 `python3`（`node:22-bookworm-slim` 里没有），所以 Dockerfile 现在有一层 apt，
+    见上面「构建注意」的 `APT_MIRROR`。实测容器里 `Python 3.11.2`、`token_len=64`。
+  - 真机验收：问「你手上现在有哪些工具」→ 答 `health, status, tasks, task, schedules, read, write, edit, glob, grep, bash`；
+    问「60 号任务的标题和状态，59 号的状态」→ 「60 号那个『D17 Title 路线 CV 验证』已经取消了，
+    59 号同名的还卡在人工审批 HG1」（与 `/api/tasks`、`/api/task/<id>` 逐条对得上）。
 - **`NAPCAT_API_URL`/`BOT_TOKEN` 写在 `.env`，轮换走脚本**：`scripts/rotate-token.sh`
   （`45ea3ff`，2026-10-26 真跑过，全过程见 `docs/runbook-token-rotation.md`）。做不到零重启：
   两个值都在 NapCat 的 `onebot11_100000001.json` 里、它只在启动时读，`.env` 也是进程启动时读。
