@@ -61,6 +61,7 @@ STAGE_KEYS = {
     "loop",
     "hooks",
     "workspace",
+    "review",
     "max_tokens",
     "approve",
 }
@@ -185,6 +186,16 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
                 raise TemplateError(f"{where}.prompt: must be a relative path inside the repo")
             # ponytail: 这里只检查形状，不检查文件是否存在。prompts/<stage>.md 与
             # spans.prompt_sha256 是 D4 的活（§8 第 12 条），到那时再加存在性检查。
+
+        # 可选的自定义评审提示词：模板可以给 Q8 换一把卡尺（路径规则与 prompt 相同）。
+        # 动机：kaggle 模板的评审把「文档里没给公式出处」判成 fail，连烧两轮钱；
+        # 卡尺该由「这个阶段的验收标准」决定，而不是用一把通用尺量所有文档。
+        review = stage.get("review")
+        if review is not None:
+            if not isinstance(review, str) or not review.endswith(".md"):
+                raise TemplateError(f"{where}.review: must be a path ending in .md")
+            if review.startswith("/") or ".." in Path(review).parts:
+                raise TemplateError(f"{where}.review: must be a relative path inside the repo")
 
         loop = stage.get("loop")
         if loop is not None:

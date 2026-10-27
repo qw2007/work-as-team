@@ -639,8 +639,12 @@ class Worker:
         documents = [{"name": a.name, "content": a.content or "", "kind": a.kind}
                      for a in result.artifacts]
         try:
-            doc, call = judge.review(title=title, stage=stage["id"], documents=documents,
-                                     api_key=api_key)
+            doc, call = judge.review(
+                title=title, stage=stage["id"], documents=documents,
+                # 模板可以用 `review:` 换一把评审卡尺；不写则用通用那把。
+                path=stage.get("review") or judge.REVIEW_PROMPT,
+                api_key=api_key,
+            )
         except judge.JudgeError as exc:
             # 评审跑不起来是**量具故障**，不是这份代码不合格（of-0001 同一条纪律）。
             # 把它记成 fail 会让修复循环去修一个不存在的问题，而且模型每次都修不好。
