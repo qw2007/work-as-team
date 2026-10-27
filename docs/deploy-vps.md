@@ -228,11 +228,18 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
 4. `.env` 填 `BOT_ALLOWED_QQ=<你的 QQ 号>`、`BOT_ALLOWED_GROUPS=<自建单人群号>`。
 5. `.env` 填 `NAPCAT_ACCOUNT=100000001`（就是扫码登录的那个号）。**这一步决定重启要不要重扫码**：
    镜像入口 `bash entrypoint.sh` 只读这个环境变量给 QQ 传 `-q`，写在 compose 的 `command:` 里无效。
-6. 可选但建议：`.env` 填 `NAPCAT_QUICK_PASSWORD_MD5=<小号密码的 md5>`（`echo -n '密码' | md5sum`）。
-   登录态失效时（隔夜、换 IP、整机重启）NapCat 会用它 `requestPasswordLogin` 兜底，省掉一次扫码。
-   **只填 MD5 不填明文**；`NAPCAT_QUICK_PASSWORD`（明文）那条变量留着空。
-   QQ 可能要设备验证，那时还是会退回二维码——别把它当成万能。
-7. `chmod 777 config`。机器人要能改 `config/bot-triggers.json`（二级口令）才谈得上「口令加/删」，
+6. ~~可选但建议：`.env` 填 `NAPCAT_QUICK_PASSWORD_MD5=<小号密码的 md5>`~~ —— **2026-10-27 实测不建议**：
+   填了以后快速登录失败时 NapCat 确实会走 `正在密码登录`，但紧接着报
+   `密码回退需要验证码，请在 WebUi 中继续完成验证：https://ti.qq.com/safe/tools/captcha/sms-verify-login?…`
+   —— 还是要人：SSH 隧道 `ssh -L 6099:127.0.0.1:6099` 开 WebUI、拿手机短信码接一下。
+   既然同样需要人，它省的只是「扫码」这一步，却把密码等价物放进 `.env`，**不划算**。
+   现在 `.env` 里这一行是注掉的，登录走扫码。
+7. 扫码之后**别马上发消息**：OneBot 适配器要几秒才初始化完，这期间收到的消息只在 NapCat 日志留一行
+   `接收 <- 私聊 …`，**不会补报**给 app（2026-10-27 实测：13:12:38 的 `hello` 就这么丢了）。
+   等 `[AdapterManager] OneBot11 适配器初始化完成` 与 `HTTP上报服务: … 已启动` 出现再发。
+   排查顺序永远是三段：`接收 <-`（NapCat 收到没）→ `POST /api/bot/onebot`（上报到没）→
+   `发送 ->`（回出去没）。
+8. `chmod 777 config`。机器人要能改 `config/bot-triggers.json`（二级口令）才谈得上「口令加/删」，
    而那个文件是宿主上 root 建的 0644、容器里跑的是 uid 10001 → 不放开就是
    `PermissionError: [Errno 13] Permission denied`（2026-10-26 真机上撞到过）。
    **改的是目录不是文件**：文件权限每次 `git checkout` 都会被重置回 644，目录权限 Git 根本不存
