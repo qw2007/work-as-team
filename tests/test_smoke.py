@@ -934,6 +934,9 @@ check(kt["stages"][3]["gates"] == ["no-lb-read", "Q8"],
       "验证阶段只产文档：它自己不用过 Q1–Q7，但仍要拦住读排行榜，并过一次评审")
 check(kt["stages"][2]["gates"][:7] == ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"],
       "代码门禁要挂在写代码的实验阶段——挂在只产文档的验证阶段会每轮都失败，签名不变，循环空转")
+check("-ll" in next(g for g in gate_doc["gates"] if g["id"] == "Q6")["command"],
+      "Q6 只报中危以上：Low 级 B101 assert 是实验脚本的惯用法，不该让任务连续 3 轮失败")
+
 check(kt["stages"][5]["gates"] == ["Q11", "Q12", "no-lb-read", "Q8"],
       "提交阶段必须由门禁生成提交物（Q11）并校验形状（Q12），再扫一次泄漏、过一遍评审")
 check("data" in (kt["stages"][5].get("workspace") or {}).get("ro", []),
