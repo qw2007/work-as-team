@@ -48,6 +48,11 @@ docker compose exec -T app python tests/e2e_sandbox.py  # 起真容器验挂载�
   不能加载代码、不能引入新角色（规格 §9 的白名单）。`replaces:` 是声明，不是运行时重定向。
 - **`app/contract.py` 是冻结契约**（`StageIO` / `StageResult` / `TIERS` / `HOOKS`）。要改先改规格。
 - **`app/registry.py` 是唯一事实来源**。加一个功能 = 加一条记录，不是加一个 if。
+- **选插件/选 skill 先查生态，别只看手里有什么**：说到「有没有现成的插件/技能」时，
+  必须先查 web / GitHub / 插件市场（`web_call search.run`，`platform: github` 也行），
+  再回答。镜像里装了什么不等于社区里有什么——2026-10-27 我就把「brain 镜像的 288 个包里
+  没有视觉增强」答成了「没有」，而社区里 `dsh-crop-zoom`、`dsh-rapid-ocr-ui`、`modlens`
+  都做这件事。
 
 ## 提交
 
