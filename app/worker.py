@@ -393,12 +393,27 @@ class Worker:
                 inputs=dict(base_inputs, feedback=feedback, iteration=iteration + 1),
             )
             started = datetime.now(timezone.utc)
-            result, calls = agent.run_stage(
-                io, stage["prompt"], max_tokens=stage.get("max_tokens"), api_key=api_key
-            )
+            tool_hits: list[dict] = []
+            if stage.get("tools") and agent.tool_rounds() > 0:
+                result, calls = agent.run_stage_agent(
+                    io,
+                    stage["prompt"],
+                    tool_names=stage["tools"],
+                    root=sandbox.task_dir(task_id),
+                    max_tokens=stage.get("max_tokens"),
+                    api_key=api_key,
+                    before_round=lambda: kill.stop_reason(task_id, stage["id"]),
+                    on_tool=tool_hits.append,
+                )
+            else:
+                result, calls = agent.run_stage(
+                    io, stage["prompt"], max_tokens=stage.get("max_tokens"), api_key=api_key
+                )
             run_id = self._record(task_id, stage, template_id, started, result, calls)
             total_cost += result.cost_usd
             self._materialise(task_id, stage, result, run_id)
+            for hit in tool_hits:
+                self._record_tool(task_id, stage, run_id, hit)
 
             # 模型调用是整条链路上最长的一步（15–90 秒），而它不可打断。急停如果只查在
             # 调用之前，在这个窗口里插的旗子要等到**下一次**调用才会生效 —— 那一步可能
@@ -582,6 +597,24 @@ class Worker:
                 path=artifact.path,
             )
         return run_id
+
+    @staticmethod
+    def _record_tool(task_id: int, stage: dict, run_id: int, hit: dict) -> None:
+        """一次工具调用记一条事件（`stage.tool`）。
+
+        为什么要记：模型「自己看了一眼 src/」和「凭空写的」在产物上长得一样，
+        而这两种情况的成本、可信度、该不该重跑都不一样。事后要能回答「这一阶段
+        它到底读没读过代码」，只能靠这条账。
+
+        输出只留前 300 字：事件表是给人扫的，不是给程序读的；全量留在产物里。
+        """
+        db.add_event(
+            "stage.tool", task_id=task_id, run_id=run_id, stage=stage["id"],
+            round=hit.get("round"), tool=hit.get("tool"),
+            args=hit.get("args"), ok=hit.get("ok"),
+            bytes=hit.get("bytes"), truncated=hit.get("truncated"),
+            output=(hit.get("output") or "")[:300],
+        )
 
     @staticmethod
     def _materialise(task_id: int, stage: dict, result, run_id: int) -> None:

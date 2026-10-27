@@ -32,6 +32,7 @@ import yaml
 from .contract import HOOKS, TIERS
 from .hooks import HOOK_REGISTRY
 from . import registry
+from . import tools as tools_registry
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
@@ -64,8 +65,12 @@ STAGE_KEYS = {
     "review",
     "max_tokens",
     "approve",
+    "tools",
 }
 LOOP_KEYS = {"max_iter", "budget_usd"}
+
+# 阶段能用哪些工具：名字的唯一来源是 app/tools.py 的注册表。
+TOOL_NAMES = set(tools_registry.TOOLS)
 WORKSPACE_KEYS = {"rw", "ro"}
 
 # 工作区目录名的合法形状：一级目录名，没有分隔符、没有 `..`。
@@ -215,6 +220,19 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
                 raise TemplateError(f"{where}.max_tokens: must be an integer")
             if not 1 <= budget <= 32768:
                 raise TemplateError(f"{where}.max_tokens: must be within 1..32768")
+
+        # 阶段内可用工具（`docs/target-agentification.md` A 步）。不写 = 空 = 单轮，
+        # 行为和以前完全一样；名字写错在这里就拒——静默跳过会让「我给了它 grep」
+        # 变成「它其实只有两个工具」，而现场看起来像模型不会用工具。
+        wanted_tools = stage.get("tools")
+        if wanted_tools is not None:
+            if not isinstance(wanted_tools, list):
+                raise TemplateError(f"{where}.tools: must be a list of tool names")
+            for name in wanted_tools:
+                if not isinstance(name, str) or name not in TOOL_NAMES:
+                    raise TemplateError(
+                        f"{where}.tools: unknown tool {name!r}, allowed {sorted(TOOL_NAMES)}"
+                    )
 
         _check_hooks(stage.get("hooks"), f"{where}.hooks")
         _check_workspace(stage.get("workspace"), f"{where}.workspace")

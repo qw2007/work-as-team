@@ -273,6 +273,11 @@ services:
       BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
       # 主动说话：一天最多几条（2–18 之间调）。0 = 关掉；`/mute` 也能关。
       BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-10}
+      # A 步工具循环：一轮阶段最多几次「模型 → 工具 → 模型」，0 = 关掉（回到单轮，
+      # 也就是回到 agent 化之前的行为）。超上限时强制收尾，不会无限花下去。
+      MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-6}
+      # 单次工具输出的字上限（头 2/3＋尾，中间省略）。0 = 不截断——只在排查时用。
+      TOOL_OUTPUT_LIMIT: ${TOOL_OUTPUT_LIMIT:-8000}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
