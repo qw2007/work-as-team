@@ -74,6 +74,35 @@ def daily_allows(spend: float, limit: float) -> bool:
     return limit <= 0 or spend < limit
 
 
+GATE_LOG_DIR = "reports/gates"
+
+
+def dump_gate_outputs(task_dir: Path, stage_id: str, got: list[dict]) -> list[str]:
+    """把门禁输出落到 `<task>/reports/gates/<stage>-<gate>.log`，返回写过的路径。
+
+    为什么必须落盘：`Q10` 的读数是**门禁跑出来的**，只存在数据库里。下一阶段
+    （evaluate）的输入是文件，它看不到 `gate_runs`——于是模型只能写「未验证」，
+    评审再拿这句话判它不合格。把输出写进工作区，下一阶段才有东西可引用。
+    同一 `<stage>-<gate>` 只保留最近一次：读数是当轮的，不是历史账本。
+    """
+    path = task_dir / GATE_LOG_DIR
+    path.mkdir(parents=True, exist_ok=True)
+    written = []
+    for g in got:
+        text = g.get("output")
+        if not text:
+            continue
+        target = path / f"{stage_id}-{g['gate']}.log"
+        target.write_text(
+            f"# {stage_id} / {g['gate']} / {g['result']} / exit={g.get('exit_code')}\n"
+            + str(text).rstrip()
+            + "\n",
+            encoding="utf-8",
+        )
+        written.append(str(target))
+    return written
+
+
 def entry_box(position: int) -> str | None:
     """阶段 N 的**入口盒子** id（G1 / DES1 / PRO1 / DEV1 / ENG1 / DEL1）。
 
@@ -417,6 +446,8 @@ class Worker:
             )
             for g in got:
                 self._record_gate(task_id, run_id, stage["id"], g, iteration)
+            # 读数落盘，下一阶段才读得到（理由见 `dump_gate_outputs`）。
+            dump_gate_outputs(task_dir, stage["id"], got)
 
             if any(g["result"] == "fail" for g in got):
                 note = self._gate_feedback(got) + self._previous_text(result.artifacts)
