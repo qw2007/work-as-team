@@ -11,6 +11,11 @@
 3. 同一页面 **Session Duration** 改成 **8 hours**（现在是 24 小时）。
 4. Applications → `wat` → Policies → `for gatedship`：`Include → Emails` 只留你自己的邮箱。
 
+**2026-10-26 实际状态（按控制台截图核对）**：Cloudflare 账号 2FA 已开（My Profile →
+Authentication → Mobile App Authentication: A TOTP method has been added）；Access settings 里
+`Authenticator application` 已允许；`Apply global MFA settings by default` 之前未勾；
+`wat` 的 Session Duration 已从 24h 改为 **6h**（控制台没有 8h 选项）。
+
 验收：无痕窗口打开 `https://panel.example.com` → 要求 MFA；登录后
 `curl -I https://panel.example.com` 在未登录上下文返回 302（到
 `*.cloudflareaccess.com`），而不是 200。
