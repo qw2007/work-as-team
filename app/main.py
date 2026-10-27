@@ -323,10 +323,11 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
-    if ev.get("images"):
+    if ev["kind"] == "private" and ev.get("images"):
         # 图从 M3.13 起是真能看的：取下来送给 brain 的 `inbox/`，把路径拼进文本，
         # 模型自己 `read_image`。放在 route() 之前——route() 靠文本判断走聊天还是命令，
         # 而"只发一张图"在它眼里是空文本。
+        # 只处理私聊：群里高频回话是拿小号换封号，群里的图照旧只回一句提示。
         # 取不到也不拦：prepare() 把失败写成一句话，用户重发就是了。
         note = await asyncio.to_thread(bot_media.prepare, ev)
         if note:

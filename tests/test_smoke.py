@@ -2114,17 +2114,9 @@ try:
     _only_img["text"] = bot_media.prepare(_only_img)
     check(bot_onebot.is_command(_only_img["text"]) is False, "带图片说明的消息不会被当成命令")
 
-    # 这里把大脑换成假的：断言要的是「纯图消息会不会进聊天」，不是真调模型。
-    _real_brain_ask = bot_chat.brain.ask
-    bot_chat.brain.ask = lambda chat, text: {"reply": "看图了", "ms": 1, "usage": {}}
-    try:
-        check(bot_chat.reply({"kind": "private", "qq": "900000002", "group": "",
-                              "text": "", "media": True,
-                              "images": [{"file": "a.png", "url": "http://cdn/a.png"}]})
-              == "看图了",
-              "纯图消息不走「我只会看文字」，而是进聊天让模型看图")
-    finally:
-        bot_chat.brain.ask = _real_brain_ask
+    # 「只发一张图」在 route() 眼里原本是空文本。prepare() 的说明让它有字，
+    # 于是它进聊天而不是落到固定提示——这是 M3.13 的分流依据。
+    check(bot_chat.route(_only_img)[0] == "chat", "纯图消息带说明后走聊天，让模型看图")
 
     check(bot_onebot.MEDIA_HINT.startswith("我只会看文字和图片"), "提示文案承认自己会看图")
     check(bot_onebot.answer({"text": "", "media": True, "images": [{"file": "a.png"}],

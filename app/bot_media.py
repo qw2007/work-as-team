@@ -60,7 +60,7 @@ def looks_like_image(data: bytes, ext: str) -> bool:
 
 def check(data: bytes, ext: str) -> str:
     """返回错误说明；空串表示可以收。校验顺序按"最容易先失败"排。"""
-    if not ext:
+    if ext not in MAGIC:
         return "只收 png/jpg/webp/gif"
     if not data:
         return "图是空的"

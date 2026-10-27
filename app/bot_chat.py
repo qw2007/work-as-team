@@ -486,14 +486,10 @@ def split(text: str) -> list[str]:
 def reply(ev: dict) -> str:
     """一条聊天消息 → 一段要发回去的话。失败也返回人话，不抛。"""
     text = (ev.get("text") or "").strip()
-    if not text and ev.get("images"):
-        # 只发了一张图。M3.13 起图片是真能看的：`prepare()` 把图送进 brain 的
-        # `inbox/`，路径写在消息里，模型自己 `read_image`。所以这里的空文本
-        # 不该回「我只会看文字」，而是给模型一句"看图"的指令。
-        text = "（对方只发来图片，没配文字。看一眼，然后说说你看到什么。）"
     if not text:
         # 只有语音/文件/表情的消息文字是空的。放它进模型等于花一次钱问一句空话，
         # 还得不出一句像样的答复；沉默又像 bot 挂了，所以回一句固定的提示。
+        # 私聊的图不走这里：`bot_media.prepare()` 已经把落盘路径拼进 `text`。
         return bot_onebot.MEDIA_HINT if ev.get("media") else "（我没看到文字）"
 
     chat = chat_key(ev)
