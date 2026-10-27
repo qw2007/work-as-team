@@ -266,7 +266,7 @@ services:
       # 这个文件不用 env_file 兜底，少一行容器里就读不到。
       BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
       BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-30}
-      # M3.12 omo 的大脑：留空 = 走老路（app 内单轮聊天）；填 `http://brain:8080`
+      # M3.12 妲霏雨 的大脑：留空 = 走老路（app 内单轮聊天）；填 `http://brain:8080`
       # = 私聊转给 DSH，记忆在仓库的 brain/memory/。灰色期间两边都在，出问题就把
       # 这一行清空再 up -d app（见 docs/target-bot-brain.md 的降级路径）。
       BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
@@ -374,7 +374,7 @@ services:
       app:
         condition: service_started
 
-  # omo 的大脑：DSH headless 跑在一个 node sidecar 里，取代 app 内那个单轮聊天接口。
+  # 妲霏雨 的大脑：DSH headless 跑在一个 node sidecar 里，取代 app 内那个单轮聊天接口。
   # 单独一个容器是因为 DSH 是 Node 程序，而 app 是 Python 镜像；两者也各有各的 key 与记账。
   # 灰度开关是 app 侧的 BOT_BRAIN_URL —— 空着就还是走老路（agent.ask），填了才把聊天转过来。
   brain:
@@ -390,6 +390,11 @@ services:
       BRAIN_PORT: "8080"
       BRAIN_TIMEOUT_MS: ${BRAIN_TIMEOUT_MS:-90000}
       TZ: Asia/Shanghai
+      # MCP：`brain/mcp-wat.py` 以 stdio 跑起来，拿这个 token 打 app 的 /api/*。
+      # 五个只读工具（health/status/tasks/task/schedules），没有一个是能动手的。
+      # 不配就只是没有工具，聊天照旧——工具是加分项，不是启动条件。
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      WAT_BASE_URL: ${WAT_BASE_URL:-http://app:8010}
     volumes:
       # 记忆就在仓库里：AGENTS.md、memory/。宿主上是 /root/work-as-team/brain。
       # 注意：rw 挂载不等于可写——写记忆要宿主上 `chmod 777 brain/memory`（目录）。

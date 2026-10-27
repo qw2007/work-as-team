@@ -1,4 +1,4 @@
-// omo 的大脑 shim：HTTP /ask → `dsh --profile headless --json`
+// 妲霏雨 的大脑 shim：HTTP /ask → `dsh --profile headless --json`
 //
 // 为什么要这一层：DSH 的 CLI 一次调用要 3.6 秒、只认 stdin 任务、事件是 NDJSON。
 // 让 Python 那侧直接解析 CLI 会把「换模型/换宿主」的成本摊到业务代码里。
@@ -124,7 +124,7 @@ async function appendJournal(chat, said, reply) {
   const stamp = now.toISOString().slice(0, 7); // YYYY-MM
   const line =
     `- ${cst(now).slice(0, 16)} [${chat}] 用户：${said.replace(/\s+/g, ' ').slice(0, 120)}` +
-    ` ｜ omo：${reply.replace(/\s+/g, ' ').slice(0, 120)}\n`;
+    ` ｜ 妲霏雨：${reply.replace(/\s+/g, ' ').slice(0, 120)}\n`;
   const file = path.join(ROOT, 'memory', 'journal', `${stamp}.md`);
   try {
     await mkdir(path.dirname(file), { recursive: true });
@@ -272,5 +272,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`omo brain listening :${PORT} profile=${PROFILE} dir=${ROOT}`);
+  console.log(`妲霏雨 brain listening :${PORT} profile=${PROFILE} dir=${ROOT}`);
 });

@@ -62,7 +62,7 @@
 |---|---|---|
 | `AGENTS.md`（纪律、红线） | `brain/AGENTS.md` | 人写一次，DSH 每次启动自动读 |
 | `docs/handoff.md`（现在到哪、环境坑） | `brain/memory/state.md` | 每天归纳时更新 |
-| `README.md` / `requirements`（为什么这么设计） | `brain/memory/facts.md`（稳定事实：它是 omo、VPS 在哪、能做什么/不能做什么、谁是谁） | 手改 ＋ 归纳追加 |
+| `README.md` / `requirements`（为什么这么设计） | `brain/memory/facts.md`（稳定事实：它是 妲霏雨、VPS 在哪、能做什么/不能做什么、谁是谁） | 手改 ＋ 归纳追加 |
 | 工程日志库 | `brain/memory/journal/YYYY-MM.md`（一行一条，append-only） | 每轮自动追加 |
 | 「上次聊到哪」 | `brain/memory/people/<qq>.md`（称呼、偏好、边界、上次的事） | 每天归纳时更新 |
 | 我们的会话上下文 | DSH `--session-id bot-<qq>`（短期，最近若干轮原文） | DSH 自己 |
