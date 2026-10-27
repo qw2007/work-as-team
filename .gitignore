@@ -51,3 +51,4 @@ desktop.ini
 # brain 的流水是机器写的，天天变；入库的是归纳后的 state/facts/people
 brain/memory/journal/*.md
 !brain/memory/journal/.gitkeep
+napcat-qr.png

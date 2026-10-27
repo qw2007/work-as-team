@@ -349,6 +349,13 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 
 **换赛题仍是部署级操作**：`KAGGLE_COMPETITION`（`app/submit.py:53`）改 `.env` + 重建 app，数据放进 `workspaces/task-<N>/data/`；没有进 UI。
 
+13. **换赛题成了配置，不是代码（D23，2026-10-28）**：`config/competitions.yaml` 一行一个比赛
+    （`id_column` / `label_column` / `labels` / `test_rows`），`app/competitions.py` 是唯一读者，
+    门禁沙箱通过 `SANDBOX_*` 拿到值（`Q12` 用 `SANDBOX_LABELS` 断言标签，`06-submit.md` 的行数从 `test_rows` 来），
+    `preflight` 的表头/标签/行数检查也读它——**行数不符在预演里只提示、真提交才拒**。
+    代码里已无比赛名；冒烟断言「配置里至少登记 titanic 与 spaceship-titanic」「Q12 命令含 `SANDBOX_LABELS`」。
+    部署侧步骤见 `docs/deploy-vps.md` §13。
+
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：

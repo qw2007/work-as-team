@@ -154,6 +154,7 @@ def run(
     command: list[str] | None = None,
     timeout: int = RUN_TIMEOUT_S,
     declared: dict[str, str] | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> dict:
     """起一个 agent 容器跑一条命令，跑完删掉 → {exit_code, output, seconds}。
 
@@ -174,6 +175,10 @@ def run(
         "SANDBOX_RW": " ".join(d for d, m in says.items() if m == "rw"),
         "SANDBOX_RO": " ".join(d for d, m in says.items() if m == "ro"),
     }
+    # 门禁需要知道「在哪个比赛上校验形状」（Q12 的合法标签由 config/competitions.yaml
+    # 决定，不写死在命令里）。这是只读事实，不是秘钥。
+    if extra_env:
+        env.update(extra_env)
     started = time.time()
     container = None
     try:

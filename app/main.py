@@ -41,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, brain, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, brain, competitions, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -566,6 +566,22 @@ def _template_rows() -> list[dict]:
     return rows
 
 
+def _competition_block() -> dict:
+    """配置页显示「当前在哪个比赛上提交」：换赛题是部署级开关，页面上要说清。"""
+    try:
+        cur = competitions.current()
+    except competitions.CompetitionError as exc:
+        return {"ok": False, "detail": str(exc), "known": []}
+    return {
+        "ok": True,
+        "active": cur["competition"],
+        "id_column": cur["id_column"],
+        "label_column": cur["label_column"],
+        "labels": list(cur["labels"]),
+        "known": competitions.ids(),
+    }
+
+
 @app.get("/config", response_class=HTMLResponse)
 def config_page(request: Request):
     """第 ⑤ 页：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集。
@@ -615,6 +631,7 @@ def api_config() -> dict:
         "env_path": str(gateway.ENV_PATH),
         "litellm_yaml": str(gateway.LITELLM_YAML),
         "budget": budget,
+        "competition": _competition_block(),
     }
 
 

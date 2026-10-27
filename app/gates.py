@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from . import registry, sandbox
+from . import competitions, registry, sandbox
 from .contract import TIERS
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
@@ -190,7 +190,11 @@ def _evaluate(g: dict, exit_code: int, output: str) -> str:
 def run_one(g: dict, *, task_id: int, mounts: dict, timeout: float | None = None) -> dict:
     """跑一条命令门禁。沙箱起不来会抛 SandboxError，由调用方决定怎么处置。"""
     started = time.monotonic()
-    got = sandbox.run(task_id, mounts, command=list(g["command"]), timeout=timeout or DEFAULT_TIMEOUT_S)
+    got = sandbox.run(
+        task_id, mounts, command=list(g["command"]),
+        timeout=timeout or DEFAULT_TIMEOUT_S,
+        extra_env=competitions.sandbox_env(),
+    )
     seconds = round(time.monotonic() - started, 2)
     output = (got.get("output") or "").strip()
     exit_code = int(got.get("exit_code") or 0)

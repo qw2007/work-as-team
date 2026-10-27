@@ -25,7 +25,7 @@ import re
 import shlex
 import subprocess
 
-from . import db, sandbox
+from . import competitions, db, sandbox
 
 # 这四个门禁是「可以交」的最低要求。Q11/Q12 证明提交物本身对，Q8/Q9 证明产出被审过。
 REQUIRED_GATES = ("Q11", "Q12", "Q8", "Q9")
@@ -51,7 +51,8 @@ def enabled() -> bool:
 
 
 def competition() -> str:
-    return (os.environ.get("KAGGLE_COMPETITION") or "titanic").strip()
+    """当前比赛。事实来源是 `config/competitions.yaml`，`.env` 只指定用哪一行。"""
+    return competitions.current()["competition"]
 
 
 # 提交物可能落在工作区根，也可能落在 agent 习惯的 reports/ 下（Q11 只要求「跑得出文件」，
@@ -87,16 +88,37 @@ def preflight(task_id: int, *, timeout: float = 3.0) -> dict:
     path = _find_submission(task_id)
     rows = 0
     sha = ""
+    notes: list[str] = []
     if not path.is_file():
         problems.append(f"工作区里没有 submission.csv（{path}）")
     else:
         data = path.read_bytes()
         sha = hashlib.sha256(data).hexdigest()
-        rows = max(0, len(data.decode("utf-8", "replace").strip().splitlines()) - 1)
+        text = data.decode("utf-8", "replace")
+        rows = max(0, len(text.strip().splitlines()) - 1)
         if rows <= 0:
             problems.append("submission.csv 只有表头，没有数据行")
+        # 列名与标签必须对得上「当前比赛」。这一条以前写死在 Q12 里，换赛题就连挂。
+        try:
+            cur = competitions.current()
+        except competitions.CompetitionError as exc:
+            problems.append(str(exc))
+        else:
+            header = (text.splitlines() or [""])[0].strip()
+            want_id, want_label = str(cur["id_column"]), str(cur["label_column"])
+            if header and header.split(",")[:2] != [want_id, want_label]:
+                problems.append(
+                    f"提交物表头是 `{header}`，但 {cur['competition']} 要 `{want_id},{want_label}`"
+                )
+            # 行数不符只算「提示」，不算「拒绝」：预演（dry_run）里它就是一句提醒，
+            # 真提交时再升级成拒绝。否则每条造小样本的替身测试都会被这条拦住。
+            if cur.get("test_rows") and rows and rows != int(cur["test_rows"]):
+                notes.append(
+                    f"提交物 {rows} 行，{cur['competition']} 的测试集是 {cur['test_rows']} 行"
+                    "（预演允许，真提交会被拒）"
+                )
 
-    return {"ok": not problems, "problems": problems,
+    return {"ok": not problems, "problems": problems, "notes": notes,
             "file": str(path), "rows": rows, "sha256": sha}
 
 
@@ -122,6 +144,10 @@ def submit(
     pre = preflight(task_id)
     if not pre["ok"]:
         raise SubmitError(409, "；".join(pre["problems"]))
+    # 预演是排练：行数对不上照样登记，好让人提前看到问题。
+    # 真提交是花钱：行数不对平台必拒，与其让平台回一句英文，不如这里先拦住。
+    if pre.get("notes") and not dry_run:
+        raise SubmitError(409, "；".join(pre["notes"]))
 
     limit = _int_env("DAILY_SUBMIT_MAX", 1)
     used = db.submissions_today(comp)

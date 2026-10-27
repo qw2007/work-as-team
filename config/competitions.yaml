@@ -1,0 +1,20 @@
+# 每个比赛一行；换赛题改 .env 的 KAGGLE_COMPETITION，不要改代码。
+#
+# 为什么要有这个文件：把「只有某个比赛成立」的常量集中到一处。2026-10-27 换到
+# Spaceship Titanic 时，Q12 只认 0/1 标签、submit 阶段写死要 src/train.py，
+# 结果连挂三次（handoff 第五节第 12 条）。常量写在这里，换赛题只改一处。
+default: titanic
+
+competitions:
+  titanic:
+    id_column: PassengerId
+    label_column: Survived
+    # 提交标签的合法取值。Q12 由这条决定，不写死在命令里。
+    labels: ["0", "1"]
+    test_rows: 418
+
+  spaceship-titanic:
+    id_column: PassengerId
+    label_column: Transported
+    labels: ["True", "False"]
+    test_rows: 4277

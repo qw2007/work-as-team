@@ -561,3 +561,18 @@ curl -sS -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
 
 排错要点：`mcp-wat.py` 的 token 环境变量叫 `WAT_BOT_TOKEN`（patch 里映射自 `BOT_TOKEN`），
 手工在容器里直跑要自己传；没 token 时工具会**报错而不是返回空**——这正是想要的行为。
+## 13. 换赛题（部署级操作，2026-10-28）
+
+所有「某个比赛才成立」的常量在 `config/competitions.yaml`，代码里没有第二个地方读它们。
+
+1. 下载数据到 VPS 的 `/root/<比赛名>/`（`train.csv`/`test.csv`，以及需要时 `sample_submission.csv`）：
+   `kaggle competitions download -c <slug> -p /root/<slug> && cd /root/<slug> && unzip -o '*.zip'`。
+2. 在 `config/competitions.yaml` 确认该比赛已登记（`id_column` / `label_column` / `labels` / `test_rows`）；
+   没登记的先用 `python -c` 读一眼 test.csv 的表头与行数，再补一行。
+3. 改 VPS `.env`：`KAGGLE_COMPETITION=<slug>`、`WORKSPACE_DATA=/root/<slug>`，然后
+   `docker compose up -d --force-recreate app`（env 变了要重建容器，不是 restart）。
+4. 建任务时在简报里写「真数据在 data/（train.csv 891 行…）」，任务沙箱会把 `WORKSPACE_DATA` 挂到 `data/`。
+5. 拉榜回填不用改：`competitions.current()` 读到的 slug 就是 `kaggle competitions submissions -c` 的参数。
+
+验收：`/api/config` 的 `competition.active` 等于新 slug；`preflight` 对新数据不再报「列名不对」；
+真提交回执里的文件名/行数与 `submissions` 表一致。
