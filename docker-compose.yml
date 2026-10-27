@@ -256,9 +256,10 @@ services:
       SELF_BASE_URL: ${SELF_BASE_URL:-http://127.0.0.1:8010}
       # M3.6 聊天模式的闸门。显式列在这里，是因为本文件不用 env_file 兜底——
       # 少一行，容器里就永远读不到默认值以外的数。代码里另有同名默认值
-      # （0.5 USD / 10 秒），这里只是让运维能在 .env 里改。
+      # （0.5 USD / 群聊 5 秒），这里只是让运维能在 .env 里改。
       BOT_CHAT_DAILY_USD: ${BOT_CHAT_DAILY_USD:-0.5}
-      BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-10}
+      # 只拦群聊：白名单私聊不限速（私聊那步已经按 BOT_ALLOWED_QQ 放行过）。
+      BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-5}
       # M3.9 写命令去重窗口（秒）。0 = 关掉。
       BOT_DUP_SECONDS: ${BOT_DUP_SECONDS:-5}
       # M3.11 两级口令：一级口令只在 `.env`，二级口令在 config/bot-triggers.json。

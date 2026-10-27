@@ -1702,6 +1702,34 @@ check(bot_chat.CHAT_TIER in ("planning", "code-strong", "code-cheap", "judge"),
 silent = {"kind": "private", "qq": "42", "group": "", "text": "", "media": True}
 check(bot_chat.reply(silent) == bot_onebot.MEDIA_HINT,
       "只有图能走到聊天这条路时，也在调模型之前就返回提示（redis 都不碰）")
+
+# 限速只拦群：私聊在 allowed() 那步就只放行白名单的人，同一个人跟自己说话不该被计时。
+check(bot_chat.rate_limited("private:42", "private") is False, "白名单私聊不限速")
+check(bot_chat.DEFAULT_RATE_SECONDS == 5, "默认就是 5 秒一条")
+_saved_rate = {k: os.environ.get(k) for k in ("BOT_CHAT_RATE_SECONDS",)}
+os.environ.pop("BOT_CHAT_RATE_SECONDS", None)
+try:
+    check(bot_chat.rate_seconds() == bot_chat.DEFAULT_RATE_SECONDS,
+          "没配就是默认值（别拿容器里的环境变量当默认值——那测的是 .env，不是代码）")
+    os.environ["BOT_CHAT_RATE_SECONDS"] = "abc"
+    check(bot_chat.rate_seconds() == bot_chat.DEFAULT_RATE_SECONDS, "限速写错退回默认，不抛在消息线程里")
+    os.environ["BOT_CHAT_RATE_SECONDS"] = "0"
+    check(bot_chat.rate_limited("group:7", "group") is False, "0 = 关掉群聊限速")
+    os.environ["BOT_CHAT_RATE_SECONDS"] = "5"
+    if bot_chat._client() is not None:
+        _rc = bot_chat._client()
+        _rc.delete(bot_chat._rate_key("group:smoke-rate"))
+        check(bot_chat.rate_limited("group:smoke-rate", "group") is False, "群里第一条放过")
+        check(bot_chat.rate_limited("group:smoke-rate", "group") is True, "群里紧接着第二条拦住")
+        check(bot_chat.rate_limited("private:42", "private") is False,
+              "私聊连发不拦——同一个 key 前缀也不许串到群里")
+        _rc.delete(bot_chat._rate_key("group:smoke-rate"))
+finally:
+    for _k, _v in _saved_rate.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
 print("ok  chat        聊天/命令分流、切块上限、历史拼装、人格与档位都合规（不联网、不花钱）")
 
 # --- 23b. 写命令去重（M3.9） ------------------------------------------------------
@@ -1898,7 +1926,8 @@ try:
 
     bot_chat.brain.ask = _boom
     bot_chat.agent.ask = lambda tier, system, user, **kw: ("兜底", type("C", (), {"cost_usd": 0.0})())
-    # 上一条断言已经把这道 10 秒限速的 key 写进去了；不清掉这条永远测的是限速。
+    # 上一条断言已经把群聊那 5 秒限速的 key 写进去了（私聊不再限速）；
+    # 不清掉这条永远测的是限速。
     _rate_client = bot_chat._client()
     if _rate_client is not None:
         _rate_client.delete(bot_chat._rate_key(bot_chat.chat_key(_brain_ev)))
