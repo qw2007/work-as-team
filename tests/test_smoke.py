@@ -1696,7 +1696,7 @@ check(bot_chat.chat_key({"kind": "private", "qq": "42", "group": ""}) == "privat
 check(bot_chat.chat_key({"kind": "group", "qq": "42", "group": "7"}) == "group:7",
       "群聊的会话 key 是群号——私聊和群聊不共享记忆")
 
-check("omo" in bot_chat.persona(), "人格文件读得到（config/bot-persona.md 是 bind-mount，改完不用重建）")
+check("妲霏雨" in bot_chat.persona(), "人格文件读得到（config/bot-persona.md 是 bind-mount，改完不用重建）")
 check(bot_chat.CHAT_TIER in ("planning", "code-strong", "code-cheap", "judge"),
       "聊天用的是档位名，不是模型名")
 silent = {"kind": "private", "qq": "42", "group": "", "text": "", "media": True}

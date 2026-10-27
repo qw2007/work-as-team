@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""wat 的只读 MCP server：把 app 自己的接口做成 omo 能调的工具。
+"""wat 的只读 MCP server：把 app 自己的接口做成 妲霏雨 能调的工具。
 
 为什么是 MCP 而不是 DSH 插件：同一份 server 将来 worker 阶段里的 agent 也要用，
 插件只服务 brain 一个 profile。这里只做一件事——把 HTTP 接口翻成工具，
 鉴权、裁剪、错误措辞都在这一层，模型那边看不见 token。
+
+五个工具（公开名是 `mcp__wat__<name>`）：health / status / tasks / task / schedules。
+**一个能动手的都没有**——模型喊「帮我停掉」时它手里没有那种工具，这是设计不是遗漏。
 
 传输：stdio（DSH `dsh-mcp-client` 用 `StdioClientTransport` 拉起本进程），
 一行一条 JSON-RPC 2.0。**不要往 stdout 打别的东西**，日志一律走 stderr。
@@ -13,8 +16,8 @@
   WAT_BASE_URL   默认 http://app:8010
   WAT_TIMEOUT    每次 HTTP 的秒数，默认 10
 
-只用标准库：这个文件要能在 brain 镜像（node:22 里额外装 python3？不装）之外的
-任何一台装了 python3 的机器上直接跑，也不该把 app 的依赖拖进来。
+只用标准库：镜像里只补了一个 python3（见 brain/Dockerfile 的 APT_MIRROR），
+不把 app 的依赖拖进来。
 """
 
 from __future__ import annotations
@@ -177,19 +180,19 @@ def tool_schedules() -> str:
 
 TOOLS = [
     {
-        "name": "wat_health",
+        "name": "health",
         "description": "看整站现在健康不健康（数据库、网关、worker、监控线程）。回答「它现在正常吗」之前先查这个。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "run": tool_health,
     },
     {
-        "name": "wat_status",
+        "name": "status",
         "description": "看今天的开销、跑着的任务数、还有哪些没关的告警。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "run": tool_status,
     },
     {
-        "name": "wat_tasks",
+        "name": "tasks",
         "description": "列出最近的任务（编号、标题、阶段、状态、花费、更新时间）和队列深度。",
         "inputSchema": {
             "type": "object",
@@ -200,7 +203,7 @@ TOOLS = [
         "run": lambda limit=10: tool_tasks(limit),
     },
     {
-        "name": "wat_task",
+        "name": "task",
         "description": "看一个任务的详情：阶段、状态、花了多少、卡在哪、最近几条事件、失败的门禁。",
         "inputSchema": {
             "type": "object",
@@ -211,7 +214,7 @@ TOOLS = [
         "run": lambda task_id: tool_task(task_id),
     },
     {
-        "name": "wat_schedules",
+        "name": "schedules",
         "description": "看定时日程：cron、开关、下次什么时候跑。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "run": tool_schedules,

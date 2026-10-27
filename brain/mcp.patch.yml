@@ -1,0 +1,20 @@
+# 只读 MCP server：把 app 的那几个 /api/* 做成 妲霏雨 能自己调的工具。
+#
+# 为什么挂在 patch 层而不是自建 profile：`headless` 是 DSH 自带的 shipped profile，
+# 它不能被 `--from-default-profile` 当目标（会报 "is shipped"），已经存在的 profile
+# 只能用 cordis.patch.yml 往里追行。`brain/entrypoint.sh` 每次启动都把这个文件
+# 复制到 `$DSH_HOME/profiles/headless/cordis.patch.yml`，所以改这里 + 重启容器就生效。
+#
+# 工具公开名是 `mcp__wat__<name>`；`mcp-wat.py` 里的名字故意不再带 wat_ 前缀。
+- insert:
+    - id: mcp-wat
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: wat
+        transport: stdio
+        command: python3
+        args: ['/brain/mcp-wat.py']
+        env:
+          # token 从容器环境拿，不进模型上下文、也不写在仓库里。
+          WAT_BOT_TOKEN: !!js process.env.BOT_TOKEN
+          WAT_BASE_URL: !!js process.env.WAT_BASE_URL || 'http://app:8010'

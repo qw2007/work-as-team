@@ -7,9 +7,27 @@
 
 FROM node:22-bookworm-slim
 
-# 不额外装包：node:22-bookworm-slim 自带 ca-certificates，够打 DeepSeek 的 HTTPS。
-# 别在这里加 git/curl —— 在国内 VPS 上一次 apt-get update 能等到天荒地老，
-# 而这一层本来一个包都不用。
+# 唯一要装的系统包是 python3：`brain/mcp-wat.py` 是纯标准库的 MCP server，
+# 由 dsh-mcp-client 以 stdio 起一个 `python3` 进程来跑。
+#
+# 为什么原先一个包都不装、现在装：装包要过 apt，而国内 VPS 上默认的 deb.debian.org
+# 一次 `apt-get update` 能等到天荒地老（实测卡过 13 分钟）。所以留一个 APT_MIRROR 开关：
+#   docker compose --profile bot build \
+#     --build-arg APT_MIRROR=mirrors.cloud.aliyuncs.com \
+#     --build-arg NPM_REGISTRY=https://registry.npmmirror.com brain
+# 阿里云 ECS 用内网镜像 `mirrors.cloud.aliyuncs.com`（走内网、不花钱）；别的机器用
+# `mirrors.aliyun.com` 或 `mirrors.tuna.tsinghua.edu.cn`。留空 = 官方源。
+ARG APT_MIRROR=
+RUN if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list 2>/dev/null || true; \
+    fi \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends python3 \
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -V
 
 ARG DSH_VERSION=0.2.0-rc.2
 # 国内机器拉 npmjs 很慢时，用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。

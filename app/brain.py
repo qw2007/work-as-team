@@ -1,4 +1,4 @@
-"""omo 的大脑：一个跑着 DSH headless 的 sidecar，替掉 app 内那个单轮接口。
+"""妲霏雨 的大脑：一个跑着 DSH headless 的 sidecar，替掉 app 内那个单轮接口。
 
 为什么是一个 HTTP 客户端而不是把 DSH 拉进进程：DSH 是 Node 程序，app 是 Python。
 这一层只做「发一句话、收一段话」，会话、记忆、工具全在对面。
