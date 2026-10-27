@@ -5,11 +5,15 @@
 // 这里只做五件事：串行、注入时间、解析 final.text、记流水与 usage、每天整理一次记忆。
 //
 // 两个端点：`POST /ask`（聊天，带会话编号）与 `POST /digest`（记忆整理，不带会话）。
+// 加第三个：`POST /image`（app 把 QQ 里的图传进来落盘，返回路径，模型自己 read_image 看）。
+// 图片为什么要经这里转一趟：app 容器里没有 `./brain` 这个挂载，它写不进 `inbox/`；
+// 而 base64 走内网 HTTP 只在有图时发生，比给 app 多挂一个可写目录划算。
 // 不做的：不做鉴权（只在 compose 内网）、不做重试循环（失败就如实回 error）、
 // 不把 sessionId 回给调用方（会话编号是内部状态，泄漏出去没好处）。
 
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -22,6 +26,19 @@ const TIMEOUT_MS = Number(process.env.BRAIN_TIMEOUT_MS || 90000);
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 4000;
 const SESSIONS = path.join(DSH_HOME, 'bot-sessions.json');
+
+// 图片：只收 `read_image` 认的四种；上限 8 MB——手机原图通常 2–4 MB，
+// 再大就不是「看一眼」而是「搬文件」了，那种应该走文件那条路。
+const INBOX = path.join(ROOT, 'inbox');
+const MAX_IMAGE = 8 * 1024 * 1024;
+const MAX_IMAGE_BODY = Math.ceil((MAX_IMAGE * 4) / 3) + 4096;
+const IMAGE_MAGIC = {
+  png: [0x89, 0x50, 0x4e, 0x47],
+  jpg: [0xff, 0xd8, 0xff],
+  jpeg: [0xff, 0xd8, 0xff],
+  webp: [0x52, 0x49, 0x46, 0x46],
+  gif: [0x47, 0x49, 0x46, 0x38],
+};
 
 const started = Date.now();
 const chains = new Map(); // chat -> Promise，保证同一个人的消息不乱序
@@ -182,22 +199,45 @@ async function digest() {
   return runDsh(DIGEST_TASK, null);
 }
 
-function readBody(req) {
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
-    let raw = '';
+    const chunks = [];
     req.on('data', (buf) => {
       size += buf.length;
-      if (size > MAX_BODY) {
+      if (size > limit) {
         reject(new Error('body 太大'));
         req.destroy();
         return;
       }
-      raw += buf.toString('utf8');
+      chunks.push(buf);
     });
-    req.on('end', () => resolve(raw));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+function imageExt(name) {
+  const ext = String(name || '')
+    .toLowerCase()
+    .replace(/^.*\./, '');
+  return IMAGE_MAGIC[ext] ? ext : '';
+}
+
+async function saveImage(payload) {
+  const ext = imageExt(payload.name) || imageExt(payload.ext);
+  if (!ext) throw new Error('只收 png/jpg/jpeg/webp/gif');
+  const data = Buffer.from(String(payload.data || ''), 'base64');
+  if (!data.length) throw new Error('图片是空的');
+  if (data.length > MAX_IMAGE) throw new Error(`图片太大（${data.length} 字节，上限 ${MAX_IMAGE}）`);
+  const magic = IMAGE_MAGIC[ext];
+  if (!magic.every((byte, i) => data[i] === byte)) throw new Error('文件头不像图片，拒收');
+  await mkdir(INBOX, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const name = `${stamp}-${randomBytes(4).toString('hex')}.${ext}`;
+  const target = path.join(INBOX, name);
+  await writeFile(target, data);
+  return { path: target, bytes: data.length };
 }
 
 const server = createServer(async (req, res) => {
@@ -229,7 +269,21 @@ const server = createServer(async (req, res) => {
       });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask 与 /digest' });
+  if (req.method === 'POST' && req.url === '/image') {
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req, MAX_IMAGE_BODY)) || '{}');
+    } catch (exc) {
+      return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+    }
+    try {
+      const saved = await saveImage(payload);
+      return send(200, { ok: true, path: saved.path, bytes: saved.bytes });
+    } catch (exc) {
+      return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest 与 /image' });
 
   let payload;
   try {

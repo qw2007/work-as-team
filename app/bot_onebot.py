@@ -41,7 +41,7 @@ HELP = (
 )
 
 MEDIA_HINT = (
-    "我只会看文字：图片、语音、文件、表情都不认（也下载不了）。\n"
+    "我只会看文字和图片：语音、文件、表情都不认（也下载不了）。\n"
     "要看系统状态发 /help；想聊天就直接打字。"
 )
 
@@ -87,8 +87,28 @@ def parse_event(event: dict) -> dict | None:
         "text": text.strip(),
         "at_bot": at_bot,
         "media": _has_media(message),
+        "images": _images(message),
         "message_id": event.get("message_id"),
     }
+
+
+def _images(message) -> list[dict]:
+    """把消息里的 `image` 段挑出来（M3.13）。
+
+    只取两个字段：`file`（NapCat 给的文件名，扩展名就藏在这里）和 `url`（CDN 直链）。
+    真正取图的事在 `app/bot_media.py`，这里保持纯函数——冒烟才能不联网地测它。
+    """
+    if not isinstance(message, list):
+        return []
+    found = []
+    for seg in message:
+        if not isinstance(seg, dict) or seg.get("type") != "image":
+            continue
+        data = seg.get("data") or {}
+        if isinstance(data, dict):
+            found.append({"file": str(data.get("file") or ""),
+                          "url": str(data.get("url") or "")})
+    return found
 
 
 def _has_media(message) -> bool:
@@ -201,10 +221,12 @@ def _brief(payload, limit: int = 70) -> str:
 
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
-    if not ev["text"] and ev.get("media"):
-        # 进到这里说明消息里只有图/语音/文件，一个字都没有。原样返回 HELP 会被当成
+    if not ev["text"] and ev.get("media") and not ev.get("images"):
+        # 进到这里说明消息里只有语音/文件/表情，一个字都没有。原样返回 HELP 会被当成
         # 「你没听懂」；更糟的是以前它会被当成聊天（空字符串）去调一次模型——白花钱
         # 还答非所问。发一句说清楚的提示，比沉默强：沉默看起来像 bot 挂了。
+        # 注意 `images` 要在外面：图片从 M3.13 起是真能看的（见 bot_media），
+        # 所以"有图没字"不再落到这句提示上。
         return MEDIA_HINT
 
     cmd, args = parse_command(ev["text"])

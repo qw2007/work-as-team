@@ -2067,6 +2067,89 @@ for _k, _v in _saved_pro.items():
 print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务")
 
 
+# ---------------------------------------------------------------- 送图（M3.13）
+print("== 送图 ==")
+
+from app import bot_media  # noqa: E402
+
+# 一张 64×64 的 PNG 头部就够：`check()` 只认文件头，不解码像素。
+_png_head = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+check(bot_media.ext_of("abc.PNG") == "png", "ext_of 认大写扩展名")
+check(bot_media.ext_of("http://x/a.jpg?x=1") == "jpg", "ext_of 会剥掉 query")
+check(bot_media.ext_of("a.exe") == "", "ext_of 白名单外返回空串，不猜")
+check(bot_media.ext_of("noext") == "", "ext_of 没有扩展名也是空串")
+check(bot_media.looks_like_image(_png_head, "png"), "文件头对得上")
+check(not bot_media.looks_like_image(b"GIF89a", "png"), "扩展名说 png、内容不是 png，判假")
+check(bot_media.check(_png_head, "png") == "", "正常的图可以收")
+check("只收" in bot_media.check(_png_head, "bmp"), "不认识的格式说清只收哪几种")
+check("空的" in bot_media.check(b"", "png"), "空内容被挡")
+check("文件头" in bot_media.check(b"MZ\x90\x00" + b"\x00" * 8, "png"), "改名的可执行文件被挡")
+check("太大" in bot_media.check(_png_head + b"\x00" * bot_media.MAX_IMAGE, "png"), "超上限被挡")
+
+# prepare()：拿假 fetch / 假 to_brain 跑，不联网也不写盘。
+_media_calls = {"fetched": [], "sent": []}
+_real_fetch, _real_to_brain = bot_media.fetch, bot_media.to_brain
+bot_media.fetch = lambda url: (_media_calls["fetched"].append(url), _png_head)[1]
+bot_media.to_brain = lambda name, data: (_media_calls["sent"].append(name),
+                                         "/brain/inbox/fake.png")[1]
+try:
+    _img_ev = {"kind": "private", "qq": "100000000", "group": "", "text": "",
+               "media": True,
+               "images": [{"file": "abc.png", "url": "http://cdn/abc.png"}]}
+    _hint = bot_media.prepare(_img_ev)
+    check("/brain/inbox/fake.png" in _hint, "prepare 把落盘路径写进那句话")
+    check("read_image" in _hint, "那句话告诉模型用 read_image 去看")
+    check(_media_calls["sent"] == ["abc.png"], "送到 brain 的是原文件名")
+
+    # 取图失败不许抛：一张图没拿到，整条消息还得能回话。
+    bot_media.fetch = lambda url: (_ for _ in ()).throw(RuntimeError("Connection refused"))
+    _bad = bot_media.prepare(_img_ev)
+    check("没取到" in _bad and "Connection refused" in _bad, "取图失败降级成一句话，带原始错误")
+    check("read_image" not in _bad, "没取到就别让模型去 read_image")
+    check(bot_media.prepare({"images": []}) == "", "没有图就没有那句话")
+
+    # 只有图、没有文字：不再回「我只会看文字」，而是让模型去看。
+    bot_media.fetch = lambda url: _png_head
+    _only_img = dict(_img_ev)
+    _only_img["text"] = bot_media.prepare(_only_img)
+    check(bot_onebot.is_command(_only_img["text"]) is False, "带图片说明的消息不会被当成命令")
+
+    # 这里把大脑换成假的：断言要的是「纯图消息会不会进聊天」，不是真调模型。
+    _real_brain_ask = bot_chat.brain.ask
+    bot_chat.brain.ask = lambda chat, text: {"reply": "看图了", "ms": 1, "usage": {}}
+    try:
+        check(bot_chat.reply({"kind": "private", "qq": "900000002", "group": "",
+                              "text": "", "media": True,
+                              "images": [{"file": "a.png", "url": "http://cdn/a.png"}]})
+              == "看图了",
+              "纯图消息不走「我只会看文字」，而是进聊天让模型看图")
+    finally:
+        bot_chat.brain.ask = _real_brain_ask
+
+    check(bot_onebot.MEDIA_HINT.startswith("我只会看文字和图片"), "提示文案承认自己会看图")
+    check(bot_onebot.answer({"text": "", "media": True, "images": [{"file": "a.png"}],
+                             "kind": "group", "qq": "", "group": "42",
+                             "readonly": False},
+                            None, actor="wang.qian") == bot_onebot.MEDIA_HINT,
+          "群里的纯图消息仍然只回一句提示（群聊不回话是刻意的）")
+finally:
+    bot_media.fetch, bot_media.to_brain = _real_fetch, _real_to_brain
+
+# 事件解析要留住 image 段的 url —— 拿不到 url 就没法取图。
+_ev_img = bot_onebot.parse_event({
+    "post_type": "message", "message_type": "private", "user_id": 100000000,
+    "message_id": 9, "message": [{"type": "image",
+                                  "data": {"file": "x.png", "url": "http://cdn/x.png"}}],
+    "sender": {"nickname": "王谦"},
+})
+check(_ev_img is not None and _ev_img["images"] == [{"file": "x.png", "url": "http://cdn/x.png"}],
+      "parse_event 留住 image 段的 file 与 url")
+check(_ev_img["media"] is True, "有图也算 media")
+check(_ev_img["text"] == "", "图不带文字时 text 是空的")
+
+print("ok  media        图片通道：格式与大小把关、取不到降级成一句话、纯图消息进聊天（不联网、不写盘）")
+
+
 
 
 
