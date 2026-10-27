@@ -145,6 +145,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 | `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
 | 云主机停机再开机后 SSH 报 `Connection refused`，`121.196.147.220:22` 打不通 | 阿里云**非弹性公网 IP 会变**（这次从 `.220` 变成 `.194`），不是 sshd 坏了 | 先看控制台「公网 IP」，再更新本地 `known_hosts` / 隧道命令；想固定就转弹性公网 IP |
 | 加了登录后本机浏览器一直 401/503，或容器反复重启、`exec` 报 exit 137 | ①经 docker 端口映射的请求 `client.host` 是网桥地址，**不算回环**，要先登录；②`.env` 没 `WEB_PASSWORD` 时登录页回 503；③装 `python-multipart` 之前，导入 `app/main.py` 就抛 `RuntimeError: Form data requires "python-multipart"`，容器表现为不停重启（exit 137 是重启后 exec 被杀，不是 OOM） | 从 `.env.example` 的 M0 段填 `WEB_PASSWORD`（或 `WEB_PASSWORD_HASH`）与 `SECRET_KEY`；`requirements.txt` 已加 `python-multipart`，改依赖后要 `docker compose build app` |
+| 新加了 `app/xxx.py`，`build` 打印 `Built`、`ps` 是 `Up (healthy)`，容器里却 `ModuleNotFoundError` | **BuildKit 把 `COPY app ./app` 判成 CACHED**（构建上下文快照和磁盘不一致）。镜像是「刚构建的」但内容是老的，四个绿勾里没有一个会报警 | `docker compose build --no-cache app` 重建；**部署后的第一件事是问容器有没有那个东西**（`docker compose exec -T app python -c "import app.xxx"`），不是问 compose 起没起来 |
 | Docker VM 突然只有 4 vCPU / 7.76 GiB（原本 15 GiB） | 2026-10-22 为了模拟 4C8G 目标机，把 `%UserProfile%\.wslconfig` 写成 `[wsl2] memory=8GB processors=4 swap=2GB`，重启 Docker 后生效 | 要恢复就删掉或改成 `memory=15GB`；建议先保持 8 GiB，它更接近目标机（实测数据见第五节第 8 条） |
 
 还有两条**不是环境问题、但每次都会浪费半小时**的：
@@ -613,8 +614,24 @@ eason；已在清单里改掉。
     `docker pull docker.m.daocloud.io/library/node:22-bookworm-slim` 再 `docker tag` 成本地名；
     npm 走 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。**别在 Dockerfile 里 apt-get**：
     实测一次 `apt-get update` 卡了 13 分钟（node:22-bookworm-slim 自带 ca-certificates，一个包都不用装）。
-  - 还没做：主动说话（`BOT_PROACTIVE_DAILY=10` 已定数没实现）、每天 04:00 归纳记忆的 cron、
-    记忆回传脚本（brain 在 VPS 上写的是工作树里的未提交改动，要 `scp` 回本地再 commit）。
+  - 记忆不是只读的：让它「记住一件事」它会真写文件——实测一句「我喝咖啡只喝冰美式，不加糖」
+    之后 `brain/memory/people/100000000.md` 多出 `- 喝的（2026-10-27）：咖啡只喝冰美式，不加糖。`。
+    所以「记得住」靠两层：DSH 会话（多轮上下文、删卷就没）＋ 记忆文件（跨会话、进 git）。
+  - 每天 04:00 归纳：`brain/server.mjs` 的 `POST /digest`（`b82cc14`）让大脑读 journal 全部、
+    只把以后用得上的搬进 `facts/people/state`（自带 `DIGEST ok` 收尾），宿主 cron
+    `/etc/cron.d/wat-brain-digest` 一条 `curl -sS -m 900 -X POST http://127.0.0.1:8088/digest`。
+    实测一次 55.6s、cacheRead 222k，产出的记忆质量可用（把寒暄、猜菜名、单次自检都过滤掉了）。
+    **改了 `server.mjs` 要 `docker compose --profile bot restart brain`**——`up -d` 不会重载
+    bind-mount 里的新代码（`/health` 的 `uptime_s` 不归零就是还在跑老的）。
+  - 主动说话：`app/proactive.py`（`e13357b`）。只有一类触发——**任务落地**（`done`/`failed`，
+    水位之后的新任务），搭监控线程那趟车每轮 `tick()` 一次；第一次运行只记水位、不补发历史。
+    告警不做（`notify` 已经推过一次，重复就是一条消息响两次）；定时问候和「追问」都不做
+    （没有承诺账本，主动想起来就是编）。三道闸：`BOT_PROACTIVE_DAILY=10`、北京时间 22:00–08:00
+    不说、`/mute` 一直闭嘴直到 `/unmute`（这两个算写命令：只读群开不了口，也走 5 秒去重）。
+    润色走大脑，大脑挂了退回一句陈述事实的话，大脑回「。」就真不说。实测：把水位退一格后
+    `tick()` 发出「哎，39 号那个 Kaggle 真提交冒烟跑完了，才花五分钱，跟你说一声。」
+  - 还没做：记忆回传还是手工 `scp -r root@<vps>:/root/work-as-team/brain/memory/* brain/memory/`
+    再 commit（§12 有命令），没脚本化。
 - **`NAPCAT_API_URL`/`BOT_TOKEN` 写在 `.env`，轮换走脚本**：`scripts/rotate-token.sh`
   （`45ea3ff`，2026-10-26 真跑过，全过程见 `docs/runbook-token-rotation.md`）。做不到零重启：
   两个值都在 NapCat 的 `onebot11_100000001.json` 里、它只在启动时读，`.env` 也是进程启动时读。
@@ -626,7 +643,7 @@ eason；已在清单里改掉。
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | 「读 `target-agentification` 开工」（开工第一步是改规格 §13 的说明，不是改 `app/`） |
-| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已开工并跑通第一步（M3.12）**：记忆、会话、灰度、降级都在了。剩下主动说话、每日归纳、记忆回传 |
+| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通三步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话都在了。只剩记忆回传脚本化 |
 
 **两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）
 写在 `target-bot-brain.md` 的开头，改决定就改那一段。

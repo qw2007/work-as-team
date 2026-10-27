@@ -486,3 +486,39 @@ docker compose up -d app
 scp -r root@<vps>:/root/work-as-team/brain/memory ./brain/
 git add brain && git commit -m "memory: <日期>"
 ```
+
+### 13.1 每天 04:00 归纳（cron 与「up -d 不重载代码」）
+
+宿主 `/etc/cron.d/wat-brain-digest` 一条就够（`curl` 的 `-m 900`：一次归纳实测 55 秒，
+但大脑卡住时不该把 cron 一起拖死）：
+
+```bash
+0 4 * * * root curl -sS -m 900 -X POST http://127.0.0.1:8088/digest >> /var/log/wat-brain-digest.log 2>&1
+```
+
+**改了 `brain/server.mjs` 必须 `docker compose --profile bot restart brain`**：这个文件是
+bind-mount 进容器的，`up -d` 认为「配置没变」不会重建，于是你面对的还是老进程。判断方法：
+`curl -s localhost:8088/health` 里的 `uptime_s` 没有归零就是没重载（当初就是它 247 秒不动
+告诉我「新端点没生效」，然后 `POST /digest` 回了一句 `{"ok":false,"detail":"只有 /ask"}`）。
+
+### 13.2 主动说话（M3.12 第四步）
+
+只有一类触发：任务落地（`done`/`failed`）。它搭监控线程那趟车，每 5 分钟 `tick()` 一次，
+所以一条「任务跑完了」最多晚一轮（`MONITOR_INTERVAL`）。变量：
+
+```bash
+BOT_PROACTIVE_DAILY=10    # 一天最多几条，0 = 关掉（compose 里显式传，不需要改容器）
+/mute /unmute             # 私聊发这两个，算写命令，需要先解锁（两级口令）
+```
+
+判断它有没有在说：`docker compose logs --since 10m napcat | grep '发送 ->'`。要手工试一条，
+把水位退一格再跑一次 `tick()`（水位 key 是 `wat:bot:seen:task`）：
+
+```bash
+docker compose exec -T -e PYTHONPATH=/srv app python -c "
+from app import bot_chat, proactive
+bot_chat._client().set(proactive.SEEN_TASK_KEY, 38)
+print(proactive.tick())"
+```
+
+注意 `22:00–08:00`（北京时间）它一定不说话，`blocked()` 会告诉你现在卡在哪条闸上。
