@@ -270,6 +270,8 @@ services:
       # 这一行清空再 up -d app（见 docs/target-bot-brain.md 的降级路径）。
       BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
       BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
+      # 主动说话：一天最多几条（2–18 之间调）。0 = 关掉；`/mute` 也能关。
+      BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-10}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。

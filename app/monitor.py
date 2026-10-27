@@ -37,7 +37,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import db, keys, notify
+from . import db, keys, notify, proactive
 
 log = logging.getLogger("uvicorn.error")
 
@@ -319,6 +319,13 @@ class Monitor:
             except Exception as exc:  # noqa: BLE001 —— 一次扫描失败不该让线程退出
                 self.last_error = f"{type(exc).__name__}: {exc}"
                 log.warning("监控这一轮失败：%s", self.last_error)
+            # 主动说话搭这趟车：它要知道「有没有任务刚落地」，而这里本来就是
+            # 每轮扫一遍任务的地方。单独 try：说一句话失败不该算「监控坏了」，
+            # 更不能让监控线程退出。
+            try:
+                proactive.tick()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("主动说话这一轮失败：%s: %s", type(exc).__name__, exc)
             self._stop.wait(self._interval)
 
     def scan(self) -> dict:
