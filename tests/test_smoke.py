@@ -1909,6 +1909,85 @@ for _k, _v in _saved_brain.items():
 print("ok  brain        接没接说得清、接了就用它、它挂了退回老路（不联网、不花钱）")
 
 
+# --- 23f. 主动说话（M3.12）：一天几条、夜里不说、没配号就不发 -------------------------
+print("== 主动说话（M3.12） ==")
+from datetime import datetime as _pdt, timedelta as _ptd, timezone as _ptz  # noqa: E402
+
+from app import proactive  # noqa: E402
+_cst = _ptz(_ptd(hours=8))
+_saved_pro = {k: os.environ.get(k) for k in
+              ("BOT_PROACTIVE_DAILY", "BOT_ALLOWED_QQ", "NAPCAT_API_URL", "NAPCAT_TOKEN")}
+for _k in _saved_pro:
+    os.environ.pop(_k, None)
+
+check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "没配就是默认 10 条")
+os.environ["BOT_PROACTIVE_DAILY"] = "abc"
+check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "写错退回默认，别在监控线程里抛")
+os.environ["BOT_PROACTIVE_DAILY"] = "0"
+check("BOT_PROACTIVE_DAILY=0" in proactive.blocked(_pdt(2026, 10, 27, 12, 0, tzinfo=_cst)),
+      "0 = 关掉，且说清是被谁关的")
+os.environ["BOT_PROACTIVE_DAILY"] = "10"
+
+check(proactive.quiet(_pdt(2026, 10, 27, 22, 0, tzinfo=_cst)) is True, "22:00 起不说")
+check(proactive.quiet(_pdt(2026, 10, 27, 7, 59, tzinfo=_cst)) is True, "8 点前也不说")
+check(proactive.quiet(_pdt(2026, 10, 27, 8, 0, tzinfo=_cst)) is False, "8 点整开口")
+check(proactive.quiet(_pdt(2026, 10, 27, 14, 0, tzinfo=_ptz(_ptd(hours=0)))) is False,
+      "按北京时间判断，跟传入的时区无关（UTC 14 点 = 北京 22 点，这条要 False 才对）")
+check(proactive.quiet(_pdt(2026, 10, 27, 15, 0, tzinfo=_ptz(_ptd(hours=0)))) is True,
+      "UTC 15 点 = 北京 23 点，这时候不该说话")
+
+_got = proactive.announce("跑完", {"id": 7, "title": "演示", "status": "done"})
+check(_got["sent"] is False and "BOT_ALLOWED_QQ" in _got["detail"],
+      "没配推给谁就不发——别往虚空里喊")
+
+if bot_chat._client() is not None:
+    os.environ["BOT_ALLOWED_QQ"] = "100000000"
+    os.environ["NAPCAT_API_URL"] = "http://127.0.0.1:9"  # 故意连不上：要的是「试过」，不是真发
+    check(proactive.set_muted(True) is True and proactive.muted() is True, "静音开关写得进去")
+    check("静音" in proactive.blocked(_pdt(2026, 10, 27, 12, 0, tzinfo=_cst)),
+          "静音时 blocked 说清是静音，不是「今天说够了」")
+    check(proactive.set_muted(False) is True and proactive.muted() is False, "取消静音也生效")
+
+    # tick 第一次只记水位、不补发历史；第二次才把「刚落地的」说出去。
+    # 把真 key 存起来再还原：冒烟不该改掉生产上「已经说到哪一条」的水位。
+    _client = bot_chat._client()
+    _old_seen = _client.get(proactive.SEEN_TASK_KEY)
+    _tasks = [{"id": 901, "title": "冒烟任务", "status": "done", "spent_usd": 0.0,
+               "updated_at": "2026-10-27T12:00:00"}]
+    _orig_recent, _orig_announce = proactive.db.recent_tasks, proactive.announce
+    _said = []
+    try:
+        _client.delete(proactive.SEEN_TASK_KEY)
+        proactive.db.recent_tasks = lambda limit=10: list(_tasks)
+        proactive.announce = lambda kind, task: _said.append((kind, task["id"])) or {"sent": True}
+        check(proactive.tick()["sent"] == 0, "第一次扫只记水位，不把历史任务一口气补发")
+        proactive.db.recent_tasks = lambda limit=10: list(_tasks) + [
+            {"id": 902, "title": "新任务", "status": "done", "spent_usd": 0.0,
+             "updated_at": "2026-10-27T12:05:00"}]
+        _tick = proactive.tick()
+        check(_tick["sent"] == 1 and _said == [("跑完", 902)],
+              "只把水位之后那条说出去，已经说过的不重复")
+        proactive.db.recent_tasks = lambda limit=10: list(_tasks) + [
+            {"id": 902, "title": "新任务", "status": "running", "spent_usd": 0.0,
+             "updated_at": "2026-10-27T12:06:00"}]
+        check(proactive.tick()["sent"] == 0, "还没跑完的任务不说话（说了就是催）")
+    finally:
+        proactive.db.recent_tasks = _orig_recent
+        proactive.announce = _orig_announce
+        if _old_seen is None:
+            _client.delete(proactive.SEEN_TASK_KEY)
+        else:
+            _client.set(proactive.SEEN_TASK_KEY, _old_seen)
+    os.environ.pop("NAPCAT_API_URL", None)
+
+for _k, _v in _saved_pro.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务")
+
+
 
 
 

@@ -34,6 +34,7 @@ HELP = (
     "/kill <id> [理由] 急停一个任务\n"
     "/resume <id> 撤销指向该任务的急停\n"
     "/schedules 日程列表\n"
+    "/mute 别再主动说话（/unmute 恢复）\n"
     "/reset 忘掉之前的对话\n"
     "\n"
     "不带 / 直接说话就是聊天。"
@@ -46,7 +47,7 @@ MEDIA_HINT = (
 
 # 会改系统状态的命令。两处都用它：群分权（M3.10）拦它们，写命令去重（M3.9）
 # 也只拦它们。放在这里而不是各写一份，是因为「哪几条算写」正是两份清单会漂移的地方。
-WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume"})
+WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute"})
 
 READONLY_HINT = "这个群只能看，不能批也不能停。要动手请私聊我。"
 
@@ -62,6 +63,8 @@ ALIASES = {
     "急停": "kill", "kill": "kill", "停": "kill",
     "恢复": "resume", "resume": "resume",
     "日程": "schedules", "schedules": "schedules", "schedule": "schedules",
+    "静音": "mute", "mute": "mute", "别说话": "mute",
+    "取消静音": "unmute", "unmute": "unmute", "解除静音": "unmute",
     "reset": "reset", "清空对话": "reset", "重置对话": "reset",
     "help": "help", "帮助": "help",
 }
@@ -361,6 +364,14 @@ def answer(ev: dict, api, *, actor: str) -> str:
             lines.append(f"#{r.get('id')} {r.get('name')} · {state} · 下次 {nxt}"
                          f" · {r.get('describe') or r.get('expr')}")
         return "\n".join(lines)
+
+    if cmd in ("mute", "unmute"):
+        # 延迟导入：proactive 要 import 本模块（它用 send），模块级互相 import 会成环。
+        from . import proactive
+
+        if proactive.set_muted(cmd == "mute"):
+            return "好，我不主动说话了。有事你叫我。" if cmd == "mute" else "行，有事我会说一声。"
+        return "静音开关没写进去（Redis 没连上），我还会说话。"
 
     return HELP
 
