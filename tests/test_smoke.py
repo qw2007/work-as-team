@@ -2481,7 +2481,7 @@ check(db.set_submission_scores({99999999: 0.5}) == 0, "回填只动对得上的�
 target.unlink()  # 故意只留 reports/ 那份，验证查找顺序不是死认根目录
 alt = target.parent / "reports" / "submission.csv"
 alt.parent.mkdir(parents=True, exist_ok=True)
-alt.write_text("PassengerId,Survived\n1,0\n2,1\n", encoding="utf-8")
+alt.write_text(_header + "\n" + "\n".join(_body.splitlines()[:2]) + "\n", encoding="utf-8")
 pre = submitmod.preflight(sid)
 check(pre["ok"] and pre["rows"] == 2, f"reports/ 下的 submission.csv 也认：{pre['problems'] or pre['file']}")
 check(pre["file"].endswith("reports/submission.csv"), f"找到的是 reports/ 那份：{pre['file']}")
