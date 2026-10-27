@@ -70,7 +70,9 @@ stages:
     accept: 不看排行榜，CV 稳定性与误差分布有数字
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/kaggle/04-evaluate.md
-    workspace: {rw: [docs], ro: [src]}
+    # `reports` 必须挂进来：阶段 3 的 Q10 读数落在 `reports/gates/experiment-*.log`，
+    # 不挂它，模型看不到任何数字，只能整页写「未验证」——任务 #61 就是这么被判失败的。
+    workspace: {rw: [docs], ro: [src, data, reports]}
   - id: eng
     name: 工程化
     tier: code-cheap

@@ -953,6 +953,8 @@ check(q10["applies"] == ["data"],
       "Q10 的 applies 只能是 data：没数据时要记「不适用」，不能记「失败」")
 check("data" in (exp.get("workspace") or {}).get("ro", []),
       "实验阶段要把 data/ 以只读挂进去，否则实验脚本读不到训练数据")
+check("reports" in (kt["stages"][3].get("workspace") or {}).get("ro", []),
+      "验证阶段必须能读 reports/（Q10 读数落在 reports/gates/），否则模型只能写「未验证」")
 for stage, replaced in (("experiment", "prototype"), ("evaluate", "dev"), ("submit", "deliver")):
     got = next(s for s in kt["stages"] if s["id"] == stage)
     check(got.get("replaces") == [replaced],
