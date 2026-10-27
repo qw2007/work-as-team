@@ -95,5 +95,7 @@ stages:
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/kaggle/06-submit.md
     review: prompts/kaggle/07-review-kaggle.md
-    workspace: {rw: [deploy, scripts, reports, docs], ro: [src, data]}
+    # src 要给写权限：Q11 跑 `src/train.py` 生成提交物，而 train.py 是模型在提交阶段写的。
+    # 任务 #83 实测：src 只读时模型写不出 train.py，Q11 两轮 `No module named src.train` 后任务失败。
+    workspace: {rw: [deploy, scripts, src, reports, docs], ro: [data]}
     approve: HG5

@@ -939,6 +939,10 @@ check("-ll" in next(g for g in gate_doc["gates"] if g["id"] == "Q6")["command"],
 
 check(kt["stages"][5]["gates"] == ["Q11", "Q12", "no-lb-read", "Q8"],
       "提交阶段必须由门禁生成提交物（Q11）并校验形状（Q12），再扫一次泄漏、过一遍评审")
+check("src" in (kt["stages"][5].get("workspace") or {}).get("rw", []),
+      "提交阶段要能写 src/：Q11 跑的是 src/train.py，而它是这个阶段写的（否则 Q11 两轮 No module named src.train）")
+check("True" in " ".join(next(g for g in gate_doc["gates"] if g["id"] == "Q12")["command"]),
+      "Q12 要认 True/False：spaceship-titanic 的标签就是 True/False，只认 0/1 会让换赛题直接失败")
 check("data" in (kt["stages"][5].get("workspace") or {}).get("ro", []),
       "提交阶段要把 data/ 以只读挂进去，否则 Q11 跑 src/train.py 时读不到训练数据")
 q11 = next(g for g in gate_doc["gates"] if g["id"] == "Q11")
