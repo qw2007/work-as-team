@@ -2156,8 +2156,14 @@ _tool_io = contract.StageIO(task_id=0, stage="dev", inputs={"title": "工具", "
 _seen: list[dict] = []
 
 
+_steps = {"used": 0}
+
+
 def _fake_post(tier, messages, max_tokens=agent.MAX_TOKENS, *, api_key=None, tools=None):
-    if tools:
+    # 只演「看一眼 → 交付」两段：如果每轮都要工具，循环会一直转到轮次用尽，
+    # 那时测到的就不是「用一次工具」而是「用完上限」，两件事要分开测。
+    if tools and _steps["used"] == 0:
+        _steps["used"] = 1
         _tool_call = {
             "id": "call_1",
             "type": "function",
@@ -2302,6 +2308,10 @@ db.add_gate_run(task_id=sid, run_id=None, stage="submit", gate="Q12",
                 kind="command", result="pass")
 
 saved = {k: os.environ.get(k) for k in ("SUBMIT_ENABLED", "DAILY_SUBMIT_MAX", "SUBMIT_CMD")}
+# 今天已经真交过几次要**先量一次**，不能假设是 0：这条链上真会出现人工提交
+# （2026-10-27 13:54 就有一条 D18-manual）。假设是 0 的冒烟会在那天开始红，
+# 而红的原因和被测代码毫无关系——这种测试最后只会被人加 skip 跳过。
+base_today = db.submissions_today(submitmod.competition())
 try:
     os.environ.pop("SUBMIT_ENABLED", None)
     row = submitmod.submit(sid, actor="smoke", reason="开关关着也要能预演", dry_run=True)
@@ -2314,10 +2324,12 @@ try:
 
     os.environ["SUBMIT_ENABLED"] = "1"
     os.environ.pop("SUBMIT_CMD", None)
-    os.environ["DAILY_SUBMIT_MAX"] = "1"
+    # 配额留出「今天已有的份 + 1」：这条断言要证明的是 dry_run 不占额度，
+    # 不是「今天必须一条没交过」。
+    os.environ["DAILY_SUBMIT_MAX"] = str(base_today + 1)
     row = submitmod.submit(sid, actor="smoke", reason="冒烟预演", dry_run=True)
     check(row["status"] == "dry_run", f"dry_run 只登记：{row['status']}")
-    check(db.submissions_today(submitmod.competition()) == 0,
+    check(db.submissions_today(submitmod.competition()) == base_today,
           "dry_run 不占日配额（否则预演会把真交的额度用掉）")
     row = submitmod.submit(sid, actor="smoke", reason="冒烟：没配上传命令", dry_run=False)
     check(row["status"] in ("dry_run", "failed"),
