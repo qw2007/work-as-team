@@ -133,7 +133,11 @@ gates:
     name: 提交物形状
     kind: command
     box: Q10
-    # 只断言一眼可见的形状：两列、标签是 0/1、至少有行。行数随竞赛变，写死的话
+    # 只断言一眼可见的形状：两列、标签在合法集合里、至少有行。行数随竞赛变，写死的话
     # 换一份数据这条门禁就变成噪音。
-    command: ["python", "-c", "import csv; rows=list(csv.reader(open('reports/submission.csv'))); assert rows and len(rows[0])==2, rows[0]; assert all(r[1] in ('0','1','True','False','true','false') for r in rows[1:]), 'labels'; print('submission ok', len(rows)-1, 'rows')"]
+    #
+    # 合法标签与 id 列名由 config/competitions.yaml 决定，经 SANDBOX_LABELS /
+    # SANDBOX_ID_COLUMN 注入（app/competitions.sandbox_env）。2026-10-27 换到
+    # Spaceship Titanic 时这条曾把正确的 True/False 提交判成失败。
+    command: ["python", "-c", "import csv, os; rows=list(csv.reader(open('reports/submission.csv'))); allowed=set(filter(None, os.environ.get('SANDBOX_LABELS','0,1,True,False').split(','))); idcol=os.environ.get('SANDBOX_ID_COLUMN','PassengerId'); assert rows and len(rows[0])==2, rows[0]; assert rows[0][0]==idcol, ('id-column', rows[0][0], idcol); assert all(r[1] in allowed for r in rows[1:]), ('labels', sorted({r[1] for r in rows[1:]} - allowed)); print('submission ok', len(rows)-1, 'rows')"]
     applies: [data]

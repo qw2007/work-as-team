@@ -59,8 +59,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
-from app import (agent, contract, db, docs, gates, gateway, judge, keys, kill,  # noqa: E402
-                 monitor, notify, policies, prompts, registry, scheduler, sandbox,
+from app import (agent, competitions, contract, db, docs, gates, gateway, judge, keys,
+                 kill, monitor, notify, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, templates, worker)
 from app import eval as evalmod  # noqa: E402
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
@@ -943,6 +943,15 @@ check("src" in (kt["stages"][5].get("workspace") or {}).get("rw", []),
       "提交阶段要能写 src/：Q11 跑的是 src/train.py，而它是这个阶段写的（否则 Q11 两轮 No module named src.train）")
 check("True" in " ".join(next(g for g in gate_doc["gates"] if g["id"] == "Q12")["command"]),
       "Q12 要认 True/False：spaceship-titanic 的标签就是 True/False，只认 0/1 会让换赛题直接失败")
+_comp = competitions.load()
+check(set(competitions.ids()) >= {"titanic", "spaceship-titanic"},
+      "competitions.yaml 至少登记 titanic 与 spaceship-titanic：换赛题靠这一行，不靠改代码")
+check(competitions.current()["competition"] in competitions.ids(),
+      "当前比赛必须来自 competitions.yaml；KAGGLE_COMPETITION 写错要报错而不是静默退回")
+check("SANDBOX_LABELS" in competitions.sandbox_env(),
+      "门禁沙箱要能拿到当前比赛的合法标签（Q12 据此断言，不写死 0/1）")
+check("SANDBOX_LABELS" in " ".join(next(g for g in gate_doc["gates"] if g["id"] == "Q12")["command"]),
+      "Q12 要从环境读合法标签：写死 0/1 会让 True/False 的比赛连挂")
 _submit_prompt, _sv, _ssha = prompts.load("prompts/kaggle/06-submit.md")
 check("```file:src/train.py" in _submit_prompt,
       "提交阶段的提示词必须教模型怎么把 train.py 写进工作区：只写普通代码块不会生成文件（任务 #85 两轮 Q11 No module named src.train）")
@@ -2370,7 +2379,13 @@ sub_task = db.create_task(title=tag, brief=tag, template="kaggle")
 sid = sub_task["id"]
 target = sandbox.task_dir(sid) / "submission.csv"
 target.parent.mkdir(parents=True, exist_ok=True)
-target.write_text("PassengerId,Survived\n1,0\n2,0\n3,0\n", encoding="utf-8")
+# 提交物的行数与列名跟着 config/competitions.yaml 走：行数写死 3 的话，
+# preflight 的「行数要对上测试集」一开就会把这条测试本身判成坏文件。
+_rules = competitions.current()
+_n_rows = int(_rules.get("test_rows") or 3)
+_header = f"{_rules['id_column']},{_rules['label_column']}"
+_body = "".join(f"{i},{_rules['labels'][0]}\n" for i in range(1, _n_rows + 1))
+target.write_text(_header + "\n" + _body, encoding="utf-8")
 
 pre = submitmod.preflight(sid)
 check(not pre["ok"], "门禁没过时 preflight 不放行")
@@ -2380,7 +2395,7 @@ for gate in submitmod.REQUIRED_GATES:
                     kind="command", result="pass")
 pre = submitmod.preflight(sid)
 check(pre["ok"], f"四道门禁都 pass 且文件在时放行：{pre['problems']}")
-check(pre["rows"] == 3, f"行数按数据行算（表头不算）：{pre['rows']}")
+check(pre["rows"] == _n_rows, f"行数按数据行算（表头不算）：{pre['rows']}")
 check(len(pre["sha256"]) == 64, "preflight 带 sha256（事后要对上榜单那条是哪份文件）")
 
 passed = db.gates_passed(sid, submitmod.REQUIRED_GATES)
@@ -2437,7 +2452,7 @@ rows = db.list_submissions(sid)
 check(len(rows) >= 2, f"每次尝试都留痕（含 dry_run 与失败）：{len(rows)}")
 check(rows[0]["task_id"] == sid and rows[0]["competition"] == submitmod.competition(),
       "留痕带任务与比赛名")
-check(rows[0]["rows"] == 3 and len(rows[0]["sha256"]) == 64, "留痕带行数与 sha256")
+check(rows[0]["rows"] == _n_rows and len(rows[0]["sha256"]) == 64, "留痕带行数与 sha256")
 
 # 回执号与榜单解析是「拉榜回填」的两根钉子：解析错一位，分数就挂在别人头上。
 check(submitmod._parse_ref('{"message": "Successfully submitted", "ref": 57668681}') == 57668681,
