@@ -2,8 +2,9 @@
 //
 // 为什么要这一层：DSH 的 CLI 一次调用要 3.6 秒、只认 stdin 任务、事件是 NDJSON。
 // 让 Python 那侧直接解析 CLI 会把「换模型/换宿主」的成本摊到业务代码里。
-// 这里只做四件事：串行、注入时间、解析 final.text、记流水与 usage。
+// 这里只做五件事：串行、注入时间、解析 final.text、记流水与 usage、每天整理一次记忆。
 //
+// 两个端点：`POST /ask`（聊天，带会话编号）与 `POST /digest`（记忆整理，不带会话）。
 // 不做的：不做鉴权（只在 compose 内网）、不做重试循环（失败就如实回 error）、
 // 不把 sessionId 回给调用方（会话编号是内部状态，泄漏出去没好处）。
 
@@ -162,6 +163,25 @@ async function ask(chat, text) {
   return res;
 }
 
+// 每天一次的记忆整理：读流水，把值得留下的追加进 facts/people，更新 state。
+// 不给会话编号（这是整理，不是聊天），也不追 journal（否则整理本身又变成流水）。
+const DIGEST_TASK =
+  `（现在是 ${cst()}，北京时间）\n` +
+  `这是一次记忆整理，不回答任何人，也不用输出给人看的话。\n` +
+  `1. 读 memory/journal/ 里所有 .md（一行一条流水，可能很长）。\n` +
+  `2. 读 memory/state.md、memory/facts.md、memory/people/ 下每一份。\n` +
+  `3. 把流水里**以后还用得上**的东西补进去：偏好、承诺、决定、边界、发生过的事。\n` +
+  `   流水里那些一次性的闲聊（问天气、猜菜名、寒暄）直接丢掉，别搬进记忆。\n` +
+  `4. state.md 的「现在到哪了」按最新事实就地改写；「没做完的」跟着更新。\n` +
+  `5. 只追加或就地改写，**不许删别人的记录**；确实过时的写一行「（已过时：…）」。\n` +
+  `6. 口令、token、密码、模型名，一个字都不许写进记忆文件。\n` +
+  `7. 每条事实后面带上日期（YYYY-MM-DD）。\n` +
+  `做完在最后一行写「DIGEST ok」，前面用一两句话说明你改了什么、哪些流水被你判定为一次性的。`;
+
+async function digest() {
+  return runDsh(DIGEST_TASK, null);
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -195,7 +215,21 @@ const server = createServer(async (req, res) => {
       dsh_home: DSH_HOME,
     });
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask' });
+  if (req.method === 'POST' && req.url === '/digest') {
+    const t0 = Date.now();
+    try {
+      const out = await digest();
+      return send(200, { ok: true, ms: Date.now() - t0, usage: out.usage, said: out.reply });
+    } catch (exc) {
+      console.error('digest 失败：', exc.code || '', exc.message);
+      return send(502, {
+        ok: false,
+        detail: String(exc.message || exc).slice(0, 300),
+        ms: Date.now() - t0,
+      });
+    }
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask 与 /digest' });
 
   let payload;
   try {
