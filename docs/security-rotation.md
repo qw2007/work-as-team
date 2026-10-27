@@ -20,6 +20,16 @@ Authentication → Mobile App Authentication: A TOTP method has been added）；
 `curl -I https://panel.example.com` 在未登录上下文返回 302（到
 `*.cloudflareaccess.com`），而不是 200。
 
+**2026-10-26 验收通过（用户实测）**：`Authenticator application` = On、`Authentication duration` = 8h、
+`Apply global MFA settings by default` = 勾选；`wat` 的无痕登录会先要 TOTP 再进面板。
+
+**一个坑（记下来省得再走一遍）**：Cloudflare 把「MFA 设备登记」入口放在 App Launcher 上，
+而 App Launcher 需要至少一条策略才可用——没有策略时打开新应用会直接跳到
+「Please contact your administrator to enable the Access App Launcher」。修法是：
+Access settings → `Manage your App Launcher` → Manage → `Create new policy`（Allow → Include → Emails →
+你自己的邮箱）→ Save → 回上一页底部再 Save，然后去 `example-team.cloudflareaccess.com`
+右上头像 → Account 登记验证器。登录身份与 `owner@example.com` 不一致时，把两个邮箱都加进策略。
+
 > 关掉 MFA 或改回 24 小时只需把同一页的两个开关调回去——这一节不碰任何密钥。
 
 ## 2. 应用侧短名：`ACCESS_ACTOR_MAP`
