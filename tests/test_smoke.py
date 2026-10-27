@@ -2060,6 +2060,180 @@ print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、
 
 
 
+# ---------------------------------------------------------------- 阶段内工具（A 步）
+print("== 阶段内工具（A 步） ==")
+
+from app import tools as toolmod  # noqa: E402
+
+# 造一个「任务目录」：两个源文件 + 一个二进制。工具的所有断言都在这个目录里跑，
+# 不碰真的 workspaces/ —— 冒烟不该改别的任务的沙箱。
+tool_root = Path(tempfile.mkdtemp(prefix="smoke-tools-"))
+(tool_root / "src").mkdir()
+(tool_root / "src" / "main.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+(tool_root / "tests").mkdir()
+(tool_root / "tests" / "test_main.py").write_text("from src.main import add\n", encoding="utf-8")
+(tool_root / "blob.bin").write_bytes(b"\x00\x01\x02binary")
+
+check(toolmod.names() == ["read_file", "list_files", "grep"],
+      f"只读工具就三个，多了就是在扩大权限面：{toolmod.names()}")
+_row = toolmod.spec(["read_file"])[0]
+check(_row["type"] == "function" and _row["function"]["name"] == "read_file",
+      "工具要翻成 OpenAI 的 function 形状，否则网关直接 400")
+try:
+    toolmod.spec(["rm_rf"])
+    raise AssertionError("未注册的工具必须当场抛")
+except ValueError:
+    pass
+
+_text, _bad, _ = toolmod.execute("read_file", {"path": "src/main.py"}, tool_root)
+check(not _bad and "return a + b" in _text, f"读普通文件应该成功：{_text[:60]}")
+_text, _bad, _ = toolmod.execute("read_file", {"path": "../etc/passwd"}, tool_root)
+check(_bad and "相对路径" in _text, f"越界路径必须被拒且原因要回给模型：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("read_file", {"path": str(tool_root / "src" / "main.py")}, tool_root)
+check(_bad, "绝对路径也拒——它绕开了「任务目录」这个前提")
+_text, _bad, _ = toolmod.execute("read_file", {"path": "blob.bin"}, tool_root)
+check(_bad and "二进制" in _text, f"二进制不该被塞进上下文：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("list_files", {}, tool_root)
+check(not _bad and "src/main.py" in _text and "tests/" in _text, f"列目录要能看见子目录：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("grep", {"pattern": "def add"}, tool_root)
+check(not _bad and "src/main.py:1" in _text, f"grep 要给 文件:行号：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("grep", {"pattern": "("}, tool_root)
+check(_bad and "正则" in _text, f"正则写错要把编译错误说给模型：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("rm_rf", {}, tool_root)
+check(_bad and "没有这个工具" in _text, "不存在的工具也要回一句，不能让模型对着空气重试")
+
+# 截断：保留头尾 + 明说中间丢了。只留头部会让模型以为文件就写到那里。
+_old_limit = os.environ.get("TOOL_OUTPUT_LIMIT")
+os.environ["TOOL_OUTPUT_LIMIT"] = "60"
+try:
+    (tool_root / "long.txt").write_text("HEAD" + "-" * 200 + "TAIL", encoding="utf-8")
+    _text, _bad, _cut = toolmod.execute("read_file", {"path": "long.txt"}, tool_root)
+    check(not _bad and _cut, "超长输出要被标成截断")
+    check("HEAD" in _text and "TAIL" in _text and "省略" in _text,
+          f"截断要留头留尾并说明省略了多少：{_text[:80]}")
+finally:
+    if _old_limit is None:
+        os.environ.pop("TOOL_OUTPUT_LIMIT", None)
+    else:
+        os.environ["TOOL_OUTPUT_LIMIT"] = _old_limit
+
+# 模板侧：tools 是白名单键，写错名字在加载期就拒。
+templates.validate({"id": "x", "name": "x", "stages": [
+    {"id": "a", "name": "a", "tools": ["read_file", "grep"]}]})
+try:
+    templates.validate({"id": "x", "name": "x", "stages": [
+        {"id": "a", "name": "a", "tools": ["rm_rf"]}]})
+    raise AssertionError("模板里写了未注册的工具必须拒")
+except TemplateError:
+    pass
+try:
+    templates.validate({"id": "x", "name": "x", "stages": [
+        {"id": "a", "name": "a", "tools": "read_file"}]})
+    raise AssertionError("tools 不是列表必须拒")
+except TemplateError:
+    pass
+_dev = next(s for s in load_template("default")["stages"] if s["id"] == "dev")
+check(_dev.get("tools") == ["read_file", "list_files", "grep"],
+      f"default 模板的开发阶段要声明只读工具：{_dev.get('tools')}")
+check(all(s.get("tools") is None for s in load_template("default")["stages"] if s["id"] != "dev"),
+      "别顺手给别的阶段开工具——灰度要能一眼看出开在哪")
+
+# 轮次上限：默认 6，0 = 关掉（回到单轮）。
+_old_rounds = os.environ.pop("MAX_TOOL_ROUNDS", None)
+try:
+    check(agent.tool_rounds() == agent.DEFAULT_TOOL_ROUNDS, "没配就是代码里的默认值")
+    os.environ["MAX_TOOL_ROUNDS"] = "0"
+    check(agent.tool_rounds() == 0, "0 要能真的关掉工具循环")
+    os.environ["MAX_TOOL_ROUNDS"] = "abc"
+    check(agent.tool_rounds() == agent.DEFAULT_TOOL_ROUNDS, "非法值退回默认，不是崩")
+finally:
+    os.environ.pop("MAX_TOOL_ROUNDS", None)
+    if _old_rounds is not None:
+        os.environ["MAX_TOOL_ROUNDS"] = _old_rounds
+
+# 循环本体：假 _post 演一遍「要工具 → 拿结果 → 交付」。
+_tool_io = contract.StageIO(task_id=0, stage="dev", inputs={"title": "工具", "brief": "冒烟"})
+_seen: list[dict] = []
+
+
+def _fake_post(tier, messages, max_tokens=agent.MAX_TOKENS, *, api_key=None, tools=None):
+    if tools:
+        _tool_call = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "read_file", "arguments": json.dumps({"path": "src/main.py"})},
+        }
+        body = {
+            "choices": [{"message": {"content": "", "tool_calls": [_tool_call]},
+                         "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            "_hidden_params": {"response_cost": 0.001},
+        }
+    else:
+        body = {
+            "choices": [{"message": {"content": "```file: src/main.py\ndef add(a, b):\n    return a + b\n```"},
+                         "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+            "_hidden_params": {"response_cost": 0.002},
+        }
+    return body, None, 1
+
+
+_real_post = agent._post
+agent._post = _fake_post
+try:
+    _result, _calls = agent.run_stage_agent(
+        _tool_io, "prompts/04-dev.md", tool_names=["read_file"],
+        root=tool_root, rounds=3, on_tool=_seen.append,
+    )
+finally:
+    agent._post = _real_post
+
+check(len(_seen) == 1 and _seen[0]["tool"] == "read_file" and _seen[0]["ok"],
+      f"工具真跑了一次且成功：{_seen}")
+check(len(_calls) == 2, f"「要工具」和「交付」是两次模型调用，账要分成两笔：{len(_calls)}")
+check(abs(_result.cost_usd - 0.003) < 1e-9,
+      f"阶段的成本要是所有轮次之和（0.001+0.002），不是最后一轮：{_result.cost_usd}")
+check("工具 1 次" in _result.note, f"备注里要能看出它用过工具：{_result.note}")
+check(_result.status == "pass" and _result.artifacts,
+      "交付的 ```file: 块照旧进 artifacts，工具不改变交付方式")
+
+# 急停：每轮前查一次，返回一句话就停（worker 那边查的是旗子）。
+agent._post = _fake_post
+try:
+    _blocked, _blocked_calls = agent.run_stage_agent(
+        _tool_io, "prompts/04-dev.md", tool_names=["read_file"],
+        root=tool_root, rounds=3, before_round=lambda: "冒烟：有人按了停",
+    )
+finally:
+    agent._post = _real_post
+check(_blocked.status == "blocked" and not _blocked_calls,
+      "急停要发生在第一次调用之前：状态 blocked，且一次都没花")
+
+# 轮次用完：强制收尾，不再给工具。
+agent._post = lambda tier, messages, max_tokens=agent.MAX_TOKENS, *, api_key=None, tools=None: (
+    {"choices": [{"message": {"content": "```file: src/main.py\npass\n```",
+                              "tool_calls": [{"id": "c", "type": "function",
+                                              "function": {"name": "read_file",
+                                                           "arguments": "{\"path\": \"src/main.py\"}"}}]},
+                  "finish_reason": "tool_calls"}], "usage": {}, "_hidden_params": {}},
+    None,
+    1,
+)
+try:
+    _last, _last_calls = agent.run_stage_agent(
+        _tool_io, "prompts/04-dev.md", tool_names=["read_file"],
+        root=tool_root, rounds=1,
+    )
+finally:
+    agent._post = _real_post
+check("轮次用完后收尾" in _last.note, f"轮次用完要收尾而不是继续要工具：{_last.note}")
+check(len(_last_calls) == 2, f"1 轮工具 + 1 轮收尾 = 2 次调用：{len(_last_calls)}")
+
+shutil.rmtree(tool_root, ignore_errors=True)
+print("ok  tools       只读工具、越界与二进制拒读、截断、模板白名单、循环与急停（不联网、不花钱）")
+
+
 # ---------------------------------------------------------------- 重启清理（A1）
 print("== 重启清理（A1） ==")
 stamp = hashlib.sha256(os.urandom(8)).hexdigest()[:12]

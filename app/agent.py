@@ -22,13 +22,16 @@ D4 的阶段内部只有一步——读 prompt、调一次模型、把答复变�
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Callable
 
-from . import prompts
+from . import prompts, tools as tools_registry
 from .config import get_settings
 from .contract import Artifact, StageIO, StageResult
 
@@ -184,28 +187,30 @@ def _model_name(headers, body: dict, fallback: str) -> str:
     )
 
 
-def _chat(
-    tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS, api_key: str | None = None
+def _post(
+    tier: str,
+    messages: list[dict],
+    max_tokens: int = MAX_TOKENS,
+    *,
+    api_key: str | None = None,
+    tools: list[dict] | None = None,
 ) -> tuple[dict, object, int]:
-    """打一次网关。成功返回 `(body, headers, latency_ms)`，失败抛异常。
+    """打一次网关。唯一的 HTTP 出口——单轮与工具循环都走这里。
 
-    模型名不在这里出现：`tier` 是**档位名**，网关按 `config/litellm.yaml`
-    把它映射成真模型（规格 §8 第 2 条）。所以换模型是改 yaml，不是改这个文件。
-
-    `api_key` 是任务级虚拟 Key（`app/keys.py`）；不传就用 master key。区别只有一处：
-    虚拟 Key 上带着这个任务的 `max_budget`，所以超预算时**网关**在发请求这一刻
-    返回 400 —— 这是熔断，不是事后记账。master key 没有这个上限。
+    分成 `_post` / `_chat` 两层是因为工具循环要自己管 `messages`：复述一遍
+    URL、鉴权头、错误措辞，两份迟早会漂（比如一边把 400 的原文截到 400 字符、
+    另一边忘了截）。
     """
     settings = get_settings()
-    payload = {
+    payload: dict = {
         "model": tier,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
+        "messages": messages,
         "max_tokens": max_tokens,
         "temperature": TEMPERATURE,
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     request = urllib.request.Request(
         settings.litellm_base_url.rstrip("/") + "/v1/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -223,6 +228,26 @@ def _chat(
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "replace")
         raise RuntimeError(f"网关 {exc.code}：{raw[:400]}") from exc
+
+
+def _chat(
+    tier: str, system: str, user: str, max_tokens: int = MAX_TOKENS, api_key: str | None = None
+) -> tuple[dict, object, int]:
+    """一次单轮问答。模型名不在这里出现：`tier` 是档位名，网关按 yaml 映射真模型。
+
+    `api_key` 是任务级虚拟 Key（`app/keys.py`）；不传就用 master key。区别只有一处：
+    虚拟 Key 上带着这个任务的 `max_budget`，所以超预算时**网关**在发请求这一刻
+    返回 400 —— 这是熔断，不是事后记账。master key 没有这个上限。
+    """
+    return _post(
+        tier,
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        max_tokens,
+        api_key=api_key,
+    )
 
 
 def ask(tier: str, system: str, user: str, *, api_key: str | None = None) -> tuple[str, Call]:
@@ -313,14 +338,28 @@ def run_stage(
             [call],
         )
 
-    usage = _usage(body)
-    call = Call(
+    call = _record_call(io, body, headers, latency_ms, version, sha256)
+    return _finish(io, body, limit, call), [call]
+
+
+def _record_call(io: StageIO, body: dict, headers, latency_ms: int,
+                 version: str, sha256: str) -> Call:
+    """把一次网关响应的账记成 `Call`（token、成本、模型名）。"""
+    return Call(
         tier=io.tier, provider="litellm", model=_model_name(headers, body, io.tier),
         prompt_version=version, prompt_sha256=sha256,
         cost_usd=_cost(body, headers), latency_ms=latency_ms,
-        status="ok", **usage,
+        status="ok", **_usage(body),
     )
 
+
+def _finish(io: StageIO, body: dict, limit: int, call: Call) -> StageResult:
+    """把最后一轮的回复变成 `StageResult`。单轮与工具循环共用这一份判断。
+
+    空内容、被 `max_tokens` 砍断都算「没交付」，理由写在下面两处注释里。
+    两份实现（各写一遍）迟早会漂到「工具循环把半截文档当成功交出去」。
+    """
+    usage = _usage(body)
     choices = body.get("choices") or []
     content = ((choices[0].get("message") or {}).get("content") if choices else None) or ""
     finish = choices[0].get("finish_reason") if choices else None
@@ -334,7 +373,7 @@ def run_stage(
             f"reasoning_tokens={usage['reasoning_tokens']}）。"
             "推理 token 也计入 max_tokens，预算不够时就是这个样子。"
         )
-        return StageResult(status="fail", cost_usd=call.cost_usd, note=note), [call]
+        return StageResult(status="fail", cost_usd=call.cost_usd, note=note)
 
     if finish == "length":
         # 砍在半句上的文档**看起来是完整的**：它有标题、有章节、有结论的语气，
@@ -348,7 +387,7 @@ def run_stage(
         if content.strip():
             # 把半截正文带回去：下一轮要修的就是「写短一点」，模型需要看见它砍在哪。
             note += "\n\n上一版被截断的内容（供你压缩改写，不要照抄）：\n" + content[:4000]
-        return StageResult(status="fail", cost_usd=call.cost_usd, note=note), [call]
+        return StageResult(status="fail", cost_usd=call.cost_usd, note=note)
 
     docs, files = _split_files(content)
     artifacts = [
@@ -359,12 +398,192 @@ def run_stage(
     note = f"{len(content)} 字符，finish_reason={finish}"
     if files:
         note += f"，另带 {len(files)} 个文件"
-    return (
-        StageResult(
-            status="pass",
-            artifacts=artifacts,
-            cost_usd=call.cost_usd,
-            note=note,
-        ),
-        [call],
+    return StageResult(
+        status="pass",
+        artifacts=artifacts,
+        cost_usd=call.cost_usd,
+        note=note,
     )
+
+
+# ---------------------------------------------------------------- 工具循环（A 步）
+
+# 轮次用完后**强制收尾**：这时不再给工具，让它把已经看到的东西交出来。
+# 不这么做的话，模型会在「我还想再看一个文件」里把预算烧完，然后什么都不交。
+AGENT_LAST_ROUND = (
+    "工具轮次用完了，现在不要再请求任何工具。基于你已经看到的内容，直接交付这个阶段"
+    "的产物；要写文件就照旧写 ```file: <路径> 代码块。"
+)
+
+DEFAULT_TOOL_ROUNDS = 6
+
+
+def tool_rounds() -> int:
+    """一轮阶段最多允许几次「模型 → 工具 → 模型」。0 = 关掉工具循环（回到单轮）。"""
+    raw = os.environ.get("MAX_TOOL_ROUNDS")
+    try:
+        value = int(raw) if raw not in (None, "") else DEFAULT_TOOL_ROUNDS
+    except (TypeError, ValueError):
+        return DEFAULT_TOOL_ROUNDS
+    return max(0, value)
+
+
+def run_stage_agent(
+    io: StageIO,
+    prompt_rel: str,
+    *,
+    tool_names: list[str] | tuple[str, ...],
+    root: Path,
+    max_tokens: int | None = None,
+    api_key: str | None = None,
+    rounds: int | None = None,
+    before_round: Callable[[], str | None] | None = None,
+    on_tool: Callable[[dict], None] | None = None,
+) -> tuple[StageResult, list[Call]]:
+    """带只读工具的阶段循环。与 `run_stage` 并列，不替换它。
+
+    为什么另写一个函数而不是给 `run_stage` 加参数：那条路是「一次调用」，它是
+    这条路的对照组。混成一个函数以后，回滚就不是「把模板里的 tools 清空」，
+    而是「在同一个函数里改一个 if」——灰度全靠一个开关的话，那个开关必须显眼。
+
+    三条纪律（`docs/target-agentification.md` §7）：
+
+    1. **验证不在这里**：循环交出的产物照旧过门禁，`status` 只表示「有没有交出东西」；
+    2. **每轮前查一次**：`before_round()` 返回一句话就立刻停（急停旗／预算都在 worker 那边查）；
+    3. **工具错误原样回模型**：`tools.execute` 把异常变成带 `isError` 的文本，同时
+       `on_tool` 落一次账——不许被模型吞掉，也不许被这层吞掉。
+
+    返回形状与 `run_stage` 一致（`(结果, 每一次模型调用的账)`），所以 worker 那边
+    只是换一个函数名；工具调用自己的账走 `on_tool`，因为工具不花 HTTP 的钱，
+    但会读文件，得单独看得见。
+    """
+    limit = max_tokens or MAX_TOKENS
+    budget_rounds = tool_rounds() if rounds is None else max(0, rounds)
+    system, version, sha256 = prompts.load(prompt_rel)
+    messages: list[dict] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": _user_message(io)},
+    ]
+    specs = tools_registry.spec(list(tool_names))
+    calls: list[Call] = []
+    total_cost = 0.0
+    used = 0
+
+    for index in range(1, budget_rounds + 1):
+        if before_round is not None:
+            reason = before_round()
+            if reason:
+                return (
+                    StageResult(
+                        status="blocked",
+                        cost_usd=total_cost,
+                        note=f"第 {index} 轮之前停下：{reason}",
+                    ),
+                    calls,
+                )
+        try:
+            body, headers, latency_ms = _post(
+                io.tier, messages, limit, api_key=api_key, tools=specs
+            )
+        except Exception as exc:  # noqa: BLE001 —— 与 run_stage 同样处置
+            call = Call(
+                tier=io.tier, provider="litellm", model=io.tier,
+                prompt_version=version, prompt_sha256=sha256,
+                tokens_in=0, tokens_out=0, reasoning_tokens=0, cost_usd=0.0,
+                latency_ms=0, status="error", error=f"{type(exc).__name__}: {exc}",
+            )
+            calls.append(call)
+            total_cost += call.cost_usd
+            return (
+                StageResult(status="fail", cost_usd=total_cost, note=f"调用失败：{call.error}"),
+                calls,
+            )
+
+        call = _record_call(io, body, headers, latency_ms, version, sha256)
+        calls.append(call)
+        total_cost += call.cost_usd
+
+        choices = body.get("choices") or []
+        message = (choices[0].get("message") if choices else {}) or {}
+        wanted = message.get("tool_calls") or []
+
+        if not wanted:
+            result = _finish(io, body, limit, call)
+            return replace(
+                result,
+                cost_usd=total_cost,
+                note=f"{result.note}；工具 {used} 次、模型 {len(calls)} 轮",
+            ), calls
+
+        # 把模型的「我想调工具」原样放回上下文，再逐条塞结果。顺序不能乱：
+        # OpenAI 协议里 tool 消息必须紧跟在带 tool_calls 的 assistant 消息后面。
+        messages.append(
+            {
+                "role": "assistant",
+                "content": message.get("content") or "",
+                "tool_calls": wanted,
+            }
+        )
+        for slot in wanted:
+            name = ((slot.get("function") or {}).get("name")) or ""
+            raw_args = ((slot.get("function") or {}).get("arguments")) or "{}"
+            try:
+                parsed = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                if not isinstance(parsed, dict):
+                    raise ValueError("arguments 必须是 JSON 对象")
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                parsed = {}
+                text, failed, truncated = f"参数不是合法 JSON：{exc}", True, False
+            else:
+                text, failed, truncated = tools_registry.execute(name, parsed, root)
+            used += 1
+            if on_tool is not None:
+                on_tool(
+                    {
+                        "round": index,
+                        "tool": name,
+                        "args": parsed,
+                        "ok": not failed,
+                        "bytes": len(text),
+                        "truncated": truncated,
+                        "output": text,
+                    }
+                )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": slot.get("id") or f"call_{index}_{used}",
+                    "content": text,
+                }
+            )
+
+    # 轮次用完：收尾这一轮不给工具，只要求它交东西。
+    messages.append({"role": "user", "content": AGENT_LAST_ROUND})
+    if before_round is not None:
+        reason = before_round()
+        if reason:
+            return (
+                StageResult(
+                    status="blocked", cost_usd=total_cost, note=f"收尾之前停下：{reason}"
+                ),
+                calls,
+            )
+    try:
+        body, headers, latency_ms = _post(io.tier, messages, limit, api_key=api_key)
+    except Exception as exc:  # noqa: BLE001
+        return (
+            StageResult(
+                status="fail", cost_usd=total_cost,
+                note=f"工具轮次用完，收尾那次调用失败：{type(exc).__name__}: {exc}",
+            ),
+            calls,
+        )
+    call = _record_call(io, body, headers, latency_ms, version, sha256)
+    calls.append(call)
+    total_cost += call.cost_usd
+    result = _finish(io, body, limit, call)
+    return replace(
+        result,
+        cost_usd=total_cost,
+        note=f"{result.note}；工具 {used} 次、模型 {len(calls)} 轮（轮次用完后收尾）",
+    ), calls
