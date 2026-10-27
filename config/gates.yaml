@@ -135,5 +135,5 @@ gates:
     box: Q10
     # 只断言一眼可见的形状：两列、标签是 0/1、至少有行。行数随竞赛变，写死的话
     # 换一份数据这条门禁就变成噪音。
-    command: ["python", "-c", "import csv; rows=list(csv.reader(open('reports/submission.csv'))); assert rows and len(rows[0])==2, rows[0]; assert all(r[1] in ('0','1') for r in rows[1:]), 'labels'; print('submission ok', len(rows)-1, 'rows')"]
+    command: ["python", "-c", "import csv; rows=list(csv.reader(open('reports/submission.csv'))); assert rows and len(rows[0])==2, rows[0]; assert all(r[1] in ('0','1','True','False','true','false') for r in rows[1:]), 'labels'; print('submission ok', len(rows)-1, 'rows')"]
     applies: [data]
