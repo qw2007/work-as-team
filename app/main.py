@@ -41,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_onebot, brain, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, brain, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -322,6 +322,15 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 不读环境变量才测得住。
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
+
+    if ev.get("images"):
+        # 图从 M3.13 起是真能看的：取下来送给 brain 的 `inbox/`，把路径拼进文本，
+        # 模型自己 `read_image`。放在 route() 之前——route() 靠文本判断走聊天还是命令，
+        # 而"只发一张图"在它眼里是空文本。
+        # 取不到也不拦：prepare() 把失败写成一句话，用户重发就是了。
+        note = await asyncio.to_thread(bot_media.prepare, ev)
+        if note:
+            ev["text"] = ((ev.get("text") or "") + "\n" + note).strip()
 
     if ev["kind"] == "private":
         # 聊天是唯一的入口（M3.11）：命令藏在口令后面，不再按「是不是 / 开头」切两条路。
