@@ -955,6 +955,19 @@ check("data" in (exp.get("workspace") or {}).get("ro", []),
       "实验阶段要把 data/ 以只读挂进去，否则实验脚本读不到训练数据")
 check("reports" in (kt["stages"][3].get("workspace") or {}).get("ro", []),
       "验证阶段必须能读 reports/（Q10 读数落在 reports/gates/），否则模型只能写「未验证」")
+for i in (2, 3, 5):
+    name = kt["stages"][i]["id"]
+    check(kt["stages"][i].get("review") == "prompts/kaggle/07-review-kaggle.md",
+          "kaggle 的阶段 " + name + " 要用专用卡尺：通用评审会把「没给公式出处」判 fail")
+body, _ver, _sha = prompts.load("prompts/kaggle/07-review-kaggle.md")
+check("不判 fail" in body and "编造读数" in body,
+      "kaggle 评审卡尺必须写明：只有硬伤（编造读数/假称已验证/看榜）才判 fail")
+try:
+    templates.validate({"id": "x", "name": "x", "stages": [
+        {"id": "a", "name": "a", "review": "../etc/passwd.md"}]})
+    raise AssertionError("越界的 review 路径必须被拒")
+except templates.TemplateError:
+    pass
 for stage, replaced in (("experiment", "prototype"), ("evaluate", "dev"), ("submit", "deliver")):
     got = next(s for s in kt["stages"] if s["id"] == stage)
     check(got.get("replaces") == [replaced],

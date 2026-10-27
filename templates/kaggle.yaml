@@ -55,6 +55,7 @@ stages:
     accept: 门禁全过（含 no-lb-read），每条假设都有实验、读数与结论，结论不成立的部分也写出来
     loop: {max_iter: 8, budget_usd: 8.0}
     prompt: prompts/kaggle/03-experiment.md
+    review: prompts/kaggle/07-review-kaggle.md
     # 这个阶段同时产文档和代码；默认 8192 的出力上限一封文档就截断
     # （D12 实测：finish_reason=length，同一轮重来三次仍然截断）。
     max_tokens: 24576
@@ -70,6 +71,7 @@ stages:
     accept: 不看排行榜，CV 稳定性与误差分布有数字
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/kaggle/04-evaluate.md
+    review: prompts/kaggle/07-review-kaggle.md
     # `reports` 必须挂进来：阶段 3 的 Q10 读数落在 `reports/gates/experiment-*.log`，
     # 不挂它，模型看不到任何数字，只能整页写「未验证」——任务 #61 就是这么被判失败的。
     workspace: {rw: [docs], ro: [src, data, reports]}
@@ -92,5 +94,6 @@ stages:
     accept: 提交物清单、复现入口、CV 与规则的关系、配额使用、复盘各自成文
     loop: {max_iter: 2, budget_usd: 1.0}
     prompt: prompts/kaggle/06-submit.md
+    review: prompts/kaggle/07-review-kaggle.md
     workspace: {rw: [deploy, scripts, reports, docs], ro: [src, data]}
     approve: HG5
