@@ -943,6 +943,9 @@ check("src" in (kt["stages"][5].get("workspace") or {}).get("rw", []),
       "提交阶段要能写 src/：Q11 跑的是 src/train.py，而它是这个阶段写的（否则 Q11 两轮 No module named src.train）")
 check("True" in " ".join(next(g for g in gate_doc["gates"] if g["id"] == "Q12")["command"]),
       "Q12 要认 True/False：spaceship-titanic 的标签就是 True/False，只认 0/1 会让换赛题直接失败")
+_submit_prompt, _sv, _ssha = prompts.load("prompts/kaggle/06-submit.md")
+check("```file:src/train.py" in _submit_prompt,
+      "提交阶段的提示词必须教模型怎么把 train.py 写进工作区：只写普通代码块不会生成文件（任务 #85 两轮 Q11 No module named src.train）")
 check("data" in (kt["stages"][5].get("workspace") or {}).get("ro", []),
       "提交阶段要把 data/ 以只读挂进去，否则 Q11 跑 src/train.py 时读不到训练数据")
 q11 = next(g for g in gate_doc["gates"] if g["id"] == "Q11")
