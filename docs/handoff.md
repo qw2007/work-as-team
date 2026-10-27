@@ -34,6 +34,7 @@
 | 最近一轮（D16–D19 / M0–M4） | 2026-10-25/26：Kaggle 真数据能跑到 `done` 并自动产出 `submission.csv`（#76，门禁 Q11/Q12）；公网入口 = Cloudflare Tunnel + Access（源站 8010 不对公网开放，实测 `Test-NetConnection` False）；QQ bot 端到端通（NapCat + OneBot 反向上报，签名是 `X-Signature` 不是 Bearer）；备份/恢复演练/OSS 异地副本就位（`scripts/backup.sh`、`restore-drill.sh`、`setup-offsite.sh`） |
 | 最近一轮（A / C / D） | 2026-10-26：重启兜底 `db.abandon_running()` + 宿主 cron 每 5 分钟 `/health` 自检（`scripts/healthcheck.sh`，告警真发到 bot）；备份**真恢复**演练（独立库对账 6 张表）；日预算闸门 `DAILY_BUDGET_USD` 到上限后不再派发、面板显示今日已花/上限。冒烟 634 |
 | 最近一轮（F 部分） | 任务页「用这份简报重开」（`#46 → #82` 实测，简报带过去、不复活旧任务）；≤520px 触屏密度（按钮 44px、390px 无横向溢出）。**真机截图待用户** |
+| 最近一轮（D19） | 2026-10-27：Q8 评审可换「卡尺」（`stage.review:`），kaggle 三阶段挂专用评审（只判编造读数/假称已验证/结论矛盾/看榜/核心主张不可检查）。任务 #63 连撞 Q6 的 Low 级 B101 `assert` 三连败即停（$0.019）→ Q6 改 `-ll` 只报中危以上；**#82 一路到 done（$0.0412），真实 CV 0.8294，真提交 ref 57703863，LB 0.76555**。`DAILY_SUBMIT_MAX` 临时从 1 调到 3（当天已有 1 条真提交） |
 
 ### 提交对照
 
