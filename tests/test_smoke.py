@@ -1884,7 +1884,9 @@ check(bot_chat.brain.state()["url"] == "http://brain:8080", "末尾斜杠被吃�
 os.environ["BOT_BRAIN_TIMEOUT"] = "abc"
 check(bot_chat.brain.timeout() == brain.DEFAULT_TIMEOUT, "超时写错就退回默认，别抛在消息线程里")
 
-_brain_ev = {"kind": "private", "qq": "100000000", "group": "", "text": "你在吗", "media": False}
+_brain_ev = {"kind": "private", "qq": "900000001", "group": "", "text": "你在吗", "media": False}
+# 号用 900000001 而不是真号：`reply()` 那道 10 秒限速的 key 是按号存的，
+# 用真号会让这条断言取决于「用户刚才有没有说话」——冒烟不该有外部状态。
 _orig_brain_ask = bot_chat.brain.ask
 _orig_agent_ask = bot_chat.agent.ask
 try:
@@ -1896,6 +1898,10 @@ try:
 
     bot_chat.brain.ask = _boom
     bot_chat.agent.ask = lambda tier, system, user, **kw: ("兜底", type("C", (), {"cost_usd": 0.0})())
+    # 上一条断言已经把这道 10 秒限速的 key 写进去了；不清掉这条永远测的是限速。
+    _rate_client = bot_chat._client()
+    if _rate_client is not None:
+        _rate_client.delete(bot_chat._rate_key(bot_chat.chat_key(_brain_ev)))
     check(bot_chat.reply(_brain_ev) == "兜底", "大脑挂了退回老路，聊天不会整个消失")
 finally:
     bot_chat.brain.ask = _orig_brain_ask
@@ -1931,10 +1937,10 @@ os.environ["BOT_PROACTIVE_DAILY"] = "10"
 check(proactive.quiet(_pdt(2026, 10, 27, 22, 0, tzinfo=_cst)) is True, "22:00 起不说")
 check(proactive.quiet(_pdt(2026, 10, 27, 7, 59, tzinfo=_cst)) is True, "8 点前也不说")
 check(proactive.quiet(_pdt(2026, 10, 27, 8, 0, tzinfo=_cst)) is False, "8 点整开口")
-check(proactive.quiet(_pdt(2026, 10, 27, 14, 0, tzinfo=_ptz(_ptd(hours=0)))) is False,
-      "按北京时间判断，跟传入的时区无关（UTC 14 点 = 北京 22 点，这条要 False 才对）")
-check(proactive.quiet(_pdt(2026, 10, 27, 15, 0, tzinfo=_ptz(_ptd(hours=0)))) is True,
-      "UTC 15 点 = 北京 23 点，这时候不该说话")
+check(proactive.quiet(_pdt(2026, 10, 27, 13, 0, tzinfo=_ptz(_ptd(hours=0)))) is False,
+      "按北京时间判断，跟传入的时区无关（UTC 13 点 = 北京 21 点，这条要 False 才对）")
+check(proactive.quiet(_pdt(2026, 10, 27, 14, 0, tzinfo=_ptz(_ptd(hours=0)))) is True,
+      "UTC 14 点 = 北京 22 点，边界上就该闭嘴")
 
 _got = proactive.announce("跑完", {"id": 7, "title": "演示", "status": "done"})
 check(_got["sent"] is False and "BOT_ALLOWED_QQ" in _got["detail"],
