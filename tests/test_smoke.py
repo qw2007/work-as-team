@@ -550,6 +550,25 @@ with tempfile.TemporaryDirectory() as tmp:
     )
 print("ok  signature      指纹只看「被检查的文件 ＋ 裁决」，不看文档重写的说法")
 
+# --- 10b. 门禁读数落盘：下一阶段读得到，才可能引用 ----------------------------
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    got = [
+        {"gate": "Q10", "result": "pass", "exit_code": 0,
+         "output": '{"route": "R2-title", "mean": 0.83, "std": 0.01}'},
+        {"gate": "Q9", "result": "pass", "exit_code": None, "output": "命令门禁与评审均通过"},
+        {"gate": "Q2", "result": "fail", "exit_code": 1, "output": ""},
+    ]
+    written = worker.dump_gate_outputs(root, "experiment", got)
+    check(len(written) == 2, "只有带输出的门禁才落盘——空输出落一个空文件会让下游以为「跑了但没数」")
+    q10 = root / "reports" / "gates" / "experiment-Q10.log"
+    check(q10.is_file(), "Q10 的读数必须落到 reports/gates/，否则 evaluate 只能写「未验证」")
+    body = q10.read_text(encoding="utf-8")
+    check(body.startswith("# experiment / Q10 / pass"), "日志首行要标明阶段/门禁/裁决，读的人才知道这份读数是谁的")
+    check('"mean": 0.83' in body, "门禁的原始输出要原样落盘，不能被格式化掉")
+    check(worker.dump_gate_outputs(root, "experiment", got) == written, "同阶段同门禁重复落盘覆盖同一个文件，不能越写越多")
+print("ok  gate log       门禁输出落成 reports/gates/<stage>-<gate>.log，供下一阶段引用")
+
 # --- 11. 模型写文件：切得出来、越界的不给落 ----------------------------------
 reply = """# 开发记录
 
