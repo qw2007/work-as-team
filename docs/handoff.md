@@ -708,13 +708,19 @@ eason；已在清单里改掉。
   ③**构建缓存坑**：`docker compose build app` 打印 `Built`、容器 `healthy`，里面却可能还是老代码
   （`COPY app ./app` 那层全 `CACHED`，镜像 ID 却是新的）。装新模块必须
   `docker compose build --no-cache app`，装完用 `python -c "import app.xxx"` 验一句。
+- **现状：已关闭（2026-10-27）**。用户把范围划清了——「只负责 bot，流水线不要动」，所以
+  VPS `.env` 第 50 行写了 `MAX_TOOL_ROUNDS=0`，`agent.tool_rounds()` 返回 0，
+  `worker.py` 走 `else` 分支＝**与 A 步之前一字不差**。模板里 `dev` 那三条 `tools:` 还在，
+  但循环关着就等于不执行。要重新开只是把这一行改成 6（不必改代码），所以没有做任何 revert。
+  **流水线这部分（`app/worker.py` / `app/agent.py` / `app/templates.py` / `templates/` / `app/tools.py`）
+  从今天起归面板那条线，bot 这条线不再碰。**
 
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
-| [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账，`dev` 阶段已开。下一段要先定做 B（沙箱写/`run_cmd`）还是先测 §6 判据 |
-| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通三步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话都在了。只剩记忆回传脚本化 |
+| [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
+| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具。只剩记忆回传脚本化 |
 
 **两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）
 写在 `target-bot-brain.md` 的开头，改决定就改那一段。
