@@ -270,3 +270,24 @@ Titanic 上跑通之后，把它搬到 Spaceship Titanic（8693 训练 / 4277 �
 反事实：如果一开始就这么做，D22 的 `Q12 只认 0/1`、`submit.rw 漏了 src`、`提交物路径`三处
 都不会挂；代价是多一个模块和一层「配置→环境变量→门禁」的传递。现在这层传递有冒烟断言
 （`SANDBOX_LABELS` 必须在门禁命令里、配置文件里至少登记 titanic 与 spaceship-titanic）。
+Spaceship 特征对比（D24，2026-10-28）
+---
+
+用真数据（train 8693 / test 4277）在同一模型骨架上比三组特征，5 折分层 CV（固定 seed）：
+
+| 路线 | 特征 | CV mean | std | 相对 A |
+| --- | --- | --- | --- | --- |
+| B0 | 只用多数类 | 0.5036 | 0.0001 | −22.3pp |
+| A | 基础（HomePlanet/CryoSleep/Age/花费） | 0.7268 | 0.0064 | — |
+| B | A + 群体（Group 大小、同组同舱、独行） | 0.7262 | 0.0079 | **−0.06pp** |
+| C | B + 舱位（Cabin 拆 Deck/Side/Num 分箱） | 0.7551 | 0.0101 | **+2.83pp** |
+
+结论：群体特征在这个数据集上是噪音（几乎零增益），**舱位拆分才是真正的那一跳**（+2.8pp，
+五折里四折同向，唯一反向那一折的标准差也覆盖得住）。所以后续模型侧优先把 Cabin 拆干净
+（Deck/Side/Num 分箱 + 与其他特征的交互），而不是叠 Group 特征。
+
+顺手暴露两个提交侧缺陷（本轮没修完，记在交接文档）：
+- `Q11` 的替身数据里没有 `data/sample_submission.csv` 时，模型的 `src/train.py` 直接 `FileNotFoundError`；
+  正确做法是**从 `data/test.csv` 取 Id 列**生成提交物，sample_submission 只用来对列名。
+- 模型用 `pd.qcut` 分箱撞上重复边界（`nan` 边界），`ValueError: Bin edges must be unique`；
+  提示词需要写「分箱要么 `duplicates='drop'`，要么先把常量列剔除」。
