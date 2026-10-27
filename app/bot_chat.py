@@ -39,7 +39,7 @@ HISTORY_TTL = 30 * 60              # 闲置半小时就忘
 SPLIT_CHARS = 900                  # QQ 单条别太长；实测超长 NapCat 会拒
 SPLIT_MAX = 3                      # 再长就截断，别刷屏
 DEFAULT_DAILY_USD = 0.5
-DEFAULT_RATE_SECONDS = 10
+DEFAULT_RATE_SECONDS = 5           # 群聊限速：白名单私聊不限速，只拦群
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
 DEFAULT_BRAIN_MSGS = 200           # 大脑（DSH）那条路一天最多回几条
 
@@ -312,8 +312,25 @@ def route(ev: dict) -> tuple[str, str]:
 # ------------------------------------------------------------------ 两道闸
 
 
-def rate_limited(chat: str) -> bool:
-    seconds = int(os.environ.get("BOT_CHAT_RATE_SECONDS") or DEFAULT_RATE_SECONDS)
+def rate_seconds() -> int:
+    """群聊限速的秒数。写错就退回默认，别在消息线程里抛。"""
+    try:
+        return max(0, int(os.environ.get("BOT_CHAT_RATE_SECONDS") or DEFAULT_RATE_SECONDS))
+    except (TypeError, ValueError):
+        return DEFAULT_RATE_SECONDS
+
+
+def rate_limited(chat: str, kind: str = "group") -> bool:
+    """群聊 5 秒一条；**白名单私聊不限速**。
+
+    为什么只拦群聊：私聊在 `bot_onebot.allowed()` 那一步就只放行 `BOT_ALLOWED_QQ` 里的人了，
+    那条闸挡的是陌生人；同一个人跟自己说话不该被计时。群是另一回事——群成员不受白名单
+    控制，@ 一下就花一次钱，所以群聊保留限速。默认 kind 取 "group"（保守：不传参数的调用
+    按会被刷的那种对待）。
+    """
+    if kind != "group":
+        return False
+    seconds = rate_seconds()
     if seconds <= 0:
         return False
     client = _client()
@@ -475,8 +492,8 @@ def reply(ev: dict) -> str:
         return bot_onebot.MEDIA_HINT if ev.get("media") else "（我没看到文字）"
 
     chat = chat_key(ev)
-    if rate_limited(chat):
-        return f"慢点，{os.environ.get('BOT_CHAT_RATE_SECONDS') or DEFAULT_RATE_SECONDS} 秒一条。"
+    if rate_limited(chat, ev.get("kind", "group")):
+        return f"慢点，{rate_seconds()} 秒一条。"
 
     if budget_left() <= 0:
         return "今天的聊天额度用完了（BOT_CHAT_DAILY_USD）。要查系统照旧发 /help。"
