@@ -326,6 +326,19 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
+    if ev.get("poke"):
+        # 被戳一下（M3.17）：立刻回一句，**不走模型**。戳是个很轻的动作，等两秒才有回话
+        # 就不像人；而且它一分钟能戳十下，走模型等于按次收费。
+        # 群里戳不进来：allowed() 要求群里 @ 了才算，这条是有意的（群里高频回话=封号风险）。
+        try:
+            await asyncio.to_thread(
+                bot_onebot.send,
+                os.environ.get("NAPCAT_API_URL", "http://napcat:3000"),
+                os.environ.get("NAPCAT_TOKEN", ""), ev, bot_onebot.poke_reply())
+        except Exception as exc:  # noqa: BLE001
+            log.warning("戳回去失败：%s: %s", type(exc).__name__, exc)
+        return {"ok": True, "handled": True, "mode": "poke"}
+
     if ev["kind"] == "private" and ev.get("images"):
         # 图从 M3.13 起是真能看的：取下来送给 brain 的 `inbox/`，把路径拼进文本，
         # 模型自己 `read_image`。放在 route() 之前——route() 靠文本判断走聊天还是命令，

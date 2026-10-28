@@ -51,6 +51,18 @@ WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmu
 
 READONLY_HINT = "这个群只能看，不能批也不能停。要动手请私聊我。"
 
+# 被戳一下时回什么（M3.17）。**不走模型**：戳一下立刻要有个反应，等两秒才有回话
+# 就不像人。挑一句按时间轮换，免得每次都「嗯？」。
+# 注意：这几句**不含表情标记**——被戳是真事，配表情反而轻浮。
+POKE_REPLIES = (
+    "嗯？",
+    "在的在的。",
+    "别戳啦。",
+    "有事说事。",
+    "戳我干嘛。",
+)
+
+
 ALIASES = {
     "状态": "status", "status": "status",
     "任务": "tasks", "tasks": "tasks", "队列": "tasks",
@@ -72,8 +84,35 @@ ALIASES = {
 
 
 def parse_event(event: dict) -> dict | None:
-    """NapCat 的消息事件 → 内部结构；不是消息事件就返回 None（心跳等直接丢）。"""
-    if not isinstance(event, dict) or event.get("post_type") != "message":
+    """NapCat 的事件 → 内部结构；不认识的直接返回 None（心跳等丢掉）。
+
+    M3.17 起除了 `message` 还认 `notice` 里的 `poke`（有人戳我）。戳一戳不是消息、
+    没有文本，但它是**人对 bot 的动作**，不理就等于「叫你没反应」。其余 notice
+    （入群、撤回、好友申请…）仍然丢掉：那些该由运维看日志，不该 bot 插嘴。
+    """
+    if not isinstance(event, dict):
+        return None
+    if event.get("post_type") == "notice":
+        if event.get("notice_type") != "poke":
+            return None
+        # NapCat 的戳一戳带 target_id：戳的是别人（不是 bot）时不该插话。
+        target = event.get("target_id")
+        me = event.get("self_id")
+        if target is not None and me is not None and str(target) != str(me):
+            return None
+        group = str(event.get("group_id") or "")
+        return {
+            "kind": "group" if group else "private",
+            "qq": str(event.get("user_id") or ""),
+            "group": group,
+            "text": "",
+            "at_bot": False,
+            "media": False,
+            "images": [],
+            "message_id": None,
+            "poke": True,
+        }
+    if event.get("post_type") != "message":
         return None
     kind = event.get("message_type")
     if kind not in ("private", "group"):
@@ -90,6 +129,19 @@ def parse_event(event: dict) -> dict | None:
         "images": _images(message),
         "message_id": event.get("message_id"),
     }
+
+
+def poke_reply(seconds: float | None = None) -> str:
+    """被戳一下回哪句：按分钟轮换，不随机（随机在测试里没法断言）。"""
+    if seconds is None:
+        seconds = _now_seconds()
+    return POKE_REPLIES[int(seconds // 60) % len(POKE_REPLIES)]
+
+
+def _now_seconds() -> float:
+    import time
+
+    return time.time()
 
 
 def _images(message) -> list[dict]:
@@ -457,6 +509,34 @@ def send_segments(napcat: str, token: str, ev: dict, segments: list[dict]) -> No
         raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
 
 
-__all__ = ["HELP", "MEDIA_HINT", "READONLY_HINT", "WRITE_COMMANDS", "HttpApi",
-           "allowed", "answer", "can_operate", "is_command", "parse_command",
-           "parse_event", "send", "send_segments"]
+def send_poke(napcat: str, token: str, ev: dict, target: str | None = None) -> None:
+    """戳回去（M3.17）。
+
+    两条实测（2026-10-28，都在真机 NapCat 上）：
+    - 把 `poke` 当**消息段**发出去：`retcode 0`，但 QQ 里什么都不显示。假的。
+    - 动作名：`send_friend_poke` 被拒（`不支持的Api`），**`friend_poke` / `group_poke` 才是真的**。
+    所以出站只走这两个动作，`retcode 0` 在这里确实代表「戳到了」。
+    """
+    import urllib.request
+
+    who = int(target or ev["qq"])
+    action = "group_poke" if ev["kind"] == "group" else "friend_poke"
+    payload = {"user_id": who}
+    if ev["kind"] == "group":
+        payload["group_id"] = int(ev["group"])
+    req = urllib.request.Request(
+        f"{napcat.rstrip('/')}/{action}",
+        data=json.dumps(payload).encode(),
+        headers={"content-type": "application/json",
+                 **({"Authorization": f"Bearer {token}"} if token else {})},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    if data.get("status") != "ok" or int(data.get("retcode") or 0) != 0:
+        raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
+
+
+__all__ = ["HELP", "MEDIA_HINT", "POKE_REPLIES", "READONLY_HINT", "WRITE_COMMANDS",
+           "HttpApi", "allowed", "answer", "can_operate", "is_command", "parse_command",
+           "parse_event", "poke_reply", "send", "send_poke", "send_segments"]
+
