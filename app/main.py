@@ -327,16 +327,10 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
     if ev.get("poke"):
-        # 被戳一下（M3.17）：立刻回一句，**不走模型**。戳是个很轻的动作，等两秒才有回话
-        # 就不像人；而且它一分钟能戳十下，走模型等于按次收费。
+        # 被戳一下（M3.17/M3.18）：先想一句（大脑），想不出来再回固定句。
+        # 不在这里 await：戳是轻动作，让 NapCat 的 HTTP 立刻拿到 200，回话在后台发。
         # 群里戳不进来：allowed() 要求群里 @ 了才算，这条是有意的（群里高频回话=封号风险）。
-        try:
-            await asyncio.to_thread(
-                bot_onebot.send,
-                os.environ.get("NAPCAT_API_URL", "http://napcat:3000"),
-                os.environ.get("NAPCAT_TOKEN", ""), ev, bot_onebot.poke_reply())
-        except Exception as exc:  # noqa: BLE001
-            log.warning("戳回去失败：%s: %s", type(exc).__name__, exc)
+        _spawn(_poke_reply(ev))
         return {"ok": True, "handled": True, "mode": "poke"}
 
     if ev["kind"] == "private" and ev.get("images"):
@@ -403,6 +397,25 @@ def _forget(ev: dict) -> str:
     不碰 Redis，才能被冒烟测试直接喂假事件。"""
     dropped = bot_chat.reset(bot_chat.chat_key(ev))
     return f"好，忘了 {dropped} 条。" if dropped else "本来也没记着什么。"
+
+
+async def _poke_reply(ev: dict) -> None:
+    """被戳了想一句回话（M3.18）。想不出来、发不出去，都只记日志。
+
+    为什么单独一个函数：这条路的失败语义与聊天不同——聊天失败可以说「模型出错了」，
+    被戳时发一句报错比不说话更怪，所以失败落到固定的 `poke_reply()`。
+    """
+    napcat = os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000")
+    token = os.environ.get("NAPCAT_TOKEN", "")
+    try:
+        text = await asyncio.to_thread(bot_chat.poke, ev)
+    except Exception:  # noqa: BLE001
+        log.exception("戳回去这句没想出来，用固定句")
+        text = bot_onebot.poke_reply()
+    try:
+        await asyncio.to_thread(bot_onebot.send, napcat, token, ev, text)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("戳回去没发出去：%s: %s", type(exc).__name__, exc)
 
 
 async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
