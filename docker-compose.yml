@@ -273,6 +273,8 @@ services:
       BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
       # 主动说话：一天最多几条（2–18 之间调）。0 = 关掉；`/mute` 也能关。
       BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-10}
+      # M3.18 被戳时先问大脑；两次之间至少隔这么多秒，其余落回固定句（0 = 每秒都问）。
+      BOT_POKE_SECONDS: ${BOT_POKE_SECONDS:-20}
       # A 步工具循环：一轮阶段最多几次「模型 → 工具 → 模型」，0 = 关掉（回到单轮，
       # 也就是回到 agent 化之前的行为）。超上限时强制收尾，不会无限花下去。
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-6}

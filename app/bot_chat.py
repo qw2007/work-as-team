@@ -27,7 +27,7 @@ from pathlib import Path
 
 import redis
 
-from . import agent, bot_onebot, brain
+from . import agent, bot_onebot, bot_segments, brain
 from .config import get_settings
 
 log = logging.getLogger("uvicorn.error")
@@ -42,6 +42,15 @@ DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 5           # 群聊限速：白名单私聊不限速，只拦群
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
 DEFAULT_BRAIN_MSGS = 200           # 大脑（DSH）那条路一天最多回几条
+POKE_COOLDOWN_SECONDS = 20         # 两次「用脑子回戳」之间至少隔多久（BOT_POKE_SECONDS）
+
+# 被戳时给大脑的那句话。要点：告诉它「这不是一条消息」，否则它会当成一句问候回
+# 「你好，有什么可以帮你」；限长度，因为戳要的是反应不是文章；不许带表情标记，
+# 被戳是轻动作，配表情就轻浮了（`bot_segments.strip` 还会再兜一层）。
+POKE_PROMPT = (
+    "（这不是一条消息，是他戳了戳你。用你自己的话说一句回应，十个字以内，"
+    "别问问题、别复述这件事、别带任何 [[ ]] 标记。）"
+)
 
 # 两级口令（M3.11）：聊天是唯一的入口，命令藏在口令后面。
 # * 二级口令（`config/bot-triggers.json` 里的词，可增删）解锁「发命令」；
@@ -481,6 +490,57 @@ def split(text: str) -> list[str]:
         chunks = chunks[:SPLIT_MAX]
         chunks[-1] = chunks[-1][: SPLIT_CHARS - 12] + "\n…（先说到这）"
     return chunks
+
+
+def poke_cooldown() -> float:
+    """两次「用脑子回戳」之间至少隔几秒（BOT_POKE_SECONDS，默认 20）。"""
+    raw = os.environ.get("BOT_POKE_SECONDS") or POKE_COOLDOWN_SECONDS
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return POKE_COOLDOWN_SECONDS
+
+
+def _poke_key(chat: str) -> str:
+    return f"wat:bot:poke:{chat}"
+
+
+def _poke_once(chat: str) -> bool:
+    """冷却闸：`SET NX EX`，抢到才让模型回这一下。闸坏了返回 True（宁可让它说话）。"""
+    seconds = poke_cooldown()
+    if seconds <= 0:
+        return True
+    client = _client()
+    if client is None:
+        return True
+    try:
+        return bool(client.set(_poke_key(chat), "1", nx=True, ex=max(1, int(round(seconds)))))
+    except Exception:  # noqa: BLE001 —— Redis 抖动不该让「叫你没反应」
+        return True
+
+
+def poke(ev: dict) -> str:
+    """被戳一下 → 一句回话（M3.18：让她自己想，但别被戳穿钱包）。
+
+    设计取舍：
+    - **走大脑但不计入聊天历史**：戳不是话，「（戳了戳你）」写进历史会让下一轮聊天莫名接一句。
+    - **冷却 20 秒**（`BOT_POKE_SECONDS`）：戳是重复动作，十秒内连戳十下只回第一下，
+      其余落回固定的 `bot_onebot.poke_reply()`（免费、不看模型）。
+    - **任何一步失败都退回固定句**：大脑没接上、额度用完、回了个空字符串，都不能变成沉默。
+    """
+    chat = chat_key(ev)
+    if not _poke_once(chat):
+        return bot_onebot.poke_reply()
+    if not brain.ready() or budget_left() <= 0 or brain_msgs_left() <= 0:
+        return bot_onebot.poke_reply()
+    try:
+        out = brain.ask(chat, POKE_PROMPT)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("戳一下没想出来，用固定句：%s: %s", type(exc).__name__, exc)
+        return bot_onebot.poke_reply()
+    add_brain_msg()
+    said = bot_segments.strip(out.get("reply") or "").strip()
+    return said or bot_onebot.poke_reply()
 
 
 def reply(ev: dict) -> str:

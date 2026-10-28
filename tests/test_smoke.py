@@ -2210,7 +2210,56 @@ check(all(line and "[[" not in line for line in bot_onebot.POKE_REPLIES),
 check("send_poke" in bot_onebot.__all__ and "poke_reply" in bot_onebot.__all__,
       "新函数导出了")
 
-print("ok  poke         戳一戳认得出来（含「戳的不是我」），回话不走模型")
+# M3.18：被戳时让大脑自己想一句。三条边界都要钉住——想得出来就用它的，
+# 想不出来/没额度/大脑没接上，都要落回固定的那句，绝不能变成沉默。
+from app import bot_chat  # noqa: E402
+
+_saved_poke_seconds = os.environ.get("BOT_POKE_SECONDS")
+os.environ["BOT_POKE_SECONDS"] = "0"          # 关掉冷却闸，专测「想」的那部分
+_real_brain_ask = bot_chat.brain.ask
+_real_brain_ready = bot_chat.brain.ready
+_real_budget_left = bot_chat.budget_left
+_real_msgs_left = bot_chat.brain_msgs_left
+try:
+    bot_chat.brain.ready = lambda: True
+    bot_chat.budget_left = lambda: 1.0
+    bot_chat.brain_msgs_left = lambda: 10
+
+    bot_chat.brain.ask = lambda chat, text: {"reply": "嗯？我在。", "ms": 1, "timing": {}}
+    check(bot_chat.poke(_poke_ev) == "嗯？我在。", "被戳时用大脑自己想出来的那句")
+
+    bot_chat.brain.ask = lambda chat, text: {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
+    check(bot_chat.poke(_poke_ev) == "嗯", "被戳的话里不许漏出媒体标记")
+
+    bot_chat.brain.ask = lambda chat, text: {"reply": "   ", "ms": 1, "timing": {}}
+    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "大脑回了个空白就退回固定句")
+
+    def _boom(chat, text):
+        raise RuntimeError("Connection refused")
+
+    bot_chat.brain.ask = _boom
+    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "大脑挂了就退回固定句")
+
+    bot_chat.brain.ready = lambda: False
+    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "大脑没接上就不花钱，直接固定句")
+
+    bot_chat.brain.ready = lambda: True
+    bot_chat.brain_msgs_left = lambda: 0
+    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "条数用完也不花钱")
+finally:
+    bot_chat.brain.ask = _real_brain_ask
+    bot_chat.brain.ready = _real_brain_ready
+    bot_chat.budget_left = _real_budget_left
+    bot_chat.brain_msgs_left = _real_msgs_left
+    if _saved_poke_seconds is None:
+        os.environ.pop("BOT_POKE_SECONDS", None)
+    else:
+        os.environ["BOT_POKE_SECONDS"] = _saved_poke_seconds
+
+check(bot_chat.poke_cooldown() > 0 or os.environ.get("BOT_POKE_SECONDS") == "0",
+      "冷却时间默认是正数（或已被环境变量关掉）")
+
+print("ok  poke         戳一戳认得出来（含「戳的不是我」），回话先问大脑、问不出来用固定句")
 
 
 # ---------------------------------------------------------------- 送图（M3.13）
