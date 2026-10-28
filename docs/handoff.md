@@ -750,6 +750,31 @@ eason；已在清单里改掉。
   **流水线这部分（`app/worker.py` / `app/agent.py` / `app/templates.py` / `templates/` / `app/tools.py`）
   从今天起归面板那条线，bot 这条线不再碰。**
 
+### 送图：QQ 的图真能看见了（M3.13，2026-10-28）
+
+- 链路：`app/main.py` 私聊分支在 `bot_chat.route()` **之前**调 `bot_media.prepare(ev)`
+  →（urllib 下载）→ `POST {BOT_BRAIN_URL}/image`（base64）→ `brain/server.mjs` 校验扩展名/大小/
+  文件头 magic → 落到 `brain/inbox/<时间戳>-<随机>.<ext>` → 路径拼回消息文本
+  → 模型自己 `read_image`。
+- 为什么让 app 去取图、而不是让模型自己下：模型在 `brain` 容器里，**碰不到 QQ 的 CDN**
+  （它的出网只有模型 API）；而 `brain/inbox` 是 bind-mount，`app` 又没挂 `./brain`
+  （所以不能直接写文件，才走内网 HTTP）。
+- 三条边界：①只收 png/jpg/webp/gif（扩展名 + 文件头两道）；②单张 8MB 上限；
+  ③**只处理私聊**——群里高频回「图片来了」是拿小号换封号，群里的图照旧只回一句提示。
+- 取图失败不拦消息：`prepare()` 把失败写成「（有图没取到：第 N 张：…）」塞进文本，
+  模型照常回话，用户重发就是了（拦截会让「图挂了」表现成「bot 不理我」）。
+- `MEDIA_HINT` 改成「我只会看文字和图片」；`bot_chat.reply()` / `bot_onebot.answer()`
+  的空文本分支**没动**——私聊的图走不到那里（prepare 已经把路径拼成文本），
+  动了它们群里的纯图会回 HELP。
+- 真机验收（2026-10-28 13:29，真 QQ 图 74878 字节）：`brain/inbox/20261028052900-66665354.jpeg` 落盘，
+  journal 两轮 —— 「（收到图片，存在 /brain/inbox/…jpeg，要看就用 read_image）｜
+  妲霏雨：余额喊放开，我喊别松手。」，紧接着用户问「看的到吗」→「看得到，一只白熊死死拽着余额不让它跑。」
+  探针版（纯红 PNG）也有一条：答「红的，一整张都是。」
+- **附件那条路走不通**（2026-10-28 实测）：`dsh-attachment` 的入口是「客户端 UI 里挂图」或
+  「声明了 attachment 输入的命令」，而 `dsh --profile headless --help` 只有 `--json`/`--session-id`，
+  启动器也只有 `--profile`/`--from-profile`/`--patch`/`--dump-config`。所以 `read_image` 是唯一通路。
+- 冒烟 `PASS 815 checks`；提交 `909660e`（主体）+ `a4e20dc`（三处判据修回窄语义）。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
