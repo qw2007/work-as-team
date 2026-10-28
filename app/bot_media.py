@@ -290,17 +290,21 @@ def _prepare_files(ev: dict, files: list) -> str:
                 raise RuntimeError(bad)
             path = to_brain_file(name, blob)
             note = f"收到文件 {name}，存在 {path}"
-            text = ""
-            try:
-                text = file_text.extract(name, blob)
-            except ValueError as exc:  # 抽不出来也要把原件留下（模型可以自己 bash 看）
-                note += f"（正文没抽出来：{exc}）"
-            if text.strip():
-                txt_path = to_brain_file(name + ".txt", text.encode("utf-8"))
-                note += f"，正文抽在 {txt_path}（用 read 读它）"
+            if file_text.ext_of(name) in file_text.TEXT_EXTS:
+                # 纯文本不用另外抽一份（那样会得到 `备注.txt.txt` 这种名字）。
+                note += "，正文就是原件"
+            else:
+                text = ""
+                try:
+                    text = file_text.extract(name, blob)
+                except ValueError as exc:  # 抽不出来也要把原件留下（模型可以自己 bash 看）
+                    note += f"（正文没抽出来：{exc}）"
+                if text.strip():
+                    txt_path = to_brain_file(name + ".txt", text.encode("utf-8"))
+                    note += f"，正文抽在 {txt_path}（用 read 读它）"
             good.append(note)
-            log.info("取文件 #%d 完成：%dms，%d 字节，正文 %d 字 → %s",
-                     index, int((time.monotonic() - started) * 1000), len(blob), len(text), path)
+            log.info("取文件 #%d 完成：%dms，%d 字节 → %s",
+                     index, int((time.monotonic() - started) * 1000), len(blob), path)
         except Exception as exc:  # noqa: BLE001
             problems.append(f"第 {index} 个（{name}）：{type(exc).__name__}: {str(exc)[:80]}")
             log.info("取文件 #%d 失败：%dms %s", index, int((time.monotonic() - started) * 1000), exc)
