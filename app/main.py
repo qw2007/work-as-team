@@ -412,6 +412,10 @@ async def _poke_reply(ev: dict) -> None:
     except Exception:  # noqa: BLE001
         log.exception("戳回去这句没想出来，用固定句")
         text = bot_onebot.poke_reply()
+    if not text:
+        # 她决定这次不吭声（连戳超过五下之后的静默期）。
+        log.info("被戳了但不回应（静默期内）")
+        return
     try:
         await asyncio.to_thread(bot_onebot.send, napcat, token, ev, text)
     except Exception as exc:  # noqa: BLE001

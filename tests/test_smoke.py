@@ -2210,56 +2210,100 @@ check(all(line and "[[" not in line for line in bot_onebot.POKE_REPLIES),
 check("send_poke" in bot_onebot.__all__ and "poke_reply" in bot_onebot.__all__,
       "新函数导出了")
 
-# M3.18：被戳时让大脑自己想一句。三条边界都要钉住——想得出来就用它的，
-# 想不出来/没额度/大脑没接上，都要落回固定的那句，绝不能变成沉默。
+# M3.18：被戳时让大脑自己想一句，**每一下都想**；一串超过 5 下就翻脸（「不理你了」）并静默，
+# 静默窗口一过自动解除。三条边界都要钉住：想得出来用它的话；想不出来/没额度落回固定句；
+# 超出上限要么回「不理你了」要么**一个字都不回**（None）。
 from app import bot_chat  # noqa: E402
 
-_saved_poke_seconds = os.environ.get("BOT_POKE_SECONDS")
-os.environ["BOT_POKE_SECONDS"] = "0"          # 关掉冷却闸，专测「想」的那部分
+_poke_test_ev = dict(_poke_ev, qq="999888777")          # 假号，别污染真号的水位
+_poke_chat = bot_chat.chat_key(_poke_test_ev)
+_saved_poke_env = {k: os.environ.get(k) for k in ("BOT_POKE_MAX", "BOT_POKE_WINDOW_SECONDS")}
+os.environ["BOT_POKE_MAX"] = "5"
+os.environ["BOT_POKE_WINDOW_SECONDS"] = "60"
 _real_brain_ask = bot_chat.brain.ask
 _real_brain_ready = bot_chat.brain.ready
 _real_budget_left = bot_chat.budget_left
 _real_msgs_left = bot_chat.brain_msgs_left
+
+
+def _poke_reset() -> None:
+    client = bot_chat._client()
+    if client is not None:
+        client.delete(bot_chat._poke_count_key(_poke_chat), bot_chat._poke_silent_key(_poke_chat))
+
+
 try:
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 10
-
     bot_chat.brain.ask = lambda chat, text: {"reply": "嗯？我在。", "ms": 1, "timing": {}}
-    check(bot_chat.poke(_poke_ev) == "嗯？我在。", "被戳时用大脑自己想出来的那句")
+
+    _poke_reset()
+    check(bot_chat.poke(_poke_test_ev) == "嗯？我在。", "被戳时用大脑自己想出来的那句")
 
     bot_chat.brain.ask = lambda chat, text: {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
-    check(bot_chat.poke(_poke_ev) == "嗯", "被戳的话里不许漏出媒体标记")
+    check(bot_chat.poke(_poke_test_ev) == "嗯", "被戳的话里不许漏出媒体标记")
 
     bot_chat.brain.ask = lambda chat, text: {"reply": "   ", "ms": 1, "timing": {}}
-    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "大脑回了个空白就退回固定句")
+    _poke_reset()
+    check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "大脑回了个空白就退回固定句")
 
     def _boom(chat, text):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
-    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "大脑挂了就退回固定句")
+    _poke_reset()
+    check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "大脑挂了就退回固定句")
 
     bot_chat.brain.ready = lambda: False
-    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "大脑没接上就不花钱，直接固定句")
+    _poke_reset()
+    check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "大脑没接上就不花钱，直接固定句")
 
     bot_chat.brain.ready = lambda: True
     bot_chat.brain_msgs_left = lambda: 0
-    check(bot_chat.poke(_poke_ev) == bot_onebot.poke_reply(), "条数用完也不花钱")
+    _poke_reset()
+    check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "条数用完也不花钱")
+
+    # 连戳：第 1–5 下每下都想一句，第 6 下「不理你了」，之后静默（None）
+    bot_chat.brain_msgs_left = lambda: 99
+    bot_chat.brain.ask = lambda chat, text: {"reply": "干嘛。", "ms": 1, "timing": {}}
+    _poke_reset()
+    _streak = [bot_chat.poke(_poke_test_ev) for _ in range(5)]
+    check(_streak == ["干嘛。"] * 5, "前五下每一下都想一句（不是只回一下）")
+    check(bot_chat.poke(_poke_test_ev) == bot_chat.POKE_ANNOYED, "第六下翻脸：不回话了")
+    check(bot_chat.poke(_poke_test_ev) is None, "翻脸之后一个字都不回（None，不是空串）")
+    check(bot_chat.POKE_ANNOYED.strip() != "", "翻脸那句本身不能是空的，否则等于静默提前生效")
+
+    # 竞态（真机撞到过）：第 5 下还在「想」，第 6 下已经翻脸；第 5 下那句晚到的回复
+    # 不能再发出去，否则看起来像「说完不理你之后又冒一句」。
+    bot_chat.brain.ask = lambda chat, text: {"reply": "晚到的一句", "ms": 1, "timing": {}}
+    _poke_reset()
+    for _ in range(5):
+        bot_chat.poke(_poke_test_ev)
+    check(bot_chat.poke(_poke_test_ev) == bot_chat.POKE_ANNOYED, "第六下先翻脸")
+    _late = bot_chat.poke(_poke_test_ev)
+    check(_late is None, "翻脸之后就彻底不吭声（哪怕还有一句在想）")
 finally:
     bot_chat.brain.ask = _real_brain_ask
     bot_chat.brain.ready = _real_brain_ready
     bot_chat.budget_left = _real_budget_left
     bot_chat.brain_msgs_left = _real_msgs_left
-    if _saved_poke_seconds is None:
-        os.environ.pop("BOT_POKE_SECONDS", None)
-    else:
-        os.environ["BOT_POKE_SECONDS"] = _saved_poke_seconds
+    for _k, _v in _saved_poke_env.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+    _poke_reset()
 
-check(bot_chat.poke_cooldown() > 0 or os.environ.get("BOT_POKE_SECONDS") == "0",
-      "冷却时间默认是正数（或已被环境变量关掉）")
+check(bot_chat.poke_max() == 5 and bot_chat.poke_window() == 60, "默认 5 下、60 秒窗口")
+os.environ["BOT_POKE_MAX"] = "abc"
+os.environ["BOT_POKE_WINDOW_SECONDS"] = "0"
+check(bot_chat.poke_max() == 5 and bot_chat.poke_window() == 1,
+      "非法值退回默认，窗口最小 1 秒（0 会让静默立刻消失）")
+os.environ.pop("BOT_POKE_MAX", None)
+os.environ.pop("BOT_POKE_WINDOW_SECONDS", None)
 
-print("ok  poke         戳一戳认得出来（含「戳的不是我」），回话先问大脑、问不出来用固定句")
+print("ok  poke         戳一戳每下都想一句，连戳超过五下就「不理你了」并静默")
 
 
 # ---------------------------------------------------------------- 送图（M3.13）
