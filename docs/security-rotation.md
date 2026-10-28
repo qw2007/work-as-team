@@ -53,6 +53,9 @@ ACCESS_ACTOR_MAP=owner@example.com=wang.qian
 
 ### 3.1 `WEB_PASSWORD`（面板第二因素）
 
+> **已演练（2026-10-28，VPS）**：`openssl rand -base64 18` 生成新值 → 替换 `.env` 的 `WEB_PASSWORD` → `docker compose up -d --force-recreate app`（8 秒）→ 实测：新口令 `POST /login` 返回 **200** 且下发会话 cookie、错误口令 **401**、`/health` **200**。教训：改这个值不需要重建镜像，但**必须 recreate 容器**，`restart` 不重读 `.env`。
+### 3.1 `WEB_PASSWORD`（面板第二因素）
+
 ```bash
 # 新口令（不要用历史口令）
 NEW=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
