@@ -851,6 +851,37 @@ eason；已在清单里改掉。
 `--psm 4` 最差、漏长句。**结论：截图先裁再 OCR；「看懂」用 `read_image`、「逐字复述」用 `tesseract`**——
 这条已写进 `brain/AGENTS.md` 的「看图和读字」一节。
 
+### 说话之外：表情、发图、引用（M3.16，2026-10-28）
+
+多模态六格里「发图片与表情」那一格。做法是**给她的文字加三种标记**，app 把它们翻成
+OneBot 消息段：
+
+    [[表情:微笑]] ／ [[表情:14]]      QQ 表情（名字走 config/bot-faces.json 那张表）
+    [[图片:/brain/inbox/x.png]]      发一张 inbox 里的图
+    [[引用]]                          这条回复引用对方刚才那句
+
+为什么用标记而不是让她吐 JSON：她的输出是「要对人说的话」，JSON 一旦被写坏
+（少括号、多逗号）整条回复就成乱码；标记写坏了最坏是被当普通文字念出来，人还看得懂。
+`app/bot_segments.py` 负责翻译：名字查表、id 范围、图片必须在 `/brain/inbox/` 下、
+一条最多 4 段 2 个表情，认不出的丢掉并记数（不静默、也不报错）。
+
+**发图为什么绕一圈**：图在 brain 容器的挂载里，app 看不到；给 app 多挂一个可写目录是
+永久权限面。所以 brain 加了 `GET /file?path=`（只放行 inbox，`realpath` 前缀校验），
+OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
+
+**NapCat 侧实测**（`.stage/probe_segments.py`，2026-10-28）：`text`／`face`／`image`(base64)／
+`reply`／`poke` 与 `send_forward_msg` 全部 `retcode 0`。app 侧再验一遍
+（`.stage/probe_m316.py`）：`文字+表情` → `['text','face']`、`引用+文字` → `['reply','text']`、
+`图片` → `['text','image']` 且 url 是 `http://brain:8080/file?path=/brain/inbox/…png`，三条都发到 QQ。
+冒烟 `PASS 841 checks`。
+
+**表情表只收「看过长相」的 id**：`config/bot-faces.json` 里是经典那批（微笑 14、呲牙 13、白眼 22…），
+新式表情（捂脸、狗头）**没加**——宁可没有，也别发错表情。要加新 id 的流程：
+发一条 `[[表情:<id>]]` 看它长什么样，确认了再写进表。
+
+**没做的**：合并转发（`send_forward_msg` 已验可行，但一对一聊天里没有「转发一段对话」的场景）；
+`poke`（戳一戳）同理，等真的需要「戳他一下」时再加。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
