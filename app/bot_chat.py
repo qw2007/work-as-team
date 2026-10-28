@@ -31,6 +31,9 @@ from . import agent, bot_onebot, brain
 from .config import get_settings
 
 log = logging.getLogger("wat.bot_chat")
+# root logger 默认 WARNING，info 级的延迟日志会一字不落地被吞掉。
+# 这里只抬高本模块的级别，不动全局（uvicorn 的访问日志有自己的 handler）。
+log.setLevel(logging.INFO)
 
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
@@ -512,9 +515,10 @@ def reply(ev: dict) -> str:
             # 延迟埋点：一条日志看完整链路（app 收图/取图那段在 bot_media 里另记）。
             t = out.get("timing") or {}
             log.info(
-                "brain 答完 total=%sms spawn=%sms first=%sms rounds=%s replies=%d",
+                "brain 答完 total=%sms spawn=%sms boot=%sms first=%sms rounds=%s replies=%d",
                 out.get("ms"),
                 t.get("spawn"),
+                t.get("boot"),
                 t.get("first"),
                 t.get("rounds"),
                 len(answer),
