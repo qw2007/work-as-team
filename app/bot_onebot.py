@@ -429,10 +429,20 @@ class HttpApi:
 
 def send(napcat: str, token: str, ev: dict, text: str) -> None:
     """把回复发回 QQ。发不出去只记在异常里——不让一条回复失败把整条链路带崩。"""
+    send_segments(napcat, token, ev, [{"type": "text", "data": {"text": text}}])
+
+
+def send_segments(napcat: str, token: str, ev: dict, segments: list[dict]) -> None:
+    """发一条消息段数组（文本、表情、图片、引用都走这里）。
+
+    OneBot 11 的 `message` 既可以是字符串，也可以是消息段数组；数组那条路
+    NapCat 实测对 text/face/image(base64)/reply/poke 都回 retcode 0
+    （2026-10-28 探针 `.stage/probe_segments.py`）。
+    """
     import urllib.request
 
     action = "send_group_msg" if ev["kind"] == "group" else "send_private_msg"
-    payload = {"message": text, "auto_escape": False}
+    payload = {"message": segments, "auto_escape": False}
     payload["group_id" if ev["kind"] == "group" else "user_id"] = int(ev["group"] or ev["qq"])
     req = urllib.request.Request(
         f"{napcat.rstrip('/')}/{action}",
@@ -449,4 +459,4 @@ def send(napcat: str, token: str, ev: dict, text: str) -> None:
 
 __all__ = ["HELP", "MEDIA_HINT", "READONLY_HINT", "WRITE_COMMANDS", "HttpApi",
            "allowed", "answer", "can_operate", "is_command", "parse_command",
-           "parse_event", "send"]
+           "parse_event", "send", "send_segments"]

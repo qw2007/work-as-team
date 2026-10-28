@@ -19,7 +19,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
-from . import bot_chat, bot_onebot, brain, db
+from . import bot_chat, bot_onebot, bot_segments, brain, db
 
 log = logging.getLogger("wat.proactive")
 
@@ -151,7 +151,8 @@ def announce(kind: str, task: dict) -> dict:
     if brain.ready():
         try:
             out = brain.ask(f"proactive:{who}", _prompt(kind, task))
-            text = (out.get("reply") or "").strip()
+            # 主动说话只发文字：媒体标记在这里一律剥掉（一条任务通报配张图没道理）。
+            text = bot_segments.strip(out.get("reply") or "")
         except Exception as exc:  # noqa: BLE001
             log.warning("润色没成功，退回原话：%s: %s", type(exc).__name__, exc)
     if not text or text == "。":

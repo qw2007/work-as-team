@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 
 import json
+import logging
 import os
 import re
 import sys
@@ -41,7 +42,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, brain, competitions, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -49,6 +50,8 @@ from . import scheduler as schedmod
 from .scheduler import ScheduleError
 from .scheduler import scheduler
 from .worker import worker
+
+log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没有 handler
 
 # 控制台的页面文件。app/ 的兄弟目录，容器里就是 /srv/web。
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -407,8 +410,19 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
             traceback.print_exc()
             return
     for piece in bot_chat.split(text):
+        # 标记（表情/图片/引用）只在第一块里翻译：切块是为了长回复，媒体不该被复制成好几份。
+        segments: list[dict] = []
+        if piece is not None:
+            segments, _said, dropped = bot_segments.build(
+                ev, piece, os.environ.get("BOT_BRAIN_URL", ""))
+            if dropped:
+                log.info("丢了 %d 个消息标记（不认识或超上限）", dropped)
+        payload = segments if any(s["type"] != "text" for s in segments) else None
         try:
-            await asyncio.to_thread(bot_onebot.send, napcat, token, ev, piece)
+            if payload:
+                await asyncio.to_thread(bot_onebot.send_segments, napcat, token, ev, payload)
+            else:
+                await asyncio.to_thread(bot_onebot.send, napcat, token, ev, piece)
         except Exception:  # noqa: BLE001
             import traceback
             traceback.print_exc()

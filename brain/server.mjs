@@ -14,7 +14,7 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const PORT = Number(process.env.BRAIN_PORT || 8080);
@@ -292,6 +292,33 @@ const server = createServer(async (req, res) => {
       uptime_s: Math.round((Date.now() - started) / 1000),
       dsh_home: DSH_HOME,
     });
+  }
+  // GET /file?path=/brain/inbox/x.png —— 把 inbox 里的图交给 NapCat 去发。
+  // 为什么不让 app 读文件：图在 brain 的挂载里，app 容器看不到；与其给 app 多挂一个
+  // 目录（永久权限面），不如让 NapCat 直接按 URL 取（OneBot 的 image 段支持 http 地址）。
+  if (req.method === 'GET' && req.url.startsWith('/file')) {
+    const want = new URL(req.url, 'http://x').searchParams.get('path') || '';
+    let abs;
+    try {
+      abs = await realpath(want);
+    } catch {
+      return send(404, { ok: false, detail: '文件不存在' });
+    }
+    const root = await realpath(INBOX).catch(() => INBOX);
+    if (!abs.startsWith(root + path.sep)) {
+      // 只开放 inbox，别让一句 [[图片:/brain/memory/state.md]] 把记忆读成图片发出去。
+      return send(403, { ok: false, detail: '只发 inbox 里的文件' });
+    }
+    const ext = path.extname(abs).slice(1).toLowerCase();
+    const type = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      webp: 'image/webp', gif: 'image/gif' }[ext] || 'application/octet-stream';
+    try {
+      const bytes = await readFile(abs);
+      res.writeHead(200, { 'content-type': type, 'content-length': bytes.length });
+      return res.end(bytes);
+    } catch (exc) {
+      return send(500, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
   }
   if (req.method === 'POST' && req.url === '/digest') {
     const t0 = Date.now();
