@@ -475,7 +475,31 @@ const server = createServer(async (req, res) => {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice 与 /speak' });
+  if (req.method === 'POST' && req.url === '/encode') {
+    // TTS 已经在 app 那边做完了（python 的 edge-tts 只要 1.7 秒，node 那个包要 35 秒），
+    // 这里只把 mp3 压成 silk。两端各干自己顺手的一半。
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req, MAX_VOICE_BODY)) || '{}');
+    } catch (exc) {
+      return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+    }
+    const mp3 = Buffer.from(String(payload.mp3 || ''), 'base64');
+    if (!mp3.length) return send(400, { ok: false, detail: 'mp3 是空的' });
+    if (mp3.length > MAX_VOICE) return send(400, { ok: false, detail: `mp3 太大（${mp3.length} 字节）` });
+    try {
+      await mkdir(INBOX, { recursive: true });
+      const mp3Path = path.join(INBOX, stampName('mp3'));
+      await writeFile(mp3Path, mp3);
+      const silkPath = mp3Path.replace(/\.mp3$/, '.silk');
+      const info = await runVoice(['encode', mp3Path, silkPath]);
+      const silk = await readFile(silkPath);
+      return send(200, { ok: true, path: silkPath, bytes: silk.length, durMs: info.durMs, silk: silk.toString('base64') });
+    } catch (exc) {
+      return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak 与 /encode' });
 
 
   let payload;

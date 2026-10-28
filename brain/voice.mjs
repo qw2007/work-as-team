@@ -77,6 +77,22 @@ async function speak(text, out, voice = 'zh-CN-XiaoxiaoNeural') {
   }
 }
 
+async function encodeMp3(src, out) {
+  const mp3 = await readFile(src)
+  const dec = new MPEGDecoder()
+  await dec.ready
+  const r = await dec.decode(mp3)
+  const pcm = new Int16Array(r.samplesDecoded)
+  const chan = r.channelData[0]
+  for (let i = 0; i < r.samplesDecoded; i++) {
+    const v = Math.round(chan[i] * 32767)
+    pcm[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v
+  }
+  const enc = await encode(Buffer.from(pcm.buffer), r.sampleRate)
+  await writeFile(out, enc.data)
+  return { silk: out, bytes: enc.data.length, durMs: Math.round(enc.duration), mp3: mp3.length, rate: r.sampleRate }
+}
+
 const [cmd, ...rest] = process.argv.slice(2)
 try {
   let out
@@ -84,6 +100,10 @@ try {
     const [src, dst] = rest
     if (!src || !dst) throw new Error('decode 要两个参数：<silk> <wav>')
     out = await decodeSilk(src, dst)
+  } else if (cmd === 'encode') {
+    const [src, dst] = rest
+    if (!src || !dst) throw new Error('encode 要两个参数：<mp3> <silk 输出>')
+    out = await encodeMp3(src, dst)
   } else if (cmd === 'speak') {
     const [text, dst, voice] = rest
     if (!text || !dst) throw new Error('speak 要两个参数：<文字> <silk 输出>')
