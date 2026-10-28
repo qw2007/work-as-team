@@ -893,8 +893,10 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
   —— OneBot 的 `poke` 段在 NapCat 这里是个「接受但忽略」的空壳。真正的动作名是
   **`friend_poke`**（私聊，参数 `user_id`）与 **`group_poke`**（群里再加 `group_id`）；
   `send_friend_poke` 会被拒：`不支持的Api send_friend_poke`。现在 `bot_onebot.send_poke()` 只走这两个。
-- **入站**：戳一戳是 `post_type: notice` + `notice_type: poke`，`parse_event()` 从 M3.17 起认它
-  （`target_id` 不是自己的戳一律不接），事件上带 `"poke": True`。回话**不走模型**——
+- **入站**：实际上报的形状是 `post_type: notice` + **`notice_type: "notify"`** + `sub_type: "poke"`
+  （从 `/app/napcat/napcat.mjs` 的 `class PokeNotice { notice_type = "notify"; sub_type = "poke" }`
+  读出来的，不是查文档查的）。第一版只认 `notice_type == "poke"`，所以**一条都没接住**——「戳了没反应」
+  就是这个原因。现在两种拼法都收；`target_id` 不是自己的戳一律不接。回话**不走模型**——
   `bot_onebot.POKE_REPLIES` 五句按分钟轮换（戳一下要立刻有反应，等两秒就不像人；一分钟戳十下
   走模型等于按次收费）。实测：伪造一条私聊 poke 上报 → `{"ok":true,"handled":true,"mode":"poke"}`
   → QQ 收到「别戳啦。」。

@@ -2159,14 +2159,24 @@ print("ok  segments     文字/表情/图片/引用四段，越界与超限都�
 print("== 戳一戳 ==")
 
 # 真机事实（2026-10-28）：把 `poke` 当消息段发出去，NapCat 回 retcode 0 但 QQ 里什么都不显示；
-# 所以出站改走 `send_friend_poke` 动作。入站这一段是这次新加的：notice 里的 poke。
+# 所以出站改走 `friend_poke`/`group_poke` 动作。入站这一段是这次新加的：notice 里的 poke。
+#
+# 而且真机上报的形状是 `notice_type: "notify"` + `sub_type: "poke"`（从 `/app/napcat/napcat.mjs`
+# 的 `class PokeNotice { notice_type = "notify"; sub_type = "poke" }` 读出来的）。第一版只认
+# `notice_type == "poke"`，结果一条都接不到 —— 两种拼法都得收，这条断言就是防它退回去。
 _poke_priv = {
-    "post_type": "notice", "notice_type": "poke",
+    "post_type": "notice", "notice_type": "notify",
     "sub_type": "poke", "self_id": 100000001, "user_id": 100000000,
     "target_id": 100000001, "time": 1793000000,
 }
 _poke_ev = bot_onebot.parse_event(_poke_priv)
-check(_poke_ev is not None and _poke_ev["poke"] is True, "私聊戳一戳认得出来")
+check(_poke_ev is not None and _poke_ev["poke"] is True,
+      "私聊戳一戳认得出来（真机形状 notice_type=notify + sub_type=poke）")
+check(bot_onebot.parse_event(dict(_poke_priv, notice_type="poke")) is not None,
+      "另一种拼法（notice_type=poke）也认")
+check(bot_onebot.parse_event(dict(_poke_priv, sub_type="input_status")) is None,
+      "notify 里的其它 sub_type 不接"
+      )
 check(_poke_ev["kind"] == "private" and _poke_ev["qq"] == "100000000", "戳的人与被戳的号都在")
 check(_poke_ev["text"] == "" and _poke_ev["images"] == [] and _poke_ev["message_id"] is None,
       "戳一戳没有文本/图片/message_id，别造假字段")

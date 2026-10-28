@@ -93,7 +93,13 @@ def parse_event(event: dict) -> dict | None:
     if not isinstance(event, dict):
         return None
     if event.get("post_type") == "notice":
-        if event.get("notice_type") != "poke":
+        # 真机形状（2026-10-28 从 `/app/napcat/napcat.mjs` 里读到的类定义）：
+        #   class PokeNotice extends NoticeBase { notice_type = "notify"; sub_type = "poke"; }
+        # 也就是说 `notice_type` 是 "notify" 而不是 "poke"；只认 "poke" 会一条都接不到。
+        # 两种拼法都收（有的实现拼 "poke"），其余 notice 照旧丢掉。
+        notice = str(event.get("notice_type") or "")
+        sub = str(event.get("sub_type") or "")
+        if notice != "poke" and not (notice == "notify" and sub == "poke"):
             return None
         # NapCat 的戳一戳带 target_id：戳的是别人（不是 bot）时不该插话。
         target = event.get("target_id")
