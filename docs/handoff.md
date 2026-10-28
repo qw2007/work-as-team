@@ -370,6 +370,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
 已验证（有实测输出为证）：
+- **升级/回滚演练（2026-10-28，H）**：本机隔离 worktree（项目名 `reltest`，与线上镜像互不影响）实测 v0.2.0→v0.3.0：**schema 不自动迁移**，跳过 `psql -f db/init/001_schema.sql` 直接起新镜像会在首次碰新表时 500；补迁移 1s 后冒烟 `PASS 821`。回滚 v0.2.0 不需要反向迁移（`PASS 634`）。热缓存 build 21–67s，升级/回滚 1–2 分钟。明细与照抄命令在 `docs/upgrade-rehearsal.md`。
 - **换赛题实测（2026-10-27，D20–D22）**：Spaceship Titanic（8693/4277 行）走完六阶段并真提交，`ref 57704977`、LB **0.79074**；CV 0.7391 比榜分低 5.2pp（与 Titanic 的 -6.4pp 方向相反）。期间修掉四个写死的口径（submit 的 src 只读、Q12 只认 0/1、evaluate 占位符、submit 不教 file 块）。
 
 - **E2 自动提交（2026-10-27）**：submissions 表 + 前置门禁（Q11/Q12/Q8/Q9 最近一次全 pass）+ DAILY_SUBMIT_MAX 日配额（dry_run 不占额度）+ SUBMIT_ENABLED 默认关；任务页有「提交到比赛」区（行数、sha256、状态留痕）。冒烟 **709 checks**；现场验过 503（开关关）与 409（无 submission.csv）两条拒绝分支，真上传仍未打开。
