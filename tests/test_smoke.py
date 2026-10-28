@@ -2120,7 +2120,7 @@ _segs, _, _dropped = bot_segments.build(
     _ev_seg, "看这个[[图片:/brain/inbox/a.png]]", "http://brain:8080/")
 check([s["type"] for s in _segs] == ["text", "image"], "图片标记变成 image 段")
 check(_segs[1]["data"]["file"].startswith("http://brain:8080/file?path="), "图片走 brain 的 /file（NapCat 自己取）")
-check("%2Fbrain%2Finbox%2Fa.png" in _segs[1]["data"]["file"], "路径被 URL 编码")
+check("path=/brain/inbox/a.png" in _segs[1]["data"]["file"], "路径原样带过去（斜杠不转义，NapCat 侧才拼得回真路径）")
 
 _segs, _, _dropped = bot_segments.build(
     _ev_seg, "x[[图片:/etc/passwd]]y", "http://brain:8080")
@@ -2142,8 +2142,8 @@ _segs, _, _ = bot_segments.build({"kind": "private", "qq": "1", "group": "", "te
                                  "[[引用]]嗯", "http://brain:8080")
 check([s["type"] for s in _segs] == ["text"], "没有 message_id 时引用段自动放弃（不留空壳）")
 
-_segs, _, _ = bot_segments.build(_ev_seg, "只有标记[[表情:微笑]]", "http://brain:8080")
-check([s["type"] for s in _segs] == ["face"], "没有文字时只发表情")
+_segs, _, _ = bot_segments.build(_ev_seg, "[[表情:微笑]]", "http://brain:8080")
+check([s["type"] for s in _segs] == ["face"], "整条回复只有标记时，就只发表情")
 
 check(bot_segments.strip("在[[表情:微笑]]") == "在", "strip 给只发文字的路径用")
 check(bot_segments.strip("[[引用]]") == "", "全是标记时 strip 回空串")
