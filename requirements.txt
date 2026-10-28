@@ -31,3 +31,5 @@ pypdf
 # 这些也正是重采样与解码要用到的，所以不另外列。模型文件不走 pip，是运行时从
 # ModelScope 下到 stt-models 卷里（见 app/stt.py）。
 funasr-onnx
+# M3.20：语音合成（微软 Edge 的在线 TTS，免费）。mp3 → silk 在 brain 里做。
+edge-tts

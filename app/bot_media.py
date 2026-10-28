@@ -382,13 +382,16 @@ def stt(wav: bytes) -> str:
 
 
 def speak(text: str) -> bytes:
-    """文字 → silk 字节（brain 做 TTS 与编码）。"""
+    """文字 → silk 字节（app 里合成 mp3，brain 里压成 silk）。"""
+    from . import tts
+
     base = _brain_base()
     if not base:
         raise RuntimeError("没配 BOT_BRAIN_URL")
-    body = json.dumps({"text": text}).encode("utf-8")
+    mp3 = tts.synth(text)
+    body = json.dumps({"mp3": base64.b64encode(mp3).decode("ascii")}).encode("utf-8")
     request = urllib.request.Request(
-        base + "/speak", data=body,
+        base + "/encode", data=body,
         headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=_timeout()) as response:
@@ -399,6 +402,31 @@ def speak(text: str) -> bytes:
     if not payload.get("ok"):
         raise RuntimeError(str(payload.get("detail") or "brain 没给出语音"))
     return base64.b64decode(str(payload.get("silk") or ""))
+
+
+def decode_voice(blob: bytes) -> bytes:
+    """不是 wav 的语音（silk/amr）→ 16k wav：问 brain 的 /voice 转。
+
+    真机遇到的情况：NapCat 的 record 段自带一个 url，那个 url 给的常常是 silk 原件，
+    而 `get_record(out_format=wav)` 只在「没有 url 时」才被问到。所以这里再看一眼文件头，
+    不是 RIFF 就转一道，别直接把 silk 丢给 STT（它会回 `file does not start with RIFF id`）。
+    """
+    base = _brain_base()
+    if not base:
+        raise RuntimeError("没配 BOT_BRAIN_URL")
+    body = json.dumps({"data": base64.b64encode(blob).decode("ascii")}).encode("utf-8")
+    request = urllib.request.Request(
+        base + "/voice", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=_timeout()) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError(f"brain 拒收：{detail}") from exc
+    if not payload.get("ok"):
+        raise RuntimeError(str(payload.get("detail") or "brain 没给出 wav"))
+    return base64.b64decode(str(payload.get("wav") or ""))
 
 
 def prepare_voice(ev: dict) -> tuple[str, bool]:
@@ -418,6 +446,8 @@ def prepare_voice(ev: dict) -> tuple[str, bool]:
                 raise RuntimeError("语音是空的")
             if len(blob) > MAX_VOICE:
                 raise RuntimeError(f"语音太大（{len(blob) // 1024} KB）")
+            if not blob.startswith(b"RIFF"):
+                blob = decode_voice(blob)
             text = stt(blob)
             if not text.strip():
                 raise RuntimeError("转出来是空的（太小或全是噪音）")
