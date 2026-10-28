@@ -134,6 +134,7 @@ def parse_event(event: dict) -> dict | None:
         "media": _has_media(message),
         "images": _images(message),
         "files": _files(message),
+        "records": _records(message),
         "message_id": event.get("message_id"),
     }
 
@@ -167,6 +168,33 @@ def _images(message) -> list[dict]:
         if isinstance(data, dict):
             found.append({"file": str(data.get("file") or ""),
                           "url": str(data.get("url") or "")})
+    return found
+
+
+def _records(message) -> list[dict]:
+    """把消息里的 `record` 段挑出来（M3.20 语音）。
+
+    NapCat 的语音段形如 `{"type": "record", "data": {"file": "xxx.amr",
+    "file_size": "1234", "duration": 3}}`——**没有 url**，要拿 `file` 去问
+    `get_record`（它会转出 wav 给一个 http 地址，那一步在 `app/bot_media.py`）。
+    这里保持纯函数，冒烟才能不联网地测。
+    """
+    if not isinstance(message, list):
+        return []
+    found = []
+    for seg in message:
+        if not isinstance(seg, dict) or seg.get("type") != "record":
+            continue
+        data = seg.get("data") or {}
+        if isinstance(data, dict):
+            found.append({
+                "file": str(data.get("file") or ""),
+                "file_id": str(data.get("file_id") or ""),
+                "path": str(data.get("path") or ""),
+                "size": str(data.get("file_size") or ""),
+                "duration": data.get("duration"),
+                "url": str(data.get("url") or ""),
+            })
     return found
 
 

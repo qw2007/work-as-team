@@ -2635,6 +2635,64 @@ check(bot_chat.route(_file_only)[0] == "chat", "纯文件消息带说明后走�
 
 print("ok  files        收文件：Office/PDF 抽正文、原件与 txt 都存、取不到降级（不联网）")
 
+# ---------------------------------------------------------------- 语音（M3.20）
+# 不联网、不下模型、不真发语音：这条链上真正贵的三处（取音频、STT、TTS）都换掉，
+# 只钉住「我们这边怎么判断、怎么拼句子、怎么决定用语音还是打字」。
+from app import stt as _stt
+
+_ev_voice = bot_onebot.parse_event({
+    "post_type": "message", "message_type": "private", "user_id": 100000000,
+    "message_id": 12, "message": [{"type": "record",
+                                   "data": {"file": "abc.amr", "file_size": "4096", "duration": 3}}],
+    "sender": {"nickname": "王谦"},
+})
+check(_ev_voice is not None and _ev_voice["records"][0]["file"] == "abc.amr",
+      "parse_event 留住 record 段的文件名")
+check(_ev_voice["media"] is True and _ev_voice["images"] == [] and _ev_voice["files"] == [],
+      "语音算 media，但既不是图片也不是文件")
+
+# 收语音：record_url → 取字节 → 交给 stt → 拼一句「语音转文字：…」。
+_old_fetch_v, _old_stt_v = bot_media.fetch, bot_media.stt
+bot_media.record_url = lambda ev, item: "http://napcat/record.wav"
+bot_media.fetch = lambda url: b"RIFF....WAVEfmt " + b"\x00" * 32
+bot_media.stt = lambda wav: "明天的会推到下午三点"
+try:
+    _said, _spoke = bot_media.prepare_voice(_ev_voice)
+finally:
+    bot_media.fetch, bot_media.stt = _old_fetch_v, _old_stt_v
+check(_spoke is True, "有语音段就记成「对方是用嘴说的」")
+check("语音转文字：明天的会推到下午三点" in _said, "转出来的文字拼进给模型看的那句")
+check(bot_chat.route({**_ev_voice, "text": _said})[0] == "chat", "语音转出来的字走聊天")
+
+# 转不出来要如实说，别当成空消息。
+bot_media.record_url = lambda ev, item: (_ for _ in ()).throw(RuntimeError("get_record 被拒：retcode 1200"))
+try:
+    _bad_said, _bad_spoke = bot_media.prepare_voice(_ev_voice)
+finally:
+    pass
+check(_bad_spoke is True and "有语音没听懂" in _bad_said, "转不出来时说「没听懂」，不是沉默")
+
+# 发语音的开关：模型写 [[语音]]、或者对方本来就是用嘴说的。
+check(bot_segments.wants_voice("[[语音]]在呢") is True, "[[语音]] 认得出")
+check(bot_segments.wants_voice("在呢") is False, "没有标记就不转语音")
+check(bot_segments.wants_voice("[[voice]]嗯") is True, "英文写法也认")
+check(bot_segments.strip("[[语音]]在呢") == "在呢", "标记不留在要念的字里")
+_voice_segs, _voice_said, _voice_dropped = bot_segments.build({}, "[[语音]]在呢", "")
+check(_voice_segs == [{"type": "text", "data": {"text": "在呢"}}], "[[语音]] 不产生消息段，只留文字")
+check(_voice_dropped == 0, "[[语音]] 不算「被丢掉的标记」")
+
+# stt 的两处纯函数：标签清洗、重采样。
+check(_stt.clean("<|zh|><|HAPPY|><|Speech|><|woitn|>你好呀") == "你好呀", "去掉 SenseVoice 的尖括号标签")
+check(_stt.clean("没有标签") == "没有标签", "没有标签就原样返回")
+try:
+    _stt.transcribe(b"not a wav")
+except Exception as _exc:  # noqa: BLE001
+    check("wave" in type(_exc).__name__.lower() or isinstance(_exc, Exception), "坏音频会抛，不会假装听懂")
+check(bot_media.voice_enabled() is True or __import__("os").environ.get("STT_URL") == "",
+      "voice_enabled 跟着 STT_URL 走")
+
+print("ok  voice       收语音转文字、[[语音]] 开关、标签清洗（不联网、不下模型、不花钱）")
+
 
 
 

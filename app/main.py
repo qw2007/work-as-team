@@ -22,6 +22,7 @@ worker 和 API 同进程：§5 的内存预算把自研 app 算成 500 MB **一�
 from __future__ import annotations
 
 import asyncio
+import base64
 
 import json
 import logging
@@ -342,7 +343,7 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         _spawn(_poke_reply(ev))
         return {"ok": True, "handled": True, "mode": "poke"}
 
-    if ev["kind"] == "private" and (ev.get("images") or ev.get("files")):
+    if ev["kind"] == "private" and (ev.get("images") or ev.get("files") or ev.get("records")):
         # 图从 M3.13 起是真能看的，文件从 M3.19 起能抽正文：取下来送给 brain 的
         # `inbox/`，把路径（文件的正文另存一份 `.txt`）拼进文本，模型自己去读。
         # 放在 route() 之前——route() 靠文本判断走聊天还是命令，
@@ -350,6 +351,11 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         # 只处理私聊：群里高频回话是拿小号换封号，群里的图与文件照旧只回一句提示。
         # 取不到也不拦：prepare() 把失败写成一句话，用户重发就是了。
         note = await asyncio.to_thread(bot_media.prepare, ev)
+        # 语音（M3.20）：转成文字同样拼进文本。`spoke` 记在事件上——对方用嘴说的，
+        # 她也尽量用嘴回（产品要求 ①：跟着对方的形式），这件事 reply() 那边要用。
+        voice_note, spoke = await asyncio.to_thread(bot_media.prepare_voice, ev)
+        ev["spoke"] = spoke
+        note = "\n".join(x for x in (note, voice_note) if x)
         if note:
             ev["text"] = ((ev.get("text") or "") + "\n" + note).strip()
 
@@ -449,6 +455,31 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
             import traceback
             traceback.print_exc()
             return
+    # 语音回话（M3.20）：两条触发——
+    # ① 对方是用语音说的（ev["spoke"]）：跟着对方的形式，这是产品定的默认；
+    # ② 模型自己写了 [[语音]]：短句、有情绪时它才会写。
+    # 长回复不转语音：TTS 一句要 1–2 秒，而且一长串语音没人愿意听。上限见 BOT_VOICE_MAX_CHARS。
+    spoken = bot_segments.strip(text)
+    want_voice = (ev.get("spoke") or bot_segments.wants_voice(text)) and spoken
+    if want_voice and bot_media.voice_enabled():
+        try:
+            limit = int(os.environ.get("BOT_VOICE_MAX_CHARS") or 120)
+        except ValueError:
+            limit = 120
+        line = spoken[: max(1, limit)]
+        try:
+            silk = await asyncio.to_thread(bot_media.speak, line)
+        except Exception as exc:  # noqa: BLE001 —— TTS 挂了就打字，别让这条回复消失
+            log.warning("语音没生成出来，退回文字：%s: %s", type(exc).__name__, exc)
+        else:
+            try:
+                await asyncio.to_thread(
+                    bot_onebot.send_segments, napcat, token, ev,
+                    [{"type": "record", "data": {"file": "base64://" + base64.b64encode(silk).decode()}}])
+                log.info("语音发出去了：%d 字，%d 字节 silk", len(line), len(silk))
+                return
+            except Exception as exc:  # noqa: BLE001
+                log.warning("语音没发出去，退回文字：%s: %s", type(exc).__name__, exc)
     for piece in bot_chat.split(text):
         # 标记（表情/图片/引用）只在第一块里翻译：切块是为了长回复，媒体不该被复制成好几份。
         segments: list[dict] = []

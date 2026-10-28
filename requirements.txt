@@ -27,3 +27,7 @@ kaggle>=2.0,<3
 # 为什么不用 poppler 的 pdftotext：app 镜像没有 brain 那套 APT_MIRROR 开关，
 # 为 0.7 MB 的二进制再加一层 apt，慢链路上又要等十几分钟。烂 PDF 再换。
 pypdf
+# M3.20：语音转文字（SenseVoiceSmall 的 ONNX 推理）。它自带 numpy/onnxruntime/scipy，
+# 这些也正是重采样与解码要用到的，所以不另外列。模型文件不走 pip，是运行时从
+# ModelScope 下到 stt-models 卷里（见 app/stt.py）。
+funasr-onnx
