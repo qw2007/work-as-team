@@ -2155,6 +2155,54 @@ else:
 print("ok  segments     文字/表情/图片/引用四段，越界与超限都挡得住")
 
 
+# ---------------------------------------------------------------- 戳一戳（M3.17）
+print("== 戳一戳 ==")
+
+# 真机事实（2026-10-28）：把 `poke` 当消息段发出去，NapCat 回 retcode 0 但 QQ 里什么都不显示；
+# 所以出站改走 `send_friend_poke` 动作。入站这一段是这次新加的：notice 里的 poke。
+_poke_priv = {
+    "post_type": "notice", "notice_type": "poke",
+    "sub_type": "poke", "self_id": 100000001, "user_id": 100000000,
+    "target_id": 100000001, "time": 1793000000,
+}
+_poke_ev = bot_onebot.parse_event(_poke_priv)
+check(_poke_ev is not None and _poke_ev["poke"] is True, "私聊戳一戳认得出来")
+check(_poke_ev["kind"] == "private" and _poke_ev["qq"] == "100000000", "戳的人与被戳的号都在")
+check(_poke_ev["text"] == "" and _poke_ev["images"] == [] and _poke_ev["message_id"] is None,
+      "戳一戳没有文本/图片/message_id，别造假字段")
+
+# 戳的不是 bot（比如在群里戳别人）→ 不该插话
+_poke_other = dict(_poke_priv, target_id=10086)
+check(bot_onebot.parse_event(_poke_other) is None, "戳的是别人就不出声")
+
+# 群里的戳带 group_id；能不能回还要过 allowed()（要求 @ 了才算），这条测试只管解析
+_poke_group = dict(_poke_priv, group_id=987654321)
+_poke_gev = bot_onebot.parse_event(_poke_group)
+check(_poke_gev["kind"] == "group" and _poke_gev["group"] == "987654321", "群戳带上了群号")
+
+# 其它 notice（入群、撤回、好友申请）一律丢掉：那些该看日志，不该 bot 插嘴
+check(bot_onebot.parse_event({"post_type": "notice", "notice_type": "group_increase"}) is None,
+      "入群通知不接")
+check(bot_onebot.parse_event({"post_type": "notice", "notice_type": "friend_recall"}) is None,
+      "撤回通知不接")
+check(bot_onebot.parse_event({"post_type": "meta_event", "meta_event_type": "heartbeat"}) is None,
+      "心跳不接")
+
+# 回哪一句按分钟轮换（不随机，测试才断言得住）
+check(bot_onebot.poke_reply(0) == bot_onebot.POKE_REPLIES[0], "第一分钟回第一句")
+check(bot_onebot.poke_reply(60) == bot_onebot.POKE_REPLIES[1], "第二分钟换一句")
+check(bot_onebot.poke_reply(60 * len(bot_onebot.POKE_REPLIES)) == bot_onebot.POKE_REPLIES[0],
+      "轮完一圈回到第一句")
+check(all(line and "[[" not in line for line in bot_onebot.POKE_REPLIES),
+      "被戳的回复里不许带媒体标记（那是轻浮，不是亲昵）")
+
+# 出站动作导出（真机那条由 probe_poke 验，这里只防「忘了写进 __all__」）
+check("send_poke" in bot_onebot.__all__ and "poke_reply" in bot_onebot.__all__,
+      "新函数导出了")
+
+print("ok  poke         戳一戳认得出来（含「戳的不是我」），回话不走模型")
+
+
 # ---------------------------------------------------------------- 送图（M3.13）
 print("== 送图 ==")
 
