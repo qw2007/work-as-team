@@ -18,9 +18,13 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.request
+
+log = logging.getLogger("wat.bot_media")
 
 MAX_IMAGE = 8 * 1024 * 1024
 # 与 brain/server.mjs 的 IMAGE_MAGIC 一致：`read_image` 认的就是这四种。
@@ -115,6 +119,7 @@ def prepare(ev: dict) -> str:
         url = str((image or {}).get("url") or "")
         name = str((image or {}).get("file") or "")
         ext = ext_of(name) or ext_of(url)
+        started = time.monotonic()
         try:
             if not url:
                 raise RuntimeError("NapCat 没给 url")
@@ -122,9 +127,18 @@ def prepare(ev: dict) -> str:
             bad = check(data, ext)
             if bad:
                 raise RuntimeError(bad)
-            paths.append(to_brain(name or f"image-{index}.{ext}", data))
+            path = to_brain(name or f"image-{index}.{ext}", data)
+            paths.append(path)
+            log.info(
+                "取图 #%d 完成：下载+转存 %dms，%d 字节 → %s",
+                index,
+                int((time.monotonic() - started) * 1000),
+                len(data),
+                path,
+            )
         except Exception as exc:  # noqa: BLE001 —— 取图失败一律降级成一句话
             problems.append(f"第 {index} 张：{type(exc).__name__}: {str(exc)[:80]}")
+            log.info("取图 #%d 失败：%dms %s", index, int((time.monotonic() - started) * 1000), exc)
     said = ""
     if paths:
         said = "（收到图片，存在 " + "、".join(paths) + "，要看就用 read_image）"

@@ -509,6 +509,16 @@ def reply(ev: dict) -> str:
         else:
             answer = out["reply"]
             add_brain_msg()
+            # 延迟埋点：一条日志看完整链路（app 收图/取图那段在 bot_media 里另记）。
+            t = out.get("timing") or {}
+            log.info(
+                "brain 答完 total=%sms spawn=%sms first=%sms rounds=%s replies=%d",
+                out.get("ms"),
+                t.get("spawn"),
+                t.get("first"),
+                t.get("rounds"),
+                len(answer),
+            )
             # 记忆不在 Redis 了：大脑自己写 brain/memory/journal，会话在 DSH 那边。
             # 这里只留一句「刚才聊过」，好让老路万一被切回来时不至于完全失忆。
             remember(chat, "user", text)
