@@ -758,6 +758,29 @@ eason；已在清单里改掉。
   **流水线这部分（`app/worker.py` / `app/agent.py` / `app/templates.py` / `templates/` / `app/tools.py`）
   从今天起归面板那条线，bot 这条线不再碰。**
 
+### 收文件：docx/xlsx/pptx/pdf 都能读（M3.19，2026-10-28）
+
+- 链路跟送图同一条，只是多一个「抽正文」：`bot_onebot.parse_event()` 留 `files`
+  （`file`/`file_id`/`size`/`url`）→ `bot_media.prepare()` 里先问 NapCat 要下载地址
+  （私聊 `get_private_file_url`、群 `get_group_file_url`，要 `Bearer NAPCAT_TOKEN`）
+  → 存原件到 `POST /file`（`brain/server.mjs` 只查扩展名白名单 + 8MB，不猜内容）
+  → `app/file_text.extract()` 抽正文 → 正文再存一份 `<原名>.txt` → 两句路径拼进消息。
+- **Office 三件套一个库都没装**：docx/xlsx/pptx 就是 zip+XML，`zipfile` + 正则足够
+  （`word/document.xml`、`xl/sharedStrings.xml` + `xl/worksheets/*.xml`、`ppt/slides/slideN.xml`）。
+  省掉三个依赖，也省掉「库版本和文档版本对不上」。
+- **PDF 用 `pypdf`**（`requirements.txt`，纯 python 0.39MB，走已有 `PIP_INDEX_URL`）。
+  没走 `pdftotext`：app 镜像没有 brain 那套 `APT_MIRROR` 开关，为 0.7MB 二进制加一层 apt
+  会让构建在慢链路上又回到「等十几分钟」。代价：排版特别花的 PDF 抽得不如 poppler，真遇到再换。
+- 边界写在 `brain/AGENTS.md`：Excel 只拿到**公式文本**（不是算好的值）、PPT 只有文字没有版式、
+  扫描件 PDF 抽不出字要说「没抽出来」而不是装读过、超过 8MB 直接回「太大」。
+- 纯文本类（txt/md/csv/json/log/yaml/sql/py）不另存 `.txt`——真机撞到过一次 `备注.txt.txt`。
+- 真机验收（2026-10-28 21:56，五个样例文件走真 `/api/bot/onebot`）：周报.docx / 备注.txt /
+  指标.xlsx / 讲稿.pptx / 说明.pdf 五个都 `mode: chat`，inbox 里原件与 `.txt` 各一份，
+  journal 五轮回答都对得上内容——「看完了，三行。下周那条『抽不出来就直说』，我记着。」
+  「一个表，通过率 0.96，就这一行数据。」「两页：第一页『收文件通道』…版式我看不到。」
+  「一页，两行：WAT file channel test，Second line: 12345。」
+- 冒烟新增「收文件」一节（真库、假下载、假落盘）：`PASS 923 checks`；提交 `ce4b34a`。
+
 ### 送图：QQ 的图真能看见了（M3.13，2026-10-28）
 
 - 链路：`app/main.py` 私聊分支在 `bot_chat.route()` **之前**调 `bot_media.prepare(ev)`

@@ -2549,6 +2549,14 @@ try:
     bot_media.fetch = lambda url: (_ for _ in ()).throw(RuntimeError("Connection refused"))
     _gone = bot_media.prepare(_file_ev)
     check("没取到" in _gone and "Connection refused" in _gone, "取文件失败降级成一句话")
+
+    # 纯文本不另抽一份：否则会落一个 `备注.txt.txt`（真机撞到过）。
+    bot_media.fetch = lambda url: "本来就是文字".encode()
+    _sent_files.clear()
+    _txt_hint = bot_media.prepare({"kind": "private", "qq": "1", "group": "", "text": "",
+                                   "files": [{"file": "备注.txt", "url": "http://cdn/a.txt"}]})
+    check([n for n, _ in _sent_files] == ["备注.txt"], "纯文本只存原件，不再套一层 .txt")
+    check("正文就是原件" in _txt_hint, "纯文本时告诉模型正文就是原件")
 finally:
     bot_media.fetch, bot_media.to_brain_file = _real_fetch2, _real_file2
 
@@ -2574,7 +2582,7 @@ class _FakeResp:
 def _fake_urlopen(request, timeout=None):
     body = request.data.decode("utf-8") if getattr(request, "data", None) else "{}"
     _asked.append((request.full_url, body))
-    return _FakeResp('{"status":"ok","retcode":0,"data":{"url":"http://cdn/got.docx"}}')
+    return _FakeResp('{"status":"ok","retcode":0,"data":{"url":"http://cdn/got.docx"}}'.encode())
 
 
 bot_media.urllib.request.urlopen = _fake_urlopen
