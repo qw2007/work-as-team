@@ -2085,6 +2085,76 @@ for _k, _v in _saved_pro.items():
 print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务")
 
 
+# ---------------------------------------------------------------- 消息段（M3.16）
+print("== 消息段 ==")
+
+from app import bot_segments  # noqa: E402
+
+# 表情表用临时文件：不碰仓库里那份真表，免得测试改一次就影响线上的她用哪个表情。
+_faces_dir = tempfile.mkdtemp(prefix="smoke-faces-")
+_faces_file = os.path.join(_faces_dir, "bot-faces.json")
+with open(_faces_file, "w", encoding="utf-8") as _fh:
+    json.dump({"_note": "测试用", "微笑": 14, "白眼": 22, "坏id": "abc"}, _fh, ensure_ascii=False)
+_saved_faces = os.environ.get("BOT_FACES_PATH")
+os.environ["BOT_FACES_PATH"] = _faces_file
+
+_ev_seg = {"kind": "private", "qq": "900000001", "group": "", "text": "在", "message_id": 771}
+_segs, _said, _dropped = bot_segments.build(_ev_seg, "在。[[表情:微笑]]", "http://brain:8080")
+check([s["type"] for s in _segs] == ["text", "face"], "文字 + 表情 → 两段，顺序是话在前")
+check(_segs[1]["data"]["id"] == "14", "表情名字查表成了 id 14")
+check(_said == "在。", "标记从人话里被摘掉了")
+check(_dropped == 0, "认得的标记不算丢")
+
+_segs, _, _dropped = bot_segments.build(_ev_seg, "嗯[[表情:3.5]]", "http://brain:8080")
+check([s["type"] for s in _segs] == ["text"] and _dropped == 1, "不认识的表情名被丢掉并记数")
+
+_segs, _, _ = bot_segments.build(_ev_seg, "你好[[表情:22]]", "http://brain:8080")
+check(len([s for s in _segs if s["type"] == "face"]) == 1, "数字 id 直接放行")
+
+_segs, _, _ = bot_segments.build(_ev_seg, "a[[表情:微笑]][[表情:白眼]]", "http://brain:8080")
+check(len([s for s in _segs if s["type"] == "face"]) == 2, "两个表情都留下")
+_segs, _, _dropped = bot_segments.build(_ev_seg, "a[[表情:微笑]][[表情:白眼]][[表情:22]]", "http://brain:8080")
+check(len([s for s in _segs if s["type"] == "face"]) == bot_segments.MAX_FACES, "第三个表情被上限挡住")
+
+_segs, _, _dropped = bot_segments.build(
+    _ev_seg, "看这个[[图片:/brain/inbox/a.png]]", "http://brain:8080/")
+check([s["type"] for s in _segs] == ["text", "image"], "图片标记变成 image 段")
+check(_segs[1]["data"]["file"].startswith("http://brain:8080/file?path="), "图片走 brain 的 /file（NapCat 自己取）")
+check("%2Fbrain%2Finbox%2Fa.png" in _segs[1]["data"]["file"], "路径被 URL 编码")
+
+_segs, _, _dropped = bot_segments.build(
+    _ev_seg, "x[[图片:/etc/passwd]]y", "http://brain:8080")
+check([s["type"] for s in _segs] == ["text"] and _dropped == 1, "inbox 之外的文件不发")
+
+_segs, _, _dropped = bot_segments.build(
+    _ev_seg, "x[[图片:/brain/inbox/a.txt]]", "http://brain:8080")
+check([s["type"] for s in _segs] == ["text"] and _dropped == 1, "非图片扩展名不发")
+
+_segs, _, _ = bot_segments.build(
+    _ev_seg, "x[[图片:/brain/inbox/a.png]]", "")
+check([s["type"] for s in _segs] == ["text"], "没配大脑地址时不发图（URL 拼不出来）")
+
+_segs, _, _ = bot_segments.build(_ev_seg, "[[引用]]说的对", "http://brain:8080")
+check([s["type"] for s in _segs] == ["reply", "text"], "引用段排在最前")
+check(_segs[0]["data"]["id"] == "771", "引用的是这条消息的 message_id")
+
+_segs, _, _ = bot_segments.build({"kind": "private", "qq": "1", "group": "", "text": "x"},
+                                 "[[引用]]嗯", "http://brain:8080")
+check([s["type"] for s in _segs] == ["text"], "没有 message_id 时引用段自动放弃（不留空壳）")
+
+_segs, _, _ = bot_segments.build(_ev_seg, "只有标记[[表情:微笑]]", "http://brain:8080")
+check([s["type"] for s in _segs] == ["face"], "没有文字时只发表情")
+
+check(bot_segments.strip("在[[表情:微笑]]") == "在", "strip 给只发文字的路径用")
+check(bot_segments.strip("[[引用]]") == "", "全是标记时 strip 回空串")
+
+if _saved_faces is None:
+    os.environ.pop("BOT_FACES_PATH", None)
+else:
+    os.environ["BOT_FACES_PATH"] = _saved_faces
+print("ok  segments     文字/表情/图片/引用四段，越界与超限都挡得住")
+
+
 # ---------------------------------------------------------------- 送图（M3.13）
 print("== 送图 ==")
 
