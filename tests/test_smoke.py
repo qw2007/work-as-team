@@ -24,6 +24,7 @@
  17. 通知分发认识两个渠道，没配凭据时记 skipped，凭据不进页面（D8）
   18. 评测口径：skip 不进分母、人工基线留空写「缺」、A/B 标签由内容定而不是顺序（D9）
   19. 日程：cron 按日程时区算下一次、间隔有 60 秒下限、坏表达式与时区被拒（D11）
+ 20. 迁移：空库能从 0 跑到全绿、重复执行幂等、建出来的表与 db.TABLES 一致（H）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -774,7 +775,7 @@ print("ok  rerun         判死的任务能从指定阶段回到队列，正在�
 
 # 标题与任务内容是两个字段。合成一个的失败很安静：任务能建、能跑，只是列表那一列
 # 被撑爆，而模型收到的那段东西被叫作「标题」。所以这里既查 schema、也查提示词。
-_schema = (prompts.ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")
+_schema = "\n".join(p.read_text(encoding="utf-8") for p in sorted((prompts.ROOT / "db" / "migrations").glob("*.sql")))
 check("brief" in _schema, "tasks 表没有 brief 列，任务内容只能继续塞进 title")
 check(
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS brief" in _schema,
@@ -864,7 +865,7 @@ check(
     "只有循环不收敛和连续失败会让分支停下；超时与无进展只报警",
 )
 
-schema_sql = (prompts.ROOT / "db" / "init" / "001_schema.sql").read_text(encoding="utf-8")
+schema_sql = "\n".join(p.read_text(encoding="utf-8") for p in sorted((prompts.ROOT / "db" / "migrations").glob("*.sql")))
 for view in ("mon_task_health", "mon_cost_daily", "mon_gate_loops", "mon_fail_streak"):
     check(f"VIEW {view} AS" in schema_sql, f"视图 {view} 不在 schema 里（规格 §3.4 要四个）")
 
@@ -2335,7 +2336,6 @@ check(bot_chat.poke_max() == 5 and bot_chat.poke_window() == 1,
 os.environ.pop("BOT_POKE_MAX", None)
 os.environ.pop("BOT_POKE_WINDOW_SECONDS", None)
 
-
 # 聊过一句就清零（用户定的规矩）：计数与「不理你」都清掉，不用等窗口走完。
 _poke_chat = bot_chat.chat_key(_poke_test_ev)
 _poke_reset()
@@ -2785,6 +2785,44 @@ with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
     _cur.execute("DELETE FROM events WHERE task_id = %s", (sid,))
     _cur.execute("DELETE FROM tasks WHERE id = %s", (sid,))
 print("ok  submit      前置四门禁、dry_run 不占额度、默认关、每次尝试留痕（E2）")
+
+# 迁移（2026-10-28 升级演练的修复）：空库要能从 0 跑到全绿，再跑一次什么都不做。
+# 用临时库测——在主库上测只能证明「已存在的表还在」，证明不了「新库能建起来」。
+import psycopg  # noqa: E402
+
+from app import migrate as migrate_mod  # noqa: E402
+from app.config import get_settings as _get_settings  # noqa: E402
+
+_names = [p.name for p in migrate_mod.files()]
+check(_names and _names == sorted(_names), f"迁移文件按名字排序：{_names}")
+check(all(n[:3].isdigit() and n.endswith(".sql") for n in _names), f"迁移文件名是 003_xxx.sql 形式：{_names}")
+check("001_schema.sql" in _names, f"迁移目录里有基线表结构：{_names}")
+
+_scratch = "wat_migrate_smoke"
+_base = _get_settings().database_url.rsplit("/", 1)[0]
+_with_psycopg = psycopg
+
+def _drop_scratch() -> None:
+    with psycopg.connect(_base + "/postgres", autocommit=True) as c:
+        c.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", (_scratch,)).fetchall()
+        c.execute(f"DROP DATABASE IF EXISTS {_scratch}")
+
+_drop_scratch()
+with psycopg.connect(_base + "/postgres", autocommit=True) as _c:
+    _c.execute(f"CREATE DATABASE {_scratch}")
+try:
+    ran = migrate_mod.run(_base + "/" + _scratch)
+    check(ran == _names, f"空库首次启动跑完全部迁移：{ran}")
+    check(migrate_mod.run(_base + "/" + _scratch) == [], "再跑一次不重复执行（幂等）")
+    st = migrate_mod.status(_base + "/" + _scratch)
+    check(st["pending"] == [] and st["applied"] == len(_names), f"台账全绿：{st}")
+    with psycopg.connect(_base + "/" + _scratch) as _c:
+        missing = [t for t in db.TABLES if _c.execute("SELECT to_regclass(%s)", (t,)).fetchone()[0] is None]
+    check(not missing, f"迁移后 db.TABLES 里的表都在：缺 {missing}")
+finally:
+    _drop_scratch()
+print("ok  migrate     空库能跑完全部迁移、台账全绿、重复执行幂等（H）")
+
 
 print()
 if failures:
