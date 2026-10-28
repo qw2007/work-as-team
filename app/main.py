@@ -42,7 +42,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, keys, kill, monitor, notify, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, keys, kill, migrate, monitor, notify, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -208,6 +208,15 @@ async def lifespan(_: FastAPI):
     # 但清理失败**不能**把服务拖进崩溃循环：这里是启动路径，`raise` 的后果是整站不可用
     # （实测过一次：函数里写错一个名字，app 每 3 秒重启一次，面板与 bot 一起没了）。
     # 收拾不干净最坏是面板上多一个假「在跑」，比整站下线轻得多。
+    # 迁移先跑：新版本的表/列只有跑完才存在，晚于 worker 起就会出现
+    # 「表不存在」的 500（2026-10-28 升级演练实测）。失败同样不阻止启动——
+    # 表缺失时的表现是具体接口报错、/health 里能看到 schema 的 pending，不是整站下线。
+    try:
+        done = migrate.run()
+        if done:
+            log.warning("迁移：本次执行 %s", done)
+    except Exception:  # noqa: BLE001
+        log.exception("迁移失败（新表可能缺失，/health 的 schema 会显示 pending）")
     try:
         abandoned = db.abandon_running("应用重启：运行中的任务无法跨进程恢复，已就地标停")
     except Exception:  # noqa: BLE001
@@ -470,6 +479,18 @@ def app_css() -> FileResponse:
     return FileResponse(WEB_DIR / "app.css", media_type="text/css")
 
 
+def _schema() -> dict:
+    """迁移台账：已执行/总数/最新一份。用于一眼区分「新表没建」和「代码坏了」。
+
+    返回组件记录的同一形状（`_probe` 不包异常进 dict，probe 自己负责形状）。
+    """
+    st = migrate.status()
+    detail = "已执行 %d/%d，最新 %s" % (st["applied"], st["total"], st["latest"])
+    if st["pending"]:
+        return {"ok": False, "detail": detail + "；待执行：" + ", ".join(st["pending"])}
+    return {"ok": True, "detail": detail}
+
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -481,6 +502,7 @@ def health() -> dict:
         "worker": _probe(_worker),
         "monitor": _probe(_monitor),
         "scheduler": _probe(_scheduler),
+        "schema": _probe(_schema),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {
