@@ -30,10 +30,7 @@ import redis
 from . import agent, bot_onebot, brain
 from .config import get_settings
 
-log = logging.getLogger("wat.bot_chat")
-# root logger 默认 WARNING，info 级的延迟日志会一字不落地被吞掉。
-# 这里只抬高本模块的级别，不动全局（uvicorn 的访问日志有自己的 handler）。
-log.setLevel(logging.INFO)
+log = logging.getLogger("uvicorn.error")
 
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
