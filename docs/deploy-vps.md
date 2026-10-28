@@ -273,6 +273,14 @@ ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>
   要免人工就得配 `NAPCAT_QUICK_PASSWORD_MD5`（等于把密码等价物放进 `.env`），默认不配。
 - NapCat 的二维码**不是一直刷新**：某次登录失败后它会停下来，`/app/napcat/cache/qrcode.png`
   的时间戳不再变，这时候反复复制那张图是没用的，`docker compose restart napcat` 才会出新码。
+- **发码的正路是 SSH 隧道看 WebUI，不是把 png 拷来拷去**（2026-10-28 起改成这条）：
+  `ssh -i <私钥> -N -L 6099:127.0.0.1:6099 root@<公网IP>`，然后浏览器开
+  `http://127.0.0.1:6099/webui?token=<WebUI Token>`（token 在 `docker compose logs napcat`
+  的 `[WebUi] WebUi Token: …` 那一行，或 `docker exec work-as-team-napcat-1 cat /app/napcat/config/webui.json`）。
+  WebUI 里的二维码**自己刷新**，人只要在屏幕前扫一下，不用等谁重启容器。
+  拷 png 那条路的坑：`docker cp` 之后 `scp` 下来可能是上一张（旧文件还在、新码还没写出），
+  于是你会拿到一张已经过期的图，白等一轮。要拷就先确认容器里
+  `ls -l --time-style=+%H:%M:%S /app/napcat/cache/qrcode.png` 的时间戳是刚才的。
 - 容器 `Up` 不等于可用：OneBot 的 3000 端口**只在登录成功后才监听**。怀疑掉线时别看 `ps`，
   `curl`（带 `Authorization: Bearer $NAPCAT_TOKEN`）打一次 `/get_login_info`：
   拒绝连接=没登录，403=服务活着但没带 token。
