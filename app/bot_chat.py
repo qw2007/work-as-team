@@ -23,6 +23,7 @@ import hmac
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 import redis
@@ -42,7 +43,11 @@ DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 5           # 群聊限速：白名单私聊不限速，只拦群
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
 DEFAULT_BRAIN_MSGS = 200           # 大脑（DSH）那条路一天最多回几条
-POKE_COOLDOWN_SECONDS = 20         # 两次「用脑子回戳」之间至少隔多久（BOT_POKE_SECONDS）
+POKE_WINDOW_SECONDS = 60           # 一串「连续戳」的判定窗口；也是「不理你」持续多久
+POKE_MAX = 5                       # 一串里最多回几下，第 6 下翻脸
+POKE_ANNOYED = "不理你了。"
+_POKE_LOCKS: dict[str, "threading.Lock"] = {}
+_POKE_LOCKS_GUARD = threading.Lock()
 
 # 被戳时给大脑的那句话。要点：告诉它「这不是一条消息」，否则它会当成一句问候回
 # 「你好，有什么可以帮你」；限长度，因为戳要的是反应不是文章；不许带表情标记，
@@ -492,55 +497,115 @@ def split(text: str) -> list[str]:
     return chunks
 
 
-def poke_cooldown() -> float:
-    """两次「用脑子回戳」之间至少隔几秒（BOT_POKE_SECONDS，默认 20）。"""
-    raw = os.environ.get("BOT_POKE_SECONDS") or POKE_COOLDOWN_SECONDS
+def poke_window() -> int:
+    """一串「连续戳」算多久之内（`BOT_POKE_WINDOW_SECONDS`，默认 60 秒）。"""
+    raw = os.environ.get("BOT_POKE_WINDOW_SECONDS") or POKE_WINDOW_SECONDS
     try:
-        return max(0.0, float(raw))
+        return max(1, int(float(raw)))
     except (TypeError, ValueError):
-        return POKE_COOLDOWN_SECONDS
+        return POKE_WINDOW_SECONDS
 
 
-def _poke_key(chat: str) -> str:
-    return f"wat:bot:poke:{chat}"
+def poke_max() -> int:
+    """一串里最多回几下（`BOT_POKE_MAX`，默认 5）。超过就翻脸。"""
+    raw = os.environ.get("BOT_POKE_MAX") or POKE_MAX
+    try:
+        return max(1, int(float(raw)))
+    except (TypeError, ValueError):
+        return POKE_MAX
 
 
-def _poke_once(chat: str) -> bool:
-    """冷却闸：`SET NX EX`，抢到才让模型回这一下。闸坏了返回 True（宁可让它说话）。"""
-    seconds = poke_cooldown()
-    if seconds <= 0:
-        return True
+def _poke_count_key(chat: str) -> str:
+    return f"wat:bot:poke:count:{chat}"
+
+
+def _poke_silent_key(chat: str) -> str:
+    return f"wat:bot:poke:silent:{chat}"
+
+
+def _poke_step(chat: str) -> tuple[int, bool]:
+    """记这一次戳 → 返回（这一串里的第几次, 现在是不是已经「不理你」了）。
+
+    Redis 挂了就当成「第一下」：宁可多回一句，也别让「叫你没反应」。
+    """
     client = _client()
     if client is None:
-        return True
+        return 1, False
     try:
-        return bool(client.set(_poke_key(chat), "1", nx=True, ex=max(1, int(round(seconds)))))
-    except Exception:  # noqa: BLE001 —— Redis 抖动不该让「叫你没反应」
-        return True
+        if client.get(_poke_silent_key(chat)):
+            return 0, True
+        key = _poke_count_key(chat)
+        times = int(client.incr(key))
+        client.expire(key, poke_window())
+        return times, False
+    except Exception:  # noqa: BLE001
+        return 1, False
 
 
-def poke(ev: dict) -> str:
-    """被戳一下 → 一句回话（M3.18：让她自己想，但别被戳穿钱包）。
+def _poke_is_silent(chat: str) -> bool:
+    client = _client()
+    if client is None:
+        return False
+    try:
+        return bool(client.get(_poke_silent_key(chat)))
+    except Exception:  # noqa: BLE001
+        return False
 
-    设计取舍：
-    - **走大脑但不计入聊天历史**：戳不是话，「（戳了戳你）」写进历史会让下一轮聊天莫名接一句。
-    - **冷却 20 秒**（`BOT_POKE_SECONDS`）：戳是重复动作，十秒内连戳十下只回第一下，
-      其余落回固定的 `bot_onebot.poke_reply()`（免费、不看模型）。
-    - **任何一步失败都退回固定句**：大脑没接上、额度用完、回了个空字符串，都不能变成沉默。
+
+def _poke_shut(chat: str) -> None:
+    """把「不理你」挂上，窗口一到自动解除（不然一次手贱就永久哑了）。"""
+    client = _client()
+    if client is None:
+        return
+    try:
+        client.set(_poke_silent_key(chat), "1", ex=poke_window())
+        client.delete(_poke_count_key(chat))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _poke_lock(chat: str) -> "threading.Lock":
+    """同一个人的戳串行处理（见 `poke()` 的说明）。进程内锁就够：app 是单进程多线程。"""
+    with _POKE_LOCKS_GUARD:
+        return _POKE_LOCKS.setdefault(chat, threading.Lock())
+
+
+def poke(ev: dict) -> str | None:
+    """被戳一下 → 一句回话；返回 `None` 表示**这次不回应**（M3.18）。
+
+    用户定下的规矩（原话：「每一下都想一句，但连续超过五次就回不理你了，随后不回应戳一戳」）：
+    - 一串里前 `BOT_POKE_MAX`（默认 5）下，**每一下都问大脑**，让它自己说；
+    - 第 6 下：回一句「不理你了」，然后挂上静默；
+    - 静默期内再戳：**一个字都不回**；
+    - 静默 `BOT_POKE_WINDOW_SECONDS`（默认 60 秒）后自动解除——不然一次手贱就永久哑了。
+
+    其余取舍：戳不进聊天历史（「（戳了戳你）」写进历史会让下一轮聊天莫名接话）；
+    问大脑失败/额度用完/回了空白，都退回固定的 `bot_onebot.poke_reply()`，不沉默。
+    同一个人的戳**串行处理**：连戳五下时，五句话必须按顺序一句句到，不能因为并行而乱序
+    或者被后来的「不理你了」挤掉（真机踩过：三句之后直接跳到翻脸）。
     """
     chat = chat_key(ev)
-    if not _poke_once(chat):
-        return bot_onebot.poke_reply()
-    if not brain.ready() or budget_left() <= 0 or brain_msgs_left() <= 0:
-        return bot_onebot.poke_reply()
-    try:
-        out = brain.ask(chat, POKE_PROMPT)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("戳一下没想出来，用固定句：%s: %s", type(exc).__name__, exc)
-        return bot_onebot.poke_reply()
-    add_brain_msg()
-    said = bot_segments.strip(out.get("reply") or "").strip()
-    return said or bot_onebot.poke_reply()
+    with _poke_lock(chat):
+        times, silent = _poke_step(chat)
+        if silent:
+            return None
+        limit = poke_max()
+        if times > limit:
+            _poke_shut(chat)
+            return POKE_ANNOYED
+        if not brain.ready() or budget_left() <= 0 or brain_msgs_left() <= 0:
+            return bot_onebot.poke_reply()
+        try:
+            out = brain.ask(chat, POKE_PROMPT)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("戳一下没想出来，用固定句：%s: %s", type(exc).__name__, exc)
+            return bot_onebot.poke_reply()
+        add_brain_msg()
+        if _poke_is_silent(chat):
+            # 串行之后基本走不到这里；留着兜底：静默已经生效，这句就不再发。
+            return None
+        said = bot_segments.strip(out.get("reply") or "").strip()
+        return said or bot_onebot.poke_reply()
 
 
 def reply(ev: dict) -> str:
