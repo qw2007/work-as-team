@@ -953,6 +953,35 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
   `随便你，习惯了。` → `喂，够了啊。` → `不理你了。` → 第 7 下静默（app 日志 `被戳了但不回应（静默期内）`）。
   单次实测：HTTP `18ms` 返回（回话在后台），`疼，别戳。`、`干嘛呀。` 都是它自己想的话。
 
+### 能收能发语音（M3.20，2026-10-28）
+
+用户先问「收发语音有没有可以借鉴的」，查完给两条结论：**STT 有现成的（DSH 的 SenseVoice），但入口是浏览器录音**，
+所以自己拼一条链：**收＝silk→wav→STT 转文字；发＝文字→mp3→silk**。
+
+- **STT 独立成 `stt` 容器**（复用 app 镜像，`command: python -m app.stt_server`，`mem_limit: 1024m`）。
+  为什么不能塞 app：app 是 `mem_limit: 512m`，跑一次 SenseVoice 推理内核直接 OOM——
+  实机 `rc=137`，`dmesg` 写着 `Memory cgroup out of memory: Killed process ... (python) ... anon-rss:436476kB`。
+- **模型从 ModelScope 取，不从 HuggingFace**：这台 VPS 上 `hf-mirror.com` 与 `huggingface.co` **TCP 都不通**
+  （解析得到 IP、`curl` 000、`/dev/tcp` 连不上，换公共 DNS 也一样）；GitHub release 的 1 GB 包实测 **11 KB/s**（要 25 小时）；
+  ModelScope **17.6 MB/s**（241 MB 用 18 秒）。五个文件（`model_quant.onnx` 241216270 字节等）+ 一个 BPE
+  `chn_jpn_yue_eng_ko_spectok.bpe.model`（少了它 `funasr_onnx` 报 `NOT_FOUND`），`app/stt.py` 里**按字节数硬校验**。
+- **silk 编解码在 brain**（`silk-wasm@3.7.1`，node 库，`node_modules` 只有 320K）；app 镜像没有 node。
+  brain 新增 `POST /voice`（silk→wav）与 `POST /encode`（mp3→silk），都走 `/opt/brain-deps/voice.mjs` 子命令。
+- **TTS 从 brain 挪到 app**：brain 里用 `msedge-tts` 每句要 **35–36 秒**（实测 `spawnSync` 35783ms）——
+  它内部的 WSS 握手被拒（`Received network error or non-101 status code`）后反复重试，重试完才成功；
+  而 app 里用 python 的 `edge-tts` **1.7–2.1 秒**，产出 mp3 字节数完全相同（8352），说明是同一个服务、只差重试策略。
+  现在 app 出 mp3、brain 压 silk，`speak()` 端到端 **2.0–2.4 秒**。
+- **收语音有一个真机坑**：NapCat 的 `record` 段常自带 `url`，那个 url 里是 **silk 原件**，直接喂 STT 会
+  `Error: file does not start with RIFF id`；`get_record(out_format=wav)` 只在你手里没有 url 时才会被问到。
+  所以 `bot_media.prepare_voice` 里加了一道：文件头不是 `RIFF` 就先 `decode_voice()` 转一道。
+- **发语音的时机**（用户定的两条，都要）：①对方发语音 → 就用语音回；②短句、语气比内容重要时她自己挑
+  （在回复最前面写 `[[语音]]`）。超过 `BOT_VOICE_MAX_CHARS`（默认 120 字）或 TTS/发送失败，**退回文字**。
+  这两条连同「别写长句」写进了 `brain/AGENTS.md` 的「用嘴说话」。
+- 真机实测：`speak` 2.2/2.1 秒 → 4656 字节 silk，已发到用户 QQ；伪造一条带 silk url 的语音上报 →
+  解码+STT **0.2 秒**（模型已热）→ `（语音转文字：嗯我在）`。容器内 `PASS 939 checks`。
+- 新卷 `stt-models` 第一次启动会是 root 属主（`PermissionError: [Errno 13] Permission denied: '/srv/models/sensevoice'`），
+  要 `docker run --rm -v work-as-team_stt-models:/m alpine:3.20 sh -c "chown -R 10001:10001 /m"` 再 `restart stt`。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
