@@ -203,7 +203,7 @@ pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; backg
    导航链接同理。桌面不受影响（只在窄屏生效）。 */
 @media (max-width: 520px) {
   button { min-height: 44px; padding: .5rem .9rem; }
-  .topnav a { padding: .5rem .55rem; }
+  header nav a { padding: .5rem .55rem; }
   main { padding: 0 .5rem; }
 }
 /* 任务页时间线（E4）：阶段起止 / 门禁 / 事件 / 决策排成一条流。
@@ -218,3 +218,30 @@ pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; backg
 .timeline .t-gate .tflag { color: #d7b072; }
 .timeline .t-decision .tflag { color: #b58ad8; }
 .timeline .ttext { color: #c9d2df; overflow-wrap: anywhere; }
+/* 真机复核（F，2026-10-28 用户手机实测）修的三处：
+   ① 顶部导航在 390px 下换行成「总\n览」——按钮内不换行，整条横向滑动；
+   ② 「当前阶段」pill 被挤成竖排圆点——pill 一律不换行；
+   ③ 急停页的「停」按钮被软键盘顶出屏幕——窄屏下吸在视口底部，
+      输入框获得焦点时留出滚动余量。 */
+@media (max-width: 520px) {
+  header { flex-wrap: wrap; row-gap: .3rem; }
+  header h1 { white-space: nowrap; }
+  header #summary { display: none; }
+  header #pulse { margin-left: auto; white-space: nowrap; }
+  header nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; min-width: 0; -webkit-overflow-scrolling: touch; }
+  header nav a { white-space: nowrap; }
+  .pill, .tag, td.nowrap { white-space: nowrap; }
+  h1, section.block > h2 { flex-wrap: wrap; gap: .35rem; }
+  #stop { position: sticky; bottom: .5rem; z-index: 5; }
+  input, select, textarea { scroll-margin-bottom: 40vh; }
+}
+/* 审批表六列在 390px 下把「任务」列挤到屏幕外；窄屏只留 任务/阶段/在等/决定。 */
+@media (max-width: 560px) {
+  table.grid6 th:nth-child(n+2):nth-child(-n+5),
+  table.grid6 td:nth-child(n+2):nth-child(-n+5) { display: none; }
+}/* 审批表在 390px 下仍要能「一眼看到批准/驳回」：任务列限宽 + 省略号，
+   四列合起来刚好落在屏幕内（实测 right=389）。 */
+@media (max-width: 560px) {
+  table.grid6 td:nth-child(1), table.grid6 th:nth-child(1) { max-width: 7rem; }
+  table.grid6 td:nth-child(1) a { display: block; overflow: hidden; text-overflow: ellipsis; }
+}
