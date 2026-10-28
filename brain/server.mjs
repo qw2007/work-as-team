@@ -40,6 +40,15 @@ const IMAGE_MAGIC = {
   gif: [0x47, 0x49, 0x46, 0x38],
 };
 
+// 文件（M3.19）：扩展名白名单 + 8 MB 上限。这里**不猜内容**——Office 是 zip、
+// PDF 是对象结构，用文件头判断只会误杀；真正的把关在 app 侧 `file_text.extract()`。
+const MAX_FILE = 8 * 1024 * 1024;
+const MAX_FILE_BODY = Math.ceil((MAX_FILE * 4) / 3) + 4096;
+const FILE_EXTS = new Set([
+  'txt', 'md', 'csv', 'json', 'log', 'yaml', 'yml', 'sql', 'py',
+  'docx', 'xlsx', 'pptx', 'pdf',
+]);
+
 const started = Date.now();
 const chains = new Map(); // chat -> Promise，保证同一个人的消息不乱序
 
@@ -278,6 +287,28 @@ async function saveImage(payload) {
   return { path: target, bytes: data.length };
 }
 
+async function saveFile(payload) {
+  const ext = String(payload.name || payload.ext || '')
+    .toLowerCase()
+    .replace(/^.*\./, '');
+  if (!FILE_EXTS.has(ext)) {
+    throw new Error(`不收 .${ext} 这种文件（收 ${[...FILE_EXTS].join('/')}）`);
+  }
+  const data = Buffer.from(String(payload.data || ''), 'base64');
+  if (!data.length) throw new Error('文件是空的');
+  if (data.length > MAX_FILE) throw new Error(`文件太大（${data.length} 字节，上限 ${MAX_FILE}）`);
+  await mkdir(INBOX, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  // 原件留一份，抽出来的正文另存一份 `<原名>.txt`：名字里带出「这是谁抽的」。
+  const base = String(payload.name || '').replace(/[^\w.\-\u4e00-\u9fa5]/g, '_').slice(-60);
+  const name = base && base.toLowerCase().endsWith(`.${ext}`)
+    ? `${stamp}-${randomBytes(3).toString('hex')}-${base}`
+    : `${stamp}-${randomBytes(4).toString('hex')}.${ext}`;
+  const target = path.join(INBOX, name);
+  await writeFile(target, data);
+  return { path: target, bytes: data.length };
+}
+
 const server = createServer(async (req, res) => {
   const send = (code, obj) => {
     const body = JSON.stringify(obj);
@@ -348,7 +379,23 @@ const server = createServer(async (req, res) => {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest 与 /image' });
+  if (req.method === 'POST' && req.url === '/file') {
+    // 收文件（M3.19）：app 把 QQ 里取下来的原件与抽出来的正文都走这里落盘。
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req, MAX_FILE_BODY)) || '{}');
+    } catch (exc) {
+      return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+    }
+    try {
+      const saved = await saveFile(payload);
+      return send(200, { ok: true, path: saved.path, bytes: saved.bytes });
+    } catch (exc) {
+      return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image 与 /file' });
+
 
   let payload;
   try {
