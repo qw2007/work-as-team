@@ -73,7 +73,8 @@ RUN mkdir -p /opt/brain-deps \
  && npm init -y >/dev/null \
  && npm i --no-audit --no-fund silk-wasm msedge-tts mpg123-decoder \
  && chown -R 10001:10001 /opt/brain-deps \
- && node -e "import('/opt/brain-deps/node_modules/silk-wasm/lib/index.js').then(()=>console.log('silk-wasm ok'))" \
+ && node -e "import('silk-wasm').then((m) => console.log('silk-wasm ok:', Object.keys(m).join(',')))" \
+ && node -e "import('msedge-tts').then(() => console.log('msedge-tts ok'))" \
  && du -sh /opt/brain-deps
 COPY --chown=10001:10001 voice.mjs /opt/brain-deps/voice.mjs
 
