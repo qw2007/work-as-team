@@ -43,7 +43,7 @@ DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 5           # 群聊限速：白名单私聊不限速，只拦群
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
 DEFAULT_BRAIN_MSGS = 200           # 大脑（DSH）那条路一天最多回几条
-POKE_WINDOW_SECONDS = 60           # 一串「连续戳」的判定窗口；也是「不理你」持续多久
+POKE_WINDOW_SECONDS = 120          # 一串「连续戳」的判定窗口；也是「不理你」持续多久
 POKE_MAX = 5                       # 一串里最多回几下，第 6 下翻脸
 POKE_ANNOYED = "不理你了。"
 _POKE_LOCKS: dict[str, "threading.Lock"] = {}
@@ -498,7 +498,7 @@ def split(text: str) -> list[str]:
 
 
 def poke_window() -> int:
-    """一串「连续戳」算多久之内（`BOT_POKE_WINDOW_SECONDS`，默认 60 秒）。"""
+    """一串「连续戳」算多久之内（`BOT_POKE_WINDOW_SECONDS`，默认 120 秒）。"""
     raw = os.environ.get("BOT_POKE_WINDOW_SECONDS") or POKE_WINDOW_SECONDS
     try:
         return max(1, int(float(raw)))
@@ -570,6 +570,21 @@ def _poke_lock(chat: str) -> "threading.Lock":
         return _POKE_LOCKS.setdefault(chat, threading.Lock())
 
 
+def reset_poke_streak(chat: str) -> None:
+    """正常聊过一句就把戳的计数与「不理你」都清掉（用户要求：聊过天就重置计数）。
+
+    为什么连静默一起清：既然对方换了方式好好说话，就不该还端着「不理你」——
+    拿聊天来解静默，比让他干等 120 秒更像人。命令与戳本身不经过这里。
+    """
+    client = _client()
+    if client is None:
+        return
+    try:
+        client.delete(_poke_count_key(chat), _poke_silent_key(chat))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def poke(ev: dict) -> str | None:
     """被戳一下 → 一句回话；返回 `None` 表示**这次不回应**（M3.18）。
 
@@ -577,7 +592,8 @@ def poke(ev: dict) -> str | None:
     - 一串里前 `BOT_POKE_MAX`（默认 5）下，**每一下都问大脑**，让它自己说；
     - 第 6 下：回一句「不理你了」，然后挂上静默；
     - 静默期内再戳：**一个字都不回**；
-    - 静默 `BOT_POKE_WINDOW_SECONDS`（默认 60 秒）后自动解除——不然一次手贱就永久哑了。
+    - 静默 `BOT_POKE_WINDOW_SECONDS`（默认 120 秒）后自动解除——不然一次手贱就永久哑了；
+    - 中途**正常聊过一句**就全部清零（`reset_poke_streak`），不用等窗口走完。
 
     其余取舍：戳不进聊天历史（「（戳了戳你）」写进历史会让下一轮聊天莫名接话）；
     问大脑失败/额度用完/回了空白，都退回固定的 `bot_onebot.poke_reply()`，不沉默。
@@ -618,6 +634,8 @@ def reply(ev: dict) -> str:
         return bot_onebot.MEDIA_HINT if ev.get("media") else "（我没看到文字）"
 
     chat = chat_key(ev)
+    # 好好聊了一句 = 这一串戳到此为止：计数清零、静默解除（用户定的规矩）。
+    reset_poke_streak(chat)
     if rate_limited(chat, ev.get("kind", "group")):
         return f"慢点，{rate_seconds()} 秒一条。"
 

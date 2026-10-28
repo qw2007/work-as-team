@@ -274,9 +274,9 @@ services:
       # 主动说话：一天最多几条（2–18 之间调）。0 = 关掉；`/mute` 也能关。
       BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-10}
       # M3.18 被戳：每一下都问大脑（自己说一句）；一串里超过 BOT_POKE_MAX 下就回「不理你了」
-      # 并静默，BOT_POKE_WINDOW_SECONDS 后自动解除（也是「连续」的判定窗口）。
+      # 并静默，BOT_POKE_WINDOW_SECONDS 后自动解除（也是「连续」的判定窗口）；正常聊过一句就全部清零。
       BOT_POKE_MAX: ${BOT_POKE_MAX:-5}
-      BOT_POKE_WINDOW_SECONDS: ${BOT_POKE_WINDOW_SECONDS:-60}
+      BOT_POKE_WINDOW_SECONDS: ${BOT_POKE_WINDOW_SECONDS:-120}
       # A 步工具循环：一轮阶段最多几次「模型 → 工具 → 模型」，0 = 关掉（回到单轮，
       # 也就是回到 agent 化之前的行为）。超上限时强制收尾，不会无限花下去。
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-6}
