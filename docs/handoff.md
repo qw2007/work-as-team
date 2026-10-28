@@ -360,9 +360,12 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
     A 基础 0.7268±0.0064、B(+群体) 0.7262±0.0079（**−0.06pp，等于噪音**）、
     C(+舱位) 0.7551±0.0101（**+2.83pp**）。结论：群体特征没用，舱位拆分才是那一跳；
     Q10 的读数落盘走的是同一套 `dump_gate_outputs`，报告里能直接引。
-    同轮暴露两个提交侧缺陷（未修）：`Q11` 在缺 `data/sample_submission.csv` 时直接
-    `FileNotFoundError`（应从 `data/test.csv` 取 Id 列）；模型 `pd.qcut` 遇重复边界
-    `ValueError: Bin edges must be unique`（提示词要写 `duplicates='drop'`）。
+    同轮暴露的两个提交侧缺陷**已修（提示词 v7，`204f93e`）**：`06-submit.md` 给了安全骨架
+    （只喂数值列、`fillna`、不碰 `qcut`、标签按真实取值、缺 `sample_submission` 就从 `test.csv` 取 id），
+    `03-experiment.md` 补了分箱的重复边界规则（`duplicates="drop"` / 常量列先过滤）。
+    任务 113 六阶段 done（$0.059），真提交 **`ref 57726213`、LB 0.7255**（4277 行）；
+    同轮 Q10：A 0.7260±0.0084、B 0.7243±0.0059（**−0.17pp**）、C 0.7527±0.0112（**+2.67pp**），
+    与上一条结论一致。CV 这次比 LB **高** 2.7pp（上次是低 5.2pp）——方向再变一次，更说明「CV 不换算成榜分」。
 
 ## 六、已验证 / 未验证（别把这两栏混起来）
 
