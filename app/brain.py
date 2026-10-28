@@ -68,6 +68,7 @@ def ask(chat: str, text: str) -> dict:
         "reply": reply,
         "ms": data.get("ms"),
         "usage": data.get("usage") or {},
+        "timing": data.get("timing") or {},
     }
 
 

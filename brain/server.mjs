@@ -64,8 +64,15 @@ async function saveSessions(map) {
   }
 }
 
-// 一次 dsh 调用。返回 { reply, usage, sessionId } 或抛错。
+// 一次 dsh 调用。返回 { reply, usage, sessionId, timing } 或抛错。
+//
+// timing 是延迟排查用的：三个时间点 + 模型轮数。
+//   spawn   = 起进程到把任务写进 stdin 用了多久
+//   first   = 到模型吐出第一段文字（用户真正"看到她在打字"的时刻）
+//   total   = 到进程退出
+// 为什么要这个：慢的时候分不清是"起进程慢"还是"模型慢"，这两种的修法完全不同。
 function runDsh(task, sessionId) {
+  const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const args = ['--profile', PROFILE, '--json'];
     if (sessionId) args.push('--session-id', sessionId);
@@ -81,6 +88,9 @@ function runDsh(task, sessionId) {
     let err = '';
     let reply = null;
     let session = null;
+    let spawnMs = null;
+    let firstTextMs = null;
+    let rounds = 0;
     const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
 
     const timer = setTimeout(() => {
@@ -99,10 +109,12 @@ function runDsh(task, sessionId) {
           const ev = JSON.parse(line);
           if (ev.type === 'session' && ev.sessionId) session = ev.sessionId;
           if (ev.type === 'status' && ev.usage) {
+            rounds += 1;
             usage.inputTokens += ev.usage.inputTokens || 0;
             usage.outputTokens += ev.usage.outputTokens || 0;
             usage.cacheReadTokens += ev.usage.cacheReadTokens || 0;
           }
+          if (ev.type === 'text' && firstTextMs === null) firstTextMs = Date.now() - t0;
           if (ev.type === 'final' && typeof ev.text === 'string') reply = ev.text;
         } catch {
           /* 不是 JSON 就跳过：DSH 偶尔会往 stdout 混诊断行 */
@@ -119,20 +131,34 @@ function runDsh(task, sessionId) {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      const timing = {
+        spawn: spawnMs,
+        first: firstTextMs,
+        total: Date.now() - t0,
+        rounds,
+      };
       if (reply !== null) {
-        resolve({ reply: reply.trim(), usage, sessionId: session || sessionId || null, code });
+        resolve({
+          reply: reply.trim(),
+          usage,
+          sessionId: session || sessionId || null,
+          code,
+          timing,
+        });
       } else {
         reject(
           Object.assign(new Error(err.trim() || `dsh 退出码 ${code}，没有 final 事件`), {
             code: 'dsh',
             exit: code,
             stderr: err.trim(),
+            timing,
           })
         );
       }
     });
 
     child.stdin.end(task.endsWith('\n') ? task : task + '\n');
+    spawnMs = Date.now() - t0;
   });
 }
 
@@ -177,6 +203,11 @@ async function ask(chat, text) {
     await saveSessions(sessions);
   }
   await appendJournal(chat, text, res.reply);
+  const t = res.timing || {};
+  // 一行一处，方便 `docker compose logs brain | grep timing` 直接看分布。
+  console.error(
+    `[timing] ${chat} spawn=${t.spawn}ms first=${t.first}ms total=${t.total}ms rounds=${t.rounds} chars=${text.length}`
+  );
   return res;
 }
 
@@ -307,6 +338,7 @@ const server = createServer(async (req, res) => {
         reply: out.reply,
         ms: Date.now() - t0,
         usage: out.usage,
+        timing: out.timing,
       };
     } catch (exc) {
       console.error('ask 失败：', exc.code || '', exc.message);
