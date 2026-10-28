@@ -204,6 +204,15 @@ for stage in default["stages"]:
     )
     check("prompt_version" not in body, f"{stage['prompt']}: the version header must not reach the model")
     check(len(body.strip()) > 100, f"{stage['prompt']}: body looks empty")
+
+# 两条「真数据上会炸」的提示词约束：缺 sample_submission 要能从 test.csv 生成，
+# 分箱要先处理常量列/整列缺失。它们不是风格问题——D24 的两次 Q11/Q10 失败就是这两条。
+_submit_body, _, _ = prompts.load("prompts/kaggle/06-submit.md")
+check("test.csv" in _submit_body and "exists" in _submit_body,
+      "06-submit.md 要写明「没有 sample_submission 就从 test.csv 取 id 列」")
+_exp_body, _, _ = prompts.load("prompts/kaggle/03-experiment.md")
+check("duplicates" in _exp_body and "qcut" in _exp_body,
+      "03-experiment.md 要写明分箱的重复边界规则（duplicates/nunique）")
 print(f"ok  prompts        {len(default['stages'])} 份可读，版本头与 sha256 对得上")
 
 

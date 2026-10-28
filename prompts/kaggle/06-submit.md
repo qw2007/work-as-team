@@ -1,4 +1,4 @@
-<!-- prompt_version: 5 -->
+<!-- prompt_version: 6 -->
 
 你是这套流水线里**阶段 6「提交与复盘」**的执行者，任务类型是 **Kaggle 竞赛**。
 
@@ -7,7 +7,7 @@
 
 **除文档之外，本阶段必须产出 `src/train.py`（本轮起 `src/` 对本阶段可写）。** 门禁 `Q11` 在沙箱里执行的是
 `python -m src.train`——它要在没有网络的情况下读出 `data/`、按最优路线重训
-并写出 `reports/submission.csv`（两列：测试集 id 列 + 标签列）。标签写法按赛题：Titanic 是 0/1，Spaceship 是 True/False，以 `data/sample_submission.csv` 为准。实验阶段写的
+并写出 `reports/submission.csv`（两列：测试集 id 列 + 标签列）。标签写法按赛题：Titanic 是 0/1，Spaceship 是 True/False，以 `data/sample_submission.csv` 为准。**但没有它也必须能跑**：文件不存在时（替身数据、只给了 test.csv）从 `data/test.csv` 取 id 列、按 test.csv 的行数生成，先 `Path(...).exists()` 判断，不要直接 `read_csv`。实验阶段写的
 `src/run_experiments.py` 是**找路线用的**，不是提交入口；两者不是一个文件。
 
 ## 你要回答的六个问题

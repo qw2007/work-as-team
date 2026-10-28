@@ -1,4 +1,4 @@
-<!-- prompt_version: 6 -->
+<!-- prompt_version: 7 -->
 
 你是这套流水线里**阶段 3「假设与实验」**的执行者，任务类型是 **Kaggle 竞赛**。
 
@@ -31,6 +31,15 @@ Q7 复杂度、Q10 跑实验。沙箱里已有 `numpy`、`pandas`、`scikit-lear
 - 总运行时间控制在 120 秒以内（Q10 的超时是 180 秒，超了就是失败）；
 - 不许联网、不许读 `test.csv` 以外的任何外部数据；只用 `train.csv` 做 CV。
 
+
+分箱类特征（`pd.cut` / `pd.qcut`）在真数据上会踩两个坑，写代码时先处理掉：
+
+- **常量列**（整列同一个值）会让 `qcut` 的边界全部重复 → `ValueError: Bin edges must be unique`。
+  先按 `nunique() > 1` 过滤，或者 `pd.qcut(..., duplicates="drop")`；
+- **整列缺失**（例如 Spaceship 的 `Cabin` 大量为空）要先 `fillna("Missing")` 或先拆成
+  `Deck/Side/Num` 再对 `Num` 分箱，别把 `NaN` 直接喂给 `qcut`。
+
+分箱失败会让 Q10 直接判失败，读数一个都拿不到——这类错误写死在代码里，比 CV 低 1pp 贵得多。
 **如果没有 `data/` 目录或没有数据**：Q10 会记「不适用」，这时才允许在文档里写
 「未验证」；但你必须**仍然写出** `src/run_experiments.py`（下一轮拿到数据直接能跑），
 并在文档里写清它预期的输入与输出格式。
