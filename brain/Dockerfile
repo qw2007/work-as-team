@@ -25,9 +25,13 @@ RUN if [ -n "$APT_MIRROR" ]; then \
             /etc/apt/sources.list 2>/dev/null || true; \
     fi \
  && apt-get update \
- && apt-get install -y --no-install-recommends python3 \
+ && apt-get install -y --no-install-recommends \
+        python3 \
+        tesseract-ocr \
+        tesseract-ocr-chi-sim \
  && rm -rf /var/lib/apt/lists/* \
- && python3 -V
+ && python3 -V \
+ && tesseract --version | head -1
 
 ARG DSH_VERSION=0.2.0-rc.2
 # 国内机器拉 npmjs 很慢时，用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。
@@ -36,6 +40,28 @@ ARG NPM_REGISTRY=
 RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
  && npm i -g "@deepseek-ai/dsh@${DSH_VERSION}" \
  && dsh --version
+
+# crop-zoom（MIT，`crop_zoom` 工具：裁一块再整数倍放大，专治截图里的小字）。
+# 为什么不从 GitHub 直接装：构建机上拉 github 可能不通（这台 VPS 的 Docker Hub 就是 000），
+# 所以源码包随仓库带一份（`brain/vendor/crop-zoom-src.tar.gz`，18KB），构建时解开装。
+# 为什么装到 /opt/dsh-plugins 而不是 `npm i -g`：全局路径不在 Node 的解析链上
+# （实测从 `/brain` 里 `import('dsh-crop-zoom')` 报 ERR_MODULE_NOT_FOUND），
+# 而 DSH 的 loader 是从 **profile 的 node_modules** 按名找插件。所以镜像里预装一份，
+# `entrypoint.sh` 启动时把它补进 `$DSH_HOME/profiles/node_modules`。
+# 注意两个坑（都撞过）：
+# 1. `npm i --prefix A /path/to/pkg` 对本地目录是 **symlink**（`node_modules/x -> ../../pkg`），
+#    `cp -a` 照抄这个相对链接，到 profile 里就指向不存在的地方。所以这里用 `cp -a` 做**真拷贝**。
+# 2. 真拷贝不会带依赖（sharp 装不上就等于没装），所以在包自己目录里 `npm install --omit=dev`，
+#    让 sharp 落在 `dsh-crop-zoom/node_modules` 里，跟着一起搬。
+COPY vendor/crop-zoom-src.tar.gz /tmp/crop-zoom.tar.gz
+RUN mkdir -p /opt/dsh-plugins/node_modules/dsh-crop-zoom \
+ && tar -xzf /tmp/crop-zoom.tar.gz -C /opt/dsh-plugins/node_modules/dsh-crop-zoom --strip-components=1 \
+ && cd /opt/dsh-plugins/node_modules/dsh-crop-zoom \
+ && npm install --omit=dev --no-audit --no-fund \
+ && rm -f /tmp/crop-zoom.tar.gz \
+ && chown -R 10001:10001 /opt/dsh-plugins \
+ && node -e "console.log('crop-zoom', require('/opt/dsh-plugins/node_modules/dsh-crop-zoom/package.json').version)" \
+ && node -e "require('/opt/dsh-plugins/node_modules/dsh-crop-zoom/node_modules/sharp'); console.log('sharp ok')"
 
 # 和 app 容器同一个 uid：bind-mount 进来的 brain/ 才不会因为属主不同写不进去
 RUN useradd -u 10001 -m -s /bin/bash omo \
