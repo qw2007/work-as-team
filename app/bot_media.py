@@ -1,17 +1,20 @@
-"""把 QQ 里的图搬到大脑看得见的地方（M3.13）。
+"""把 QQ 里的图和文件搬到大脑看得见的地方（M3.13 图、M3.19 文件）。
 
 分工：**这里只负责"送"，不负责"看"**。看图是大脑自己的事——它在容器里有
 `read_image`，`deepseek-flash` 本身就能读图（2026-10-27 实测：发一张纯红 PNG，
 它调 `read_image` 后回"红的，整张图基本就是一片纯红"）。
 
+文件走另一条：app 把文件存进 `inbox/`，再用 `app/file_text.py` 把正文抽成
+一份 `.txt` 一起存进去——模型 `read` 那个 `.txt` 就行，不必自己解 zip。
+
 所以这个模块做的三件事都很朴素：
-1. 从 NapCat 给的 url 把图取下来（`url` 是 CDN 直链；`file` 走 OneBot `get_image` 兜底）；
-2. 校验格式与大小（只收 `read_image` 认的四种，8 MB 上限）；
-3. 交给 brain 的 `POST /image` 落到 `/brain/inbox/`，拿回路径。
+1. 从 NapCat 给的 url 把东西取下来（图是 CDN 直链；文件要先问 NapCat 要地址）；
+2. 校验格式与大小（图只收 `read_image` 认的四种、文件只收白名单扩展名，都是 8 MB 上限）；
+3. 交给 brain 落盘（图 `POST /image`、文件 `POST /file`），拿回路径。
 
 为什么不在 app 里直接写 `/brain/inbox/`：app 容器没有 `./brain` 这个挂载，
 它有 `./config`、工作区、备份目录。给 app 多挂一个可写目录是永久性的权限面，
-而 base64 走一次内网 HTTP 只在有图时发生。
+而 base64 走一次内网 HTTP 只在有图有文件时发生。
 """
 
 from __future__ import annotations
@@ -24,9 +27,13 @@ import time
 import urllib.error
 import urllib.request
 
+from . import file_text
+
 log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没有 handler，info 会被吞
 
 MAX_IMAGE = 8 * 1024 * 1024
+MAX_FILE = file_text.MAX_FILE
+FILE_EXTS = file_text.ALLOWED_EXTS
 # 与 brain/server.mjs 的 IMAGE_MAGIC 一致：`read_image` 认的就是这四种。
 MAGIC = {
     "png": b"\x89PNG",
@@ -147,5 +154,165 @@ def prepare(ev: dict) -> str:
     return said
 
 
-__all__ = ["MAX_IMAGE", "MAGIC", "check", "ext_of", "fetch", "looks_like_image",
-           "prepare", "to_brain"]
+def to_brain_file(name: str, data: bytes) -> str:
+    """把文件（或抽出来的正文）交给 brain 落盘，返回它那边的绝对路径。"""
+    base = _brain_base()
+    if not base:
+        raise RuntimeError("没配 BOT_BRAIN_URL")
+    body = json.dumps({
+        "name": name,
+        "data": base64.b64encode(data).decode("ascii"),
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        base + "/file", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=_timeout()) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError(f"brain 拒收：{detail}") from exc
+    if not payload.get("ok"):
+        raise RuntimeError(str(payload.get("detail") or "brain 没给出路径"))
+    return str(payload.get("path") or "")
+
+
+def file_ext(name: str) -> str:
+    """文件的扩展名（带点、小写）；不在白名单里就返回空串。"""
+    ext = file_text.ext_of(name)
+    return ext if ext in FILE_EXTS else ""
+
+
+def check_file(data: bytes, name: str) -> str:
+    """文件版的校验：只认扩展名白名单与大小，不猜内容（Office/PDF 都有 zip 或对象结构）。"""
+    if not file_ext(name):
+        allowed = "、".join(e.lstrip(".") for e in FILE_EXTS)
+        return f"这种文件我打不开（收 {allowed}）"
+    if not data:
+        return "文件是空的"
+    if len(data) > MAX_FILE:
+        return f"文件太大（{len(data) // 1024} KB，上限 {MAX_FILE // 1024} KB）"
+    return ""
+
+
+def napcat_url(ev: dict, item: dict) -> str:
+    """文件段通常只有 `file_id`，要问 NapCat 换下载地址。
+
+    OneBot 的文件接口分私聊与群：`get_private_file_url` / `get_group_file_url`。
+    两个都要带 token（跟发消息一样），返回体里 `data.url` 才是真的下载地址。
+    """
+    url = str(item.get("url") or "")
+    if url:
+        return url
+    file_id = str(item.get("file_id") or item.get("file") or "")
+    if not file_id:
+        raise RuntimeError("NapCat 没给 file_id")
+    napcat = (os.environ.get("NAPCAT_API_URL") or "").rstrip("/")
+    if not napcat:
+        raise RuntimeError("没配 NAPCAT_API_URL")
+    action = "get_group_file_url" if ev.get("kind") == "group" else "get_private_file_url"
+    payload: dict = {"file_id": file_id}
+    if action == "get_group_file_url":
+        payload["group_id"] = int(ev.get("group") or 0)
+    request = urllib.request.Request(
+        f"{napcat}/{action}", data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {os.environ.get('NAPCAT_TOKEN', '')}"},
+        method="POST")
+    with urllib.request.urlopen(request, timeout=20) as response:
+        body = json.loads(response.read().decode("utf-8"))
+    if body.get("retcode") not in (0, None):
+        raise RuntimeError(f"{action} 被拒：retcode {body.get('retcode')}")
+    found = str(((body.get("data") or {}) if isinstance(body.get("data"), dict) else {}).get("url") or "")
+    if not found:
+        raise RuntimeError(f"{action} 没给出 url")
+    return found
+
+
+def prepare(ev: dict) -> str:
+    """把事件里的图与文件都送过去，返回一段给模型看的话（也进历史）。
+
+    失败不抛：一张图没取到不该让整条消息哑掉——如实说"没拿到"，用户还能重发。
+    """
+    images = ev.get("images") or []
+    files = ev.get("files") or []
+    if not images and not files:
+        return ""
+    paths: list[str] = []
+    problems: list[str] = []
+    for index, image in enumerate(images, start=1):
+        url = str((image or {}).get("url") or "")
+        name = str((image or {}).get("file") or "")
+        ext = ext_of(name) or ext_of(url)
+        started = time.monotonic()
+        try:
+            if not url:
+                raise RuntimeError("NapCat 没给 url")
+            data = fetch(url)
+            bad = check(data, ext)
+            if bad:
+                raise RuntimeError(bad)
+            path = to_brain(name or f"image-{index}.{ext}", data)
+            paths.append(path)
+            log.info(
+                "取图 #%d 完成：下载+转存 %dms，%d 字节 → %s",
+                index,
+                int((time.monotonic() - started) * 1000),
+                len(data),
+                path,
+            )
+        except Exception as exc:  # noqa: BLE001 —— 取图失败一律降级成一句话
+            problems.append(f"第 {index} 张：{type(exc).__name__}: {str(exc)[:80]}")
+            log.info("取图 #%d 失败：%dms %s", index, int((time.monotonic() - started) * 1000), exc)
+    said = ""
+    if paths:
+        said = "（收到图片，存在 " + "、".join(paths) + "，要看就用 read_image）"
+    if problems:
+        said += ("\n" if said else "") + "（有图没取到：" + "；".join(problems) + "）"
+    return said + _prepare_files(ev, files)
+
+
+def _prepare_files(ev: dict, files: list) -> str:
+    """文件：存原件 + 存抽出来的正文，两句话告诉模型该读哪个。"""
+    if not files:
+        return ""
+    good: list[str] = []
+    problems: list[str] = []
+    for index, item in enumerate(files, start=1):
+        data = item or {}
+        name = str(data.get("file") or data.get("name") or f"file-{index}")
+        started = time.monotonic()
+        try:
+            url = napcat_url(ev, data)
+            blob = fetch(url)
+            bad = check_file(blob, name)
+            if bad:
+                raise RuntimeError(bad)
+            path = to_brain_file(name, blob)
+            note = f"收到文件 {name}，存在 {path}"
+            text = ""
+            try:
+                text = file_text.extract(name, blob)
+            except ValueError as exc:  # 抽不出来也要把原件留下（模型可以自己 bash 看）
+                note += f"（正文没抽出来：{exc}）"
+            if text.strip():
+                txt_path = to_brain_file(name + ".txt", text.encode("utf-8"))
+                note += f"，正文抽在 {txt_path}（用 read 读它）"
+            good.append(note)
+            log.info("取文件 #%d 完成：%dms，%d 字节，正文 %d 字 → %s",
+                     index, int((time.monotonic() - started) * 1000), len(blob), len(text), path)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"第 {index} 个（{name}）：{type(exc).__name__}: {str(exc)[:80]}")
+            log.info("取文件 #%d 失败：%dms %s", index, int((time.monotonic() - started) * 1000), exc)
+    said = ""
+    if good:
+        said = "（" + "；".join(good) + "）"
+    if problems:
+        said += ("\n" if said else "") + "（有文件没取到：" + "；".join(problems) + "）"
+    return "\n" + said if said else ""
+
+
+__all__ = ["FILE_EXTS", "MAX_FILE", "MAX_IMAGE", "MAGIC", "check", "check_file", "ext_of",
+           "fetch", "file_ext", "looks_like_image", "napcat_url", "prepare", "to_brain",
+           "to_brain_file"]
+

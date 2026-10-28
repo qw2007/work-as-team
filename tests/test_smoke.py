@@ -2443,6 +2443,191 @@ check(_ev_img["text"] == "", "图不带文字时 text 是空的")
 print("ok  media        图片通道：格式与大小把关、取不到降级成一句话、纯图消息进聊天（不联网、不写盘）")
 
 
+# ---------------------------------------------------------------- 收文件（M3.19）
+print("== 收文件 ==")
+
+from app import file_text  # noqa: E402
+
+check(file_text.ext_of("报告.DOCX") == ".docx", "ext_of 认大写")
+check(file_text.ext_of("http://x/a.pdf?sig=1") == ".pdf", "ext_of 剥 query")
+check(file_text.ext_of("/brain/inbox/x.csv") == ".csv", "ext_of 认全路径")
+check(file_text.ext_of("noext") == "", "没有扩展名返回空串")
+
+# 纯文本：直接解开。
+check(file_text.extract("a.txt", "你好，世界".encode()) == "你好，世界", "txt 原样读出来")
+check("…（后面还有" in file_text.extract("a.txt", ("字" * (file_text.MAX_TEXT + 10)).encode()),
+      "超长正文被截断并说明")
+
+# 造一份最小 docx/xlsx/pptx：它们就是 zip + XML，所以冒烟不需要真的 Office。
+import io as _io  # noqa: E402
+import zipfile as _zipfile  # noqa: E402
+
+
+def _zip_bytes(members: dict) -> bytes:
+    buffer = _io.BytesIO()
+    with _zipfile.ZipFile(buffer, "w") as archive:
+        for name, body in members.items():
+            archive.writestr(name, body)
+    return buffer.getvalue()
+
+
+_docx = _zip_bytes({"word/document.xml":
+                    "<w:document><w:body><w:p><w:r><w:t>第一段 &amp; 关键字</w:t></w:r></w:p>"
+                    "<w:p><w:r><w:t>第二段</w:t></w:r></w:p></w:body></w:document>"})
+_docx_text = file_text.extract("报告.docx", _docx)
+check("第一段 & 关键字" in _docx_text, "docx 抽出正文并解开 &amp;")
+check("第二段" in _docx_text, "docx 每个段落都读出来")
+check("<w:" not in _docx_text, "docx 的标签被剥掉")
+
+_xlsx = _zip_bytes({
+    "xl/sharedStrings.xml": "<sst><si><t>姓名</t></si><si><t>张三</t></si></sst>",
+    "xl/worksheets/sheet1.xml":
+        '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c>'
+        '<c r="B1" t="s"><v>1</v></c></row>'
+        '<row r="2"><c r="A2"><v>42</v></c><c r="B2"><f>SUM(A1:A2)</f><v>42</v></c></row>'
+        "</sheetData></worksheet>",
+})
+_xlsx_text = file_text.extract("表.xlsx", _xlsx)
+check("姓名\t张三" in _xlsx_text, "xlsx 共享字符串按行拼出来")
+check("42" in _xlsx_text, "xlsx 数字单元格读得到")
+check("# sheet1.xml" in _xlsx_text, "xlsx 标出是哪张表")
+
+_pptx = _zip_bytes({
+    "ppt/slides/slide1.xml": "<p:sld><a:p><a:r><a:t>封面标题</a:t></a:r></a:p></p:sld>",
+    "ppt/slides/slide2.xml": "<p:sld><a:p><a:r><a:t>第二页要点</a:t></a:r></a:p></p:sld>",
+})
+_pptx_text = file_text.extract("讲稿.pptx", _pptx)
+check("# 第 1 页" in _pptx_text and "封面标题" in _pptx_text, "pptx 第 1 页抽得出来")
+check("# 第 2 页" in _pptx_text and "第二页要点" in _pptx_text, "pptx 第 2 页按页序抽")
+check(_pptx_text.index("第 1 页") < _pptx_text.index("第 2 页"), "页序是 1 在前")
+
+# 坏文件与不支持的格式：都要给人话，不能抛 traceback 给模型。
+try:
+    file_text.extract("假.docx", _zip_bytes({"x.txt": "not a docx"}))
+    check(False, "不是 docx 的 zip 应该报错")
+except ValueError as exc:
+    check("word/document.xml" in str(exc), "缺 document.xml 时说清缺什么")
+try:
+    file_text.extract("a.zip", b"PK\x03\x04")
+    check(False, "不支持的扩展名应该报错")
+except ValueError as exc:
+    check("看不懂" in str(exc), "不认识的扩展名说「看不懂」")
+
+# 文件通道的校验：只看扩展名白名单与大小（不猜内容）。
+check(bot_media.file_ext("报告.docx") == ".docx", "file_ext 认白名单")
+check(bot_media.file_ext("a.exe") == "", "file_ext 白名单外返回空串")
+check(bot_media.check_file(b"PK\x03\x04" + b"\x00" * 8, "报告.docx") == "", "docx 可以收")
+check("打不开" in bot_media.check_file(b"x", "a.exe"), "exe 被挡，并说清收哪些")
+check("空的" in bot_media.check_file(b"", "a.txt"), "空文件被挡")
+check("太大" in bot_media.check_file(b"x" * (bot_media.MAX_FILE + 1), "a.txt"), "超上限被挡")
+
+# prepare() 里的文件分支：假 fetch / 假落盘 / 假 NapCat，不联网。
+_real_fetch2, _real_file2 = bot_media.fetch, bot_media.to_brain_file
+_sent_files: list = []
+bot_media.fetch = lambda url: _docx
+bot_media.to_brain_file = lambda name, data: (_sent_files.append((name, len(data))),
+                                              f"/brain/inbox/{name}")[1]
+try:
+    _file_ev = {"kind": "private", "qq": "100000000", "group": "", "text": "",
+                "files": [{"file": "报告.docx", "file_id": "fid-1",
+                           "url": "http://cdn/报告.docx"}]}
+    _file_hint = bot_media.prepare(_file_ev)
+    check("/brain/inbox/报告.docx" in _file_hint, "文件路径写进那句话")
+    check("/brain/inbox/报告.docx.txt" in _file_hint, "抽出来的正文另存一份 .txt 并说出来")
+    check("read" in _file_hint, "告诉模型用 read 读那个 txt")
+    check([n for n, _ in _sent_files] == ["报告.docx", "报告.docx.txt"],
+          "原件与正文两份都送到 brain")
+
+    # 抽不出正文时：原件仍然留着，并且如实说没抽出来（别让模型以为文件是空的）。
+    bot_media.fetch = lambda url: _zip_bytes({"x.txt": "nope"})
+    _sent_files.clear()
+    _bad_file = bot_media.prepare(_file_ev)
+    check("正文没抽出来" in _bad_file, "抽象失败时说清没抽出来")
+    check([n for n, _ in _sent_files] == ["报告.docx"], "抽象失败也把原件留下")
+
+    # 取不到：降级成一句话，不抛。
+    bot_media.fetch = lambda url: (_ for _ in ()).throw(RuntimeError("Connection refused"))
+    _gone = bot_media.prepare(_file_ev)
+    check("没取到" in _gone and "Connection refused" in _gone, "取文件失败降级成一句话")
+finally:
+    bot_media.fetch, bot_media.to_brain_file = _real_fetch2, _real_file2
+
+# 没有 url 时必须去问 NapCat 要地址（私聊与群用不同接口）。
+_asked: list = []
+_real_urlopen = bot_media.urllib.request.urlopen
+
+
+class _FakeResp:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def read(self, *args):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _fake_urlopen(request, timeout=None):
+    body = request.data.decode("utf-8") if getattr(request, "data", None) else "{}"
+    _asked.append((request.full_url, body))
+    return _FakeResp('{"status":"ok","retcode":0,"data":{"url":"http://cdn/got.docx"}}')
+
+
+bot_media.urllib.request.urlopen = _fake_urlopen
+try:
+    import os as _os  # noqa: E402
+    _old_env = {k: _os.environ.get(k) for k in ("NAPCAT_API_URL", "NAPCAT_TOKEN")}
+    _os.environ["NAPCAT_API_URL"] = "http://napcat:3000"
+    _os.environ["NAPCAT_TOKEN"] = "tok"
+    _url_private = bot_media.napcat_url({"kind": "private", "group": ""}, {"file_id": "fid-9"})
+    check(_url_private == "http://cdn/got.docx", "问 NapCat 换到下载地址")
+    check(_asked[-1][0].endswith("/get_private_file_url"), "私聊走 get_private_file_url")
+    check('"fid-9"' in _asked[-1][1], "请求体带 file_id")
+    bot_media.napcat_url({"kind": "group", "group": "42"}, {"file_id": "fid-9"})
+    check(_asked[-1][0].endswith("/get_group_file_url"), "群文件走 get_group_file_url")
+    check('"group_id": 42' in _asked[-1][1] or '"group_id":42' in _asked[-1][1],
+          "群文件请求体带 group_id")
+    check(bot_media.napcat_url({"kind": "private"}, {"url": "http://cdn/x"}) == "http://cdn/x",
+          "事件里已有 url 就不再问 NapCat")
+finally:
+    bot_media.urllib.request.urlopen = _real_urlopen
+    for _k, _v in _old_env.items():
+        if _v is None:
+            _os.environ.pop(_k, None)
+        else:
+            _os.environ[_k] = _v
+
+# 事件解析要留住 file 段的 file_id —— 没有它就问不到下载地址。
+_ev_file = bot_onebot.parse_event({
+    "post_type": "message", "message_type": "private", "user_id": 100000000,
+    "message_id": 11, "message": [{"type": "file",
+                                   "data": {"file": "报告.docx", "file_id": "fid-1",
+                                            "file_size": "1234"}}],
+    "sender": {"nickname": "王谦"},
+})
+check(_ev_file is not None and _ev_file["files"] == [
+    {"file": "报告.docx", "file_id": "fid-1", "size": "1234", "url": ""}],
+      "parse_event 留住 file 段的 file/file_id/size")
+check(_ev_file["media"] is True, "有文件也算 media")
+check(_ev_file["images"] == [], "文件不会被当成图片")
+
+# 只有文件、没有文字：prepare 的说明让它进聊天，而不是回「我只会看文字」。
+_file_only = dict(_ev_file)
+bot_media.fetch = lambda url: _docx
+bot_media.to_brain_file = lambda name, data: f"/brain/inbox/{name}"
+try:
+    _file_only["text"] = bot_media.prepare(_file_only)
+finally:
+    bot_media.fetch, bot_media.to_brain_file = _real_fetch2, _real_file2
+check(bot_chat.route(_file_only)[0] == "chat", "纯文件消息带说明后走聊天")
+
+print("ok  files        收文件：Office/PDF 抽正文、原件与 txt 都存、取不到降级（不联网）")
+
+
 
 
 
