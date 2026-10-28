@@ -1,6 +1,6 @@
 """规格 §3.3：把 `config/gates.yaml` 变成真实的执行。
 
-**三种结局，不是两种**：pass / fail / skip。理由见 `db/init/001_schema.sql` 里
+**三种结局，不是两种**：pass / fail / skip。理由见 `db/migrations/001_schema.sql` 里
 `gate_runs` 的注释——「不适用」既不是通过也不是失败，压成任何一个都是撒谎。
 
 这个模块管**命令门禁**（Q1–Q7）与**文本扫描门禁**（`scan`，例如 Kaggle 的

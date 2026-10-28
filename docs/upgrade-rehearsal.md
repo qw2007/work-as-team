@@ -84,3 +84,20 @@ git worktree remove --force .stage/reltest
 - **把 001 拆成增量迁移**：`db/init/00N_*.sql` + 一张 `schema_version` 表，启动时按版本号顺序执行、
   记录已应用版本。现在「迁移」靠人记得跑一条 psql，漏了就是 B 阶段那种 500。
 - 演练只覆盖了 `postgres+redis+app`；带 litellm/agent 的完整栈升级还没演练过（成本高、镜像大）。
+
+---
+
+## 已修复（2026-10-28 当日）
+
+上面这条「schema 不自动迁移」已经改掉，不用再记着跑 `psql`：
+
+- `db/init/001_schema.sql` 现在**只建台账** `schema_version`（这个目录仍然只在空卷时执行）；
+- 全部变更搬到 `db/migrations/00N_*.sql`（`001_schema.sql` 就是原来的整份幂等 DDL）；
+- `app/migrate.py` 在每次 app 启动时对账：缺哪份跑哪份，跑完写台账，**失败不阻止启动**（`/health` 的 `schema` 组件会显示 `pending`）。
+
+所以升级流程收缩成两条：`docker compose build app` → `docker compose up -d --force-recreate app`，
+回滚同理（旧版本不认识新表，不需要反向迁移）。
+
+冒烟新增一节（`ok  migrate`，共 11 条断言）：在**临时库**上从 0 跑到全绿、再跑一次必须
+什么都不做、`schema_version` 行数等于文件数、建出来的表与 `db.TABLES` 一致——在主库上测
+只能证明「已有的表还在」，证明不了「空库能建起来」。

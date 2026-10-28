@@ -19,7 +19,7 @@ from psycopg_pool import ConnectionPool
 
 from .config import get_settings
 
-# 建表脚本 db/init/001_schema.sql 的产物。健康检查按这个名字表核对，
+# 建表脚本 db/migrations/001_schema.sql 的产物。健康检查按这个名字表核对，
 # 而不是「有几张表」——LiteLLM 用的是同一个 database，它会加自己的表。
 TABLES = (
     "tasks", "runs", "events", "spans", "decisions", "artifacts", "gate_runs",
@@ -1168,7 +1168,7 @@ def last_run_id(task_id: int, timeout: float = 3.0) -> int | None:
 
 
 # ------------------------------------------------------ 日程（D11 · 第 ⑧ 页）
-# 表的语义写在 db/init/001_schema.sql 的 `schedules` 段：表是唯一事实来源，
+# 表的语义写在 db/migrations/001_schema.sql 的 `schedules` 段：表是唯一事实来源，
 # APScheduler 只当 cron/时区计算器。这里只管读写，不含任何时间判断——
 # 下一次触发时刻由 app/scheduler.py 算，因为那是纯函数、能被测试直接调。
 

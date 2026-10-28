@@ -2,7 +2,7 @@
 
 规格写得很明确：「MON1–MON8 不是 8 个 Agent，而是 `events` 表（append-only）＋
 4 个 SQL 视图 ＋ 一个 1 分钟 cron ＋ `alerts`/`notifications` 表」。这个模块就是
-那个 cron 和它的判据；四个视图在 `db/init/001_schema.sql` 末尾（`mon_*`）。
+那个 cron 和它的判据；四个视图在 `db/migrations/001_schema.sql` 末尾（`mon_*`）。
 
 八个盒子在这里各自对应什么，写下来免得以后有人去图里找八个服务：
 

@@ -14,7 +14,7 @@
 | E | 流水线能力（自动提交、Q12 泛化、阶段重跑、任务时间线） | **已完成**（E2 自动提交 / E3 阶段重跑 / E4 时间线） | 真上传靠 `SUBMIT_CMD` 与平台凭据，默认 `SUBMIT_ENABLED=0` |
 | F | 面板体验（真实浏览器矩阵、重跑入口、移动端密度） | **已完成（真机复核过）** | `e859dca`：用户手机实测 5 张图，修导航换行/pill 竖排/急停按钮被软键盘顶出，审批表窄屏只留任务+决定 |
 | G | 数据与模型质量（成绩、评测扩样、tier 回归、本地模型） | **进行中** | 已做 CV↔LB 归属分析，见「G 的进展」 |
-| H | 工程治理（CI 扩到 e2e_sandbox、tag/CHANGELOG、状态表自指、journal 落盘、升级/回滚演练） | **已完成**（`7f5bd81` 记演练） | 新增待办：schema 拆成增量迁移 |
+| H | 工程治理（CI 扩到 e2e_sandbox、tag/CHANGELOG、状态表自指、journal 落盘、升级/回滚演练、增量迁移） | **已完成** | 迁移改成 `db/migrations/00N_*.sql` + `schema_version` + 启动自愈，冒烟 881 |
 | I | 产品化与演示（多租户、作品集演示路径） | 可选 | 取决于「自用/作品集」取舍 |
 
 ## A. 运维稳
@@ -96,7 +96,7 @@
 
 > **已完成（2026-10-28）**：CI 里 `e2e-sandbox` job 真绿（三处修复：套接字 gid、`--user root` 后 10001 不可写、改回默认用户 + `DOCKER_GID`）；`v0.2.0`/`v0.3.0` tag 与 `CHANGELOG.md`；handoff 状态表改成不写自己哈希；升级/回滚演练在 `docs/upgrade-rehearsal.md`（**发现 schema 不自动迁移**，升级前必须先 `psql -f db/init/001_schema.sql`）。
 
-> **新待办**：把 `db/init/001_schema.sql` 拆成 `00N_*.sql` 增量 + 一张 `schema_version` 表，启动时按版本号执行——现在「迁移」靠人记得跑一条 psql，漏了就是首次碰新表 500。
+> **已完成（2026-10-28）**：`db/init/001_schema.sql` 只建 `schema_version` 台账，全部 DDL 搬到 `db/migrations/001_schema.sql`；`app/migrate.py` 在每次 app 启动时按文件名顺序执行没跑过的迁移、失败不阻止启动（`/health` 的 `schema` 组件显示 pending）。升级流程从「build → psql → up」缩到「build → up」，回滚不需要反向迁移。冒烟新增 `ok  migrate` 一节（临时库从 0 跑到全绿 + 重跑幂等 + 表齐全）。
 
 ## H. 工程治理
 
