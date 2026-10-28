@@ -70,6 +70,38 @@ from app.worker import entry_box  # noqa: E402
 failures: list[str] = []
 checks = 0
 
+# 冒烟不许吃掉真人今天的聊天额度。`wat:bot:brain:<日期>` 是**全局**计数器
+# （`BOT_BRAIN_DAILY_MSGS`，默认 200），而下面好几节都会走到 `bot_chat.reply()`
+# 或 `poke()`，每次都加一。真机实测：连跑两遍冒烟，剩余额度从 200 掉到 110，
+# 当晚真人就被自己的测试挡住了。所以开跑前记下原值，收尾时原样放回去。
+_chat_client = None
+_chat_key = None
+_chat_quota_before = None
+try:
+    from app import bot_chat as _bot_chat  # noqa: E402  （下面几节都会用到它，这里只为记原值）
+
+    _chat_client = _bot_chat._client()
+    _chat_key = _bot_chat._brain_key()
+    _chat_quota_before = _chat_client.get(_chat_key) if _chat_client is not None else None
+except Exception:  # noqa: BLE001  —— 记不到原值就不管，冒烟本身不能因此失败
+    _chat_client = None
+
+
+def restore_chat_quota() -> None:
+    if not (_chat_client and _chat_key):
+        return
+    try:
+        if _chat_quota_before is None:
+            _chat_client.delete(_chat_key)
+        else:
+            _chat_client.set(_chat_key, _chat_quota_before)
+    except Exception:  # noqa: BLE001
+        pass
+import atexit  # noqa: E402
+
+atexit.register(restore_chat_quota)  # 无论正常跑完还是 sys.exit(1) 都会还原
+
+
 
 def check(cond: bool, what: str) -> None:
     global checks
