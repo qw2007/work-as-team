@@ -291,3 +291,21 @@ Spaceship 特征对比（D24，2026-10-28）
   正确做法是**从 `data/test.csv` 取 Id 列**生成提交物，sample_submission 只用来对列名。
 - 模型用 `pd.qcut` 分箱撞上重复边界（`nan` 边界），`ValueError: Bin edges must be unique`；
   提示词需要写「分箱要么 `duplicates='drop'`，要么先把常量列剔除」。
+
+## 公开仓库之前（一条命令 + 一张清单）
+
+```powershell
+bash scripts/check-public.sh          # 工作区 + 全部提交历史一起扫
+```
+
+脚本分两档：**HARD**（`sk-`/`ghp_`/`AKIA`/私钥头）命中就退出 1——这种值进过历史就只能轮换+重写历史；
+**SOFT**（邮箱、公网 IP、`/root/` 路径）只报告，因为文档里必然有真实部署细节，需要人逐条判断。
+
+公开前除了脚本，还要做四件事：
+
+1. **轮换**所有跑过的密钥（脚本证明的是"没明文进库"，不是"没泄露"）；
+2. **脱敏** SOFT 命中：把真实邮箱/域名/IP 换成示例，或干脆写进 `.env.example` 的注释里；
+3. **补 LICENSE**（本项目默认 Apache-2.0）与第三方声明：Kaggle 数据与提交受其 ToS 约束，
+   NapCat/QQ 属非官方客户端、有封号风险，Cloudflare 免费额度有限——这些必须写在 README 里，
+   否则别人以为能无限白嫖；
+4. **面向外部读者重写快速开始**（现在这份是给"知道自己在这干什么的人"看的）。
