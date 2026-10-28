@@ -811,6 +811,45 @@ eason；已在清单里改掉。
   `dsh --dump-config` 里 `- id: crop-zoom / name: dsh-crop-zoom`。
 - **OCR 质量还没验**：拿那张白熊图跑 `tesseract … -l chi_sim+eng`（默认 psm 与 `--psm 11`）
   都是 `Empty page!!` —— 那图可能本来就没有可识别文字。要验得拿一张**有字**的截图。
+  （2026-10-28 后来补验：见下面 M3.15 的 OCR 结论。）
+
+### 延迟埋点：慢在哪一段（M3.15，2026-10-28）
+
+用户说「发图后她回得比较慢」，先量再优化。埋点是**两行日志**，不引入监控系统：
+
+- `brain/server.mjs` 的 `runDsh()` 记四个点：`spawn`（写进 stdin，~2ms，只说明进程起没起）、
+  `boot`（收到第一个 `session` 事件 = DSH 起来了、还没调模型）、`first`（第一个 `text`）、
+  `total`；外加 `rounds`（模型轮数）。一行 `[timing] <chat> spawn=… boot=… first=… rounds=…`。
+- `app` 侧 `bot_chat` 记「brain 答完」，`bot_media` 记「取图 #N 下载+转存 Xms」。
+- **踩到的坑**：`log.info` 一开始什么都不打，因为 root logger 是 WARNING 且没有 handler
+  （`setLevel` 也不够）。按本仓库既有写法改成 `logging.getLogger("uvicorn.error")`
+  （与 `app/monitor.py`、`app/worker.py` 一致），立刻可见。
+
+**实测（VPS 现场，探针 `.stage/probe_timing.py` 打 `/api/bot/onebot`）**：
+
+| 场景 | spawn | boot | first | total | rounds |
+|---|---|---|---|---|---|
+| 纯文字① | 1 ms | 1095 ms | 2139 ms | 2206 ms | 1 |
+| 纯文字②（同会话） | 1 ms | 1072 ms | 2193 ms | 2263 ms | 1 |
+| 带一张图 | 1 ms | 1118 ms | 5079 ms | 5142 ms | 2 |
+
+读数：**每次消息都要花约 1.1 秒起进程**（`boot`），**每一轮模型约 1 秒**；
+文字 1 轮、带图 2 轮（先 `read_image` 拿图、再回答），所以「图比字慢一倍」不是图慢，
+是**多了一轮**。取图本身在容器内 3 ms（真 QQ 走 CDN 会多几百毫秒），不是瓶颈。
+另：`/api/bot/onebot` 的响应只有 2–18 ms —— 聊天是 `_spawn` 后台跑，响应时刻不等于回复时刻，
+用响应时间衡量延迟会得出「很快」的错误结论。
+
+**优化候选**（用户指示「先做①，主体完成后再优化」）：①埋点（本文）②入库前把图缩到长边 1280
+③流式首块（第一个 `text` 就转发）④进程池化/预热（收益最大、风险也最大）⑤截图类先 OCR
+替代一轮看图 ⑥砍 prompt（33 工具 + skill 描述）。
+
+**OCR 补验**（同一轮的第三件事，拿用户发的一张 QQ 群聊截图
+`/brain/inbox/20261028060131-121604db.jpg`，143 KB）：
+`-l chi_sim+eng` 默认 psm 能把长句连同标点读全（「对，开精英不是关键 ，关键是本来那波你已经赚了费，
+还非要拿三费的牌去换场面，等于自己给自己加难度」），但状态栏读成 `14:01 BB OSB:   Ba 9 Tul Tul 35%`、
+`a 45条新消息`；`-l chi_sim --psm 6` 多认出「对咯」「下个赛季再削」，顶部整行糊成 `14:01 回因国窟图。`；
+`--psm 4` 最差、漏长句。**结论：截图先裁再 OCR；「看懂」用 `read_image`、「逐字复述」用 `tesseract`**——
+这条已写进 `brain/AGENTS.md` 的「看图和读字」一节。
 
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
