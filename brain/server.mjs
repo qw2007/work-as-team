@@ -89,6 +89,7 @@ function runDsh(task, sessionId) {
     let reply = null;
     let session = null;
     let spawnMs = null;
+    let bootMs = null;
     let firstTextMs = null;
     let rounds = 0;
     const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
@@ -107,7 +108,12 @@ function runDsh(task, sessionId) {
         if (!line.startsWith('{')) continue;
         try {
           const ev = JSON.parse(line);
-          if (ev.type === 'session' && ev.sessionId) session = ev.sessionId;
+          if (ev.type === 'session' && ev.sessionId) {
+            session = ev.sessionId;
+            // 第一个 session 事件 = harness 起来了（还没开始调模型）。
+            // 有了这个点才能把「起进程慢」和「模型慢」分开——两者的修法完全不同。
+            if (bootMs === null) bootMs = Date.now() - t0;
+          }
           if (ev.type === 'status' && ev.usage) {
             rounds += 1;
             usage.inputTokens += ev.usage.inputTokens || 0;
@@ -133,6 +139,7 @@ function runDsh(task, sessionId) {
       clearTimeout(timer);
       const timing = {
         spawn: spawnMs,
+        boot: bootMs,
         first: firstTextMs,
         total: Date.now() - t0,
         rounds,
@@ -206,7 +213,7 @@ async function ask(chat, text) {
   const t = res.timing || {};
   // 一行一处，方便 `docker compose logs brain | grep timing` 直接看分布。
   console.error(
-    `[timing] ${chat} spawn=${t.spawn}ms first=${t.first}ms total=${t.total}ms rounds=${t.rounds} chars=${text.length}`
+    `[timing] ${chat} spawn=${t.spawn}ms boot=${t.boot}ms first=${t.first}ms total=${t.total}ms rounds=${t.rounds} chars=${text.length}`
   );
   return res;
 }

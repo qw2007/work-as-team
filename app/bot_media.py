@@ -25,6 +25,7 @@ import urllib.error
 import urllib.request
 
 log = logging.getLogger("wat.bot_media")
+log.setLevel(logging.INFO)  # root 是 WARNING，不抬这一行「取图用了多少毫秒」不会出现在日志里
 
 MAX_IMAGE = 8 * 1024 * 1024
 # 与 brain/server.mjs 的 IMAGE_MAGIC 一致：`read_image` 认的就是这四种。
