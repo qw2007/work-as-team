@@ -625,3 +625,31 @@ docker compose exec -T app python tests/test_smoke.py | tail -2
 1. `git status` 看有没有未提交/未推的改动——有就先提交并推，或明确丢弃；
 2. 再 `git fetch && git merge --ff-only origin/main`；
 3. 合并后 `git status` 应当干净；不干净说明还有别的会话在写同一目录，先停手问一句。
+
+## 15. 从 GitHub 拉代码：只读 deploy key（2026-10-28 实测）
+
+VPS 上 `origin` 走 **SSH + 仓库级 Deploy Key（read-only）**，不再用 `git bundle` 手工传：
+
+```bash
+# 一次性（已做过，记在这里是为了换机器时能复现）
+ssh-keygen -t ed25519 -C "wat-vps-deploy" -f /root/.ssh/wat_deploy -N ""
+# 公钥加到 GitHub → 仓库 Settings → Deploy keys，勾 Allow write 不勾（只读）
+gh repo deploy-key add /root/.ssh/wat_deploy.pub --repo example-owner/work-as-team   # 或在网页加
+cat >> /root/.ssh/config <<'EOF'
+Host github.com
+  HostName github.com
+  User git
+  IdentityFile /root/.ssh/wat_deploy
+  IdentitiesOnly yes
+EOF
+cd /root/work-as-team && git remote set-url origin git@github.com:example-owner/work-as-team.git
+ssh -T git@github.com      # 期望：Hi example-owner/work-as-team! ... does not provide shell access
+git fetch origin && git log --oneline -1 origin/main
+```
+
+坑两处（都踩过）：
+
+- **known_hosts 必须先有 github.com**，否则第一次 `git fetch` 报的是「Please make sure you have the correct access rights」这种**看起来像认证失败**的错误；先 `ssh-keyscan github.com >> ~/.ssh/known_hosts` 或直接 `ssh -T` 接受一次。
+- `~/.ssh/config` 里写 `Host github.com` 时，`IdentitiesOnly yes` 要一起写，否则 ssh 会把 agent 里的其他钥匙都试一遍。
+
+轮换：新机生成新钥匙 → 加 deploy key → 改 `~/.ssh/config` → `ssh -T` 验证 → 删旧 key。旧的没删之前两把都能用。
