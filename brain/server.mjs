@@ -44,6 +44,10 @@ const IMAGE_MAGIC = {
 // PDF 是对象结构，用文件头判断只会误杀；真正的把关在 app 侧 `file_text.extract()`。
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_FILE_BODY = Math.ceil((MAX_FILE * 4) / 3) + 4096;
+const VOICE = path.join('/opt/brain-deps', 'voice.mjs');
+const MAX_VOICE = 8 * 1024 * 1024;
+const MAX_VOICE_BODY = Math.ceil((MAX_VOICE * 4) / 3) + 4096;
+const VOICE_TIMEOUT_MS = Number(process.env.BRAIN_VOICE_TIMEOUT_MS || 60000);
 const FILE_EXTS = new Set([
   'txt', 'md', 'csv', 'json', 'log', 'yaml', 'yml', 'sql', 'py',
   'docx', 'xlsx', 'pptx', 'pdf',
@@ -309,6 +313,37 @@ async function saveFile(payload) {
   return { path: target, bytes: data.length };
 }
 
+// 语音的两种活都交给 /opt/brain-deps/voice.mjs（那边的裸导入才解析得到
+// silk-wasm / msedge-tts / mpg123-decoder）。它一行 JSON 打到 stdout。
+function runVoice(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [VOICE, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`语音处理超时（${VOICE_TIMEOUT_MS}ms）`));
+    }, VOICE_TIMEOUT_MS);
+    child.stdout.on('data', (b) => { out += b.toString('utf8'); });
+    child.stderr.on('data', (b) => { err += b.toString('utf8'); });
+    child.on('error', (exc) => { clearTimeout(timer); reject(exc); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error((err || out).trim().slice(0, 300) || `voice.mjs 退出码 ${code}`));
+      try {
+        resolve(JSON.parse(out.trim().split('\n').pop()));
+      } catch {
+        reject(new Error(`voice.mjs 输出不是 JSON：${out.slice(0, 200)}`));
+      }
+    });
+  });
+}
+
+function stampName(ext) {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  return `${stamp}-${randomBytes(4).toString('hex')}.${ext}`;
+}
+
 const server = createServer(async (req, res) => {
   const send = (code, obj) => {
     const body = JSON.stringify(obj);
@@ -394,7 +429,53 @@ const server = createServer(async (req, res) => {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image 与 /file' });
+  if (req.method === 'POST' && req.url === '/voice') {
+    // 收语音（M3.20）：app 把 QQ 里的 silk 送来，这里解成 16k wav 再回给它去做 STT。
+    // 为什么解码在 brain：silk-wasm 是 node 的库，app 镜像里没有 node。
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req, MAX_VOICE_BODY)) || '{}');
+    } catch (exc) {
+      return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+    }
+    const data = Buffer.from(String(payload.data || ''), 'base64');
+    if (!data.length) return send(400, { ok: false, detail: '语音是空的' });
+    if (data.length > MAX_VOICE) return send(400, { ok: false, detail: `语音太大（${data.length} 字节）` });
+    try {
+      await mkdir(INBOX, { recursive: true });
+      const silkName = stampName('silk');
+      const silkPath = path.join(INBOX, silkName);
+      await writeFile(silkPath, data);
+      const wavPath = silkPath.replace(/\.silk$/, '.wav');
+      const info = await runVoice(['decode', silkPath, wavPath]);
+      const wav = await readFile(wavPath);
+      return send(200, { ok: true, silk: silkPath, path: wavPath, bytes: wav.length, durMs: info.durMs, wav: wav.toString('base64') });
+    } catch (exc) {
+      return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
+  }
+  if (req.method === 'POST' && req.url === '/speak') {
+    // 发语音（M3.20）：一行字 → silk（app 拿 base64 直接当 record 段发出去）。
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req)) || '{}');
+    } catch (exc) {
+      return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+    }
+    const text = String(payload.text || '').trim();
+    if (!text) return send(400, { ok: false, detail: 'text 必填' });
+    if (text.length > 200) return send(400, { ok: false, detail: '一次最多 200 字，长的就打字吧' });
+    try {
+      await mkdir(INBOX, { recursive: true });
+      const silkPath = path.join(INBOX, stampName('silk'));
+      const info = await runVoice(['speak', text, silkPath, String(payload.voice || '')].filter(Boolean));
+      const silk = await readFile(silkPath);
+      return send(200, { ok: true, path: silkPath, bytes: silk.length, durMs: info.durMs, silk: silk.toString('base64') });
+    } catch (exc) {
+      return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice 与 /speak' });
 
 
   let payload;

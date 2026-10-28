@@ -316,7 +316,127 @@ def _prepare_files(ev: dict, files: list) -> str:
     return "\n" + said if said else ""
 
 
-__all__ = ["FILE_EXTS", "MAX_FILE", "MAX_IMAGE", "MAGIC", "check", "check_file", "ext_of",
-           "fetch", "file_ext", "looks_like_image", "napcat_url", "prepare", "to_brain",
-           "to_brain_file"]
+MAX_VOICE = 8 * 1024 * 1024
+# 语音只收这三种（NapCat 的 get_record 能转出 wav/mp3/silk，wav 最省事）。
+VOICE_EXTS = ("wav", "mp3", "silk")
+
+
+def _stt_url() -> str:
+    return (os.environ.get("STT_URL") or "").rstrip("/")
+
+
+def voice_enabled() -> bool:
+    """收语音要 BOT_BRAIN_URL（转 wav）或直接 wav；发语音要 BOT_BRAIN_URL。"""
+    return bool(_stt_url())
+
+
+def record_url(ev: dict, item: dict) -> str:
+    """拿到语音文件的下载地址。
+
+    NapCat 的 record 段给的 `file` 通常是 `xxx.amr`/`xxx.silk` 这种缓存名，没有 url；
+    这时问它的 `get_record`，让它转成 wav 并返回一个 http 地址（实测响应里带 url）。
+    """
+    url = str(item.get("url") or "")
+    if url:
+        return url
+    napcat = (os.environ.get("NAPCAT_API_URL") or "").rstrip("/")
+    if not napcat:
+        raise RuntimeError("没配 NAPCAT_API_URL")
+    name = str(item.get("file_id") or item.get("file") or "")
+    if not name:
+        raise RuntimeError("NapCat 没给语音文件名")
+    payload = {"file": name, "out_format": "wav"}
+    request = urllib.request.Request(
+        f"{napcat}/get_record", data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {os.environ.get('NAPCAT_TOKEN', '')}"},
+        method="POST")
+    with urllib.request.urlopen(request, timeout=20) as response:
+        body = json.loads(response.read().decode("utf-8"))
+    if body.get("retcode") not in (0, None):
+        raise RuntimeError(f"get_record 被拒：retcode {body.get('retcode')}")
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    found = str((data or {}).get("url") or "")
+    if not found:
+        raise RuntimeError("get_record 没给出 url（这版 NapCat 可能不支持转 wav）")
+    return found
+
+
+def stt(wav: bytes) -> str:
+    """把 wav 交给 stt 容器转文字。没配 STT_URL 或它挂了就抛，调用方降级。"""
+    base = _stt_url()
+    if not base:
+        raise RuntimeError("没配 STT_URL")
+    request = urllib.request.Request(
+        base + "/stt", data=wav,
+        headers={"Content-Type": "application/octet-stream"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError(f"stt 拒收：{detail}") from exc
+    if not payload.get("ok"):
+        raise RuntimeError(str(payload.get("detail") or "stt 没给出文字"))
+    return str(payload.get("text") or "")
+
+
+def speak(text: str) -> bytes:
+    """文字 → silk 字节（brain 做 TTS 与编码）。"""
+    base = _brain_base()
+    if not base:
+        raise RuntimeError("没配 BOT_BRAIN_URL")
+    body = json.dumps({"text": text}).encode("utf-8")
+    request = urllib.request.Request(
+        base + "/speak", data=body,
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=_timeout()) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError(f"brain 拒收：{detail}") from exc
+    if not payload.get("ok"):
+        raise RuntimeError(str(payload.get("detail") or "brain 没给出语音"))
+    return base64.b64decode(str(payload.get("silk") or ""))
+
+
+def prepare_voice(ev: dict) -> tuple[str, bool]:
+    """收语音：下载 → 转 wav → 转文字。返回（给模型看的一句话, 这条消息里有没有语音）。"""
+    records = ev.get("records") or []
+    if not records:
+        return "", False
+    good: list[str] = []
+    problems: list[str] = []
+    for index, item in enumerate(records, start=1):
+        data = item or {}
+        started = time.monotonic()
+        try:
+            url = record_url(ev, data)
+            blob = fetch(url)
+            if not blob:
+                raise RuntimeError("语音是空的")
+            if len(blob) > MAX_VOICE:
+                raise RuntimeError(f"语音太大（{len(blob) // 1024} KB）")
+            text = stt(blob)
+            if not text.strip():
+                raise RuntimeError("转出来是空的（太小或全是噪音）")
+            good.append(text.strip())
+            log.info("取语音 #%d 完成：%dms，%d 字节 → %d 字",
+                     index, int((time.monotonic() - started) * 1000), len(blob), len(text))
+        except Exception as exc:  # noqa: BLE001 —— 收不到就说收不到，别让整条消息哑掉
+            problems.append(f"第 {index} 条：{type(exc).__name__}: {str(exc)[:80]}")
+            log.info("取语音 #%d 失败：%dms %s", index, int((time.monotonic() - started) * 1000), exc)
+    said = ""
+    if good:
+        said = "（语音转文字：" + " / ".join(good) + "）"
+    if problems:
+        said += ("\n" if said else "") + "（有语音没听懂：" + "；".join(problems) + "）"
+    return said, True
+
+
+__all__ = ["FILE_EXTS", "MAX_FILE", "MAX_IMAGE", "MAX_VOICE", "MAGIC", "VOICE_EXTS",
+           "check", "check_file", "ext_of", "fetch", "file_ext", "looks_like_image",
+           "napcat_url", "prepare", "prepare_voice", "record_url", "speak", "stt",
+           "to_brain", "to_brain_file", "voice_enabled"]
 

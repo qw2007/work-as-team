@@ -282,6 +282,10 @@ services:
       MAX_TOOL_ROUNDS: ${MAX_TOOL_ROUNDS:-6}
       # 单次工具输出的字上限（头 2/3＋尾，中间省略）。0 = 不截断——只在排查时用。
       TOOL_OUTPUT_LIMIT: ${TOOL_OUTPUT_LIMIT:-8000}
+      # M3.20 语音：收语音要 STT_URL（wav→文字），发语音要 BOT_BRAIN_URL（TTS+silk）。
+      # 留空 = 只收提示不转写 / 只打字。长回复不转语音，阈值见 BOT_VOICE_MAX_CHARS。
+      STT_URL: ${STT_URL:-http://stt:8070}
+      BOT_VOICE_MAX_CHARS: ${BOT_VOICE_MAX_CHARS:-120}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
@@ -414,6 +418,35 @@ services:
     ports:
       - "127.0.0.1:8088:8080"   # 只给本机调试：curl :8088/health
 
+  # 语音转文字（M3.20）。跑 SenseVoice 的 ONNX 模型，纯 CPU，不联网、不按次收费。
+  # 为什么是独立容器：int8 权重 241 MB，推理时 RSS 400 MB 往上，而 app 的
+  # mem_limit 是 512m（要留给面板、worker、调度器）。实测塞进 app 会被内核 OOM 杀掉
+  # （dmesg: `Memory cgroup out of memory: Killed process ... (python)`，rc=137）。
+  # 它复用 app 的镜像（同一个 Dockerfile），只是换个入口命令，所以不需要多一份构建。
+  stt:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    profiles: ["bot"]
+    command: ["python", "-m", "app.stt_server"]
+    environment:
+      STT_MODEL_DIR: /srv/models/sensevoice
+      STT_PORT: "8070"
+      # 模型从 ModelScope 拉（国内 17 MB/s）；PIP 源只在构建时用。
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+    volumes:
+      # 五个模型文件两百多兆，放卷里：重建镜像不用重下，删卷才会重下。
+      - stt-models:/srv/models
+    mem_limit: 1024m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
 volumes:
   pgdata:
   # D10：网关迁移用的私有 Node 运行时缓存（不含凭据，删掉只会导致一次重装）。
@@ -421,3 +454,5 @@ volumes:
   napcat-qq:
   napcat-config:
   brain-home:
+  # M3.20：SenseVoice 的 onnx 权重（两百多兆，删了就下次重启重下）。
+  stt-models:

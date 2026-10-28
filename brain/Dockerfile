@@ -63,6 +63,20 @@ RUN mkdir -p /opt/dsh-plugins/node_modules/dsh-crop-zoom \
  && node -e "console.log('crop-zoom', require('/opt/dsh-plugins/node_modules/dsh-crop-zoom/package.json').version)" \
  && node -e "require('/opt/dsh-plugins/node_modules/dsh-crop-zoom/node_modules/sharp'); console.log('sharp ok')"
 
+# 语音（M3.20）：silk 编解码 / TTS / mp3 解码三个库，装到 /opt/brain-deps。
+#
+# 为什么单独一个目录而不是 /brain：/brain 是 bind-mount（仓库目录），node_modules
+# 放进去会污染工作树；而 ESM 的裸导入只从**自己所在目录往上**找 node_modules，
+# 所以 `voice.mjs` 也必须复制到 /opt/brain-deps 再执行（server.mjs 就是这么起它的）。
+RUN mkdir -p /opt/brain-deps \
+ && cd /opt/brain-deps \
+ && npm init -y >/dev/null \
+ && npm i --no-audit --no-fund silk-wasm msedge-tts mpg123-decoder \
+ && chown -R 10001:10001 /opt/brain-deps \
+ && node -e "import('/opt/brain-deps/node_modules/silk-wasm/lib/index.js').then(()=>console.log('silk-wasm ok'))" \
+ && du -sh /opt/brain-deps
+COPY --chown=10001:10001 voice.mjs /opt/brain-deps/voice.mjs
+
 # 和 app 容器同一个 uid：bind-mount 进来的 brain/ 才不会因为属主不同写不进去
 RUN useradd -u 10001 -m -s /bin/bash omo \
  && mkdir -p /home/omo/.dsh && chown -R 10001:10001 /home/omo

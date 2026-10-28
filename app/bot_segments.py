@@ -32,7 +32,9 @@ IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 # 表情名 -> id 的表放在 config/（bind-mount），改完立刻生效、连重启都不用。
 FACES_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-faces.json"
 
-_MARK = re.compile(r"\[\[\s*(表情|face|图片|img|引用|reply)\s*(?::([^\]]*))?\]\]", re.IGNORECASE)
+_MARK = re.compile(r"\[\[\s*(表情|face|图片|img|引用|reply|语音|voice)\s*(?::([^\]]*))?\]\]", re.IGNORECASE)
+# 语音不是消息段，它是「这段回复换成语音发」的开关，所以单独认一次。
+_VOICE = re.compile(r"\[\[\s*(语音|voice)\s*\]\]", re.IGNORECASE)
 
 
 def faces_path() -> Path:
@@ -56,6 +58,11 @@ def faces() -> dict[str, int]:
         if 1 <= number <= FACE_MAX:
             out[str(name)] = number
     return out
+
+
+def wants_voice(text: str) -> bool:
+    """这条回复要不要改用语音发（模型写 `[[语音]]` 就是在说「这句我想用嘴说」）。"""
+    return bool(_VOICE.search(text or ""))
 
 
 def strip(text: str) -> str:
@@ -120,8 +127,14 @@ def build(ev: dict, text: str, brain_base: str) -> tuple[list[dict], str, int]:
                 images.append(seg)
             else:
                 dropped += 1
-        else:
+        elif kind in ("引用", "reply"):
             want_reply = True
+        elif kind in ("语音", "voice"):
+            # 语音不是消息段（它是「整条换成语音发」的开关，由 wants_voice 判断），
+            # 这里什么都不做，只保证它不会被当成引用。
+            continue
+        else:
+            dropped += 1
 
     said = _MARK.sub("", raw).strip()
     segments: list[dict] = []
@@ -139,4 +152,4 @@ def build(ev: dict, text: str, brain_base: str) -> tuple[list[dict], str, int]:
 
 
 __all__ = ["IMAGE_EXTS", "IMAGE_ROOT", "MAX_FACES", "MAX_SEGMENTS", "build", "faces",
-           "faces_path", "strip"]
+           "faces_path", "strip", "wants_voice"]
