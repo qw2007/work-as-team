@@ -584,3 +584,44 @@ curl -sS -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
 
 验收：`/api/config` 的 `competition.active` 等于新 slug；`preflight` 对新数据不再报「列名不对」；
 真提交回执里的文件名/行数与 `submissions` 表一致。
+## 14. 升级与回滚（两步：build → up，2026-10-28 起）
+
+迁移会**在 app 启动时自动执行**（`app/migrate.py` 对账 `db/migrations/00N_*.sql`，台账是
+`schema_version`），所以升级不再是「build → psql → up」，而是两条命令：
+
+```bash
+cd /root/work-as-team
+git fetch origin main
+git merge --ff-only origin/main        # ff-only：分叉就停下，别用 -f 硬来
+docker compose build app
+docker compose up -d app
+```
+
+验收（照顺序）：
+
+```bash
+docker compose ps app                  # 状态 healthy
+curl -s http://127.0.0.1:8010/health | python3 -c "import sys,json;h=json.load(sys.stdin);print(h['status'],h['degraded'],h['components']['schema']['detail'])"
+# 期望：ok [] 已执行 N/N，最新 00X_xxx.sql
+docker compose exec -T app python tests/test_smoke.py | tail -2
+```
+
+回滚：`git checkout <旧 tag>` → `build app` → `up -d app`。旧版本不认识新表，**不需要反向迁移**；
+只有「改了已有列的语义」的版本才需要写一份补偿迁移。
+
+### 14.1 哪些改动不需要重建镜像
+
+| 改动 | 处理 | 为什么 |
+| --- | --- | --- |
+| `config/*.yaml` | `docker compose restart app`（或下一个请求就生效的项不必重启） | 它是 bind-mount，镜像里那份是副本 |
+| brain 的 `server.mjs` | `docker compose restart brain` | 同样 bind-mount，Node 进程要重启才读到新文件 |
+| `db/migrations/00N_*.sql` | 只 `up -d app`（迁移在启动时跑） | 迁移由 app 启动执行，不需要重建 |
+| `app/`、`web/`、`prompts/`、`templates/` | 必须 `build app` + `up -d` | 这些是 COPY 进镜像的 |
+
+### 14.2 合并前先看工作区
+
+`git merge --ff-only` 在**工作区有未提交改动**且与目标提交撞车时会拒绝。顺序：
+
+1. `git status` 看有没有未提交/未推的改动——有就先提交并推，或明确丢弃；
+2. 再 `git fetch && git merge --ff-only origin/main`；
+3. 合并后 `git status` 应当干净；不干净说明还有别的会话在写同一目录，先停手问一句。
