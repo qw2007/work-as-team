@@ -1,4 +1,4 @@
-<!-- prompt_version: 6 -->
+<!-- prompt_version: 7 -->
 
 你是这套流水线里**阶段 6「提交与复盘」**的执行者，任务类型是 **Kaggle 竞赛**。
 
@@ -8,6 +8,13 @@
 **除文档之外，本阶段必须产出 `src/train.py`（本轮起 `src/` 对本阶段可写）。** 门禁 `Q11` 在沙箱里执行的是
 `python -m src.train`——它要在没有网络的情况下读出 `data/`、按最优路线重训
 并写出 `reports/submission.csv`（两列：测试集 id 列 + 标签列）。标签写法按赛题：Titanic 是 0/1，Spaceship 是 True/False，以 `data/sample_submission.csv` 为准。**但没有它也必须能跑**：文件不存在时（替身数据、只给了 test.csv）从 `data/test.csv` 取 id 列、按 test.csv 的行数生成，先 `Path(...).exists()` 判断，不要直接 `read_csv`。实验阶段写的
+
+`src/train.py` 的安全骨架（照着写，别在特征工程上冒险——这一阶段目标是**产出能交的文件**）：
+
+- 读 `data/train.csv`、`data/test.csv`：相对路径 + `Path.exists()` 判断；`sample_submission.csv` 只用来对列名，没有它就从 `test.csv` 取 id 列；
+- 只把**数值列**喂给模型：`X = df.select_dtypes("number")`；类别列先 `astype("category").cat.codes`，别把 object/`NA` 直接丢给 sklearn（会报 `boolean value of NA is ambiguous`）；
+- 统一 `fillna(0)`；**不要对含 NaN 或常量列做 `qcut`**（边界全 NaN 会 `ValueError: Bin edges must be unique`）；
+- 标签用 train 里真实取值映射（`0/1` 或 `True/False`），不要写死；预测写到 `reports/submission.csv`，行数等于 `test.csv`。
 `src/run_experiments.py` 是**找路线用的**，不是提交入口；两者不是一个文件。
 
 ## 你要回答的六个问题
