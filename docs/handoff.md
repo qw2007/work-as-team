@@ -778,12 +778,47 @@ eason；已在清单里改掉。
   启动器也只有 `--profile`/`--from-profile`/`--patch`/`--dump-config`。所以 `read_image` 是唯一通路。
 - 冒烟 `PASS 815 checks`；提交 `909660e`（主体）+ `a4e20dc`（三处判据修回窄语义）。
 
+### 能力两件：OCR 与放大看小字（M3.14，2026-10-28）
+
+按「先列再安装」定的清单，这一轮只装两样（记忆与人格留给专门的插件，见
+[`target-bot-companion.md`](target-bot-companion.md)）：
+
+- **`tesseract` 进镜像**（`tesseract-ocr` + `tesseract-ocr-chi-sim`，走已有 `APT_MIRROR`）：
+  实测 `tesseract 5.3.0 / leptonica-1.82.0`，`--list-langs` 有 `chi_sim eng osd`。
+  **不装 OCR 插件**（`dsh-rapid-ocr-ui` 是双面插件，peerDeps 挂一串 `dsh-client-*`，headless 起不来）：
+  模型用已有的 `bash` 直接调 `tesseract <图> stdout -l chi_sim+eng` 就够了 —— 零插件、可预测。
+- **`crop-zoom` 插件**（`crop_zoom`：裁一块 + 整数倍放大，专治截图里 11px 的中文）：
+  MIT、纯本地（只依赖 `sharp`）、无网络无模型调用。源码包随仓库带一份
+  `brain/vendor/crop-zoom-src.tar.gz`（18KB，取自 `codeload.github.com/07210905/crop-zoom`），
+  构建时解开装（这台 VPS 拉 GitHub 不稳，Docker Hub 已经实测 `000`）。
+  `brain/mcp.patch.yml` 加一行 `- insert: [{id: crop-zoom, name: dsh-crop-zoom}]`。
+
+**三个只在真机出现的坑**（前两个是同一件事的两半）：
+
+1. **`npm i -g` 装的插件 DSH 找不到**：从 `/brain` 里 `import('dsh-crop-zoom')` 报
+   `ERR_MODULE_NOT_FOUND`。DSH 的 loader 只从 **profile 的 `node_modules`** 按名解析
+   （作者自己的 `cordis.patch.yml` 里就写着），全局路径不在解析链上。
+2. **`npm i --prefix A /path/pkg` 建的是软链不是拷贝**：`A/node_modules/dsh-crop-zoom -> ../../pkg`。
+   `cp -a` 会照抄这个相对链接，搬到 profile 里就指向不存在的地方（而且 `-e` 对悬空链是假，
+   entrypoint 会一直"补装"却永远不成功）。所以镜像里用 `cp -a` 做**真拷贝**。
+3. **真拷贝不带依赖**：`sharp` 装不上等于没装。现在在包自己目录里 `npm install --omit=dev`，
+   让 `sharp` 落在 `dsh-crop-zoom/node_modules` 里，跟着一起搬；构建末尾 `require('sharp')` 自检。
+
+- 装法是「两处都写」：镜像预装 `/opt/dsh-plugins/node_modules/<pkg>`，
+  `brain/entrypoint.sh` 启动时补进 `$DSH_HOME/profiles/node_modules`
+  （卷是空的，重建容器就没了）；profile 里那份如果是悬空软链会先 `rm -rf` 再拷。
+- 验收：`dsh --profile headless --json "只输出你手上所有工具的名称"` 里出现了 `crop_zoom`；
+  `dsh --dump-config` 里 `- id: crop-zoom / name: dsh-crop-zoom`。
+- **OCR 质量还没验**：拿那张白熊图跑 `tesseract … -l chi_sim+eng`（默认 psm 与 `--psm 11`）
+  都是 `Empty page!!` —— 那图可能本来就没有可识别文字。要验得拿一张**有字**的截图。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
 | [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具。只剩记忆回传脚本化 |
+| [`target-bot-companion.md`](target-bot-companion.md) | **「像人」的需求文档**：九个真事痛点（P1 记得住靠会话残留、P5 回话 1.8–5.4 秒、P9 掉线是静默的…）、七条可验收目标（G1 重建后还记得 / G4 20 条人工评 / G7 掉线可见）、明确不做的事、六个待拍板 | **未开工**，且前提是「记忆与人格插件」先定形态（用户会专门设计） |
 
 **两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）
 写在 `target-bot-brain.md` 的开头，改决定就改那一段。

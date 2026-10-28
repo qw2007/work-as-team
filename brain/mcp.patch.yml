@@ -18,3 +18,13 @@
           # token 从容器环境拿，不进模型上下文、也不写在仓库里。
           WAT_BOT_TOKEN: !!js process.env.BOT_TOKEN
           WAT_BASE_URL: !!js process.env.WAT_BASE_URL || 'http://app:8010'
+
+# crop-zoom：把图里的一小块裁下来再整数倍放大，专治截图里 11px 的中文
+# （README 举的例子就是 `03重型盔` → `D3重型盔`）。纯本地、无网络、不调模型，
+# 装在镜像里（见 Dockerfile），这里只负责挂上。
+#
+# 为什么值得装：`read_image` 看整张图，字小到看不清时它只能猜；先放大再读，
+# 是把"猜"换成"看"。它输出 PNG，模型接着用 `read_image` 读那张放大图。
+- insert:
+    - id: crop-zoom
+      name: dsh-crop-zoom

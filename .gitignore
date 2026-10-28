@@ -52,3 +52,7 @@ desktop.ini
 brain/memory/journal/*.md
 !brain/memory/journal/.gitkeep
 napcat-qr.png
+
+# 第三方插件源码包随仓库带一份（构建机拉不到 GitHub），但别把解开后的树也提交
+brain/vendor/*/
+!brain/vendor/crop-zoom-src.tar.gz
