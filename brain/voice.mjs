@@ -46,8 +46,10 @@ async function decodeSilk(src, out) {
 
 async function speak(text, out, voice = 'zh-CN-XiaoxiaoNeural') {
   const tts = new MsEdgeTTS()
-  // 24k 有音乐感但要多一次重采样；直接用 16k，SenseVoice 和 silk 都要 16k。
-  await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_16KHZ_32KBITRATE_MONO_MP3)
+  // 必须用 24k 那个格式：16k 的 AUDIO_16KHZ_32KBITRATE_MONO_MP3 实测会报
+  // 「Stream closed before the synthesis completed」——微软那边没吐完就断了。
+  // 24k 也好，silk 本来就常用 24k 存，不必重采样。
+  await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3)
   const { audioStream } = tts.toStream(text)
   const chunks = []
   for await (const chunk of audioStream) chunks.push(chunk)
