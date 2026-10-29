@@ -983,6 +983,28 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
 - 新卷 `stt-models` 第一次启动会是 root 属主（`PermissionError: [Errno 13] Permission denied: '/srv/models/sensevoice'`），
   要 `docker run --rm -v work-as-team_stt-models:/m alpine:3.20 sh -c "chown -R 10001:10001 /m"` 再 `restart stt`。
 
+### 换一种音色：千夏的克隆声（M3.21，2026-10-29）
+
+用户要《绝区零》千夏的声音。三轮试听（a 融合参考 / b 单参考 / c 调语速）之后他自己定了
+「**短句用 b2、长句用 c1**」，这套配方落在 `config/gsv-voice.json`（两档按字数分，带 `why`）。
+
+- **为什么合成在宿主、不在容器**：引擎 `gsv-tts-lite` 装在 `/root/gsv/venv`（torch，1.7G），
+  app 镜像装不下（磁盘只剩 6G）。宿主上跑 `scripts/gsv_server.py`，`GSV_BIND` 默认 `172.18.0.1`
+  ——**只监听 docker 桥网关，公网够不着**；systemd 单元 `/etc/systemd/system/wat-gsv.service`
+  （`Nice=10`、`CPUQuota=200%`，`Restart=always`）。
+- 链路：`app/gsv.py`（读 `GSV_URL`，按档选参数，POST `/tts` 拿 wav）→ brain 的 `POST /encode-wav`
+  （`wav2silk.mjs` 重采样到 24k 再压 silk，silk 只认 8/12/16/24k）→ `send_segments` 发语音。
+- **音色可以退，回复不能消失**：`bot_media.speak()` 先试千夏，抛异常就退回微软音色（`/encode` 的 mp3 腿）。
+  `GSV_URL` 留空 = 只用微软；填了但服务没起来也自动退。
+- **代价是真慢**（真机数字，同一个服务、同一台机器）：2 字 **5.9 秒**、4 字 **7.6 秒**、
+  21 字 **34.4 秒**；而压 silk 只占 0.3 秒——**慢在 GPT+SoVITS 的 CPU 推理，不在我们这一层**。
+  微软音色同样一句话是 2.1 秒。所以长句还是能用微软的，档位/超时可调（`BOT_VOICE_MAX_CHARS`、`GSV_TIMEOUT`）。
+- 参考音频是从游戏内语音剪的 5 秒片段，**只放 `/root/gsv/soft/`，不进仓库**（别人的作品片段）；
+  社区模型合集是 CC-BY-NC 4.0，真要用模型要标注训练者并守非商用条款。
+- 试过但走不通的路：社区 GPT-SoVITS 模型合集（OpenList 镜像 `pan.baicai1145.com`）里的
+  `绝区零` 52 个角色**没有千夏**，而且它们都是 **v4** 权重，我们引擎只认 v2/v2Pro/v2ProPlus——
+  实测报 `AssertionError: The Sovits model is not the v2/v2pro/v2proplus version`。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |

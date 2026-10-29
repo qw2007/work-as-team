@@ -653,3 +653,42 @@ git fetch origin && git log --oneline -1 origin/main
 - `~/.ssh/config` 里写 `Host github.com` 时，`IdentitiesOnly yes` 要一起写，否则 ssh 会把 agent 里的其他钥匙都试一遍。
 
 轮换：新机生成新钥匙 → 加 deploy key → 改 `~/.ssh/config` → `ssh -T` 验证 → 删旧 key。旧的没删之前两把都能用。
+
+## 16. 千夏的音色：宿主上的克隆服务（M3.21，2026-10-29 实测）
+
+合成跑在宿主，不跑在容器里——引擎 `gsv-tts-lite` 带 torch，装在 `/root/gsv/venv`（1.7G），
+app 镜像装不下（磁盘只剩 6G），而它只需要被 app 用 HTTP 问一句。
+
+```bash
+# 一次性（换机器时照这个顺序复现）
+/root/gsv/venv/bin/pip install gsv-tts-lite        # 引擎 + torch（约 1.7G）
+ls /root/gsv/models                                 # s1v3.ckpt / s2Gv2ProPlus.pth / sv/…
+ls /root/gsv/soft/ref-d-死亡CG12.wav                # 参考音频（5 秒，游戏内语音剪的，不进仓库）
+install -m 644 /root/work-as-team/.stage/wat-gsv.service /etc/systemd/system/wat-gsv.service   # 或手写，见下
+systemctl daemon-reload && systemctl enable --now wat-gsv
+curl -sS http://172.18.0.1:7070/health              # {"ok":true,"loaded":false,…,"tiers":2}
+```
+
+- 服务的单元文件（`Nice=10` 别把整机抢干）：
+
+  ```
+  [Service]
+  WorkingDirectory=/root/work-as-team
+  ExecStart=/root/gsv/venv/bin/python /root/work-as-team/scripts/gsv_server.py
+  Environment=GSV_BIND=172.18.0.1
+  Environment=GSV_PORT=7070
+  Restart=always
+  ```
+
+- **只监听 docker 桥网关 `172.18.0.1`**：公网扫不到，也绕开了 `ufw` 的 70xx 端口规则。
+  app 容器里 `GSV_URL=http://172.18.0.1:7070`（`.env` 里那一行）。
+- 参数配方在 `config/gsv-voice.json`（短句 ≤15 字用 b2、长句用 c1，用户 2026-10-29 定的）；
+  改完不用重启服务——每次请求现读。
+- 自检三句：`curl /health` 看 `loaded` 与 `tiers`；app 容器里
+  `docker compose exec -T -e PYTHONPATH=/srv app python /tmp/probe_gsv_timing.py` 看合成耗时；
+  真发一条语音看 NapCat 日志里是不是 `[语音 1s]`。
+- **耗时预期**（CPU，与内容长度强相关）：2 字 5.9 秒、4 字 7.6 秒、21 字 34.4 秒；压 silk 只占 0.3 秒。
+  想快就把 `BOT_VOICE_MAX_CHARS` 调小（长句直接退回微软音色），或把 `GSV_TIMEOUT` 调到 12 秒
+  让超时的句子自动退化——`bot_media.speak` 两条腿，不会因为音色坏了就不回话。
+- 服务挂了会怎样：`speak()` 里 `gsv.synth` 抛异常 → 记一行 `千夏音色没合成出来，退回微软音色` →
+  继续用 `edge-tts` 出 mp3。**回复不会消失**，只是换了把嗓子。
