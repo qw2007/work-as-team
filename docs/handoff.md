@@ -668,6 +668,12 @@ eason；已在清单里改掉。
     `brain` 容器 RSS 只有 **14 MB**、`/home/omo/.dsh` 156 KB。
   - 灰度：`BOT_BRAIN_URL` 留空 = 老路。**大脑挂了 `reply()` 会记一条 warning 再退回老路**，
     聊天不会整个消失。
+  - **key 是分开的（2026-10-29 起）**：brain 用 `.env` 的 `BRAIN_DEEPSEEK_API_KEY`（第 45 行），
+    litellm 那条用 `config/providers.env` 的 `DEEPSEEK_API_KEY`。换脑子的 key 只影响
+    聊天/看图/语音润色/主动说话，**不动流水线**；改完要
+    `docker compose --profile bot up -d brain`（key 是环境变量，不是 bind-mount，改 `.env` 不会热生效），
+    验证方式是容器里 `echo ${#DEEPSEEK_API_KEY}` + 通过 app 的 `brain.ask("…")` 真问一句
+    （brain 镜像里**没有 curl**，别在那边 curl 自己）。
   - 三个只在真机出现的坑：①`headless` 是 DSH **自带**的 profile，不能 `--from-default-profile headless`
     （报 `profile "headless" is shipped and cannot be a custom profile target`），直接 `dsh headless` 就行；
     ②`brain-home` 卷首次创建是 root 属主 → `EACCES: mkdir '/home/omo/.dsh/profiles/headless'`，
