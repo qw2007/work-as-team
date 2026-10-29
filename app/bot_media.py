@@ -252,10 +252,15 @@ def quote_note(ev: dict) -> str:
     except Exception as exc:  # noqa: BLE001 —— 取引用失败不该吃掉这条消息
         log.info("引用取不到：%s: %s", type(exc).__name__, exc)
         return "（他引用了之前的一条消息，但我没取到原文）"
-    said = segments_text(data.get("message"))
+    raw = data.get("message")
+    said = segments_text(raw)
     who = "他自己" if str(data.get("user_id") or "") == str(ev.get("qq") or "") else "你"
-    if not said:
-        return f"（他引用了{who}之前的一条消息，里面没有文字）"
+    has_words = isinstance(raw, list) and any(
+        isinstance(seg, dict) and seg.get("type") == "text"
+        and str((seg.get("data") if isinstance(seg.get("data"), dict) else {}).get("text") or "").strip()
+        for seg in raw)
+    if not said or (isinstance(raw, list) and not has_words):
+        return f"（他引用了{who}之前的一条消息，里面只有{said or '内容'}，没有文字）"
     return f"（他引用了{who}之前说的：「{said[:200]}」）"
 
 
