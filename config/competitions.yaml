@@ -16,6 +16,8 @@ competitions:
     metric: accuracy
     cv: "StratifiedKFold(5, shuffle=True, random_state=0)"
     acceptance: "CV 相对基线 +1pp 以上；Titanic 上基线与目标见 prompts/kaggle/03-experiment.md"
+    # Kaggle 对 titanic 的每日提交上限。DAILY_SUBMIT_MAX 没设时才用它。
+    daily_submits: 5
     test_rows: 418
 
   spaceship-titanic:
@@ -25,4 +27,5 @@ competitions:
     metric: accuracy
     cv: "StratifiedKFold(5, shuffle=True, random_state=0)"
     acceptance: "CV 相对基线 +1pp 以上（Spaceship 的 A/B/C 三组特征对比就是按这条判）"
+    daily_submits: 5
     test_rows: 4277
