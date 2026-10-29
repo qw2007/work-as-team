@@ -1011,6 +1011,27 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
   `绝区零` 52 个角色**没有千夏**，而且它们都是 **v4** 权重，我们引擎只认 v2/v2Pro/v2ProPlus——
   实测报 `AssertionError: The Sovits model is not the v2/v2pro/v2proplus version`。
 
+### 引用与去重（M3.22，2026-10-29）
+
+**入站引用**：以前只有她能引用（`[[引用]]` → 出站 `reply` 段），对方引用一条再说话时，
+她只看到「这句话是回你上面那条的」，看不到上面那条是什么——OneBot 的 `reply` 段
+**只有 `message_id`，没有内容**。现在 `app/bot_media.py` 用 `get_msg` 把它换回来：
+
+- `_quotes()` 挑出 id（纯函数），`_napcat_post("get_msg", …)` 取整条消息，
+  `segments_text()` 拍平成一行（图/语音/表情只留占位），`quote_note()` 拼成
+  「（他引用了你之前说的：「…」）」。
+- 取不到就写「没取到原文」（**不抛**）——引用读不到不该让整条消息没人回。
+- 动作名只认 `get_msg`：`get_message` 回 `不支持的Api get_message`。
+- 端到端实证：先发一句暗号「暗号是紫色河马」，再伪造「引用它 + 追问」的上报 →
+  她回的正是「暗号是紫色河马」。
+
+**去重（顺手修的真 bug）**：20:38 那次问「你能唱一段歌吗」，app 正好在重建，
+NapCat 把上报重发了一遍，于是同一句话她答了**两遍**（日志里两条一模一样的
+`发送 -> … 两只老虎，两只老虎，跑得快。`）。现在 `bot_chat.mark_seen(message_id)` 用
+`SET wat:bot:seen:<id> 1 NX EX 600` 挡一道，重复的直接回 `handled: false`。
+TTL 只 10 分钟：挡的是重发，不是「他过一会儿又说了一遍同样的话」；
+没有 message_id（戳一戳）或 Redis 连不上时一律放行——**去重闸坏了不能把人晾着**。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
