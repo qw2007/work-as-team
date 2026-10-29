@@ -1001,6 +1001,10 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
   微软音色同样一句话是 2.1 秒。所以长句还是能用微软的，档位/超时可调（`BOT_VOICE_MAX_CHARS`、`GSV_TIMEOUT`）。
 - 参考音频是从游戏内语音剪的 5 秒片段，**只放 `/root/gsv/soft/`，不进仓库**（别人的作品片段）；
   社区模型合集是 CC-BY-NC 4.0，真要用模型要标注训练者并守非商用条款。
+- **用户定「全千夏」**（2026-10-29）：能合成语音的场合一律用千夏这把嗓子，不再分短句长句走微软。
+  代价是长句要等——所以 VPS `.env` 把 `BOT_VOICE_MAX_CHARS` 收到 **50**（约 80 秒），
+  `GSV_TIMEOUT` 抬到 **110**，避免「等满 90 秒再退回微软」这种最难受的组合；
+  超过 50 字仍然退回微软音色（那是兜底，不是选择）。
 - 试过但走不通的路：社区 GPT-SoVITS 模型合集（OpenList 镜像 `pan.baicai1145.com`）里的
   `绝区零` 52 个角色**没有千夏**，而且它们都是 **v4** 权重，我们引擎只认 v2/v2Pro/v2ProPlus——
   实测报 `AssertionError: The Sovits model is not the v2/v2pro/v2proplus version`。
