@@ -355,7 +355,10 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         # 她也尽量用嘴回（产品要求 ①：跟着对方的形式），这件事 reply() 那边要用。
         voice_note, spoke = await asyncio.to_thread(bot_media.prepare_voice, ev)
         ev["spoke"] = spoke
-        note = "\n".join(x for x in (note, voice_note) if x)
+        # 引用（M3.22）：入站只有被引用那条的 id，内容要问 NapCat 换回来。
+        # 拼进文本而不是另开字段：模型读的是「一段话」，引用本来就是这句话的一部分。
+        quote_note = await asyncio.to_thread(bot_media.quote_note, ev)
+        note = "\n".join(x for x in (note, voice_note, quote_note) if x)
         if note:
             ev["text"] = ((ev.get("text") or "") + "\n" + note).strip()
 
