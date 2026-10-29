@@ -994,8 +994,10 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
   （`Nice=10`、`CPUQuota=200%`，`Restart=always`）。
 - 链路：`app/gsv.py`（读 `GSV_URL`，按档选参数，POST `/tts` 拿 wav）→ brain 的 `POST /encode-wav`
   （`wav2silk.mjs` 重采样到 24k 再压 silk，silk 只认 8/12/16/24k）→ `send_segments` 发语音。
-- **音色可以退，回复不能消失**：`bot_media.speak()` 先试千夏，抛异常就退回微软音色（`/encode` 的 mp3 腿）。
-  `GSV_URL` 留空 = 只用微软；填了但服务没起来也自动退。
+- **音色坏了就打字**（用户 2026-10-29 定）：配了 `GSV_URL` 之后，合成失败或超时会让异常往上抛，
+  `main._chat_reply` 记一行 `语音没生成出来，退回文字` 然后把这条改成**文字**发出去。
+  不再「换微软嗓子顶上」——换一把嗓音说出自己想好的话，不如干脆说字。
+  微软音色只在**完全没配 `GSV_URL`**（没有千夏这把嗓子）时才是正常路径。
 - **代价是真慢**（真机数字，同一个服务、同一台机器）：2 字 **5.9 秒**、4 字 **7.6 秒**、
   21 字 **34.4 秒**；而压 silk 只占 0.3 秒——**慢在 GPT+SoVITS 的 CPU 推理，不在我们这一层**。
   微软音色同样一句话是 2.1 秒。所以长句还是能用微软的，档位/超时可调（`BOT_VOICE_MAX_CHARS`、`GSV_TIMEOUT`）。
