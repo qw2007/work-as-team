@@ -381,27 +381,42 @@ def stt(wav: bytes) -> str:
     return str(payload.get("text") or "")
 
 
+def _encode(base: str, path: str, payload: dict) -> bytes:
+    """把一段音频交给 brain 压成 silk：`/encode` 收 mp3，`/encode-wav` 收 wav。"""
+    request = urllib.request.Request(
+        base + path, data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=_timeout()) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200]
+        raise RuntimeError(f"brain 拒收：{detail}") from exc
+    if not data.get("ok"):
+        raise RuntimeError(str(data.get("detail") or "brain 没给出语音"))
+    return base64.b64decode(str(data.get("silk") or ""))
+
+
 def speak(text: str) -> bytes:
-    """文字 → silk 字节（app 里合成 mp3，brain 里压成 silk）。"""
-    from . import tts
+    """文字 → silk 字节。
+
+    两条腿：配了 `GSV_URL` 就先让千夏的音色试（宿主上的克隆服务出 wav），
+    没配或者它挂了就退回微软音色（app 里合成 mp3）。两条最后都过 brain 压 silk。
+    音色可以退，回复不能消失——这是这里唯一的原则。
+    """
+    from . import gsv, tts
 
     base = _brain_base()
     if not base:
         raise RuntimeError("没配 BOT_BRAIN_URL")
+    if gsv.ready():
+        try:
+            wav = gsv.synth(text)
+            return _encode(base, "/encode-wav", {"wav": base64.b64encode(wav).decode("ascii")})
+        except Exception as exc:
+            log.info("千夏音色没合成出来，退回微软音色：%s: %s", type(exc).__name__, exc)
     mp3 = tts.synth(text)
-    body = json.dumps({"mp3": base64.b64encode(mp3).decode("ascii")}).encode("utf-8")
-    request = urllib.request.Request(
-        base + "/encode", data=body,
-        headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=_timeout()) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:200]
-        raise RuntimeError(f"brain 拒收：{detail}") from exc
-    if not payload.get("ok"):
-        raise RuntimeError(str(payload.get("detail") or "brain 没给出语音"))
-    return base64.b64decode(str(payload.get("silk") or ""))
+    return _encode(base, "/encode", {"mp3": base64.b64encode(mp3).decode("ascii")})
 
 
 def decode_voice(blob: bytes) -> bytes:

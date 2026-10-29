@@ -1,0 +1,29 @@
+{
+  "_note": "千夏（绝区零「千夏」国配）的克隆配方。用户 2026-10-29 听完 a/b/c 三轮样音后定的：短句 b2、长句 c1（听感最稳）。参考音频是由游戏内语音剪的 5 秒素材，只放在 VPS 上（/root/gsv/soft/），不进仓库——那是别人作品的片段，进仓库就会随远端发出去。",
+  "_engine": "gsv-tts-lite（CPU），跑在宿主的 /root/gsv/venv，由 scripts/gsv_server.py 包成 HTTP",
+  "ref": "/root/gsv/soft/ref-d-死亡CG12.wav",
+  "prompt_text": "这首歌还没结束",
+  "language": "zh",
+  "tiers": [
+    {
+      "max_chars": 15,
+      "why": "短句：用户说 b2 这档「刚刚好」",
+      "temperature": 0.5,
+      "noise_scale": 0.3,
+      "top_k": 10,
+      "top_p": 0.95,
+      "speed": 0.95,
+      "repetition_penalty": 1.35
+    },
+    {
+      "max_chars": 999,
+      "why": "长句：c1（语速 0.90）出的 5.42 秒节奏最像人；0.85 反而更短、0.80 拖到 12.8 秒",
+      "temperature": 0.5,
+      "noise_scale": 0.3,
+      "top_k": 10,
+      "top_p": 0.95,
+      "speed": 0.9,
+      "repetition_penalty": 1.35
+    }
+  ]
+}

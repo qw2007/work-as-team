@@ -2694,6 +2694,95 @@ check(bot_media.voice_enabled() is True or __import__("os").environ.get("STT_URL
 print("ok  voice       收语音转文字、[[语音]] 开关、标签清洗（不联网、不下模型、不花钱）")
 
 
+# ---------------------------------------------------------------- 千夏的音色（GSV）
+# 这一节只测「接线」：分档、开关、以及挂了要退回微软音色。
+# 真合成要宿主上的服务 + /root/gsv 里的模型，冒烟一概不碰（不联网、不花钱）。
+print("== 千夏的音色（GSV） ==")
+
+from app import gsv  # noqa: E402
+
+_gsv_saved = {k: __import__("os").environ.get(k) for k in ("GSV_URL", "GSV_TIMEOUT", "GSV_PROFILE")}
+__import__("os").environ["GSV_PROFILE"] = str(prompts.ROOT / "config" / "gsv-voice.json")
+__import__("os").environ["GSV_URL"] = ""
+check(gsv.ready() is False, "没配 GSV_URL 就是「用微软音色」")
+check(gsv.state()["ok"] is False, "面板上看得出没接")
+check("GSV_URL" in gsv.state()["detail"], "面板要说是缺哪个变量")
+
+__import__("os").environ["GSV_URL"] = "http://172.18.0.1:7070/"
+check(gsv.ready() is True, "配了就认（尾斜杠不影响）")
+check(gsv.url() == "http://172.18.0.1:7070", "url() 去掉尾斜杠，别拼出 //tts")
+
+# 分档：短句一段、长句一段，参数不同（用户 2026-10-29 定的 b2/c1）。
+_gsv_tiers = gsv.tiers()
+check(len(_gsv_tiers) >= 2, "profile 里至少两档")
+check(_gsv_tiers[0]["max_chars"] < _gsv_tiers[-1]["max_chars"], "档位按字数从小到大")
+_short = gsv.tier_for("在呢")
+_long = gsv.tier_for("今天风挺大，你别站在阳台上吹着，回屋去。" * 3)
+check(_short["max_chars"] == _gsv_tiers[0]["max_chars"], "短句落在第一档")
+check(_long["max_chars"] == _gsv_tiers[-1]["max_chars"], "长句落在最后一档")
+check(_short.get("speed") != _long.get("speed"), "两档的语速确实不一样（b2 0.95 / c1 0.90）")
+
+# 超时：非法值退回默认，太小值被抬到 5 秒下限。
+__import__("os").environ["GSV_TIMEOUT"] = "abc"
+check(gsv.timeout() == gsv.DEFAULT_TIMEOUT, "非法 GSV_TIMEOUT 退回默认")
+__import__("os").environ["GSV_TIMEOUT"] = "1"
+check(gsv.timeout() == 5.0, "太小的超时抬到 5 秒下限")
+
+# 挂了要退回微软音色：gsv.synth 抛异常时 speak 仍然出 silk（走 /encode 那条腿）。
+_gsv_calls = []
+
+
+def _fake_gsv_synth(text):
+    _gsv_calls.append(("gsv", text))
+    raise RuntimeError("Connection refused")
+
+
+def _fake_tts_synth(text):
+    _gsv_calls.append(("tts", text))
+    return b"ID3fake-mp3"
+
+
+def _fake_encode(base, path, payload):
+    _gsv_calls.append(("encode", path, sorted(payload)))
+    return b"silk-bytes"
+
+
+from app import tts as _ttsmod  # noqa: E402
+_s1, _s2 = gsv.synth, _ttsmod.synth
+_e1 = bot_media._encode
+try:
+    gsv.synth = _fake_gsv_synth
+    _ttsmod.synth = _fake_tts_synth
+    bot_media._encode = _fake_encode
+    __import__("os").environ["BOT_BRAIN_URL"] = "http://brain:8080"
+    _out = bot_media.speak("在呢")
+    check(_out == b"silk-bytes", "千夏挂了也照样有语音（退回微软音色）")
+    check(("gsv", "在呢") in _gsv_calls, "先试千夏")
+    check(("tts", "在呢") in _gsv_calls, "退到微软音色")
+    check(("encode", "/encode", ["mp3"]) in _gsv_calls, "退回那条腿走 /encode（mp3）")
+
+    _gsv_calls.clear()
+
+    def _gsv_ok(text):
+        _gsv_calls.append(("gsv", text))
+        return b"RIFFfake-wav"
+
+    gsv.synth = _gsv_ok
+    bot_media.speak("在呢")
+    check(("encode", "/encode-wav", ["wav"]) in _gsv_calls, "千夏能用就走 /encode-wav（wav）")
+    check(not any(c[0] == "tts" for c in _gsv_calls), "千夏能用时不该再合成微软音色")
+finally:
+    gsv.synth, _ttsmod.synth = _s1, _s2
+    bot_media._encode = _e1
+    for _k, _v in _gsv_saved.items():
+        if _v is None:
+            __import__("os").environ.pop(_k, None)
+        else:
+            __import__("os").environ[_k] = _v
+
+print("ok  gsv         千夏音色：分档、开关、挂了退回微软音色（不合成、不联网）")
+
+
 
 
 

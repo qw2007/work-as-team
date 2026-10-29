@@ -286,6 +286,10 @@ services:
       # 留空 = 只收提示不转写 / 只打字。长回复不转语音，阈值见 BOT_VOICE_MAX_CHARS。
       STT_URL: ${STT_URL:-http://stt:8070}
       BOT_VOICE_MAX_CHARS: ${BOT_VOICE_MAX_CHARS:-120}
+      # 千夏的音色：宿主上的克隆服务（scripts/gsv_server.py，只监听 docker 网关地址）。
+      # 留空 = 只用微软音色；填了但服务没起来也自动退回微软音色，不会哑。
+      GSV_URL: ${GSV_URL:-}
+      GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
