@@ -11,10 +11,18 @@ competitions:
     label_column: Survived
     # 提交标签的合法取值。Q12 由这条决定，不写死在命令里。
     labels: ["0", "1"]
+    # 这个比赛的「口径」：主指标、CV 切法、验收线。worker 会把它们追到 kaggle 模板的提示后面，
+    # 门禁沙箱也会拿到 SANDBOX_METRIC / SANDBOX_CV / SANDBOX_ACCEPTANCE。
+    metric: accuracy
+    cv: "StratifiedKFold(5, shuffle=True, random_state=0)"
+    acceptance: "CV 相对基线 +1pp 以上；Titanic 上基线与目标见 prompts/kaggle/03-experiment.md"
     test_rows: 418
 
   spaceship-titanic:
     id_column: PassengerId
     label_column: Transported
     labels: ["True", "False"]
+    metric: accuracy
+    cv: "StratifiedKFold(5, shuffle=True, random_state=0)"
+    acceptance: "CV 相对基线 +1pp 以上（Spaceship 的 A/B/C 三组特征对比就是按这条判）"
     test_rows: 4277

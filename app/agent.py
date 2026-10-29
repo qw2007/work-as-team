@@ -305,7 +305,12 @@ def _split_files(content: str) -> tuple[str, list[Artifact]]:
 
 
 def run_stage(
-    io: StageIO, prompt_rel: str, *, max_tokens: int | None = None, api_key: str | None = None
+    io: StageIO,
+    prompt_rel: str,
+    *,
+    max_tokens: int | None = None,
+    api_key: str | None = None,
+    extra_system: str | None = None,
 ) -> tuple[StageResult, list[Call]]:
     """跑一个阶段。返回 `(结果, 这次发生的所有外部调用)`。
 
@@ -322,6 +327,10 @@ def run_stage(
     """
     limit = max_tokens or MAX_TOKENS
     system, version, sha256 = prompts.load(prompt_rel)
+    if extra_system:
+        # 只追加、不改 sha256：`extra_system` 是运行时事实（比如当前比赛的口径），
+        # 不是提示词文件的一部分——把它混进 sha256 会让同一份 prompt 每次 hash 都不同。
+        system = system + "\n\n" + extra_system
     user = _user_message(io)
 
     try:
