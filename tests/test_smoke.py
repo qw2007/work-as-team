@@ -2991,6 +2991,29 @@ with db.get_pool().connection(timeout=3.0) as _c, _c.cursor() as _cur:
 print("ok  restart     重建清理只收 running、留 decisions、幂等（D16 之后的第一块运维地基）")
 
 
+# ---------------------------------------------------------------- G. 比赛口径
+# 「只有某个比赛成立」的常量都该在 config/competitions.yaml 里：主指标、CV 切法、
+# 验收线。这里钉三件事：两套比赛都有口径、渲染出的口径带指标与验收线、
+# 沙箱环境变量与配置文件一致（Q10 的实验脚本靠它选指标）。
+print("== 比赛口径（G） ==")
+for cid in competitions.ids():
+    c = competitions.load()["competitions"][cid]
+    check(bool(c.get("metric")), f"{cid} 有主指标：{c.get('metric')!r}")
+    check(bool(c.get("cv")), f"{cid} 有 CV 切法")
+    check(bool(c.get("acceptance")), f"{cid} 有验收线")
+env_os = os.environ.get("KAGGLE_COMPETITION")
+env = competitions.sandbox_env()
+cur = competitions.current()
+check(env["SANDBOX_COMPETITION"] == cur["competition"], "沙箱拿到的比赛 id 与 current() 一致")
+check(env["SANDBOX_LABELS"] == ",".join(str(v) for v in cur["labels"]), "沙箱拿到的标签与配置一致")
+check(env["SANDBOX_METRIC"] == str(cur["metric"]), "沙箱拿到的主指标与配置一致")
+check(env["SANDBOX_ACCEPTANCE"] == str(cur["acceptance"]), "沙箱拿到的验收线与配置一致")
+text = competitions.rubric_for("kaggle") or ""
+check("主指标" in text and "验收线" in text and "CV 切法" in text, "kaggle 模板会带上比赛口径")
+check("CV 只做相对比较" in text, "口径里写明 CV 不能换成榜分")
+check(competitions.rubric_for("default") is None, "default 模板不带比赛口径（没有比赛语义）")
+if env_os:
+    check(env_os == cur["competition"], f"KAGGLE_COMPETITION={env_os} 生效")
 # ---------------------------------------------------------------- D. 日预算闸门
 # 闸门的判定是纯函数，边界在这里钉死：上限 0 = 不设闸门；到上限用 `<` 就停
 # （spend == limit 时不再领新任务，否则「刚好花完」那一秒还能领一次）。

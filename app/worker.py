@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, db, docs, gates, judge, keys, kill, policies, registry, sandbox, templates
+from . import agent, competitions, db, docs, gates, judge, keys, kill, policies, registry, sandbox, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -407,7 +407,11 @@ class Worker:
                 )
             else:
                 result, calls = agent.run_stage(
-                    io, stage["prompt"], max_tokens=stage.get("max_tokens"), api_key=api_key
+                    io,
+                    stage["prompt"],
+                    max_tokens=stage.get("max_tokens"),
+                    api_key=api_key,
+                    extra_system=competitions.rubric_for(template_id),
                 )
             run_id = self._record(task_id, stage, template_id, started, result, calls)
             total_cost += result.cost_usd
