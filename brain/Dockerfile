@@ -77,6 +77,8 @@ RUN mkdir -p /opt/brain-deps \
  && node -e "import('msedge-tts').then(() => console.log('msedge-tts ok'))" \
  && du -sh /opt/brain-deps
 COPY --chown=10001:10001 voice.mjs /opt/brain-deps/voice.mjs
+# 千夏的音色是宿主上的 GPT-SoVITS 合成出来的 wav，只有这一步在 brain：wav → silk。
+COPY --chown=10001:10001 wav2silk.mjs /opt/brain-deps/wav2silk.mjs
 
 # 和 app 容器同一个 uid：bind-mount 进来的 brain/ 才不会因为属主不同写不进去
 RUN useradd -u 10001 -m -s /bin/bash omo \

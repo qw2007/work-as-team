@@ -45,6 +45,7 @@ const IMAGE_MAGIC = {
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_FILE_BODY = Math.ceil((MAX_FILE * 4) / 3) + 4096;
 const VOICE = path.join('/opt/brain-deps', 'voice.mjs');
+const WAV2SILK = path.join('/opt/brain-deps', 'wav2silk.mjs');
 const MAX_VOICE = 8 * 1024 * 1024;
 const MAX_VOICE_BODY = Math.ceil((MAX_VOICE * 4) / 3) + 4096;
 const VOICE_TIMEOUT_MS = Number(process.env.BRAIN_VOICE_TIMEOUT_MS || 60000);
@@ -313,11 +314,11 @@ async function saveFile(payload) {
   return { path: target, bytes: data.length };
 }
 
-// 语音的两种活都交给 /opt/brain-deps/voice.mjs（那边的裸导入才解析得到
-// silk-wasm / msedge-tts / mpg123-decoder）。它一行 JSON 打到 stdout。
-function runVoice(args) {
+// 语音的几种活都交给 /opt/brain-deps/ 下的小脚本（那边的裸导入才解析得到
+// silk-wasm / msedge-tts / mpg123-decoder）。它们一行 JSON 打到 stdout。
+function runScript(script, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [VOICE, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [script, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     const timer = setTimeout(() => {
@@ -329,14 +330,18 @@ function runVoice(args) {
     child.on('error', (exc) => { clearTimeout(timer); reject(exc); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error((err || out).trim().slice(0, 300) || `voice.mjs 退出码 ${code}`));
+      if (code !== 0) return reject(new Error((err || out).trim().slice(0, 300) || `${path.basename(script)} 退出码 ${code}`));
       try {
         resolve(JSON.parse(out.trim().split('\n').pop()));
       } catch {
-        reject(new Error(`voice.mjs 输出不是 JSON：${out.slice(0, 200)}`));
+        reject(new Error(`${path.basename(script)} 输出不是 JSON：${out.slice(0, 200)}`));
       }
     });
   });
+}
+
+function runVoice(args) {
+  return runScript(VOICE, args);
 }
 
 function stampName(ext) {
@@ -499,7 +504,32 @@ const server = createServer(async (req, res) => {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak 与 /encode' });
+  if (req.method === 'POST' && req.url === '/encode-wav') {
+    // 千夏的音色由宿主上的 GPT-SoVITS 合成，出来就是 wav（32 kHz），这里只压成 silk。
+    // 和 /encode 分开：mp3 要解码器、wav 只要读 PCM，两条路互不牵连。
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req, MAX_VOICE_BODY)) || '{}');
+    } catch (exc) {
+      return send(400, { ok: false, detail: `body 不是 JSON：${exc.message}` });
+    }
+    const wav = Buffer.from(String(payload.wav || ''), 'base64');
+    if (!wav.length) return send(400, { ok: false, detail: 'wav 是空的' });
+    if (wav.length > MAX_VOICE) return send(400, { ok: false, detail: `wav 太大（${wav.length} 字节）` });
+    if (wav.toString('ascii', 0, 4) !== 'RIFF') return send(400, { ok: false, detail: '不是 wav（缺 RIFF 头）' });
+    try {
+      await mkdir(INBOX, { recursive: true });
+      const wavPath = path.join(INBOX, stampName('wav'));
+      await writeFile(wavPath, wav);
+      const silkPath = wavPath.replace(/\.wav$/, '.silk');
+      const info = await runScript(WAV2SILK, [wavPath, silkPath]);
+      const silk = await readFile(silkPath);
+      return send(200, { ok: true, path: silkPath, bytes: silk.length, durMs: Math.round((info.sec || 0) * 1000), silk: silk.toString('base64') });
+    } catch (exc) {
+      return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
+    }
+  }
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak、/encode 与 /encode-wav' });
 
 
   let payload;
