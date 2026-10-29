@@ -400,9 +400,12 @@ def _encode(base: str, path: str, payload: dict) -> bytes:
 def speak(text: str) -> bytes:
     """文字 → silk 字节。
 
-    两条腿：配了 `GSV_URL` 就先让千夏的音色试（宿主上的克隆服务出 wav），
-    没配或者它挂了就退回微软音色（app 里合成 mp3）。两条最后都过 brain 压 silk。
-    音色可以退，回复不能消失——这是这里唯一的原则。
+    配了 `GSV_URL` 就只认千夏的音色：**合成失败或超时就让异常往上抛**，调用方
+    （`main._chat_reply`）会把这条改成打字发出去。这是用户 2026-10-29 定的——
+    换一把嗓子发出去，不如干脆不说话换个字。
+
+    没配 `GSV_URL` 时才走微软音色（那时没有「千夏这把嗓子」这回事）。
+    两条最后都过 brain 压 silk。
     """
     from . import gsv, tts
 
@@ -412,9 +415,10 @@ def speak(text: str) -> bytes:
     if gsv.ready():
         try:
             wav = gsv.synth(text)
-            return _encode(base, "/encode-wav", {"wav": base64.b64encode(wav).decode("ascii")})
         except Exception as exc:
-            log.info("千夏音色没合成出来，退回微软音色：%s: %s", type(exc).__name__, exc)
+            log.info("千夏音色没合成出来，这条改成打字：%s: %s", type(exc).__name__, exc)
+            raise
+        return _encode(base, "/encode-wav", {"wav": base64.b64encode(wav).decode("ascii")})
     mp3 = tts.synth(text)
     return _encode(base, "/encode", {"mp3": base64.b64encode(mp3).decode("ascii")})
 

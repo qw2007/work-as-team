@@ -2756,11 +2756,16 @@ try:
     _ttsmod.synth = _fake_tts_synth
     bot_media._encode = _fake_encode
     __import__("os").environ["BOT_BRAIN_URL"] = "http://brain:8080"
-    _out = bot_media.speak("在呢")
-    check(_out == b"silk-bytes", "千夏挂了也照样有语音（退回微软音色）")
+
+    # 用户 2026-10-29 定的：千夏合成不出来就发文字，**不要**换微软嗓子顶上。
+    _raised = None
+    try:
+        bot_media.speak("在呢")
+    except Exception as _exc:  # noqa: BLE001
+        _raised = _exc
+    check(_raised is not None, "千夏挂了就把异常抛出去，让调用方改成打字")
     check(("gsv", "在呢") in _gsv_calls, "先试千夏")
-    check(("tts", "在呢") in _gsv_calls, "退到微软音色")
-    check(("encode", "/encode", ["mp3"]) in _gsv_calls, "退回那条腿走 /encode（mp3）")
+    check(not any(c[0] == "tts" for c in _gsv_calls), "不再偷偷换微软音色发出去")
 
     _gsv_calls.clear()
 
@@ -2769,9 +2774,17 @@ try:
         return b"RIFFfake-wav"
 
     gsv.synth = _gsv_ok
-    bot_media.speak("在呢")
+    _out = bot_media.speak("在呢")
+    check(_out == b"silk-bytes", "千夏能用就正常出 silk")
     check(("encode", "/encode-wav", ["wav"]) in _gsv_calls, "千夏能用就走 /encode-wav（wav）")
     check(not any(c[0] == "tts" for c in _gsv_calls), "千夏能用时不该再合成微软音色")
+
+    # 没配 GSV_URL（= 没有千夏这把嗓子）时，微软音色仍是正常路径。
+    _gsv_calls.clear()
+    __import__("os").environ["GSV_URL"] = ""
+    bot_media.speak("在呢")
+    check(("tts", "在呢") in _gsv_calls, "没配千夏就用微软音色")
+    check(("encode", "/encode", ["mp3"]) in _gsv_calls, "微软那条腿走 /encode（mp3）")
 finally:
     gsv.synth, _ttsmod.synth = _s1, _s2
     bot_media._encode = _e1
