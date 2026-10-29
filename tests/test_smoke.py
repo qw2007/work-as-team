@@ -2861,6 +2861,15 @@ check(_bm_quote.quote_note({"qq": "1", "quotes": []}) == "", "没有引用就不
 
 print("ok  quote       引用：认得出 reply 段、能把被引用的那句取回来（不联网）")
 
+# 去重：同一条 message_id 只算一次（NapCat 在 app 重启后会重发上报）
+check(bot_chat.mark_seen(None) is True, "没有 message_id 就不挡（戳一戳走这条路）")
+_dup_id = 771234567
+if bot_chat._client() is not None:
+    bot_chat._client().delete(f"wat:bot:seen:{_dup_id}")
+    check(bot_chat.mark_seen(_dup_id) is True, "第一次见 → 放行")
+    check(bot_chat.mark_seen(_dup_id) is False, "同一个 id 再来 → 挡掉，别答两遍")
+print("ok  dedupe      同一条消息只回一次（重启后 NapCat 重发不会重复答）")
+
 
 
 

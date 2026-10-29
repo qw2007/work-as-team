@@ -585,6 +585,28 @@ def reset_poke_streak(chat: str) -> None:
         pass
 
 
+SEEN_TTL = 600
+
+
+def mark_seen(message_id) -> bool:
+    """同一条消息只处理一次 → `True` 表示「第一次见，可以回」（M3.22 去重）。
+
+    真机撞到过：app 重启的那十几秒里，NapCat 会把积压的上报重发一遍，
+    于是同一句话她答了两遍（日志里两条一模一样的 `发送 ->`）。按 message_id 挡一道，
+    TTL 只留 10 分钟——挡的是重发，不是「他隔一会儿又说了一遍同样的话」。
+    没有 message_id（例如戳一戳）或 Redis 连不上时一律放行。
+    """
+    if not message_id:
+        return True
+    client = _client()
+    if client is None:
+        return True
+    try:
+        return bool(client.set(f"wat:bot:seen:{message_id}", "1", nx=True, ex=SEEN_TTL))
+    except Exception:  # noqa: BLE001 —— 闸坏了就照常回，不能因为去重把人晾着
+        return True
+
+
 def poke(ev: dict) -> str | None:
     """被戳一下 → 一句回话；返回 `None` 表示**这次不回应**（M3.18）。
 
