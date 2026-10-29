@@ -64,6 +64,7 @@ from app import (agent, competitions, contract, db, docs, gates, gateway, judge,
                  kill, monitor, notify, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, templates, worker)
 from app import eval as evalmod  # noqa: E402
+from app import main as mainmod  # noqa: E402 —— G/I 两节要问「配置页会显示什么」
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
 from app.templates import TemplateError, list_templates, load_template, validate  # noqa: E402
 from app.worker import entry_box  # noqa: E402
@@ -3014,6 +3015,19 @@ check("CV 只做相对比较" in text, "口径里写明 CV 不能换成榜分")
 check(competitions.rubric_for("default") is None, "default 模板不带比赛口径（没有比赛语义）")
 if env_os:
     check(env_os == cur["competition"], f"KAGGLE_COMPETITION={env_os} 生效")
+# I. 提交配额：策略（DAILY_SUBMIT_MAX）优先，平台上限（daily_submits）兜底。
+old_env = os.environ.pop("DAILY_SUBMIT_MAX", None)
+try:
+    check(competitions.daily_submits() >= 1, f"比赛配置里有每日提交上限：{competitions.daily_submits()}")
+    block = mainmod._competition_block()
+    check(block["ok"] and block["daily_submits"] >= 1, "配置页能读到每日提交上限")
+    check(isinstance(block["submits_today"], int), "配置页能读到今日已交次数")
+    os.environ["DAILY_SUBMIT_MAX"] = "3"
+    check(submitmod._int_env("DAILY_SUBMIT_MAX", competitions.daily_submits()) == 3, "策略覆盖平台上限")
+finally:
+    os.environ.pop("DAILY_SUBMIT_MAX", None)
+    if old_env is not None:
+        os.environ["DAILY_SUBMIT_MAX"] = old_env
 # ---------------------------------------------------------------- D. 日预算闸门
 # 闸门的判定是纯函数，边界在这里钉死：上限 0 = 不设闸门；到上限用 `<` 就停
 # （spend == limit 时不再领新任务，否则「刚好花完」那一秒还能领一次）。

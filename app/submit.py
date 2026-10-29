@@ -149,7 +149,9 @@ def submit(
     if pre.get("notes") and not dry_run:
         raise SubmitError(409, "；".join(pre["notes"]))
 
-    limit = _int_env("DAILY_SUBMIT_MAX", 1)
+    # 策略优先、平台上限兜底：没配 DAILY_SUBMIT_MAX 时用比赛自己的每日上限，
+    # 而不是拍一个 1（1 次就耗光的日子，人会以为是配额坏了）。
+    limit = _int_env("DAILY_SUBMIT_MAX", competitions.daily_submits())
     used = db.submissions_today(comp)
     if used >= limit and not dry_run:
         raise SubmitError(

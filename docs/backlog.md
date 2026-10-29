@@ -15,7 +15,7 @@
 | F | 面板体验（真实浏览器矩阵、重跑入口、移动端密度） | **已完成（真机复核过）** | `e859dca`：用户手机实测 5 张图，修导航换行/pill 竖排/急停按钮被软键盘顶出，审批表窄屏只留任务+决定 |
 | G | 数据与模型质量（成绩、评测扩样、tier 回归、本地模型） | **进行中**（口径已配置化） | 主指标/CV 切法/验收线已进 `config/competitions.yaml`（`metric`/`cv`/`acceptance`），worker 对 kaggle 模板自动追加到系统提示，门禁沙箱拿到 `SANDBOX_METRIC/SANDBOX_CV/SANDBOX_ACCEPTANCE`；已做 CV↔LB 归属分析，见「G 的进展」 |
 | H | 工程治理（CI 扩到 e2e_sandbox、tag/CHANGELOG、状态表自指、journal 落盘、升级/回滚演练、增量迁移） | **已完成** | 迁移改成 `db/migrations/00N_*.sql` + `schema_version` + 启动自愈，冒烟 881 |
-| I | 产品化与演示（多租户、作品集演示路径） | 可选 | 取决于「自用/作品集」取舍 |
+| I | 提交配额策略与演示路径 | **配额策略已完成** | `DAILY_SUBMIT_MAX` 是策略、`competitions.yaml` 的 `daily_submits` 是平台上限（前者没设时用后者），配置页显示「今日真提交 N/上限」；演示路径仍待定 |
 
 ## A. 运维稳
 

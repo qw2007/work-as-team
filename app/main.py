@@ -676,6 +676,8 @@ def _competition_block() -> dict:
         "id_column": cur["id_column"],
         "label_column": cur["label_column"],
         "labels": list(cur["labels"]),
+        "daily_submits": competitions.daily_submits(),
+        "submits_today": db.submissions_today(cur["competition"]),
         "known": competitions.ids(),
     }
 

@@ -108,7 +108,7 @@ function renderCompetition(info) {
     box.textContent = "比赛配置读不到：" + ((info && info.detail) || "未知原因");
     return;
   }
-  box.textContent = "当前提交到 `" + info.active + "`（" + info.id_column + "," + info.label_column + "，合法标签 " + info.labels.join("/") + "）；可选：" + info.known.join("、") + "。换赛题改 config/competitions.yaml 或部署变量 KAGGLE_COMPETITION，代码里没有比赛名。"
+  box.textContent = "当前提交到 `" + info.active + "`（" + info.id_column + "," + info.label_column + "，合法标签 " + info.labels.join("/") + "）；今日真提交 " + info.submits_today + "/" + info.daily_submits + "（上限来自比赛配置，DAILY_SUBMIT_MAX 可覆盖）；可选：" + info.known.join("、") + "。换赛题改 config/competitions.yaml 或部署变量 KAGGLE_COMPETITION，代码里没有比赛名。"
 }
 
 async function load() {
