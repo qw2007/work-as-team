@@ -2381,11 +2381,19 @@ check(bot_media.ext_of("http://x/a.jpg?x=1") == "jpg", "ext_of 会剥掉 query")
 check(bot_media.ext_of("a.exe") == "", "ext_of 白名单外返回空串，不猜")
 check(bot_media.ext_of("noext") == "", "ext_of 没有扩展名也是空串")
 check(bot_media.looks_like_image(_png_head, "png"), "文件头对得上")
-check(not bot_media.looks_like_image(b"GIF89a", "png"), "扩展名说 png、内容不是 png，判假")
+# 内容优先：QQ 的动图常「名字 .gif、内容 webp」，按名字严格比会白丢图。
+check(bot_media.looks_like_image(b"GIF89a" + b"\x00" * 16, "png"),
+      "名字说 png、内容是 gif：内容认得出来就收（动图就是这么进来的）")
+check(bot_media.check(b"GIF89a" + b"\x00" * 16, "png") == "", "名字与内容不一致也放行")
+check(bot_media.sniff(b"GIF89a\x01\x00") == "gif", "sniff 认 GIF89a")
+check(bot_media.sniff(b"GIF87a\x01\x00") == "gif", "sniff 认 GIF87a")
+check(bot_media.sniff(b"RIFF\x10\x00\x00\x00WEBPVP8 ") == "webp", "sniff 靠 RIFF....WEBP 认 webp")
+check(bot_media.sniff(b"RIFF\x10\x00\x00\x00WAVEfmt ") == "", "RIFF 但是 wav，不当图")
 check(bot_media.check(_png_head, "png") == "", "正常的图可以收")
-check("只收" in bot_media.check(_png_head, "bmp"), "不认识的格式说清只收哪几种")
 check("空的" in bot_media.check(b"", "png"), "空内容被挡")
 check("文件头" in bot_media.check(b"MZ\x90\x00" + b"\x00" * 8, "png"), "改名的可执行文件被挡")
+check("4d 5a" in bot_media.check(b"MZ\x90\x00" + b"\x00" * 8, "png"),
+      "报错要带文件头，否则「认不出」等于没说")
 check("太大" in bot_media.check(_png_head + b"\x00" * bot_media.MAX_IMAGE, "png"), "超上限被挡")
 
 # prepare()：拿假 fetch / 假 to_brain 跑，不联网也不写盘。

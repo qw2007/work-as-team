@@ -35,6 +35,9 @@ MAX_IMAGE = 8 * 1024 * 1024
 MAX_FILE = file_text.MAX_FILE
 FILE_EXTS = file_text.ALLOWED_EXTS
 # 与 brain/server.mjs 的 IMAGE_MAGIC 一致：`read_image` 认的就是这四种。
+# 但**不能按文件名信它**：QQ 的动图/表情包经常「名字叫 .gif、内容是 webp」，
+# 或者反过来（真机 2026-10-29 就是这么坏的：报「文件头不像图片」）。
+# 所以先按内容认（sniff），名字只当提示。
 MAGIC = {
     "png": b"\x89PNG",
     "jpg": b"\xff\xd8\xff",
@@ -42,6 +45,32 @@ MAGIC = {
     "webp": b"RIFF",
     "gif": b"GIF8",
 }
+# 按文件头判断真实格式；认不出返回空串。
+SNIFF = (
+    (b"\x89PNG", "png"),
+    (b"\xff\xd8\xff", "jpg"),
+    (b"GIF87a", "gif"),
+    (b"GIF89a", "gif"),
+)
+
+
+def sniff(data: bytes) -> str:
+    """按文件头认出真实格式（png/jpg/gif/webp），认不出返回空串。
+
+    webp 要看到 `RIFF....WEBP` 才算——`RIFF` 也是 wav 的头，只看前四个字节会把语音当图。
+    """
+    head = bytes(data[:12])
+    for magic, ext in SNIFF:
+        if head.startswith(magic):
+            return ext
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return ""
+
+
+def hexhead(data: bytes, limit: int = 12) -> str:
+    """出错时给人看的前几个字节（诊断「名字与内容不符」的唯一线索）。"""
+    return " ".join(f"{b:02x}" for b in bytes(data[:limit]))
 
 
 def _brain_base() -> str:
@@ -65,20 +94,24 @@ def ext_of(name: str) -> str:
 
 
 def looks_like_image(data: bytes, ext: str) -> bool:
-    magic = MAGIC.get(ext)
-    return bool(data) and bool(magic) and data.startswith(magic)
+    """内容认得出来就算图——**以内容为准，名字只当提示**。
+
+    QQ 的动图/表情包常把 webp 叫 `.gif`、或把 gif 叫 `.png`；按名字严格比对会白丢一张图。
+    """
+    return bool(sniff(data))
 
 
 def check(data: bytes, ext: str) -> str:
     """返回错误说明；空串表示可以收。校验顺序按"最容易先失败"排。"""
-    if ext not in MAGIC:
-        return "只收 png/jpg/webp/gif"
     if not data:
         return "图是空的"
     if len(data) > MAX_IMAGE:
         return f"图太大（{len(data) // 1024} KB，上限 {MAX_IMAGE // 1024} KB）"
-    if not looks_like_image(data, ext):
-        return "文件头不像图片"
+    if not sniff(data):
+        # 名字对不对不重要，内容认不出才是真问题；带上文件头，方便以后对账。
+        hint = hexhead(data) or "（空）"
+        name = f"（名字标的是 .{ext}）" if ext else ""
+        return f"认不出这是什么图{name}，文件头：{hint}"
     return ""
 
 
@@ -110,48 +143,6 @@ def to_brain(name: str, data: bytes) -> str:
     if not payload.get("ok"):
         raise RuntimeError(str(payload.get("detail") or "brain 没给出路径"))
     return str(payload.get("path") or "")
-
-
-def prepare(ev: dict) -> str:
-    """把事件里的图都送过去，返回一段给模型看的话（也进历史）。
-
-    失败不抛：一张图没取到不该让整条消息哑掉——如实说"没拿到"，用户还能重发。
-    """
-    images = ev.get("images") or []
-    if not images:
-        return ""
-    paths: list[str] = []
-    problems: list[str] = []
-    for index, image in enumerate(images, start=1):
-        url = str((image or {}).get("url") or "")
-        name = str((image or {}).get("file") or "")
-        ext = ext_of(name) or ext_of(url)
-        started = time.monotonic()
-        try:
-            if not url:
-                raise RuntimeError("NapCat 没给 url")
-            data = fetch(url)
-            bad = check(data, ext)
-            if bad:
-                raise RuntimeError(bad)
-            path = to_brain(name or f"image-{index}.{ext}", data)
-            paths.append(path)
-            log.info(
-                "取图 #%d 完成：下载+转存 %dms，%d 字节 → %s",
-                index,
-                int((time.monotonic() - started) * 1000),
-                len(data),
-                path,
-            )
-        except Exception as exc:  # noqa: BLE001 —— 取图失败一律降级成一句话
-            problems.append(f"第 {index} 张：{type(exc).__name__}: {str(exc)[:80]}")
-            log.info("取图 #%d 失败：%dms %s", index, int((time.monotonic() - started) * 1000), exc)
-    said = ""
-    if paths:
-        said = "（收到图片，存在 " + "、".join(paths) + "，要看就用 read_image）"
-    if problems:
-        said += ("\n" if said else "") + "（有图没取到：" + "；".join(problems) + "）"
-    return said
 
 
 def to_brain_file(name: str, data: bytes) -> str:
@@ -321,7 +312,11 @@ def prepare(ev: dict) -> str:
             bad = check(data, ext)
             if bad:
                 raise RuntimeError(bad)
-            path = to_brain(name or f"image-{index}.{ext}", data)
+            # 落盘用**内容认出来的**扩展名：QQ 的动图常是「名字 .gif、内容 webp」，
+            # 按名字落盘会让 read_image 按错类型解析（真机 2026-10-29 撞到过）。
+            real = sniff(data) or ext or "png"
+            stem = os.path.splitext(name)[0] or f"image-{index}"
+            path = to_brain(f"{stem}.{real}", data)
             paths.append(path)
             log.info(
                 "取图 #%d 完成：下载+转存 %dms，%d 字节 → %s",
@@ -554,7 +549,7 @@ def prepare_voice(ev: dict) -> tuple[str, bool]:
 
 
 __all__ = ["FILE_EXTS", "MAX_FILE", "MAX_IMAGE", "MAX_VOICE", "MAGIC", "VOICE_EXTS",
-           "check", "check_file", "ext_of", "fetch", "file_ext", "looks_like_image",
-           "napcat_url", "prepare", "prepare_voice", "record_url", "speak", "stt",
+           "check", "check_file", "ext_of", "fetch", "file_ext", "hexhead", "looks_like_image",
+           "napcat_url", "prepare", "prepare_voice", "record_url", "sniff", "speak", "stt",
            "to_brain", "to_brain_file", "voice_enabled"]
 
