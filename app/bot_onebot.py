@@ -135,6 +135,7 @@ def parse_event(event: dict) -> dict | None:
         "images": _images(message),
         "files": _files(message),
         "records": _records(message),
+        "quotes": _quotes(message),
         "message_id": event.get("message_id"),
     }
 
@@ -220,6 +221,27 @@ def _files(message) -> list[dict]:
                 "size": str(data.get("file_size") or ""),
                 "url": str(data.get("url") or ""),
             })
+    return found
+
+
+def _quotes(message) -> list[str]:
+    """把消息里的 `reply` 段挑出来（M3.22 引用）。
+
+    对方「引用一条消息再说话」时，OneBot 会在消息数组里放
+    `{"type": "reply", "data": {"id": "<message_id>"}}`——**只有 id，没有内容**。
+    内容要拿 id 去问 NapCat 的 `get_msg`（那一步在 `app/bot_media.py`，这里保持纯函数）。
+    """
+    if not isinstance(message, list):
+        return []
+    found = []
+    for seg in message:
+        if not isinstance(seg, dict) or seg.get("type") != "reply":
+            continue
+        data = seg.get("data") or {}
+        if isinstance(data, dict):
+            ident = str(data.get("id") or data.get("message_id") or "").strip()
+            if ident:
+                found.append(ident)
     return found
 
 

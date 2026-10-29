@@ -2794,7 +2794,72 @@ finally:
         else:
             __import__("os").environ[_k] = _v
 
-print("ok  gsv         千夏音色：分档、开关、挂了退回微软音色（不合成、不联网）")
+print("ok  gsv         千夏音色：分档、开关、挂了改成打字（不合成、不联网）")
+
+
+# ---------------------------------------------------------------- 引用（M3.22）
+# 对方引用一条消息再说话时，入站只有被引用那条的 id，内容得问 NapCat 换。
+# 这一节把「换」的那一步换成假的，只验形状与兜底（不联网）。
+print("== 引用（M3.22） ==")
+
+from app import bot_media as _bm_quote  # noqa: E402
+
+_quote_event = {
+    "post_type": "message",
+    "message_type": "private",
+    "user_id": 100000000,
+    "self_id": 100000001,
+    "message_id": 999,
+    "message": [
+        {"type": "reply", "data": {"id": "1531172511"}},
+        {"type": "text", "data": {"text": "这句话是回你上面那条的"}},
+    ],
+}
+_quote_parsed = bot_onebot.parse_event(_quote_event)
+check(_quote_parsed["quotes"] == ["1531172511"], "reply 段的 id 被挑出来")
+check(_quote_parsed["text"] == "这句话是回你上面那条的", "引用段的字不混进正文")
+check(_quote_parsed["media"] is False, "光有 reply 段不算「富媒体」")
+check(bot_onebot.parse_event({"post_type": "message", "message_type": "private",
+                              "user_id": 1, "message": [{"type": "text", "data": {"text": "x"}}]})["quotes"] == [],
+      "没有引用就是空表")
+
+check(_bm_quote.segments_text([{"type": "text", "data": {"text": "原话"}},
+                               {"type": "image", "data": {}}]) == "原话 ［图片］",
+      "被引用的消息数组拍平成一行（图/语音只留占位）")
+check(_bm_quote.segments_text("纯字符串") == "纯字符串", "纯字符串原样返回")
+
+_bm_post_orig = _bm_quote._napcat_post
+try:
+    _bm_quote._napcat_post = lambda action, payload: {
+        "user_id": 100000000,
+        "message": [{"type": "text", "data": {"text": "我今天下午说过的那句"}}],
+    }
+    _note = _bm_quote.quote_note({"qq": "100000000", "quotes": ["1531172511"]})
+    check("今天下午说过的那句" in _note and "引用" in _note, "取到原文就写进说明里")
+    check("他自己" in _note, "对方引用自己说的话时，说明里写「他自己」")
+
+    _bm_quote._napcat_post = lambda action, payload: {
+        "user_id": 100000001,
+        "message": [{"type": "text", "data": {"text": "我这个 bot 说的"}}],
+    }
+    check("你" in _bm_quote.quote_note({"qq": "100000000", "quotes": ["1"]}),
+          "引用的是 bot 自己说的话时，说明里写「你」")
+
+    _bm_quote._napcat_post = lambda action, payload: {"user_id": 1, "message": [{"type": "image", "data": {}}]}
+    check("没有文字" in _bm_quote.quote_note({"qq": "1", "quotes": ["1"]}), "引用的是图/语音就说清没文字")
+
+    def _boom(action, payload):
+        raise RuntimeError("get_msg 被拒：retcode 200 不支持的Api")
+
+    _bm_quote._napcat_post = _boom
+    check("没取到原文" in _bm_quote.quote_note({"qq": "1", "quotes": ["1"]}),
+          "取不到引用也不抛，写一句实话")
+finally:
+    _bm_quote._napcat_post = _bm_post_orig
+
+check(_bm_quote.quote_note({"qq": "1", "quotes": []}) == "", "没有引用就不加任何说明")
+
+print("ok  quote       引用：认得出 reply 段、能把被引用的那句取回来（不联网）")
 
 
 

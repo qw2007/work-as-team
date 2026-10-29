@@ -195,6 +195,70 @@ def check_file(data: bytes, name: str) -> str:
     return ""
 
 
+def _napcat_post(action: str, payload: dict) -> dict:
+    """调一次 NapCat 的 action，返回它的 `data`（动作名写错时它会回 `不支持的Api xxx`）。"""
+    napcat = (os.environ.get("NAPCAT_API_URL") or "").rstrip("/")
+    if not napcat:
+        raise RuntimeError("没配 NAPCAT_API_URL")
+    request = urllib.request.Request(
+        f"{napcat}/{action}", data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {os.environ.get('NAPCAT_TOKEN', '')}"},
+        method="POST")
+    with urllib.request.urlopen(request, timeout=20) as response:
+        body = json.loads(response.read().decode("utf-8"))
+    if body.get("retcode") not in (0, None):
+        raise RuntimeError(f"{action} 被拒：retcode {body.get('retcode')} {body.get('message') or ''}".strip())
+    data = body.get("data")
+    return data if isinstance(data, dict) else {}
+
+
+def segments_text(message) -> str:
+    """消息数组 → 一行纯文字（引用回来的那条，只有文字部分对模型有意义）。"""
+    if isinstance(message, str):
+        return message.strip()
+    if not isinstance(message, list):
+        return ""
+    parts: list[str] = []
+    for seg in message:
+        if not isinstance(seg, dict):
+            continue
+        data = seg.get("data") if isinstance(seg.get("data"), dict) else {}
+        kind = seg.get("type")
+        if kind == "text":
+            parts.append(str(data.get("text") or ""))
+        elif kind == "image":
+            parts.append("［图片］")
+        elif kind == "record":
+            parts.append("［语音］")
+        elif kind == "face":
+            parts.append("［表情］")
+        elif kind == "file":
+            parts.append(f"［文件 {data.get('file') or ''}］")
+    return " ".join(p.strip() for p in parts if p.strip()).strip()
+
+
+def quote_note(ev: dict) -> str:
+    """对方「引用一条消息」时，把那句话取回来拼进要给模型看的话里（M3.22）。
+
+    入站只有 `reply` 段的 id，内容要拿 `get_msg` 换。取不到也**不抛**——引用读不到
+    不该让整条消息没人回，只把它写成一句实话（模型就知道自己缺了什么）。
+    """
+    ids = list(ev.get("quotes") or [])
+    if not ids:
+        return ""
+    try:
+        data = _napcat_post("get_msg", {"message_id": int(ids[0])})
+    except Exception as exc:  # noqa: BLE001 —— 取引用失败不该吃掉这条消息
+        log.info("引用取不到：%s: %s", type(exc).__name__, exc)
+        return "（他引用了之前的一条消息，但我没取到原文）"
+    said = segments_text(data.get("message"))
+    who = "他自己" if str(data.get("user_id") or "") == str(ev.get("qq") or "") else "你"
+    if not said:
+        return f"（他引用了{who}之前的一条消息，里面没有文字）"
+    return f"（他引用了{who}之前说的：「{said[:200]}」）"
+
+
 def napcat_url(ev: dict, item: dict) -> str:
     """文件段通常只有 `file_id`，要问 NapCat 换下载地址。
 
