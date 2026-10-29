@@ -336,6 +336,11 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
+    # 同一条消息只回一次（M3.22）：app 重启期间 NapCat 会把上报重发一遍，
+    # 不挡就变成「同一句话她答两遍」——20:41 那次真机上就是这么冒出两条一样的。
+    if not bot_chat.mark_seen(ev.get("message_id")):
+        return {"ok": True, "handled": False, "detail": "这条处理过了"}
+
     if ev.get("poke"):
         # 被戳一下（M3.17/M3.18）：先想一句（大脑），想不出来再回固定句。
         # 不在这里 await：戳是轻动作，让 NapCat 的 HTTP 立刻拿到 200，回话在后台发。
