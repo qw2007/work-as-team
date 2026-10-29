@@ -85,7 +85,7 @@ async function saveSessions(map) {
 //   first   = 到模型吐出第一段文字（用户真正"看到她在打字"的时刻）
 //   total   = 到进程退出
 // 为什么要这个：慢的时候分不清是"起进程慢"还是"模型慢"，这两种的修法完全不同。
-function runDsh(task, sessionId) {
+function runDsh(task, sessionId, chat) {
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const args = ['--profile', PROFILE, '--json'];
@@ -94,7 +94,9 @@ function runDsh(task, sessionId) {
 
     const child = spawn('dsh', args, {
       cwd: ROOT,
-      env: { ...process.env, DSH_HOME, NO_COLOR: '1' },
+      // BOT_CHAT：memory-persona 插件靠它知道自己现在在跟谁说话 —— 不传的话它就不注入，
+      // 模型会退回到「people 目录里只有一份档案」然后写错人（2026-10-29 实测踩到）。
+      env: { ...process.env, DSH_HOME, NO_COLOR: '1', BOT_CHAT: chat || '' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -198,10 +200,14 @@ async function appendJournal(chat, said, reply) {
   }
 }
 
+// 身份归一：`private:100000000` / `proactive:100000000` 都要落到同一份人物档案上，
+// 而 people 下的文件名是裸 QQ 号（2026-10-29 实测：带前缀的路径从来没命中过）。
+const personOf = (chat) => String(chat || '').split(':').pop();
+
 async function ask(chat, text) {
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
-    `先读 brain/AGENTS.md 与 memory/state.md；如果 memory/people/${chat}.md 存在也读它。\n` +
+    `先读 brain/AGENTS.md、memory/state.md 与 memory/facts.md；如果 memory/people/${personOf(chat)}.md 存在也读它。\n` +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
@@ -209,12 +215,12 @@ async function ask(chat, text) {
   let sid = sessions[chat] || null;
   let res;
   try {
-    res = await runDsh(task, sid);
+    res = await runDsh(task, sid, chat);
   } catch (exc) {
     // 会话过期/不存在：DSH 会直接报错，丢掉旧编号重来一次
     if (sid && /session|未知|unknown|not found/i.test(exc.stderr || exc.message || '')) {
       sid = null;
-      res = await runDsh(task, null);
+      res = await runDsh(task, null, chat);
     } else {
       throw exc;
     }
@@ -276,14 +282,28 @@ function imageExt(name) {
   return IMAGE_MAGIC[ext] ? ext : '';
 }
 
+// 按文件头认真实格式。QQ 的动图/表情包经常「名字 .gif、内容 webp」，按名字校验会把图拒掉
+// （真机 2026-10-29 报过一次「文件头不像图片」）。webp 要看到 RIFF....WEBP 才算。
+function sniffImage(data) {
+  const head = data.subarray(0, 12);
+  for (const [ext, magic] of Object.entries(IMAGE_MAGIC)) {
+    if (ext === 'webp') continue;
+    if (magic.every((byte, i) => head[i] === byte)) return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  if (head.subarray(0, 4).toString('latin1') === 'RIFF'
+    && head.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
+  return '';
+}
+
 async function saveImage(payload) {
-  const ext = imageExt(payload.name) || imageExt(payload.ext);
-  if (!ext) throw new Error('只收 png/jpg/jpeg/webp/gif');
   const data = Buffer.from(String(payload.data || ''), 'base64');
   if (!data.length) throw new Error('图片是空的');
   if (data.length > MAX_IMAGE) throw new Error(`图片太大（${data.length} 字节，上限 ${MAX_IMAGE}）`);
-  const magic = IMAGE_MAGIC[ext];
-  if (!magic.every((byte, i) => data[i] === byte)) throw new Error('文件头不像图片，拒收');
+  const ext = sniffImage(data);
+  if (!ext) {
+    const head = [...data.subarray(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+    throw new Error(`认不出这是什么图，文件头：${head || '（空）'}`);
+  }
   await mkdir(INBOX, { recursive: true });
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const name = `${stamp}-${randomBytes(4).toString('hex')}.${ext}`;
