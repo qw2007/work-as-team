@@ -21,7 +21,7 @@
 | --- | --- |
 | 状态自检 | `git log -1 --oneline` 与 `git rev-parse origin/main github/main` 三处相等即最新，`git status` 干净。**本表故意不写 HEAD 哈希与提交数**：写死的那一刻，这次提交本身就让表旧一格（冷启动演练实测差 1–8 个提交） |
 | 交付路线 | **D1–D10 全部完成并逐阶段验证**。D10 补的是规格 §3.11 的四道线（20/10/5/1%）＋ L265 第二半（每任务一把带预算的虚拟 Key）；此后是 D11：⑧ 日程管理（规格 §3.7）补上，见第五节第 6 条 |
-| 冒烟测试 | 实测 `PASS 881 checks, 3 templates`（H 的 schema 增量迁移与启动自愈之后；含 D16 提交门禁、M0 访问层、M2 OneBot、A 重启兜底、D 日预算闸门、E2 提交闸门、E3 阶段重跑、E4 时间线） |
+| 冒烟测试 | 实测 `PASS 939 checks, 4 templates`（H 的 schema 增量迁移与启动自愈之后；含 D16 提交门禁、M0 访问层、M2 OneBot、A 重启兜底、D 日预算闸门、E2 提交闸门、E3 阶段重跑、E4 时间线） |
 | 沙箱矩阵 | `tests/e2e_sandbox.py` 实测 PASS：6 个阶段的挂载矩阵与声明一致，两个反向用例都 `exit=1` |
 | 日程 e2e | `tests/e2e_schedule.py` 实测 **PASS**（2026-10-22）：真等一个 cron 到点、真建任务且只建一条、超宽限只记跳过、触发后有事件与决策。约 $0.001/次，不进自动化 |
 | 容器 | **4 个全 running/healthy**（app 8010、litellm 4000、postgres 5432、redis 6379），`/health` 200 且 `degraded: []` |
@@ -379,7 +379,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - **换赛题实测（2026-10-27，D20–D22）**：Spaceship Titanic（8693/4277 行）走完六阶段并真提交，`ref 57704977`、LB **0.79074**；CV 0.7391 比榜分低 5.2pp（与 Titanic 的 -6.4pp 方向相反）。期间修掉四个写死的口径（submit 的 src 只读、Q12 只认 0/1、evaluate 占位符、submit 不教 file 块）。
 
 - **E2 自动提交（2026-10-27）**：submissions 表 + 前置门禁（Q11/Q12/Q8/Q9 最近一次全 pass）+ DAILY_SUBMIT_MAX 日配额（dry_run 不占额度）+ SUBMIT_ENABLED 默认关；任务页有「提交到比赛」区（行数、sha256、状态留痕）。冒烟 **709 checks**；现场验过 503（开关关）与 409（无 submission.csv）两条拒绝分支，真上传仍未打开。
-- **面板 E3/E4（2026-10-26）**：失败任务从指定阶段重跑（工作区不清空，只给已跑过的阶段）、任务时间线（阶段起止 / 门禁 / 事件 / 决策合成一条按时间排序的流，CDP 实测通过）。
+- **同模板并发不串写（E 收尾，2026-10-29）**：`claim_task` 的 `FOR UPDATE SKIP LOCKED` 真并发验过——新 `tests/e2e_concurrency.py` 两个线程各调一次 `worker.worker.run_once()`，两条任务都被捞（`claimed == 2`）、都到 `done`、各自 `notes/ping.md` 只含自己的简报（互不包含）。为它新增探针模板 `templates/ping.yaml`（单阶段、`max_tokens: 1024`、不挂自动提交）与 `prompts/00-ping.md`。踩到两件事：提示词缺 `<!-- prompt_version: N -->` 头会被 `prompts.load` 直接拒；清理任务要按外键顺序删（只有 `runs` 是 CASCADE，`gate_runs/artifacts/spans/events/submissions` 得先删，否则删 `tasks` 被挡）。当前冒烟 `PASS 939 checks, 4 templates`。- **面板 E3/E4（2026-10-26）**：失败任务从指定阶段重跑（工作区不清空，只给已跑过的阶段）、任务时间线（阶段起止 / 门禁 / 事件 / 决策合成一条按时间排序的流，CDP 实测通过）。
 
 - 六阶段真跑通、门禁真跑在沙箱里、挂载矩阵真读真写、急停真能在调用中途生效、
   虚拟 Key 真被签发与回收、四道线真能拦住新任务、网关真会用 422 拒绝超预算、

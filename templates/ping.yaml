@@ -1,0 +1,21 @@
+# 并发探针：一个阶段、一次调用、无门禁。
+#
+# 存在的唯一理由是 `tests/e2e_concurrency.py`：用同一模板同时跑两个任务，
+# 验证「两个 worker 各捞一个、文件不串写」。单任务成本约 $0.001。
+#
+# 它不是产品模板——不要用它跑真实需求（没有设计、没有门禁、没有评审）。
+id: ping
+name: 并发探针
+description: 单阶段回显，只给并发验证用。
+budget:
+  usd: 0.05
+stages:
+  - id: goal
+    name: 回显
+    tier: code-cheap
+    gates: []
+    accept: notes/ping.md 存在，且第二行起等于任务简报原文
+    loop: {max_iter: 1, budget_usd: 0.02}
+    prompt: prompts/00-ping.md
+    max_tokens: 1024
+    workspace: {rw: [notes], ro: []}
