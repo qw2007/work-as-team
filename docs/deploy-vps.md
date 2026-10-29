@@ -413,7 +413,8 @@ docker compose up -d --force-recreate app
 
 - **前置门禁**：`Q11`（生成提交物）、`Q12`（校验表头/行数/ID 集合）、`Q8`（评审）、`Q9`（风险判定）
   最近一次必须全是 pass；有一项不过直接 409，不交。
-- **日配额**：`DAILY_SUBMIT_MAX`（默认 1），只数 `ok`/`failed`；`dry_run` 不占额度。用满回 429。
+- **日配额**：`DAILY_SUBMIT_MAX`（我们的策略）与 `config/competitions.yaml` 的 `daily_submits`（平台上限，titanic/spaceship 都是 5）。策略没设时用平台上限，**不拍脑袋写 1**。只数 `ok`/`failed`，`dry_run` 不占额度，用满回 429。
+  2026-10-29 起 VPS 的 `.env` 定为 `DAILY_SUBMIT_MAX=2`（每天最多真交 2 次，留余量给重试）；注意 `.env` 里这个键出现过两行，docker compose 只认最后一行——改完要 `grep -n DAILY_SUBMIT_MAX .env` 确认没有重复。
 
 每次尝试（含 dry_run 与失败）都写 `submissions`：文件、sha256、行数、状态、谁点的、为什么。
 任务页「提交到比赛」区显示最近几条。**LB 分数目前不回填**——CLI 提交成功只回执，
