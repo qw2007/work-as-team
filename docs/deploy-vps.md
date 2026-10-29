@@ -170,6 +170,24 @@ scp -r root@<公网IP>:/root/work-as-team/tasks ./vps-tasks
 
 然后在控制台**停止/释放**实例。按量付费不停机就会一直计费。
 
+### 7.1 盘满了先看 `docker system df`
+
+2026-10-29 实测：40 GiB 系统盘用到 81%，`docker system df` 一眼看到 **Build Cache 15.76 GB（可回收 15.44 GB）**，`docker builder prune -af` 一条命令回收后降到 **46%**；同一时刻 `/root` 只占 3.7 GB、备份 336 KB、任务工作区 9.8 MB。
+
+所以顺序是：
+
+```bash
+df -h /                 # 先确认真的快满了
+docker system df        # 镜像 / 容器 / 卷 / 构建缓存，四列里找大头
+du -xh -d1 / | sort -h | tail -6   # 再往下钻一层，看是不是 /var/lib/docker 之外的东西
+```
+
+- 大头是构建缓存：`docker builder prune -af`（只清缓存，不影响运行中的容器；代价是下次 build 要重新装依赖，会被 `PIP_INDEX_URL` 镜像加速）。
+- 大头是悬空镜像：`docker image prune -f`；要连旧版本镜像一起清，`docker image prune -a` 前先确认没有回滚需求。
+- `/var/log` 与容器日志：`truncate -s 0 /var/lib/docker/containers/*/*-json.log`（Docker 默认 json-file 没有上限）。
+
+数据盘不是第一反应：20 GiB 云盘 ¥0.042/时≈¥30/月，40 GiB≈¥61/月，而缓存清理通常是免费的 15 GB。真要挂，选 **40 GiB**（20 GiB 两三个月就满），并勾「随实例释放」。
+
 ## 8. 公网入口：Cloudflare Tunnel ＋ Access（M0）
 
 从这一版起 8010 **只绑 127.0.0.1**，公网入口只有 Tunnel 一条。裸端口暴露时
