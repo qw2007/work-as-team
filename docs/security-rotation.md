@@ -51,8 +51,6 @@ ACCESS_ACTOR_MAP=owner@example.com=wang.qian
 轮换顺序固定为：**先生成新值 → 写到机器上 → 验证新值可用 → 再删旧值**。
 每一步都在 VPS 的 `/root/work-as-team` 下执行。
 
-### 3.1 `WEB_PASSWORD`（面板第二因素）
-
 > **已演练（2026-10-28，VPS）**：`openssl rand -base64 18` 生成新值 → 替换 `.env` 的 `WEB_PASSWORD` → `docker compose up -d --force-recreate app`（8 秒）→ 实测：新口令 `POST /login` 返回 **200** 且下发会话 cookie、错误口令 **401**、`/health` **200**。教训：改这个值不需要重建镜像，但**必须 recreate 容器**，`restart` 不重读 `.env`。
 ### 3.1 `WEB_PASSWORD`（面板第二因素）
 
@@ -93,6 +91,15 @@ docker compose up -d --force-recreate app napcat
 验收：QQ 里给 bot 发 `/status`，应回一段状态；app 日志里 `bot` 相关请求 200。
 轮换后旧的 `X-Signature` 全部失效——这是特性不是故障。
 
+> **已演练（2026-10-29，VPS）**：实际动的是 VPS 上的 `BOT_TOKEN`（`NAPCAT_TOKEN` 没动）。
+> 三步：改 `.env` → 用 `docker cp` 把容器内 `/app/napcat/config/onebot11_<uin>.json` 的
+> `httpClients[].token` 一起换掉（这个值必须等于 `BOT_TOKEN`）→
+> `docker compose up -d --force-recreate app brain` + `docker compose restart napcat`。
+> 实测：新 token 签名的上报 `POST /api/bot/onebot` 回 **200 `{"ok":true,"handled":true}`**，
+> 错误 token 回 **401 `{"detail":"bot token 不对"}`**。
+> **代价**：`restart napcat` 会掉 QQ 登录态（日志 `快速登录错误：登录态已失效`），
+> 必须重新扫码——所以这一把要在你在场时换。
+
 ### 3.4 `LITELLM_MASTER_KEY`
 
 只有 litellm 与 app 两边同时改才通：
@@ -105,6 +112,12 @@ curl -s -H "authorization: Bearer $NEW" http://127.0.0.1:4000/key/info | head -c
 ```
 
 验收：`/health` 的 `scanner.gateway.ok` 为 true（面板 MON2 正常）。
+
+> **已演练（2026-10-29，VPS）**：`sed` 换 `.env` → `docker compose up -d --force-recreate litellm app brain`。
+> 实测：新 key 调 `GET http://127.0.0.1:4000/team/list` 回 **200**（能看到团队 `work-as-team`），
+> 错误 key 回 **401 `Invalid proxy server token passed`**；`/health` 回 **200 `degraded: []`**。
+> 注意两点：①`/team/list` 比 `/key/info` 更适合当探针（后者要带具体的 `key=`）；
+> ②app 侧用这把 key 给任务配钥匙，所以 app 也必须一起 recreate，只改 litellm 会 401。
 
 ### 3.5 `KAGGLE_API_TOKEN`
 
