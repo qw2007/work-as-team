@@ -67,6 +67,11 @@ jobs:
           done
           echo "postgres 60s 内没 ready"; docker compose logs postgres; exit 1
 
+      # 冒烟的提交段会写 workspaces/task-<id>。宿主目录由 docker 以 root 建，
+      # 容器里是 uid 10001 → 这里跑一遍 compose 的 workspaces-init（它就是干这个的）。
+      - name: 准备 workspaces 目录
+        run: docker compose up workspaces-init
+
       # 迁移只在 app 启动时跑（app/migrate.py 的硬约束）。这里不把 app 长起来，
       # 所以得显式跑一遍——否则 postgres 里只有 schema_version 台账，第一条 INSERT 就
       # `relation "events" does not exist`。2026-10-30 拆成 db/migrations/ 之后 CI 一直红在这里。
