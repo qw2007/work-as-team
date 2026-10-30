@@ -18,6 +18,8 @@ import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promis
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+// 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
+import { expected, promptLine, required } from './persona-wiring.mjs';
 
 const PORT = Number(process.env.BRAIN_PORT || 8080);
 const ROOT = process.env.BRAIN_DIR || '/brain';
@@ -246,20 +248,15 @@ async function appendJournal(chat, said, reply, tools) {
 // 而 people 下的文件名是裸 QQ 号（2026-10-29 实测：带前缀的路径从来没命中过）。
 const personOf = (chat) => String(chat || '').split(':').pop();
 
-// 运行时记忆该有哪些文件。缺了**不算进程故障**（服务照跑），但必须喊出来：
-// 2026-10-30 有人为了「不入库」把 memory/*.md 与 persona/appraisal.md 从库里删掉，
-// 磁盘上的文件跟着没了；插件读到空，于是好感账本、人物档案、last_seen 全当「第一次见」，
-// 不报错也不告警。静默比崩溃难发现，所以这里把「缺」变成一条可查的事实。
-const MEMORY_REQUIRED = [
-  'memory/state.md', 'memory/facts.md', 'persona/appraisal.md',
-  // P6（2026-10-30）从 AGENTS.md 拆出来的人格两份：缺了不会崩，但会悄悄变成另一个人
-  // （voice 缺 = 说别人的话；memory 缺 = 退回自己 edit 记忆文件，§9.1 第 4 条那个坑）。
-  'persona/voice.md', 'persona/memory.md',
-];
-
-function missingMemory() {
-  return MEMORY_REQUIRED.filter((rel) => !existsSync(path.join(ROOT, rel)));
-}
+// 运行时记忆该有哪些文件、哪些只算「期望」——清单本身在 persona-wiring.mjs（单表派生，
+// 开场指令那句也从同一张表来，免得「清单说必须、prompt 却没提」）。
+// 缺了**不算进程故障**（服务照跑），但必须喊出来：2026-10-30 有人为了「不入库」把
+// memory/*.md 与 persona/appraisal.md 从库里删掉，磁盘上的文件跟着没了；插件读到空，于是
+// 好感账本、人物档案、last_seen 全当「第一次见」，不报错也不告警。静默比崩溃难发现，
+// 所以这里把「缺」变成一条可查的事实。
+const missingOf = (rels) => rels.filter((rel) => !existsSync(path.join(ROOT, rel)));
+const missingMemory = () => missingOf(required());
+const missingExpected = () => missingOf(expected());
 
 // 感觉账本 = dsh-memory-persona 插件的一半（注入那半在插件里）。
 // 这里只做两件事：把模型留在正文末尾的 `[[aff ±N 理由]]` 剥掉，然后把这一笔记进去。
@@ -318,7 +315,7 @@ async function settleFeel(chat, notes) {
 async function ask(chat, text) {
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
-    `先读 brain/AGENTS.md、brain/persona/voice.md、brain/persona/memory.md、memory/state.md 与 memory/facts.md；如果 memory/people/${personOf(chat)}.md 存在也读它。\n` +
+    promptLine(`memory/people/${personOf(chat)}.md`) + '\n' +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
@@ -508,13 +505,14 @@ const server = createServer(async (req, res) => {
   // 只报「有哪些/缺哪些」，不吐内容：记忆里有用户的原话。
   if (req.method === 'GET' && req.url === '/memory') {
     const missing = missingMemory();
+    const expectedMissing = missingExpected();
     let people = [];
     try {
       people = readdirSync(path.join(ROOT, 'memory', 'people')).filter((f) => f.endsWith('.md'));
     } catch {
       // people/ 还没建就是「一份档案都没有」，不是错误
     }
-    return send(200, { ok: missing.length === 0, missing, people });
+    return send(200, { ok: missing.length === 0, missing, expected_missing: expectedMissing, people });
   }
   // GET /file?path=/brain/inbox/x.png —— 把 inbox 里的图交给 NapCat 去发。
   // 为什么不让 app 读文件：图在 brain 的挂载里，app 容器看不到；与其给 app 多挂一个
@@ -732,12 +730,19 @@ server.listen(PORT, '0.0.0.0', () => {
   // 为什么要有这一句：2026-10-30 有人把 memory/*.md 与 persona/appraisal.md 从库里删掉
   // （本意只是「不入库」，但 git rm 会连磁盘一起删），插件读到空文件后**静默**把好感与
   // 人物档案当「第一次见面」，不报错、不告警——这种失败比崩溃难发现一百倍。
+  // 两级分开报：「必须」缺了才是故障，「期望」缺了只是降级（memory.md 缺，她会退回自己
+  // edit 记忆文件，人还在、规矩松了）。
   const miss = missingMemory();
-  if (miss.length) {
-    console.error(`运行时记忆缺文件：${miss.join('、')}（恢复：scripts/pull-brain-memory.sh --restore）`);
+  const missSoft = missingExpected();
+  if (miss.length || missSoft.length) {
+    const say = [
+      miss.length ? `必须：${miss.join('、')}` : '',
+      missSoft.length ? `期望：${missSoft.join('、')}` : '',
+    ].filter(Boolean).join('；');
+    console.error(`运行时记忆缺文件（${say}）。恢复：scripts/pull-brain-memory.sh --restore`);
     const now = new Date();
     const line =
-      `- ${cst(now).slice(0, 16)} [system] 启动时发现运行时记忆缺文件：${miss.join('、')}` +
+      `- ${cst(now).slice(0, 16)} [system] 启动时发现运行时记忆缺文件（${say}）` +
       '（插件会静默当成「第一次见面」，别只当它不存在）\n';
     appendFile(path.join(ROOT, 'memory', 'journal', `${now.toISOString().slice(0, 7)}.md`), line)
       .catch((exc) => console.error('连 journal 都写不进：', exc.message));

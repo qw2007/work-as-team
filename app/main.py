@@ -653,7 +653,13 @@ def _memory() -> dict:
             "运行时记忆缺 %s。git rm 会连磁盘一起删；恢复：`scripts/pull-brain-memory.sh --restore <快照>`,"
             " 再 `chown -R 10001:10001 brain/memory brain/persona`"
             % "、".join(missing))}
-    return {"ok": True, "detail": "记忆文件齐（people %d 份）" % len(data.get("people") or [])}
+    detail = "记忆文件齐（people %d 份）" % len(data.get("people") or [])
+    soft = data.get("expected_missing") or []
+    if soft:
+        # 期望级（persona/memory.md）：缺了只降级——她会退回自己 edit 记忆文件，人还在、规矩松了，
+        # 所以不报红，但要在 detail 里留一句，免得没人知道。
+        detail += "；期望的 %s 缺失（只降级，不报红）" % "、".join(soft)
+    return {"ok": True, "detail": detail}
 
 
 @app.get("/health")
