@@ -831,3 +831,19 @@ curl -sI https://panel.example.com | head -1   # 200（边缘可达）
 
 要彻底零公网，还差一步（未做）：本地装 `cloudflared`（winget 走 GitHub 下载本机被墙），
 配 `~/.ssh/config` 用 `cloudflared access ssh` 作 ProxyCommand，再把安全组的 2222 规则删掉。
+
+### 13.5 人格抽包（P6，2026-10-30）后的文件归属
+
+`brain/AGENTS.md` 里不再有人格正文，只剩「我是谁」一句话、入口表与红线。人格正文搬到 `brain/persona/` 下两份文件，**原文一个字没改**。
+
+| 文件 | 归谁 | 谁可写 | 依据 |
+| --- | --- | --- | --- |
+| `brain/AGENTS.md`、`brain/persona/voice.md`、`brain/persona/memory.md` | **人**（面板线 / 人格线，见 handoff） | git 推送 → 容器内 `root:root 0644` | `./brain:/brain:ro` 只读挂载（本节上方的第一道闸） |
+| `brain/memory/*.md`、`brain/inbox/` | 运行时数据 | uid `10001` | 单独 rw 挂（compose 的 brain.volumes） |
+| `brain/persona/appraisal.md` | 人写但会随人变 | `root:root 0644`；AI 不写 | 运行时记忆，`.gitignore` 已忽略 |
+| `brain/persona/appraisal.learned.md`（**P8 才建**） | AI 追加 | 需要 `10001:10001` 且目录可写 | P8 的分级授权；**别和上面三行归成一类** |
+
+两条推论：
+
+- **改人格** = 改 `persona/voice.md` / `persona/memory.md` + 重启 brain（必读清单是运行时拼进 prompt 的，改了立刻生效；`MEMORY_REQUIRED` 只在启动时检查，所以缺失要在重启后才被喊出来）。
+- **冒烟**里有一条（`tests/test_smoke.py` 的 persona 段）校验：AGENTS.md 里出现的 `persona/*.md` 必须真实存在、`MEMORY_REQUIRED` 里的 persona 项必须存在。它只在**仓库检出**里跑；app 镜像不带 `brain/`，容器里会打 `skip persona`。

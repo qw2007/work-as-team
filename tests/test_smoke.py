@@ -2,7 +2,7 @@
 
     python tests/test_smoke.py      # 不需要 pytest
 
-它证明十九件事：
+它证明二十一件事：
 
   1. noop.yaml 能加载、stages 为空  —— 主干不需要模板也能跑，模板是可选覆盖
   2. default.yaml 能加载、六个阶段读完、档位全部合法
@@ -25,6 +25,7 @@
   18. 评测口径：skip 不进分母、人工基线留空写「缺」、A/B 标签由内容定而不是顺序（D9）
   19. 日程：cron 按日程时区算下一次、间隔有 60 秒下限、坏表达式与时区被拒（D11）
  20. 迁移：空库能从 0 跑到全绿、重复执行幂等、建出来的表与 db.TABLES 一致（H）
+  21. 人格抽包：AGENTS.md 里只剩 persona/*.md 的指针，且指针与 MEMORY_REQUIRED 都指向真文件（P6）
 
 第 3、4、6、7、8 条是重点：只证明「好模板能加载」等于什么都没证明，
 因为一个永远返回成功的校验器也能通过。第 5 条同理——它不检查「Key 填了没有」
@@ -51,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import re
 import os
 import shutil
 import sys
@@ -3441,7 +3443,36 @@ finally:
 print("ok  memory      运行时记忆缺文件要变成 degraded，别静默当成第一次见")
 
 
-
+# ---- 人格抽包（P6，2026-10-30）：AGENTS.md 只留指针，正文在 persona/ 下
+# 这一类错不报错：指针写错路径，模型读到空人格，照常回话，只是不是她。
+# 只在仓库检出里跑（app 镜像不带 brain/，容器里跳过并说明，别假装测过）。
+_p6_brain = Path(__file__).resolve().parents[1] / "brain"
+if _p6_brain.is_dir():
+    _p6_agents = (_p6_brain / "AGENTS.md").read_text(encoding="utf-8")
+    _p6_refs = sorted(set(re.findall(r"persona/[A-Za-z0-9_.-]+\.md", _p6_agents)))
+    check(bool(_p6_refs), "brain/AGENTS.md 里要留 persona/*.md 的入口指针（P6 之后正文不在这里）")
+    for _rel in _p6_refs:
+        check((_p6_brain / _rel).is_file(),
+              f"AGENTS.md 引用的 {_rel} 必须真实存在——悬空指针等于人格静默丢失")
+    _p6_srv = (_p6_brain / "server.mjs").read_text(encoding="utf-8")
+    _p6_m = re.search(r"const MEMORY_REQUIRED = \[(.*?)\];", _p6_srv, re.S)
+    check(_p6_m is not None, "brain/server.mjs 里能读到 MEMORY_REQUIRED（手写清单，改路径不会告诉你）")
+    _p6_listed = re.findall(r"'([^']+\.md)'", _p6_m.group(1)) if _p6_m else []
+    check({"persona/voice.md", "persona/memory.md"} <= set(_p6_listed),
+          "P6 拆出来的两份人格文件要进 MEMORY_REQUIRED，缺了要在 /memory 与 /health 里喊出来")
+    for _rel in _p6_listed:
+        # memory/*.md 是运行时数据（.gitignore 忽略、靠 pull-brain-memory.sh 恢复），
+        # 这里只断言它的路径没写到 brain 外面；persona/*.md 入库了，必须真在。
+        if _rel.startswith("memory/"):
+            check((_p6_brain / _rel).parent.name == "memory",
+                  f"MEMORY_REQUIRED 里的 {_rel} 路径形状不对")
+            continue
+        check((_p6_brain / _rel).is_file(), f"MEMORY_REQUIRED 里的 {_rel} 必须真实存在")
+    check("persona/voice.md" in _p6_agents and "persona/memory.md" in _p6_agents,
+          "AGENTS.md 的入口表要把两份人格文件都指向")
+    print("ok  persona     AGENTS.md 的 persona 指针与 MEMORY_REQUIRED 清单都指向真文件")
+else:
+    print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")
 print()
 if failures:
     print(f"FAIL  {len(failures)} of {checks} checks failed:")
