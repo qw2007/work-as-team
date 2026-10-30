@@ -413,9 +413,12 @@ services:
       BOT_TOKEN: ${BOT_TOKEN:-}
       WAT_BASE_URL: ${WAT_BASE_URL:-http://app:8010}
     volumes:
-      # 记忆就在仓库里：AGENTS.md、memory/。宿主上是 /root/work-as-team/brain。
+      # 记忆就在仓库里：AGENTS.md、memory/、knowledge/。宿主上是 /root/work-as-team/brain。
       # 注意：rw 挂载不等于可写——写记忆要宿主上 `chmod 777 brain/memory`（目录）。
       - ./brain:/brain
+      # 仓库文档只读挂进 /docs：要回答「我们这项目怎么部署的」就得能真读文档，
+      # 否则只能靠记忆和猜。只挂 docs/，不挂仓库根——根上有 .env。
+      - ./docs:/docs:ro
       # DSH 自己的会话、凭据缓存、usage 账本。删掉 = 丢掉多轮上下文（记忆文件还在）。
       - brain-home:/home/omo/.dsh
     mem_limit: 1536m
