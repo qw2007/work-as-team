@@ -1061,7 +1061,40 @@ TypeError: fetch failed；所以规则写成「读不到就换来源，换不到
 「512m。/brain/knowledge/ops.md 的容器表里写着…/docs/target-bot-companion.md 也提到同一条」+
 「goal → design → prototype → dev → eng → deliver，出自 wat-project.md」。**说得出出处、顺序没跳步**。
 
-**还没做**：/digest 时顺手整编知识（现在只整理记忆）；docs_search(词) 这种专用 MCP 工具（她要 grep 得拼 bash）。
+**还没做（本日已补，见下条 M3.24）**：/digest 时顺手整编知识（现在只整理记忆）；docs_search(词) 这种专用 MCP 工具（她要 grep 得拼 bash）。
+
+### 知识三件补齐 + 装上增强检索（M3.24，2026-10-30）
+
+1. **`docs` 成了第 6 个 MCP 工具**（`brain/mcp-wat.py`，公开名 `mcp__wat__docs`）：`query` 多词用空格
+   隔开（全部都要出现，大小写不敏感），在 `/docs` 与 `/brain/knowledge` 里按行找，回来的是
+   「文件:行号: 那一行」。为什么不让它自己拼 `grep`：`-rniE` 与引号的拼法错一点就静默少结果，
+   而她看不出自己错了。工具里做了四件事：只读这两个目录（不读 `/brain/memory`、不读仓库根——
+   根上有 `.env`）、跳过大文件（>512KB）与 `.git/node_modules`、最多回 6 条（余下说「还有 N 条」）、
+   查不到时明说「扫了多少行都没找到」。
+2. **`/digest` 那一轮顺手整编知识**（写在 `brain/AGENTS.md`）：把新学到的项目事实落到
+   `brain/knowledge/` 对应那份，一条一行带日期和出处；与 `/docs` 冲突以 `/docs` 为准并注明
+   「按某文档于某日更正」。不允许凭记忆写、不写「大概」、不把 handoff 的「还没做」当「能用了」。
+3. **`facts.md` 分了五节**：人 / 机器 / 项目 / **约定** / **术语**。原来看起来只有三类，其实
+   「边界」是约定、「术语表」根本不存在——她听到 OneBot、litellm、silk、GSV、spans 这些词只能猜。
+   新增的术语节把这些一句话说清（谁是谁、在哪、多久）。
+
+**装了 `dsh-web-search-pro@0.2.3`（增强检索）**：多出 `web_index`（看有哪些检索动作）与
+`web_call`（跑动作：`search.run` 拿证据包、`read.fetch` 整页读）两个工具。实测：
+问「node 22 LTS 版本号」→ 她用 `web_call search.run` 搜了一轮（回来的摘要没版本号，都是教程废话），
+接着 `read.fetch` 打开 `nodejs.org/dist/latest-v22.x/SHASUMS256.txt` 与
+`nodejs.org/en/about/previous-releases`，答「v22.23.4，LTS 代号 Jod，还没 EOL」并给出两条链接。
+**注意两点**：①0.2.3 起 `DEEPSEEK_API_KEY` 存在时默认把 DeepSeek 搜索排第一、**按请求计费**，
+所以在 patch 里显式 `sources: {disabled: [deepseek]}` 关掉了；要高质量中文结果时去掉那一项即可。
+②它的浏览器渲染是可选的（`ctx.get('browser')` 惰性取），headless 不需要 `@anweat/dsh-browser`。
+
+**装插件踩的坑（值得记住）**：在 `profiles/` 里直接 `npm i dsh-web-search-pro`，npm 会把
+**没写进那份 `package.json` 的包当 extraneous 删掉**——实测删了 11 个包，把别的会话正在开发的
+`dsh-memory-persona` 和 `dsh-crop-zoom` 一起清了（`crop-zoom … failed to import`）。
+处置：从宿主 `/root/dsh-memory-persona.zip` 解回 profile、`cp -a` 补回 crop-zoom，并改成
+**镜像里两个独立前缀**（`/opt/dsh-plugins` 与 `/opt/wsp`，各自 `npm i` 谁也不碰谁），
+`entrypoint.sh` 启动时把两个前缀都补进 profile。`--legacy-peer-deps` 是必须的，
+否则它那一串 `dsh-client-ui-*` 的 peer 会被拖下来（headless 用不到）。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |

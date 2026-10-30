@@ -5,8 +5,10 @@
 插件只服务 brain 一个 profile。这里只做一件事——把 HTTP 接口翻成工具，
 鉴权、裁剪、错误措辞都在这一层，模型那边看不见 token。
 
-五个工具（公开名是 `mcp__wat__<name>`）：health / status / tasks / task / schedules。
+六个工具（公开名是 `mcp__wat__<name>`）：health / status / tasks / task / schedules / docs。
 **一个能动手的都没有**——模型喊「帮我停掉」时它手里没有那种工具，这是设计不是遗漏。
+`docs` 是唯一不经过 app 的：它直接 grep 容器里的 `/docs` 与 `/brain/knowledge`，
+因为「这份文档到底怎么写的」不该由模型自己拼 `bash + grep`（拼错的姿势比不会更糟）。
 
 传输：stdio（DSH `dsh-mcp-client` 用 `StdioClientTransport` 拉起本进程），
 一行一条 JSON-RPC 2.0。**不要往 stdout 打别的东西**，日志一律走 stderr。
@@ -24,13 +26,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
 
 NAME = "wat"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+# docs 工具：只认这两个目录，别的一律不读（不读 /brain/memory、不读仓库根，根上有 .env）。
+DOC_DIRS = ("/docs", "/brain/knowledge")
+DOC_LIMIT = 6          # 一次最多回几条命中
+DOC_MAX_MATCHES = 40   # 命中的行最多扫这么多，够了，再多模型也不会看
+DOC_CTX = 0            # 每条命中只给那一行，带行号；要上下文让它自己 read 那份文件
+DOC_SKIP = (".git", "node_modules", ".venv", "__pycache__")
+DOC_MAX_BYTES = 512 * 1024
 
 
 def _env(name: str, default: str = "") -> str:
@@ -178,6 +189,58 @@ def tool_schedules() -> str:
     return "\n".join(out)
 
 
+def tool_docs(query: str, limit: int = DOC_LIMIT) -> str:
+    """在 /docs 与 /brain/knowledge 里按关键词找行。命中给「文件:行号: 那一行」。"""
+    words = [w for w in re.split(r"\s+", str(query or "").strip()) if w]
+    if not words:
+        raise ValueError("query 不能空——写你要找的词，比如「mem_limit」或「NapCat 掉登录」")
+    # 全部词都要出现（AND），大小写不敏感；词之间顺序随意。
+    pattern = re.compile("|".join(re.escape(w) for w in words), re.I)
+    hits: list[tuple[str, int, str]] = []
+    scanned = 0
+    for root_dir in DOC_DIRS:
+        if not os.path.isdir(root_dir):
+            continue
+        for base, dirs, files in os.walk(root_dir):
+            dirs[:] = [d for d in dirs if d not in DOC_SKIP]
+            for name in files:
+                if not name.lower().endswith((".md", ".txt", ".yaml", ".yml", ".json")):
+                    continue
+                path = os.path.join(base, name)
+                try:
+                    if os.path.getsize(path) > DOC_MAX_BYTES:
+                        continue
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        for no, line in enumerate(fh, 1):
+                            scanned += 1
+                            if not pattern.search(line):
+                                continue
+                            # AND：每个词都得在这行里
+                            low = line.lower()
+                            if not all(w.lower() in low for w in words):
+                                continue
+                            hits.append((path, no, line.strip()[:200]))
+                            if len(hits) >= DOC_MAX_MATCHES:
+                                break
+                except OSError:
+                    continue
+                if len(hits) >= DOC_MAX_MATCHES:
+                    break
+            if len(hits) >= DOC_MAX_MATCHES:
+                break
+        if len(hits) >= DOC_MAX_MATCHES:
+            break
+    if not hits:
+        return (f"在 {'、'.join(DOC_DIRS)} 里没找到「{query}」"
+                f"（扫了 {scanned} 行）——要么换个词，要么这份文档里真没写。")
+    out = [f"「{query}」命中 {len(hits)} 处（按文件顺序，最多给 {max(1, int(limit))} 条）："]
+    for path, no, line in hits[: max(1, min(int(limit), DOC_LIMIT))]:
+        out.append(f"{path}:{no}: {line}")
+    if len(hits) > int(limit):
+        out.append(f"（还有 {len(hits) - int(limit)} 条没列；要看全文就 read 上面那个文件）")
+    return "\n".join(out)
+
+
 TOOLS = [
     {
         "name": "health",
@@ -218,6 +281,26 @@ TOOLS = [
         "description": "看定时日程：cron、开关、下次什么时候跑。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         "run": tool_schedules,
+    },
+    {
+        "name": "docs",
+        "description": (
+            "在项目文档（/docs）和知识库（/brain/knowledge）里按关键词找原文行。"
+            "回答「我们这套系统怎么做的 / 某个配置是多少 / 某件事做了没」之前先查这个，"
+            "别凭印象说。命中给「文件:行号: 那一行」，要上下文再 read 那个文件。"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string",
+                          "description": "要找的词，多个词用空格隔开（全部都要出现），比如「NapCat 登录」"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": DOC_LIMIT,
+                          "description": "最多列几条，默认 6"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        "run": lambda query, limit=DOC_LIMIT: tool_docs(query, limit),
     },
 ]
 

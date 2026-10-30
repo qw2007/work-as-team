@@ -82,6 +82,23 @@ COPY --chown=10001:10001 voice.mjs /opt/brain-deps/voice.mjs
 # 千夏的音色是宿主上的 GPT-SoVITS 合成出来的 wav，只有这一步在 brain：wav → silk。
 COPY --chown=10001:10001 wav2silk.mjs /opt/brain-deps/wav2silk.mjs
 
+# web-search-pro（增强检索，0.2.3）：给模型 `web_index` / `web_call` 两个工具，
+# 一次搜索直接回「能回答问题的段落」，比内置 `web_search` 只回标题强。
+#
+# 为什么单独一个前缀 `/opt/wsp`、不和 crop-zoom 挤在 `/opt/dsh-plugins`：
+# 在同一个 prefix 里跑 `npm i` 会把没写进那份 package.json 的包当 extraneous **删掉**
+# （实测：在 profile 里 `npm i dsh-web-search-pro` 顺手删掉了 11 个包，
+# 把 memory-persona 和 crop-zoom 一起清了）。分开前缀，各自 `npm i` 谁也不碰谁。
+# `--legacy-peer-deps`：它的 peer 里挂着一串 `dsh-client-ui-*`（Web GUI 用的），
+# headless 不需要、也不该去装。
+RUN mkdir -p /opt/wsp \
+ && cd /opt/wsp \
+ && npm init -y >/dev/null \
+ && npm i --no-audit --no-fund --legacy-peer-deps dsh-web-search-pro@0.2.3 \
+ && chown -R 10001:10001 /opt/wsp \
+ && node -e "console.log('web-search-pro', require('/opt/wsp/node_modules/dsh-web-search-pro/package.json').version)" \
+ && du -sh /opt/wsp
+
 # 和 app 容器同一个 uid：bind-mount 进来的 brain/ 才不会因为属主不同写不进去
 RUN useradd -u 10001 -m -s /bin/bash omo \
  && mkdir -p /home/omo/.dsh && chown -R 10001:10001 /home/omo

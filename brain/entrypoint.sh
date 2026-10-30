@@ -24,10 +24,11 @@ fi
 # **profile 的 node_modules** 按名找（`$DSH_HOME/profiles/node_modules`），
 # 装在全局 `/usr/local/lib/node_modules` 是不行的——Node 从 `/brain` 往上找，
 # 永远走不到那里（实测 `ERR_MODULE_NOT_FOUND: Cannot find package 'dsh-crop-zoom'`）。
-# 镜像里预装好放 `/opt/dsh-plugins`，启动时补进 profile 的 node_modules（卷是空的，
-# 所以每次新卷都要补；已经有就跳过）。不这么做，镜像重建一次插件就"失踪"了。
-PLUGINS=/opt/dsh-plugins/node_modules
-if [ -d "$PLUGINS" ]; then
+# 镜像里预装好放 `/opt/dsh-plugins` 与 `/opt/wsp`（两个前缀，各自 `npm i`，互不 prune），
+# 启动时补进 profile 的 node_modules（卷是空的，所以每次新卷都要补；已经有就跳过）。
+# 不这么做，镜像重建一次插件就"失踪"了。
+for PLUGINS in /opt/dsh-plugins/node_modules /opt/wsp/node_modules; do
+    [ -d "$PLUGINS" ] || continue
     mkdir -p "${DSH_HOME:-/home/omo/.dsh}/profiles/node_modules"
     for pkg in "$PLUGINS"/*; do
         [ -d "$pkg" ] || continue
@@ -40,6 +41,6 @@ if [ -d "$PLUGINS" ]; then
         rm -rf "$target"
         cp -a "$pkg" "$target" || echo "!! 插件 $name 装不进 profile" >&2
     done
-fi
+done
 
 exec node /brain/server.mjs
