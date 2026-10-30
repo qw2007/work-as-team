@@ -1505,8 +1505,38 @@ brain http://brain:8080 | quiet True | limit 6        ← 夜里本来就在免�
 这一轮验的是同一个 `speak_promise()`，只把 `quiet` 一个条件放开，其余（条数、静音、Redis、
 brain、NapCat）全是真的。
 
+### P5 观察窗怎么读：`scripts/promise-stats.sh`（2026-10-31）
 
-| --- | --- | --- |
+P5 的验收数字是「一周内她自己记了几条、兑现几条」，但这个数字有两个**完全不同的 0**，只看账本
+分不出来：
+
+- **工具一次都没被调用** → 触发不到：`promise` 不在她工具表里、纪律里没教它什么时候用、或者那几天
+  真的没出现承诺。先查前两个，再翻 journal 原话确认第三个；
+- **工具调用过但账本 0 条** → 她**问回去了**（「你说的是哪个报错？」）或被上限挡住。这不是失败：
+  P2 的真机里歧义问法就是 4 轮、9393 ms、一条没记。
+
+所以脚本同时数三样：账本里的写入/兑现/作废、journal 里的 `｜ 工具：promise(…)`、以及当前待办。
+
+```bash
+bash scripts/promise-stats.sh                 # 最近 7 天（北京时间）
+SINCE_DAYS=30 bash scripts/promise-stats.sh   # 看一个月
+```
+
+两个前提，缺一个读数就是错的：
+
+1. **必须在有 `brain/memory` 的那台机器上跑**（VPS 仓库根）。`brain/memory` 是 bind-mount、不入库，
+   在开发机上跑只会得到「找不到账本」；本机也没有 bash（WSL 没装），别指望本地验；
+2. **journal 的行格式是硬约定**：`- YYYY/MM/DD HH:MM [private:…] … ｜ 工具：promise(…)→ok`。工具审计
+   靠 `｜ 工具：` 这一段，斜杠日期靠行首——写成 `YYYY-MM-DD` 会让「工具调用」一栏恒为 0（我第一版
+   合成数据就这么踩了，假阴性）。
+
+第一次真机读数（2026-10-30 夜，账本空）：合计全 0，结论「工具一次都没被调用」，`grep -c "promise("`
+在 journal 里也是 0 —— 与「P2 的两次真机是探针写的、journal 已清」一致，这个 0 是诚实的，不是脚本坏了。
+
+「误报」数不出来：脚本只能数计数，要人工看兑现时发的那几句话，是不是在编一件没发生过的事。
+
+
+| 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
 | [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具 + 记忆回传脚本化（`scripts/pull-brain-memory.sh`）。**运行时记忆 `memory/`、`persona/` 不入库**，靠脚本快照/恢复 |
 | [`target-bot-companion.md`](target-bot-companion.md) | **「像人」的需求文档**：九个真事痛点（P1 记得住靠会话残留、P5 回话 1.8–5.4 秒、P9 掉线是静默的…）、七条可验收目标（G1 重建后还记得 / G4 20 条人工评 / G7 掉线可见）、明确不做的事、六个待拍板 | **未开工**，且前提是「记忆与人格插件」先定形态（用户会专门设计） |
