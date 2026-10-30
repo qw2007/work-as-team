@@ -1038,6 +1038,30 @@ NapCat 把上报重发了一遍，于是同一句话她答了**两遍**（日志
 TTL 只 10 分钟：挡的是重发，不是「他过一会儿又说了一遍同样的话」；
 没有 message_id（戳一戳）或 Redis 连不上时一律放行——**去重闸坏了不能把人晾着**。
 
+### 知识库与「先查再答」（M3.23，2026-10-30）
+
+**要解决的事**：问她「我们这个项目怎么部署的 / app 内存多少 / 六个阶段叫什么」，她以前只能靠记忆和猜。
+现在给了她三个东西：
+
+1. **rain/knowledge/**（进仓库、跟代码一起 review）：index.md 导航 + wat-project.md（项目是什么、六个阶段、
+   谁是谁）、ops.md（机器、容器表、常用命令、八个真踩过的坑）、qq-bot.md（她自己这套链路、命令、边界）。
+   每份都标了来源与整理日期；和 /docs/ 冲突时**以 /docs/ 为准**。
+2. **./docs:/docs:ro 只读挂载**：她要能真读文档，否则「知道看文档」只是一句口号。**只挂 docs/，不挂仓库根——
+   根上有 .env**。
+3. **人格里两节**：## 有人问「你们这个项目」的时候（先查，别猜） 定死顺序（knowledge → /docs grep →
+   5 个只读 MCP → 说查不到），## 什么时候上网查（触发策略） 定该查/不该查与引用纪律。
+
+**搜索到底是什么样（实测，2026-10-30）**：web_search 在 DSH 里**只返回来源列表**（标题 + 链接，
+没有正文摘要），所以「搜到」不等于「读过」——必须 web_fetch 读 1–2 个权威页再下结论。
+web_fetch 实测 docs.python.org 200、github.com 200、11.onebot.dev 200，但 mail.python.org 报
+TypeError: fetch failed；所以规则写成「读不到就换来源，换不到就说没打开」。
+
+**验收（真跑）**：容器内问她「app 容器的内存上限是多少？从哪看到的？六个阶段叫什么？」——
+她先 ls /brain/knowledge 与 ls /docs，再 grep -rniE "mem_limit|内存"，然后答
+「512m。/brain/knowledge/ops.md 的容器表里写着…/docs/target-bot-companion.md 也提到同一条」+
+「goal → design → prototype → dev → eng → deliver，出自 wat-project.md」。**说得出出处、顺序没跳步**。
+
+**还没做**：/digest 时顺手整编知识（现在只整理记忆）；docs_search(词) 这种专用 MCP 工具（她要 grep 得拼 bash）。
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
