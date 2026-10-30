@@ -2152,7 +2152,7 @@ from app import bot_segments  # noqa: E402
 _faces_dir = tempfile.mkdtemp(prefix="smoke-faces-")
 _faces_file = os.path.join(_faces_dir, "bot-faces.json")
 with open(_faces_file, "w", encoding="utf-8") as _fh:
-    json.dump({"_note": "测试用", "微笑": 14, "白眼": 22, "坏id": "abc"}, _fh, ensure_ascii=False)
+    json.dump({"_note": "测试用", "微笑": 14, "白眼": 22, "惊讶": 0, "坏id": "abc"}, _fh, ensure_ascii=False)
 _saved_faces = os.environ.get("BOT_FACES_PATH")
 os.environ["BOT_FACES_PATH"] = _faces_file
 
@@ -2168,6 +2168,12 @@ check([s["type"] for s in _segs] == ["text"] and _dropped == 1, "不认识的表
 
 _segs, _, _ = bot_segments.build(_ev_seg, "你好[[表情:22]]", "http://brain:8080")
 check(len([s for s in _segs if s["type"] == "face"]) == 1, "数字 id 直接放行")
+
+# id 0 是合法表情（QQ 的「惊讶」= 0，口径来自 NapCat 自带的 qface 表）；
+# 以前写成 1 <= id，于是 0 被当成脏数据丢掉——表里有名字却永远发不出来。
+check(bot_segments.faces().get("惊讶") == 0, "id 0 的表项要能读进来，不再被下限挡掉")
+_segs, _, _ = bot_segments.build(_ev_seg, "啊[[表情:惊讶]]", "http://brain:8080")
+check([s["type"] for s in _segs] == ["text", "face"] and _segs[1]["data"]["id"] == "0", "惊讶 发出的是 id 0")
 
 _segs, _, _ = bot_segments.build(_ev_seg, "a[[表情:微笑]][[表情:白眼]]", "http://brain:8080")
 check(len([s for s in _segs if s["type"] == "face"]) == 2, "两个表情都留下")
