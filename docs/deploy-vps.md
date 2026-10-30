@@ -796,3 +796,35 @@ curl -sS http://172.18.0.1:7070/health              # {"ok":true,"loaded":false,
   让超时的句子自动退化——`bot_media.speak` 两条腿，不会因为音色坏了就不回话。
 - 服务挂了会怎样：`speak()` 里 `gsv.synth` 抛异常 → 记一行 `千夏音色没合成出来，退回微软音色` →
   继续用 `edge-tts` 出 mp3。**回复不会消失**，只是换了把嗓子。
+
+## 17. SSH 面收口与安全组白名单（2026-10-30 实测）
+
+顺序写死：**先在客户端验证新入口能连，再关旧入口**。反过来会把机器锁在门外，只能靠阿里云控制台 VNC 救。
+
+现状（实测）：
+
+- sshd 配置在 `/etc/ssh/sshd_config.d/99-wat.conf`：`ListenAddress 0.0.0.0` + `Port 2222`，**22 已关闭**；
+- 安全组入方向只有一条：`2222/2222` ← `36.152.24.0/24`（本人出口网段）；
+- app 容器只绑 `127.0.0.1:8010`（compose 里去掉了 `8010:8010` 主机映射）；
+- cloudflared 用 host 网络，隧道 ingress 只有 `panel.example.com → http://127.0.0.1:8010` 与
+  `ssh.example.com → tcp://127.0.0.1:2222`；后者需要客户端装 `cloudflared` 才能用
+  （`ssh -o ProxyCommand="cloudflared access ssh --hostname ssh.example.com" ...`），**本次未启用**。
+
+验收（三条都要过）：
+
+```bash
+ss -tlnp | grep -E ':22 |:2222'          # 只有 2222，且 0.0.0.0
+ssh -p 2222 root@<公网IP>                 # 能进
+curl -sI https://panel.example.com | head -1   # 200（边缘可达）
+```
+
+两个真踩过的坑：
+
+1. **出口 IP 不止一个**：`ifconfig.me` 报 `36.152.24.170`、`ipinfo.io` 报 `36.152.24.139`——
+   同一台机器的两条出口。安全组写单个 `/32` 会时通时不通（表现为 `ssh: connect ... timed out`，
+   看起来像防火墙没生效）。**白名单按 `/24` 写**。
+2. **先关端口再验证客户端 = 自锁**：`sshd` 改监听 `127.0.0.1:2222` 后，公网 22/2222 全闭，
+   而隧道 SSH 客户端还没装、没验证 → 只能控制台 VNC 里改回来。
+
+要彻底零公网，还差一步（未做）：本地装 `cloudflared`（winget 走 GitHub 下载本机被墙），
+配 `~/.ssh/config` 用 `cloudflared access ssh` 作 ProxyCommand，再把安全组的 2222 规则删掉。

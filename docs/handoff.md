@@ -134,6 +134,9 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 
 | 症状 | 原因 | 做法 |
 | --- | --- | --- |
+| 安全组放了 `2222/2222` 给某个 `/32`，仍是 `ssh: connect ... timed out` | 同一台机器的出口 IP 不止一个（`ifconfig.me` 与 `ipinfo.io` 给出同 `/24` 的两个 IP） | 白名单按 `/24` 写；先用 `Test-NetConnection` 连测三次 |
+| 把 `sshd` 改成只听 `127.0.0.1:2222` 之后，自己也进不去了 | 先关旧入口、后验证新入口 | 顺序反过来：客户端先连通新入口，再关旧端口；兜底是阿里云控制台 VNC |
+| `main.py` 调 `auth.report_secret()` 报 `AttributeError`，上报路径 500 | HEAD 上 `main.py` 与 `auth.py` 不一致（并行会话只提交了一半）；冒烟不覆盖运行期属性访问 | 已补实现 `4af700b`；跨文件改动要同步提交，或用 `git grep` 交叉核对 |
 | `permission denied ... npipe:////./pipe/dockerDesktopLinuxEngine` | DSH 沙箱挡住 docker | 这条命令要越权批准（`danger-full-access`）。**只有 `workspace-write` 下才会先被拒一次**；会话已是 `danger-full-access` 时一次就过 |
 | `failed to connect ... The system cannot find the file specified` | **Docker Desktop 没起**（不是沙箱问题，别搞混） | 用第三节第 1 步 |
 | 启动 Docker Desktop 的命令被沙箱放过了，等 5 分钟 `docker ps` 还是报找不到文件 | 沙箱挡的是**引擎**：UI 进程能活着，`dockerDesktopLinuxEngine` 管道却永远不会出现 | 启动这条命令**也要越权**，越权后几秒就 ready |
