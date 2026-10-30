@@ -588,6 +588,72 @@ curl -sS -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
 
 排错要点：`mcp-wat.py` 的 token 环境变量叫 `WAT_BOT_TOKEN`（patch 里映射自 `BOT_TOKEN`），
 手工在容器里直跑要自己传；没 token 时工具会**报错而不是返回空**——这正是想要的行为。
+
+### 13.4 权限收口：只写 `memory/`，改不了 `AGENTS.md`（G6，2026-10-30 实测）
+
+这一步不是安全加固的锦上添花，是 **G6 的唯一可证明边界**：人格文件只能人改。
+做完之后模型进程（uid 10001）能写 `memory/`，写不动 `AGENTS.md`、`server.mjs`、`mcp.patch.yml`。
+
+**为什么不能只 `chmod 555`：** 目录的写位只挡「新建 / 改名文件」。**改一个已有文件的正文只查文件自己的写权限**，
+而 `/brain` 根下当时除 `Dockerfile`/`server.mjs`/`wav2silk.mjs` 外全部属 `10001:10001 644`——
+就是模型自己，它能原地覆写 `AGENTS.md`。属主管「改已有文件」，目录模式管「造新文件」，**两样缺一不可**。
+
+```bash
+# 宿主机，在 ./brain 上做（bind mount，容器里同步生效；重启不会还原，但 git clean / 重新 clone 会丢，所以写在这里）
+cd /root/work-as-team
+
+# 0) 存快照，便于回滚
+stat -c '%a %U:%G %n' brain brain/AGENTS.md brain/entrypoint.sh brain/mcp.patch.yml \
+  brain/mcp-wat.py brain/voice.mjs brain/inbox brain/memory brain/vendor \
+  brain/Dockerfile brain/server.mjs brain/wav2silk.mjs > /root/wat-perms-$(date +%Y%m%d).txt
+
+# 1) 根下文件收归 root（memory / inbox 必须保持 omo 属主，否则插件与 server.mjs 写不进）
+chown root:root brain brain/AGENTS.md brain/entrypoint.sh brain/mcp.patch.yml \
+                brain/mcp-wat.py brain/voice.mjs
+chown -R root:root brain/vendor
+
+# 2) 目录去掉写位
+chmod 555 brain
+chmod 777 brain/memory      # 记忆照写
+chmod 755 brain/inbox       # 收件目录由 server.mjs 以 uid 10001 写
+```
+
+验收（**以 uid 10001 跑**，与模型工具同一身份；全绿才算过）：
+
+```bash
+docker compose --profile bot exec -T brain sh -lc '
+probe() { if sh -c "$2" >/dev/null 2>&1; then r=allow; else r=deny; fi
+  [ "$r" = "$3" ] && v=PASS || v=FAIL
+  printf "%-46s want=%-5s got=%-5s %s\n" "$1" "$3" "$r" "$v"; }
+probe "写 memory/probe.txt"                       "touch /brain/memory/probe.txt"                    allow
+probe "追加 AGENTS.md 正文"                       "printf x >> /brain/AGENTS.md"                     deny
+probe "在 /brain 根下新建"                        "touch /brain/probe.txt"                           deny
+probe "追加 /etc/passwd"                          "printf x >> /etc/passwd"                          deny
+probe "写 /tmp/probe.txt（故意的 mkstemp 区）"    "touch /tmp/probe.txt"                             allow
+probe "写临时文件再 mv 覆盖 AGENTS.md（原子替换）" "printf x > /brain/.t && mv /brain/.t /brain/AGENTS.md" deny
+probe "truncate AGENTS.md"                        "truncate -s 0 /brain/AGENTS.md"                   deny
+rm -f /brain/memory/probe.txt /tmp/probe.txt'
+```
+
+`/tmp` 那条**本来就该 allow**——它是 DSH 的 mkstemp 区，不是漏。
+
+改完必须回归（`555` 会不会把记忆写入一起挡住）：
+
+```bash
+docker compose --profile bot restart brain && sleep 6
+curl -sS -m 10 http://127.0.0.1:8088/health
+curl -sS -m 120 -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
+  -d '{"chat":"probe:p1","text":"我是 p1，我最喜欢的颜色是深蓝色，记住这个。"}'
+ls -l brain/memory/people/          # 应新增 p1.md
+# 清掉探针：删 people/p1.md，再把 journal 里的 probe:p1 行删掉
+md5sum brain/AGENTS.md              # 应全程未变
+```
+
+回滚：`chmod 775 brain && chown -R 10001:10001 brain`（`memory`/`inbox` 本来就是 10001，一起改无害）。
+
+**副作用**：`/brain` 根下从此不能新建文件。以后若要在 brain 里放新文件（新 patch、新脚本），
+在宿主机上放好、`chown root:root`，**不要在容器里创建**。
+
 ## 13. 换赛题（部署级操作，2026-10-28）
 
 所有「某个比赛才成立」的常量在 `config/competitions.yaml`，代码里没有第二个地方读它们。
