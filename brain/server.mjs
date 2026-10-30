@@ -277,6 +277,25 @@ async function getLedger() {
   return ledger;
 }
 
+// 人格包的生效数值（pack.json）——只有 app 那边的主动开口要用。
+// 为什么不让 app 直接读文件：app 容器看不到 /brain（compose 只挂了 ./config 与 ./workspaces），
+// 给它多挂一个目录就是永久权限面。和 /memory 一样，只吐数值，不吐 prompt 文本。
+// 与账本同一套加载法：读不到就 503，不许把聊天拖住。
+const PACK_URL = pathToFileURL(
+  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'pack.js')
+).href;
+let packModule = null;
+async function getPackModule() {
+  if (packModule) return packModule;
+  try {
+    packModule = await import(PACK_URL);
+  } catch (err) {
+    console.error('[persona] 人格包读不了，/persona 停用：', err.message);
+    packModule = undefined;
+  }
+  return packModule;
+}
+
 // 只认单独占一行的 `[[aff +2 一句理由]]`；正文里夹着的不管，免得吃掉正常文字。
 const AFF_MARK = /^[ \t]*\[\[\s*aff\s+([+-]?\d+(?:\.\d+)?)\s*([^\]]*)\]\][ \t]*$/gim;
 
@@ -518,6 +537,23 @@ const server = createServer(async (req, res) => {
       // people/ 还没建就是「一份档案都没有」，不是错误
     }
     return send(200, { ok: missing.length === 0, missing, expected_missing: expectedMissing, people });
+  }
+  // GET /persona —— 人格包的生效数值里，app 用得到的那几项。
+  // 主动开口的「一天几条、哪几个小时不说」写在 persona/pack.json（换人格就换频率与作息），
+  // 执行仍留在 app：它才看得见 NapCat 闸、去重与每天的计数。
+  if (req.method === 'GET' && req.url === '/persona') {
+    const mod = await getPackModule();
+    if (!mod) return send(503, { ok: false, error: 'persona-pack-unavailable' });
+    // resolvePack 要的是「记忆根」（<x>/memory），persona 目录由它自己推成 <x>/persona。
+    const resolved = mod.resolvePack({ root: path.join(ROOT, 'memory') });
+    return send(200, {
+      ok: true,
+      present: resolved.present,
+      error: resolved.error || '',
+      proactive: resolved.numbers.proactive,
+      traits: resolved.numbers.traits,
+      levels: resolved.numbers.levels,
+    });
   }
   // GET /file?path=/brain/inbox/x.png —— 把 inbox 里的图交给 NapCat 去发。
   // 为什么不让 app 读文件：图在 brain 的挂载里，app 容器看不到；与其给 app 多挂一个
