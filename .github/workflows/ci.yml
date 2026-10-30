@@ -15,9 +15,17 @@
 
 name: ci
 
+# 只对「会改变运行时行为」的路径跑 CI：文档、人格包、笔记的提交不该占 5 分钟 runner，
+# 也不该让每次 docs 提交都产生一封失败/取消邮件。想验文档就 workflow_dispatch 手动点。
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "brain/**"
+      - "**.md"
+      - "AGENTS.md"
+      - ".stage/**"
   pull_request:
   workflow_dispatch:
 
