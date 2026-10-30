@@ -576,8 +576,13 @@ const server = createServer(async (req, res) => {
   if (req.method === 'GET' && req.url.startsWith('/promises')) {
     const now = Date.now();
     const { rows, bad, file } = loadPromises(ROOT);
-    const wantDue = new URL(req.url, 'http://x').searchParams.get('due');
-    const list = wantDue ? duePromises(rows, now) : pendingPromises(rows, now);
+    const want = new URL(req.url, 'http://x').searchParams;
+    // `?all=1` 给观察窗用：pending/due 都看不见 asked 与 done，而「追问只问一次」要靠这两笔账判断。
+    const list = want.get('all')
+      ? rows
+      : want.get('due')
+        ? duePromises(rows, now)
+        : pendingPromises(rows, now);
     return send(200, { ok: true, all: rows.length, bad, ledger: path.relative(ROOT, file), list });
   }
   if (req.method === 'POST' && (req.url === '/promise-add' || req.url === '/promise-done')) {
