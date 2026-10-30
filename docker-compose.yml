@@ -273,8 +273,10 @@ services:
       # 这一行清空再 up -d app（见 docs/target-bot-brain.md 的降级路径）。
       BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
       BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
-      # 主动说话：一天最多几条（2–18 之间调）。0 = 关掉；`/mute` 也能关。
-      BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-10}
+      # 主动说话：一天最多几条。**默认必须留空**——填了 10 就是「永远 10 条」，
+      # 人格包 persona/pack.json 里的 proactive.perDay 永远轮不到（改动顺序见
+      # docs/bot-persona-memory-design.md §11.13）。这里显式设了才以 env 为准（0 = 紧急刹车）。
+      BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-}
       # M3.18 被戳：每一下都问大脑（自己说一句）；一串里超过 BOT_POKE_MAX 下就回「不理你了」
       # 并静默，BOT_POKE_WINDOW_SECONDS 后自动解除（也是「连续」的判定窗口）；正常聊过一句就全部清零。
       BOT_POKE_MAX: ${BOT_POKE_MAX:-5}

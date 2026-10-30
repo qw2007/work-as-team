@@ -4,9 +4,9 @@
 这里再发一遍就是同一条消息响两次。「追问」（答应过要告诉你结果）要先把「承诺」
 记下来才谈得上兑现，属于下一步——没有那本账就主动「想起来」，就是在编。
 
-纪律（阈值都在环境变量里，代码里不写死）：
-- `BOT_PROACTIVE_DAILY`（默认 10，2–18 之间调）：一天最多几条；
-- 22:00–08:00 不发（用北京时间判断，跟宿主时区无关）；
+纪律（阈值都在人格包 `persona/pack.json` 的 `proactive` 段，`BOT_PROACTIVE_DAILY` 显式设了就压过它）：
+- 一天最多几条（`perDay`，默认 10）；0 = 关掉；
+- 免打扰时段（`quietStart`/`quietEnd`，默认 22:00–08:00，北京时间，允许跨零点）；
 - 一条只为一件事：消息由大脑润色，但只许一句话，不许「顺便汇报一堆数字」；
 - `/mute` 之后一直闭嘴，直到 `/unmute`（复用二级口令那套解锁）。
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import bot_chat, bot_onebot, bot_segments, brain, db
@@ -34,10 +35,29 @@ CST = timezone(timedelta(hours=8))
 
 
 def daily_limit() -> int:
+    env = (os.environ.get("BOT_PROACTIVE_DAILY") or "").strip()
+    if env:
+        try:
+            return max(0, int(env))
+        except ValueError:
+            pass
     try:
-        return max(0, int(os.environ.get("BOT_PROACTIVE_DAILY") or DEFAULT_DAILY))
+        return max(0, int(_pack().get("perDay", DEFAULT_DAILY)))
     except (TypeError, ValueError):
         return DEFAULT_DAILY
+
+
+# 人格包里的主动开口数值（`persona/pack.json` 的 proactive 段）。缓存 5 分钟：
+# 一天最多几条、哪几个小时闭嘴是「她多黏人」，不属于运维，所以不进 env 默认值。
+_PACK = {"at": 0.0, "value": {}}
+
+
+def _pack() -> dict:
+    now = time.monotonic()
+    if now - _PACK["at"] > 300:
+        _PACK["at"] = now
+        _PACK["value"] = (brain.persona() or {}).get("proactive") or {}
+    return _PACK["value"]
 
 
 def muted() -> bool:
@@ -71,9 +91,19 @@ def set_muted(on: bool) -> bool:
 
 
 def quiet(now: datetime | None = None) -> bool:
-    """22:00–08:00 是睡觉时间（北京时间）。"""
+    """免打扰时段（默认 22:00–08:00，北京时间），数值来自人格包，允许跨零点。"""
+    pack = _pack()
+    try:
+        start = int(pack.get("quietStart", 22))
+        end = int(pack.get("quietEnd", 8))
+    except (TypeError, ValueError):
+        start, end = 22, 8
     hour = (now or datetime.now(CST)).astimezone(CST).hour
-    return hour >= 22 or hour < 8
+    if start > end:  # 跨零点，例如 22 → 8
+        return hour >= start or hour < end
+    if start == end:  # 首尾相同等于整天不说话；那种情况该把 perDay 设 0，这里按「不闭嘴」处理
+        return False
+    return start <= hour < end
 
 
 def _count_key(now: datetime | None = None) -> str:
@@ -108,10 +138,10 @@ def blocked(now: datetime | None = None) -> str:
     if muted():
         return "静音中（/unmute 打开）"
     if quiet(now):
-        return "22:00–08:00 不说"
+        return "免打扰时段不说"
     limit = daily_limit()
     if limit <= 0:
-        return "BOT_PROACTIVE_DAILY=0"
+        return "主动说话关着（perDay=0）"
     if said_today(now) >= limit:
         return f"今天说了 {said_today(now)} 条，到上限 {limit}"
     return ""

@@ -2081,8 +2081,29 @@ check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "没配就是默认 10
 os.environ["BOT_PROACTIVE_DAILY"] = "abc"
 check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "写错退回默认，别在监控线程里抛")
 os.environ["BOT_PROACTIVE_DAILY"] = "0"
-check("BOT_PROACTIVE_DAILY=0" in proactive.blocked(_pdt(2026, 10, 27, 12, 0, tzinfo=_cst)),
+check("perDay=0" in proactive.blocked(_pdt(2026, 10, 27, 12, 0, tzinfo=_cst)),
       "0 = 关掉，且说清是被谁关的")
+os.environ["BOT_PROACTIVE_DAILY"] = "10"
+
+# 人格包那条路：数值来自 `GET /persona`（`persona/pack.json` 的 proactive 段），缓存 5 分钟。
+# 这里换掉 brain.persona 假装包里有值——冒烟不该依赖正在跑的 brain 容器。
+_orig_persona = proactive.brain.persona
+try:
+    proactive.brain.persona = lambda timeout=None: {
+        "ok": True, "proactive": {"perDay": 6, "quietStart": 23, "quietEnd": 7}}
+    proactive._PACK["at"] = 0.0
+    os.environ.pop("BOT_PROACTIVE_DAILY", None)
+    check(proactive.daily_limit() == 6, "env 留空时读人格包的 perDay")
+    check(proactive.quiet(_pdt(2026, 10, 27, 22, 30, tzinfo=_cst)) is False,
+          "免打扰跟着包走：22:30 在 23–7 之外，不该闭嘴")
+    check(proactive.quiet(_pdt(2026, 10, 27, 23, 30, tzinfo=_cst)) is True, "23:30 该闭嘴")
+    os.environ["BOT_PROACTIVE_DAILY"] = "3"
+    check(proactive.daily_limit() == 3, "env 显式设了就压过包（紧急刹车还得听运维的）")
+    os.environ.pop("BOT_PROACTIVE_DAILY", None)
+finally:
+    proactive.brain.persona = _orig_persona
+    proactive._PACK["at"] = 0.0
+    proactive._PACK["value"] = {}
 os.environ["BOT_PROACTIVE_DAILY"] = "10"
 
 check(proactive.quiet(_pdt(2026, 10, 27, 22, 0, tzinfo=_cst)) is True, "22:00 起不说")
