@@ -20,6 +20,8 @@ from pathlib import Path
 
 BIND = os.environ.get("GSV_BIND", "172.18.0.1")
 PORT = int(os.environ.get("GSV_PORT", "7070"))
+# 共享 token：配了就要求 `X-Gsv-Token`。不配则保持老行为（本地调试用）。
+TOKEN = os.environ.get("GSV_TOKEN", "")
 PROFILE = os.environ.get("GSV_PROFILE", "/root/work-as-team/config/gsv-voice.json")
 MODELS = os.environ.get("GSV_MODELS", "/root/gsv/models")
 TIMEOUT_CHARS = 400
@@ -91,7 +93,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _allowed(self) -> bool:
+        """共享 token。配了 `GSV_TOKEN` 就要求带 `X-Gsv-Token`，没配则保持老行为。
+
+        为什么加：这个服务在 docker 网桥上，任何容器都能连——包括被攻破的 app。
+        它花的是 CPU 时间（1.64 秒/字），不该对整套栈免费开放。
+        """
+        if not TOKEN:
+            return True
+        return (self.headers.get("X-Gsv-Token") or "") == TOKEN
+
     def do_GET(self):
+        if not self._allowed():
+            return self._json(403, {"ok": False, "detail": "缺 X-Gsv-Token"})
         if self.path.split("?")[0] != "/health":
             return self._json(404, {"ok": False, "detail": "只有 /health 与 /tts"})
         cfg = profile()
@@ -101,6 +115,8 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def do_POST(self):
+        if not self._allowed():
+            return self._json(403, {"ok": False, "detail": "缺 X-Gsv-Token"})
         if self.path.split("?")[0] != "/tts":
             return self._json(404, {"ok": False, "detail": "只有 /health 与 /tts"})
         length = int(self.headers.get("Content-Length") or 0)

@@ -41,6 +41,19 @@ _model = None
 _model_lock = threading.Lock()  # 只保护「加载一次」这件事
 _run_lock = threading.Lock()  # onnxruntime 的 session 不是线程安全的，推理排队
 
+# 专有名词纠错表：SenseVoice 是通用中文模型，人名/术语最容易听错。
+# 2026-10-29 实测：它把「妲霏雨」听成「达菲语」。
+# 顺序有意义（长的先换），只做整词替换，不做模糊匹配——宁可漏改，别乱改。
+CORRECTIONS = (
+    ("达菲语", "妲霏雨"),
+    ("妲非雨", "妲霏雨"),
+    ("达霏雨", "妲霏雨"),
+    ("妲妃雨", "妲霏雨"),
+    ("打菲雨", "妲霏雨"),
+    ("签夏", "千夏"),
+    ("乾夏", "千夏"),
+)
+
 
 def _path(name: str) -> str:
     return os.path.join(MODEL_DIR, name)
@@ -95,7 +108,11 @@ def _load():
 
 
 def clean(text: str) -> str:
-    """去掉 SenseVoice 的 <|zh|><|HAPPY|><|Speech|><|woitn|> 这类标签。"""
+    """去掉 SenseVoice 的 <|zh|><|HAPPY|><|Speech|><|woitn|> 这类标签，再纠专有名词。
+
+    纠错放在这里（而不是给模型加热词）的理由：`funasr-onnx` 的 SenseVoice 接口
+    没有热词参数，而名字听错是「一错就显眼」的那类错——先按表修，成本为零。
+    """
     out = []
     i = 0
     while i < len(text):
@@ -106,7 +123,23 @@ def clean(text: str) -> str:
                 continue
         out.append(text[i])
         i += 1
-    return "".join(out).strip()
+    cleaned = "".join(out).strip()
+    for wrong, right in CORRECTIONS:
+        cleaned = cleaned.replace(wrong, right)
+    return cleaned
+
+
+def warmup() -> None:
+    """把模型先加载进内存。
+
+    `ensure_model()` 只保证文件在本地，`_load()` 才是那 17 秒（2026-10-28 实测
+    首条语音 16851ms）。启动时后台跑一次，第一条语音就不用等。
+    """
+    try:
+        _load()
+        log.info("STT 预热完成（模型已进内存）")
+    except Exception as exc:  # noqa: BLE001 —— 预热失败不该让服务起不来
+        log.warning("STT 预热失败（第一条语音会慢）：%s: %s", type(exc).__name__, exc)
 
 
 def ready() -> bool:

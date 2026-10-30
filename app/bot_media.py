@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -27,9 +28,18 @@ import time
 import urllib.error
 import urllib.request
 
+import redis
+
 from . import file_text
+from .config import get_settings
 
 log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没有 handler，info 会被吞
+
+# 同一句话的语音缓存：千夏音色 1.64 秒/字（2026-10-29 实测），
+# 「嗯」「我在」「好」这种短句会被反复说，缓存一次省一次合成。
+# 存的是**压好的 silk**（几 KB），不是 wav/mp3——缓存的是最终要发出去的字节。
+TTS_TTL = 7 * 24 * 3600
+_tts_client = None
 
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_FILE = file_text.MAX_FILE
@@ -461,6 +471,20 @@ def _encode(base: str, path: str, payload: dict) -> bytes:
     return base64.b64decode(str(data.get("silk") or ""))
 
 
+def _tts():
+    """懒建语音缓存用的 Redis 连接。连不上返回 None（缓存是可选加速，不是依赖）。"""
+    global _tts_client
+    if _tts_client is not None:
+        return _tts_client
+    try:
+        _tts_client = redis.Redis.from_url(
+            get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2)
+        _tts_client.ping()
+    except Exception:  # noqa: BLE001
+        _tts_client = None
+    return _tts_client
+
+
 def speak(text: str) -> bytes:
     """文字 → silk 字节。
 
@@ -476,15 +500,36 @@ def speak(text: str) -> bytes:
     base = _brain_base()
     if not base:
         raise RuntimeError("没配 BOT_BRAIN_URL")
-    if gsv.ready():
+    use_gsv = gsv.ready()
+    cache = _tts()
+    key = None
+    if cache is not None:
+        key = "wat:bot:tts:" + hashlib.sha1(
+            (("gsv|" if use_gsv else "edge|") + text).encode("utf-8")).hexdigest()
+        try:
+            hit = cache.get(key)
+        except Exception as exc:  # noqa: BLE001 —— 缓存坏了不能让语音发不出去
+            log.info("语音缓存读失败（照常合成）：%s: %s", type(exc).__name__, exc)
+            hit = None
+        if hit:
+            log.info("语音命中缓存：%d 字 → %d 字节", len(text), len(hit))
+            return hit
+    if use_gsv:
         try:
             wav = gsv.synth(text)
         except Exception as exc:
             log.info("千夏音色没合成出来，这条改成打字：%s: %s", type(exc).__name__, exc)
             raise
-        return _encode(base, "/encode-wav", {"wav": base64.b64encode(wav).decode("ascii")})
-    mp3 = tts.synth(text)
-    return _encode(base, "/encode", {"mp3": base64.b64encode(mp3).decode("ascii")})
+        silk = _encode(base, "/encode-wav", {"wav": base64.b64encode(wav).decode("ascii")})
+    else:
+        mp3 = tts.synth(text)
+        silk = _encode(base, "/encode", {"mp3": base64.b64encode(mp3).decode("ascii")})
+    if key and silk:
+        try:
+            cache.set(key, silk, ex=TTS_TTL)
+        except Exception as exc:  # noqa: BLE001
+            log.info("语音缓存写失败（不影响这条）：%s: %s", type(exc).__name__, exc)
+    return silk
 
 
 def decode_voice(blob: bytes) -> bytes:

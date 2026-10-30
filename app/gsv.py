@@ -22,6 +22,16 @@ def url() -> str:
     return (os.environ.get("GSV_URL") or "").rstrip("/")
 
 
+def _auth() -> dict:
+    """共享 token 头。服务端配了 `GSV_TOKEN` 就必须带，没配则什么都不加。
+
+    这条不是装饰：合成服务原本对**所有容器**开放、无认证，花的是 CPU 时间
+    （1.64 秒/字）。token 让「谁能白嫖算力」有个答案。
+    """
+    token = (os.environ.get("GSV_TOKEN") or "").strip()
+    return {"X-Gsv-Token": token} if token else {}
+
+
 def ready() -> bool:
     return bool(url())
 
@@ -66,7 +76,7 @@ def synth(text: str) -> bytes:
     body = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(
         base + "/tts", data=body,
-        headers={"Content-Type": "application/json"}, method="POST")
+        headers={"Content-Type": "application/json", **_auth()}, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout()) as response:
             wav = response.read()

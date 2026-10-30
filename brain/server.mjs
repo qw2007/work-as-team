@@ -110,6 +110,11 @@ function runDsh(task, sessionId, chat) {
     let firstTextMs = null;
     let rounds = 0;
     const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    // 审计：她这一轮用了哪些工具、成没成。
+    // 为什么要记：DSH 的会话文件只存 header（id/createdAt/cwd），事后查不到
+    // 「这句话她到底看了哪个文件」。journal 里补一段是最省事的证据链。
+    const toolCalls = [];
+    const byCall = new Map();
 
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
@@ -138,6 +143,14 @@ function runDsh(task, sessionId, chat) {
             usage.cacheReadTokens += ev.usage.cacheReadTokens || 0;
           }
           if (ev.type === 'text' && firstTextMs === null) firstTextMs = Date.now() - t0;
+          if (ev.type === 'tool_call') {
+            const item = { tool: String(ev.tool || '?'), args: briefArgs(ev.input), ok: null };
+            toolCalls.push(item);
+            if (ev.callId) byCall.set(ev.callId, item);
+          }
+          if (ev.type === 'tool_result' && ev.callId && byCall.has(ev.callId)) {
+            byCall.get(ev.callId).ok = !ev.status || ev.status === 'completed';
+          }
           if (ev.type === 'final' && typeof ev.text === 'string') reply = ev.text;
         } catch {
           /* 不是 JSON 就跳过：DSH 偶尔会往 stdout 混诊断行 */
@@ -168,6 +181,7 @@ function runDsh(task, sessionId, chat) {
           sessionId: session || sessionId || null,
           code,
           timing,
+          tools: toolCalls,
         });
       } else {
         reject(
@@ -186,12 +200,38 @@ function runDsh(task, sessionId, chat) {
   });
 }
 
-async function appendJournal(chat, said, reply) {
+// 一行的工具摘要。参数只留前 60 字——够认出「她查的是哪个文件」，
+// 又不至于把整份文件内容抄进 journal。
+function briefArgs(input) {
+  try {
+    const text = typeof input === 'string' ? input : JSON.stringify(input || {});
+    return text.replace(/\s+/g, ' ').slice(0, 60);
+  } catch {
+    return '';
+  }
+}
+
+// `bash(echo hi)→ok；read_file(/brain/x.py)→ok` 这种一行。
+// ok 为 null 表示「调了但没等到结果」（超时/进程被杀），这本身就是要留痕的事。
+function toolsLine(tools) {
+  if (!tools || !tools.length) return '';
+  const parts = tools.map((t) => {
+    const mark = t.ok === null ? '?' : t.ok ? 'ok' : '失败';
+    return `${t.tool}(${t.args || ''})→${mark}`;
+  });
+  const text = parts.join('；');
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+}
+
+async function appendJournal(chat, said, reply, tools) {
   const now = new Date();
   const stamp = now.toISOString().slice(0, 7); // YYYY-MM
+  const used = toolsLine(tools);
   const line =
     `- ${cst(now).slice(0, 16)} [${chat}] 用户：${said.replace(/\s+/g, ' ').slice(0, 120)}` +
-    ` ｜ 妲霏雨：${reply.replace(/\s+/g, ' ').slice(0, 120)}\n`;
+    ` ｜ 妲霏雨：${reply.replace(/\s+/g, ' ').slice(0, 120)}` +
+    (used ? ` ｜ 工具：${used}` : '') +
+    '\n';
   const file = path.join(ROOT, 'memory', 'journal', `${stamp}.md`);
   try {
     await mkdir(path.dirname(file), { recursive: true });
@@ -288,7 +328,7 @@ async function ask(chat, text) {
   const { text: said, notes } = takeAffinity(res.reply);
   res.reply = said;
   await settleFeel(chat, notes);
-  await appendJournal(chat, text, res.reply);
+  await appendJournal(chat, text, res.reply, res.tools);
   const t = res.timing || {};
   // 一行一处，方便 `docker compose logs brain | grep timing` 直接看分布。
   console.error(
@@ -639,6 +679,7 @@ const server = createServer(async (req, res) => {
         ms: Date.now() - t0,
         usage: out.usage,
         timing: out.timing,
+        tools: out.tools,
       };
     } catch (exc) {
       console.error('ask 失败：', exc.code || '', exc.message);
