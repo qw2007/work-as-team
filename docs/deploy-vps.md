@@ -519,15 +519,45 @@ docker compose up -d app
 **内存**：实测 `brain` 容器 RSS 只有 14 MB，`/home/omo/.dsh` 156 KB；`mem_limit: 1536m`
 是给「多轮 + 压缩」留的余量，别按它算容量。
 
-**记忆回传**：`memory/` 与 `persona/` 是运行时记忆（**不入库**，`.gitignore` 已盖），brain 在 VPS 上写的是工作树里的文件，所以「抓回来留一份」和「推回去恢复」都要能一对一执行。别再手工 `scp -r`（漏一半最难发现）：
+**记忆回传**：`brain/memory/` 与 `brain/persona/appraisal.md` 是运行时记忆（**不入库**，`.gitignore` 已盖），brain 在 VPS 上写的是工作树里的文件，所以「抓回来留一份」和「推回去恢复」都要能一对一执行。别再手工 `scp -r`（漏一半最难发现）：
 
 ```bash
 scripts/pull-brain-memory.sh                    # 抓一份快照到 _audit/memory/<YYYYmmdd-HHMM>/
 scripts/pull-brain-memory.sh --list             # 手上已有哪几份
-scripts/pull-brain-memory.sh --restore [目录]    # 推回去 + chown 10001 + 重启 brain
+scripts/pull-brain-memory.sh --restore [目录]    # 只推 memory/ + persona/appraisal*.md，再 chown + 重启
 ```
 
+**推回去只推运行时记忆，不推整个 `persona/`**：`persona/{voice,memory}.md`、`pack.json`、
+`people.seed.json` 是 git 跟踪的（人维护、要能 diff），拿一份旧快照盖回去等于用旧人格覆盖别人的新改动，
+还会在 VPS 上留下 `M` 漂移挡住下一次 `ff-merge`。2026-10-30 队列 3 演练时旧版脚本正是整目录推，
+当场撞出这个坑才发现。属主规则（脚本里写死了）：
+
+| 路径 | 属主 | 理由 |
+|---|---|---|
+| `brain/memory/**` | `10001:10001` | 她要往里写（含 `appraisal.learned.md`、`forgotten.md`） |
+| `brain/persona/appraisal.md` | `10001:10001` | 案例要追加（`.gitignore` 里） |
+| `brain/persona/{voice,memory}.md`、`pack.json`、`people.seed.json` | `root:root 0644` | 人维护，她只读 |
+
 为什么必须留这条后路：插件读不到 `facts.md`/`state.md`/`persona/appraisal.md` 时是**静默**跳过的（好感、人物档案、`last_seen` 全按「第一次见」算）。`/health` 的 `memory` 组件盯着这件事——缺文件就是 `degraded`，detail 里直接给 `--restore` 命令。`_audit/` 已 gitignore。
+
+**2026-10-30 演练记录（真删真恢复，不是「应该能行」）**：
+
+```
+mv brain/memory/facts.md /root/facts.hidden
+GET /memory      → {"ok":false,"missing":["memory/facts.md"],"expected_missing":[],…}
+app /health      → degraded ['memory']，detail 里带 --restore 与 chown 两句
+scripts/pull-brain-memory.sh --restore
+  重启完成
+  自检 GET /memory → {"ok":true,"missing":[],"expected_missing":[],…}
+  推回完成，自检通过
+md5 facts.md      330e1ed3926a5c9ed9b4f917be8d7066（与藏起来之前一致）
+属主              memory/** 与 persona/appraisal.md 10001；persona 里被 git 跟踪的四个文件 mtime 未变
+```
+
+脚本另外修了两件与 drill 同等重要的事：端口（22 已关，`ssh -p 2222` / `scp -P 2222` 要分开写）、
+`-F none`（本机 `~/.ssh/config` 的 ControlMaster 会让重复命令挂住）、以及**推完必须自检**
+`GET /memory`（不通过退出码 3）——「命令没报错」不等于「她真的读到了」。
+
 
 ### 13.1 每天 04:00 归纳（cron 与「up -d 不重载代码」）
 

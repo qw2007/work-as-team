@@ -1353,6 +1353,46 @@ G4 的判据（`docs/target-bot-companion.md` §4 G4-①）本来就是**分档*
 `scripts/timing-summary.sh --json`。**样本要攒**：现在真实流量一天只有十几条，`N≥5` 才下结论，
 所以 P95 的结论现在一律是「样本不足」——这是诚实，不是没做。
 
+### 记忆能真删真恢复：`--restore` 演练（队列 3，2026-10-30，`scripts/pull-brain-memory.sh`）
+
+脚本原来只在纸上写过，没被真跑过；演练一次就发现它**推多了**。两处硬伤，都修了：
+
+1. **端口**：22 在 2026-10-30 关掉了，sshd 只在 2222（见 [`ssh.md`](ssh.md)）。`ssh` 是小写 `-p`、
+   `scp` 是大写 `-P`，写成同一份参数表会在 `scp` 上把 `2222` 当源文件（报 `stat local "2222"`）。
+   另加 `-F none`：本机 `~/.ssh/config` 的 `ControlMaster` 会让一串命令挂住。
+2. **推回的范围是错的**：旧版整目录推 `memory/` + `persona/`，而 `persona/{voice,memory}.md`、
+   `pack.json`、`people.seed.json` **是 git 跟踪的**——一次旧快照恢复就会用旧人格覆盖别人的新提交，
+   还会在 VPS 上留下 `M` 漂移挡住下一次 `ff-merge`。现在只推 `memory/` 与
+   `persona/appraisal.md`（外加 `persona/appraisal.learned.md`，如果快照里有），其余一概不碰。
+
+演练记录（VPS 真删）：
+
+```
+mv brain/memory/facts.md /root/facts.hidden
+GET /memory  → {"ok":false,"missing":["memory/facts.md"],"expected_missing":[],"people":[…两份…]}
+app /health  → degraded ['memory']
+               detail「运行时记忆缺 memory/facts.md。git rm 会连磁盘一起删；
+                       恢复：`scripts/pull-brain-memory.sh --restore <快照>`」
+./scripts/pull-brain-memory.sh --restore
+  重启完成
+  自检 GET /memory → {"ok":true,"missing":[],"expected_missing":[],…}
+  推回完成，自检通过
+md5 facts.md → 330e1ed3926a5c9ed9b4f917be8d7066（藏之前一致）
+属主 → memory/** 与 persona/appraisal.md 是 10001；persona 里被 git 跟踪的四个文件 mtime 未变
+```
+
+「命令没报错」不等于「她真的读到了」，所以脚本推完必须自检 `GET /memory`，不过就退出码 3。
+属主规则也写进脚本与 [`deploy-vps.md`](deploy-vps.md) §13：`memory/**` 与 `persona/appraisal.md` 归
+`10001`，其余 `persona/*` 归 `root:root 0644`（她读得到、写不了）。
+
+**演练里撞到的另一件事**：VPS 上的 `brain/server.mjs` 有未提交改动（插件线加了 `GET /persona`，
+读 `pack.json` 的主动开口数值），但它**没在跑**——`GET /persona` 返回 404，说明容器加载的是老版本；
+而仓库里没有这段代码，下一次 ff-merge 就会被它挡住或在 `git checkout` 时丢掉。已把那份文件另存
+`/root/server.mjs.persona-patch` 并 `git checkout` 回 HEAD（我们自己的「VPS 不许手改」规矩），
+随后它又被插件线的安装脚本写了回来——**结论：这条改动应该走仓库提交，不该活在 VPS 工作树上**。
+顺带一个正面证据：漂移检测器自己把它逮住了——
+`2026-10-30T22:15:01+08:00 DRIFT 工作树有未提交改动： M brain/server.mjs`（队列 1 的检查在真事上生效了）。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |
