@@ -14,6 +14,9 @@ import path from 'node:path';
 export const LEDGER = path.join('memory', 'promises.jsonl');
 export const KINDS = new Set(['promise', 'followup']);
 export const DAILY_CAP = 3;
+// 追问按「一种 intent 一个上限」卡，不是跟承诺抢同一个 3 条：追问问的是「他有没有回我」，
+// 跟「我欠他一句结果」是两回事，混在一个额度里会让「今天问了三次」把承诺挤掉。
+export const FOLLOWUP_CAP = 5;
 export const MAX_MATTER = 200;
 const DEFAULT_TTL_H = 24;
 const DEFAULT_DUE_H = { promise: 2, followup: 3 };
@@ -85,8 +88,12 @@ export function add(root, { chat, kind = 'promise', matter, dueAt = '', ttlH, no
   const { rows, file } = load(root);
   const dup = pending(rows, now).find((r) => r.chat === who && r.matter === text);
   if (dup) return { row: dup, dup: true, file }; // 同一件事只记一条
-  const today = rows.filter((r) => r.chat === who && (ms(r.created_at) || 0) >= cstDayStart(now)).length;
-  if (today >= DAILY_CAP) throw new Error(`今天已经记了 ${today} 条，上限 ${DAILY_CAP}`);
+  const todayRows = rows.filter((r) => r.chat === who && (ms(r.created_at) || 0) >= cstDayStart(now));
+  const cap = kind === 'followup' ? FOLLOWUP_CAP : DAILY_CAP;
+  const used = todayRows.filter((r) => (r.kind || 'promise') === kind).length;
+  if (used >= cap) {
+    throw new Error(`今天已经记了 ${used} 条${kind === 'followup' ? '追问' : '承诺'}，上限 ${cap}`);
+  }
 
   const row = {
     id: randomUUID().slice(0, 8),
@@ -146,6 +153,14 @@ if (isMain) {
   markDone(root, ask.row.id);
   const asked = load(root).rows.find((r) => r.id === ask.row.id);
   assert.equal(asked.asked, 1, '追问只许一次：问过 asked=1 且 done');
+  // 追问走自己的额度（5 条），不跟承诺抢那 3 条。
+  for (let i = 1; i <= FOLLOWUP_CAP; i += 1) {
+    assert.equal(add(root, { chat: 'u5', kind: 'followup', matter: `追问 ${i}`, now }).row.kind, 'followup');
+  }
+  assert.throws(() => add(root, { chat: 'u5', kind: 'followup', matter: '第六条', now }), /上限 5/,
+    '追问一天最多 5 条');
+  assert.equal(add(root, { chat: 'u5', matter: '同一个人也能记承诺', now }).dup, false,
+    '追问额度用光不影响承诺额度');
   const old = add(root, { chat: 'u2', matter: '过期的', ttlH: 1, now: now - 5 * HOUR });
   assert.equal(pending(load(root).rows, now).some((r) => r.id === old.row.id), false, 'ttl 过了自动作废');
   console.log('promises.mjs 自检通过');
