@@ -103,6 +103,15 @@
    文件是宿主 root 的 0644、容器是 uid 10001 → `set_triggers()` 改成「临时文件 + `os.replace`」
    （只需目录可写），宿主 `chmod 777 config` 一次（目录权限不进 Git，merge 不会重置它）。
 
+11. **人格包 DIY（P6–P9，未开工）** —— 现在「她是谁」散在三处都换不了：`brain/AGENTS.md`
+    （人格与操作规程混在一起，122 行里真正是人格的约 20 行）、`src/*.js` 的 `const`（好感半衰期、
+    单次/日上限、等级阈值、用心概率、注入预算）、以及**工具 description 里的示例人名**（「王谦
+    喝咖啡只喝冰美式」——它进的是模型看到的工具说明，换人之后模型还在按王谦的例子理解 `subj`）。
+    做法与验收见插件仓库 `docs/bot-persona-memory-design.md` **§11**（12 项可 DIY 清单、traits 四个
+    倾向、AI 改裁判层的分级授权、favorites 改复数）。四步：P6 抽包（不改行为）→ P7 数值外置 →
+    P8 裁判层分级（`appraisal.learned.md` 归 AI、`appraisal.md` 归人）→ P9 名单 DIY。
+    另一条同时待做的：`app/proactive.py` 的 10 条/天与 22–08 免打扰写死在代码里，属于可 DIY 项之一。
+
 ## 边界（别越线）
 
 - 模型名只在 `config/litellm.yaml`；模板不许加阶段之外的节点。
