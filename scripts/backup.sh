@@ -33,7 +33,7 @@ chmod 600 "$DEST"/*-"$STAMP".*
 
 # 4) 只留最近 KEEP 份
 for pattern in 'wat-*.dump' 'config-*.tgz' 'workspaces-*.tgz'; do
-  ls -1t "$DEST"/$pattern 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+  # `|| true`：没有这个模式的文件时 `ls` 返回 2，而 set -e + pipefail 会让整次备份\n  # 在「清理」这一步以 2 收场——dump 明明已经成功，systemd 却报失败（2026-10-30 实测）。\n  ls -1t "$DEST"/$pattern 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f || true
 done
 
 echo "[backup] ok $(date -Is) -> $DEST (keep $KEEP)"
