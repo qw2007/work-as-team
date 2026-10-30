@@ -7,7 +7,11 @@
 # 依赖：/root/.ossutilconfig（由 setup-offsite.sh 生成）。凭据只落在服务器上。
 set -euo pipefail
 
-BUCKET="${BUCKET:?需要 BUCKET（oss:// 后面那段）}"
+BUCKET="${BUCKET:-}"
+if [ -z "$BUCKET" ]; then
+  echo "[offsite] 跳过：没配 BUCKET（本地备份照常）"
+  exit 0
+fi
 SRC="${SRC:-/root/backups}"
 KEEP_DAYS="${KEEP_DAYS:-30}"
 OSSUtil="${OSSUtil:-ossutil}"

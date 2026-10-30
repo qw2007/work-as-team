@@ -21,6 +21,20 @@ if ! command -v systemctl >/dev/null 2>&1; then
   exit 1
 fi
 
+# 异地那份要的 BUCKET 以前写在 cron 行首（`30 3 * * * root BUCKET=wat-backup …`），
+# systemd 没有那个位置，所以落到一个 EnvironmentFile 里；已存在就不覆盖（免得把
+# 换过的 bucket 改回去）。
+ENV_FILE="${ENV_FILE:-/etc/wat-backup.env}"
+if [ ! -f "$ENV_FILE" ]; then
+  cat >"$ENV_FILE" <<EOF
+# systemd 读它（wat-backup.service 的 EnvironmentFile）。
+# BUCKET 空着 = 只做本地备份、跳过异地，不会让整个作业失败。
+BUCKET=${BUCKET:-wat-backup}
+KEEP_DAYS=${KEEP_DAYS:-30}
+EOF
+  chmod 600 "$ENV_FILE"
+fi
+
 cat >"$UNIT_DIR/wat-backup.service" <<EOF
 [Unit]
 Description=Work as Team: 每日备份（pg_dump + 配置包）
@@ -30,9 +44,11 @@ Wants=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=$APP_DIR
+EnvironmentFile=-$ENV_FILE
 ExecStart=/usr/bin/env bash $APP_DIR/scripts/backup.sh
-# 异地副本是同一个作业的一部分：本地成功、异地失败也算这次没跑完
-ExecStart=/usr/bin/env bash $APP_DIR/scripts/offsite-backup.sh
+# 异地副本是同一个作业的一部分，但「没配 BUCKET」不该让本地备份显示失败：
+# 脚本自己在缺 BUCKET 时打成 skip 并返回 0（见 scripts/offsite-backup.sh）。
+ExecStart=-/usr/bin/env bash $APP_DIR/scripts/offsite-backup.sh
 TimeoutStartSec=1800
 EOF
 
