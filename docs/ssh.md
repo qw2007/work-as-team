@@ -61,3 +61,33 @@ ssh -i .ssh\vps3_ed25519 -F none -o StrictHostKeyChecking=accept-new `
 本机下载 `cloudflared` 被墙（`winget` 拉 GitHub 报 `InternetOpenUrl() failed 0x80072efd`），
 所以**暂时没有启用**。等能用上之后：启用 `ssh.example.com` 的 Access 应用 →
 验证客户端能连 → **再**删安全组那条 2222 规则。顺序不能反（2026-10-30 反了一次，靠 VNC 救回来）。
+
+## 6. `git push github` 报 `Permission denied (publickey)` 时怎么办
+
+先说结论：**这多半不是密钥没配好，而是 `ssh.github.com:443` 这个入口的一次抖动——重试一次就好。**
+
+本机的 GitHub 是这么走的（`~/.ssh/config`）：
+
+```
+Host github.com
+    HostName ssh.github.com
+    Port 443
+    User git
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+因为**本机直连 `github.com:443` 被墙**（`Failed to connect to github.com port 443`），
+所以只能借 `ssh.github.com:443` 这个 GitHub 官方提供的 SSH 备用入口，
+`git@github.com:owner/repo.git` 这种写法就是靠上面那段配置改道的。
+
+2026-10-30 的一次实测：同一分钟内 `git push github main` 三次里前两次
+`git@ssh.github.com: Permission denied (publickey).`，第三次成功（`1b8bdba..ce7dabf`）；
+期间 `git ls-remote github` 一直是好的、密钥指纹一直是 `SHA256:KpYyA9+sz6NfVvD8aP/qq8M34+6xRMQZTGL3xoxpTDk`。
+所以排查顺序是：
+
+1. `git ls-remote github | head -3` —— 能列出 ref 就说明**认证没问题**，问题在别处（网络抖动、偶发限流）；
+2. 直接重试 `git push github main`（必要时隔半分钟再试一次）；
+3. 仍失败再看 `ssh -v` 最后几行的 `Offering public key:`——指纹对不对；
+4. **不要换成 https**：`github.com:443` 在这台机器上连不上，换了只会从「偶发失败」变成「必然失败」。
+   （`gh` 是登录着的、`gh auth setup-git` 也把 https 的 credential helper 配好了，
+   但链路不通，配好也没用。）
