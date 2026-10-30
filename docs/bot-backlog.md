@@ -66,7 +66,11 @@
    用独立 `--dedup-key health/drift` 与 6 小时静默，免得常驻告警把真正的掉线淹掉；
    `.env`、`config/providers.env`、`rotate-keys.py`、`/root/gsv` 这些非跟踪文件不算违规。
    加它的理由很具体：今天两次 `merge --ff-only` 被 `scp` 覆盖过的文件挡住——挡住是好事，
-   **悄悄改了且没人知道**才是要防的。
+   **悄悄改了且没人知道**才是要防的。**一处诚实的局限**：VPS 上是靠 bundle 同步的，
+   `origin/main` 停在 `b9cfd20` 不再前进，所以「落后远端」那一半在 VPS 上永远不会触发；
+   它在会 `git fetch` 的机器（开发机、CI）上才有效。真机实测（2026-10-30）：
+   干净工作树不报、弄脏一个被跟踪文件就写 `DRIFT 工作树有未提交改动： M docs/handoff.md`
+   并落一条 dedup 后的告警（同一分钟内第二次只 `count +1`，不再叫人）。
    **不走 HTTP 端点、不另写一套投递**：`app/alerts.py` 直接调 `db.upsert_alert` + `notify.dispatch`，
    和监控线程同一个函数（面板第 ④ 页亮、QQ 收到私聊、静默窗口内重复的只 `count +1`）。
    用 `compose run` 而不是 `exec`，是为了 app 容器自己躺着时也能发——那正是最要紧的场景。
