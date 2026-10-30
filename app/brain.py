@@ -88,6 +88,44 @@ def persona(timeout: float | None = None) -> dict:
         return {}
 
 
+def promises(due: bool = True, timeout: float | None = None) -> list[dict]:
+    """到点的承诺/追问（`GET /promises?due=1`）。读不到返回 []。
+
+    为什么失败不算故障：到点没兑现只是「少说一句」，把主动说话那一轮弄崩才是故障。
+    """
+    base = url()
+    if not base:
+        return []
+    path = "/promises?due=1" if due else "/promises"
+    try:
+        with urllib.request.urlopen(base + path, timeout=timeout or 5) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001
+        return []
+    rows = data.get("list") if isinstance(data, dict) else None
+    return [r for r in (rows or []) if isinstance(r, dict)]
+
+
+def promise_done(pid: str, timeout: float | None = None) -> bool:
+    """标记一条已兑现（`POST /promise-done`）。返回改成功了没有。"""
+    base = url()
+    if not base or not str(pid or "").strip():
+        return False
+    body = json.dumps({"id": str(pid)}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        base + "/promise-done",
+        data=body,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or 5) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(data.get("ok"))
+
+
 def state() -> dict:
     """给 /api/monitor 用：大脑接没接、超时多少。不探活（探活会把 3 秒冷启动摊到页面上）。"""
     base = url()
