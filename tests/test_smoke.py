@@ -3443,8 +3443,9 @@ finally:
 print("ok  memory      运行时记忆缺文件要变成 degraded，别静默当成第一次见")
 
 
-# ---- 人格抽包（P6，2026-10-30）：AGENTS.md 只留指针，正文在 persona/ 下
-# 这一类错不报错：指针写错路径，模型读到空人格，照常回话，只是不是她。
+# ---- 人格抽包（P6，2026-10-30）：AGENTS.md 只留指针，正文在 persona/ 下；
+# 清单（required/expected）与每轮开场指令同源于 brain/persona-wiring.mjs——一次定义、三处消费。
+# 这一类错不报错：指针写歪、清单和开场指令各写一份，模型读到空人格照常回话，只是不是她。
 # 只在仓库检出里跑（app 镜像不带 brain/，容器里跳过并说明，别假装测过）。
 _p6_brain = Path(__file__).resolve().parents[1] / "brain"
 if _p6_brain.is_dir():
@@ -3454,23 +3455,35 @@ if _p6_brain.is_dir():
     for _rel in _p6_refs:
         check((_p6_brain / _rel).is_file(),
               f"AGENTS.md 引用的 {_rel} 必须真实存在——悬空指针等于人格静默丢失")
-    _p6_srv = (_p6_brain / "server.mjs").read_text(encoding="utf-8")
-    _p6_m = re.search(r"const MEMORY_REQUIRED = \[(.*?)\];", _p6_srv, re.S)
-    check(_p6_m is not None, "brain/server.mjs 里能读到 MEMORY_REQUIRED（手写清单，改路径不会告诉你）")
-    _p6_listed = re.findall(r"'([^']+\.md)'", _p6_m.group(1)) if _p6_m else []
-    check({"persona/voice.md", "persona/memory.md"} <= set(_p6_listed),
-          "P6 拆出来的两份人格文件要进 MEMORY_REQUIRED，缺了要在 /memory 与 /health 里喊出来")
-    for _rel in _p6_listed:
-        # memory/*.md 是运行时数据（.gitignore 忽略、靠 pull-brain-memory.sh 恢复），
-        # 这里只断言它的路径没写到 brain 外面；persona/*.md 入库了，必须真在。
+
+    _p6_wire = (_p6_brain / "persona-wiring.mjs").read_text(encoding="utf-8")
+    _p6_rows = re.findall(r"rel:\s*'([^']+)',\s*level:\s*'(required|expected)'", _p6_wire)
+    check(len(_p6_rows) >= 5, "persona-wiring.mjs 那张表要能被读出来（rel + level 成对出现）")
+    _p6_lv = dict(_p6_rows)
+    check(_p6_lv.get("persona/voice.md") == "required", "voice.md 缺了她在说别人的话，必须 required")
+    check(_p6_lv.get("persona/appraisal.md") == "required",
+          "appraisal.md 缺了好感裁判整段失效（静默变成没有好恶的人，比缺 voice 更难发现），必须 required")
+    check(_p6_lv.get("persona/memory.md") == "expected",
+          "memory.md 缺了只该降级（她退回自己 edit 记忆文件），别拿去把 /health 报红")
+    check(_p6_lv.get("memory/state.md") == "required" and _p6_lv.get("memory/facts.md") == "required",
+          "state.md / facts.md 缺了就是「第一次见」，必须 required")
+    for _rel in _p6_refs:
+        # 反向漂移：AGENTS.md 里点名的人格文件，必须也在这张表里，否则「说明」和「清单」会分叉。
+        check(_rel in _p6_lv, f"AGENTS.md 提到的 {_rel} 要进 persona-wiring 的表")
+    for _rel, _lvl in _p6_rows:
         if _rel.startswith("memory/"):
-            check((_p6_brain / _rel).parent.name == "memory",
-                  f"MEMORY_REQUIRED 里的 {_rel} 路径形状不对")
-            continue
-        check((_p6_brain / _rel).is_file(), f"MEMORY_REQUIRED 里的 {_rel} 必须真实存在")
-    check("persona/voice.md" in _p6_agents and "persona/memory.md" in _p6_agents,
-          "AGENTS.md 的入口表要把两份人格文件都指向")
-    print("ok  persona     AGENTS.md 的 persona 指针与 MEMORY_REQUIRED 清单都指向真文件")
+            continue  # 运行时数据：（.gitignore 忽略、靠 pull-brain-memory.sh 恢复），检出里可能没有
+        check((_p6_brain / _rel).is_file(), f"表里的 {_rel}（{_lvl}）必须真实存在")
+
+    _p6_srv = (_p6_brain / "server.mjs").read_text(encoding="utf-8")
+    check("from './persona-wiring.mjs'" in _p6_srv, "server.mjs 的清单要从 persona-wiring.mjs 取")
+    check("const MEMORY_REQUIRED" not in _p6_srv,
+          "server.mjs 里不许再有手写的 MEMORY_REQUIRED——那份清单就是漂移的源头")
+    check("promptLine(" in _p6_srv, "每轮开场指令要由 promptLine() 生成")
+    check("brain/persona/" not in _p6_srv,
+          "server.mjs 里不许手写 brain/persona/ 路径（开场指令的路径只能从表里来）")
+    check("f.inPrompt" in _p6_wire, "promptLine 要按表里的 inPrompt 过滤，不许另写一份清单")
+    print("ok  persona     AGENTS.md 指针、persona-wiring 的单表与开场指令同源，都指向真文件")
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")
 print()
