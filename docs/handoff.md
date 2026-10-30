@@ -36,7 +36,7 @@
 | 最近一轮（F 部分） | 任务页「用这份简报重开」（`#46 → #82` 实测，简报带过去、不复活旧任务）；≤520px 触屏密度（按钮 44px、390px 无横向溢出）。**真机截图待用户** |
 | 最近一轮（D19） | 2026-10-27：Q8 评审可换「卡尺」（`stage.review:`），kaggle 三阶段挂专用评审（只判编造读数/假称已验证/结论矛盾/看榜/核心主张不可检查）。任务 #63 连撞 Q6 的 Low 级 B101 `assert` 三连败即停（$0.019）→ Q6 改 `-ll` 只报中危以上；**#82 一路到 done（$0.0412），真实 CV 0.8294，真提交 ref 57703863，LB 0.76555**。`DAILY_SUBMIT_MAX` 临时从 1 调到 3（当天已有 1 条真提交） |
 | 最近一轮（B / 迁移 / M3.20） | 2026-10-29：三把密钥都轮换过并实测（`WEB_PASSWORD` 新 200/旧 401；`BOT_TOKEN` 新签名 200 `handled:true`、错误 401，代价是 NapCat 必须重扫）；`db/init` 拆成 `001`（台账）+ `002`（对象）＋启动自愈（空白库也能拉起来），升级演练四步全绿；VPS 配只读 deploy key 后可直接 `git fetch`；手机真机复核修了四个窄屏问题（导航单行、审批表只留任务/决定、急停按钮吸底）；另有并行会话的语音链路（收/发语音，TTS 35s→2s） |
-| 最近一轮（P6 人格抽包） | 2026-10-30：rain/AGENTS.md 从 207 行抽走两段真人格（「说话方式」「主动说话」→ rain/persona/voice.md；「记忆契约＋写记忆规矩＋/digest 整编」→ rain/persona/memory.md），AGENTS.md 只剩入口表与红线（164 行，其余能力说明一段没动）。加载器 rain/server.mjs 的必读清单与 MEMORY_REQUIRED 都加了这两份（缺了不崩，但要同时出现在启动日志、journal、/memory、/health 四处）。归属规矩（写进这里就是为了不用再问人）：**AGENTS.md 的入口表与红线归面板线，persona/*.md 归人格线** |
+| 最近一轮（P6 人格抽包） | 2026-10-30：brain/AGENTS.md 从 207 行抽走两段真人格（「说话方式」「主动说话」→ brain/persona/voice.md；「记忆契约＋写记忆规矩＋/digest 整编」→ brain/persona/memory.md），AGENTS.md 只剩入口表与红线（164 行，其余能力说明一段没动）。加载器 brain/server.mjs 的必读清单与 MEMORY_REQUIRED 都加了这两份（缺了不崩，但要同时出现在启动日志、journal、/memory、/health 四处）。归属规矩（写进这里就是为了不用再问人）：**AGENTS.md 的入口表与红线归面板线，persona/*.md 归人格线** |
 
 ### 提交对照
 
@@ -477,8 +477,8 @@ compaction replay，**会话级粘住**，只有新会话能解除）。
 事实清单（都可复核）：
 
 - 域名 example.com，NS 已改到 CF（diva/simon.ns.cloudflare.com）；站点 panel.example.com。
-- Team domain：example-team.cloudflareaccess.com；tunnel 名 wat，id 72e0a31-179a-4a2f-aa82-d30227318422。
-- cloudflared 2026.10.3，systemd ctive (running)，ingress 在 /etc/cloudflared/config.yml（service: http://127.0.0.1:8010）。
+- Team domain：example-team.cloudflareaccess.com；tunnel 名 wat，id f72e0a31-179a-4a2f-aa82-d30227318422。
+- cloudflared 2026.10.3，systemd active (running)，ingress 在 /etc/cloudflared/config.yml（service: http://127.0.0.1:8010）。
 - .env 里的 CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD / SECRET_KEY / WEB_USER / WEB_ACTOR / WEB_PASSWORD 只在服务器上，没进仓库。
 
 验收（对着 docs/checklist-m1.md F1–F6 走）：
@@ -487,7 +487,7 @@ compaction replay，**会话级粘住**，只有新会话能解除）。
 | --- | --- |
 | F1 未登录被 Access 拦 | 无痕窗口打开域名 → 跳 <team>.cloudflareaccess.com 登录页 |
 | F2 登录后进站 | 登录后回到面板，**没有再弹应用自己的 /login**（Access 头优先于口令门） |
-| F3 身份进账本 | decisions #44：kind=resume、ctor=owner@example.com、
+| F3 身份进账本 | decisions #44：kind=resume、actor=owner@example.com、
 eason=恢复 task 5 |
 | F4 源站不对公网开放 | 本机 Test-NetConnection 121.196.169.10:8010 = False（超时） |
 | F5 只认签名头 | 本地真 RSA 验签冒烟：坏 aud / 过期 / 伪造 / 缺 JWT 全部拒（	ests/test_smoke.py 第 22 节） |
@@ -496,7 +496,7 @@ eason=恢复 task 5 |
 踩到的三个坑（修法都已落地）：
 
 1. **Access 认的是「登录时输入的邮箱」**，不是 CF 控制台账号邮箱。用 GitHub 登录 CF 的人，Sign in with Cloudflare 返回的是 CF 账号邮箱（owner@example.com），策略只放 outlook 地址就会 That account does not have access.——策略里两个邮箱都放，或改用 One-time PIN。
-2. **cryptography 缺依赖**：CF_ACCESS_AUD 填了后验签报 ModuleNotFoundError，被同一层 xcept 吞掉，表现是「Access 登录成功又弹回 /login」。已补依赖并加真 RSA 冒烟（dc13005）。
+2. **cryptography 缺依赖**：CF_ACCESS_AUD 填了后验签报 ModuleNotFoundError，被同一层 except 吞掉，表现是「Access 登录成功又弹回 /login」。已补依赖并加真 RSA 冒烟（dc13005）。
 3. **文档自坑**：F3 的验收 SQL 写的 decisions.note 不存在，实际列名是 
 eason；已在清单里改掉。
 
@@ -1090,7 +1090,7 @@ TTL 只 10 分钟：挡的是重发，不是「他过一会儿又说了一遍同
 **要解决的事**：问她「我们这个项目怎么部署的 / app 内存多少 / 六个阶段叫什么」，她以前只能靠记忆和猜。
 现在给了她三个东西：
 
-1. **rain/knowledge/**（进仓库、跟代码一起 review）：index.md 导航 + wat-project.md（项目是什么、六个阶段、
+1. **brain/knowledge/**（进仓库、跟代码一起 review）：index.md 导航 + wat-project.md（项目是什么、六个阶段、
    谁是谁）、ops.md（机器、容器表、常用命令、八个真踩过的坑）、qq-bot.md（她自己这套链路、命令、边界）。
    每份都标了来源与整理日期；和 /docs/ 冲突时**以 /docs/ 为准**。
 2. **./docs:/docs:ro 只读挂载**：她要能真读文档，否则「知道看文档」只是一句口号。**只挂 docs/，不挂仓库根——
