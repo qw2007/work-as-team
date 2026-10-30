@@ -3580,6 +3580,16 @@ if _p6_brain.is_dir():
         check(_route in _p6_srv, f"server.mjs 要接 {_route}")
     check("from './promises.mjs'" in _p6_srv, "server.mjs 的账本要用 promises.mjs，不许就地写 JSON")
     print("ok  promises   承诺账本：一张账本文件、三个端点、去重与按 kind 分开的每日上限都在写入处")
+
+    # 换窗（插件侧 patch，2026-10-31）：标记的格式只在插件 src/rotate.js 里定义，server 只调它的函数。
+    # 这四处掉了都会「静默失效」：删 key 被同一轮的写回覆盖、或标记格式两边各写一份。
+    check("getRotateModule(" in _p6_srv, "server.mjs 要在写回 session 之前消费换窗标记")
+    check("readMarker(" in _p6_srv and "clearMarker(" in _p6_srv,
+          "标记的读写要走插件 rotate.js 的 readMarker/clearMarker，server 不自己解析 JSON")
+    check("delete sessions[chat]" in _p6_srv,
+          "换窗必须删映射再写回——只标记不删就等于没换")
+    check("[rotate] digest 之后轮换" in _p6_srv, "digest 成功后要自动轮换（记忆已落盘才敢丢上下文）")
+    print("ok  rotate     换窗：标记在写回前消费、删映射、digest 成功后自动轮换")
     print("ok  persona     AGENTS.md 指针、persona-wiring 的单表与开场指令同源，都指向真文件")
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")
