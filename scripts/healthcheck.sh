@@ -24,13 +24,17 @@ mkdir -p "$(dirname "$LOG")"
 # 两套投递最后一定长出两种行为，而出事的时候没人分得清哪套在说真话。
 # 第 3、4 个参数给「和健康无关、但不能天天喊」的检查用（例如仓库漂移）：
 # 独立的 dedup_key + 更长的静默期，免得一个常驻的告警把真正的掉线淹掉。
+#
+# `</dev/null` 不是装饰：`docker compose run` 会读 stdin，而本脚本常被
+# `... | ssh host 'bash -s'` 这样喂进去——没有它，compose 会把后面还没执行的
+# 脚本内容当输入吃掉，脚本跑到一半就静默结束（2026-10-30 实测踩到）。
 notify_alert() {
     local severity="$1" detail="$2" dedup="${3:-}" silence="${4:-$SILENCE}" extra=()
     [ -n "$dedup" ] && extra+=(--dedup-key "$dedup")
     [ "${HEALTH_ALERT_DRY:-0}" = "1" ] && extra+=(--dry-run)
     ( cd "$REPO" && timeout 60 docker compose run --rm -T --no-deps app \
         python -m app.alerts --kind health --severity "$severity" \
-        --detail "$detail" --silence "$silence" ${extra[@]+"${extra[@]}"} ) >>"$LOG" 2>&1 \
+        --detail "$detail" --silence "$silence" ${extra[@]+"${extra[@]}"} </dev/null ) >>"$LOG" 2>&1 \
         || echo "$(date -Is) ALERT-FAILED 告警没送出去：$detail" >>"$LOG"
 }
 
