@@ -2140,8 +2140,10 @@ if bot_chat._client() is not None:
     _tasks = [{"id": 901, "title": "冒烟任务", "status": "done", "spent_usd": 0.0,
                "updated_at": "2026-10-27T12:00:00"}]
     _orig_recent, _orig_announce = proactive.db.recent_tasks, proactive.announce
+    _orig_promises = proactive.brain.promises
     _said = []
     try:
+        proactive.brain.promises = lambda due=True, timeout=None: []  # 别让真账本插进任务那条测试
         _client.delete(proactive.SEEN_TASK_KEY)
         proactive.db.recent_tasks = lambda limit=10: list(_tasks)
         proactive.announce = lambda kind, task: _said.append((kind, task["id"])) or {"sent": True}
@@ -2159,10 +2161,52 @@ if bot_chat._client() is not None:
     finally:
         proactive.db.recent_tasks = _orig_recent
         proactive.announce = _orig_announce
+        proactive.brain.promises = _orig_promises
         if _old_seen is None:
             _client.delete(proactive.SEEN_TASK_KEY)
         else:
             _client.set(proactive.SEEN_TASK_KEY, _old_seen)
+
+    # 第二档来源：到点的承诺与追问。闸共用，发出去就标记 done，同一条 10 分钟内不重发。
+    _orig_pr, _orig_done = proactive.brain.promises, proactive.brain.promise_done
+    _orig_send, _orig_bump, _orig_blocked = proactive.bot_onebot.send, proactive._bump, proactive.blocked
+    _sent, _done = [], []
+    _old_seen2 = _client.get(proactive.SEEN_TASK_KEY)
+    try:
+        # 水位推高到不可能有「没说过」的任务：这一节只考承诺那一档，别被真任务搅进来。
+        _client.set(proactive.SEEN_TASK_KEY, 10 ** 9)
+        proactive.blocked = lambda now=None: ""  # 冒烟可能在夜里跑，免打扰时段不该让这节变红
+        proactive._bump = lambda now=None: None  # 别把今天真人的条数顶掉
+        proactive.brain.promises = lambda due=True, timeout=None: [
+            {"id": "p1", "chat": "100000000", "kind": "promise", "matter": "备份跑完没"},
+            {"id": "g1", "chat": "group:999888777", "kind": "followup", "matter": "方案定没定"},
+        ]
+        proactive.brain.promise_done = lambda pid, timeout=None: _done.append(pid) or True
+        proactive.bot_onebot.send = lambda url, token, ev, text: _sent.append((ev, text))
+        _t = proactive.tick()
+        check(_t["promised"] == 2 and [e["qq"] for e, _ in _sent] == ["100000000", ""],
+              "到点的承诺发私聊、追问按 chat 原样投递")
+        check([e.get("group") for e, _ in _sent] == ["", "999888777"],
+              "group:<gid> 要拆成群号，别把前缀当 QQ 号发")
+        check(_done == ["p1", "g1"], "发出去就标记 done（追问也只问一次）")
+        _again = proactive.speak_promise({"id": "p1", "chat": "100000000",
+                                          "kind": "promise", "matter": "备份跑完没"})
+        check(_again["sent"] is False and "刚发过" in _again["detail"],
+              "同一条十分钟内不重发（发出去与标记之间挂掉也不会响两遍）")
+        proactive.brain.promises = lambda due=True, timeout=None: []  # 静音那档不该再发
+        proactive.blocked = lambda now=None: "静音中（/unmute 打开）"
+        proactive.brain.promises = lambda due=True, timeout=None: [
+            {"id": "p2", "chat": "100000000", "kind": "promise", "matter": "另一件"}]
+        check(proactive.tick()["promised"] == 0 and len(_sent) == 2,
+              "静音时一条都不发——闸是共用的，不是承诺单独一套")
+    finally:
+        proactive.brain.promises, proactive.brain.promise_done = _orig_pr, _orig_done
+        proactive.bot_onebot.send, proactive._bump, proactive.blocked = _orig_send, _orig_bump, _orig_blocked
+        _client.delete(proactive.PROMISE_CLAIM + "p1")
+        if _old_seen2 is None:
+            _client.delete(proactive.SEEN_TASK_KEY)
+        else:
+            _client.set(proactive.SEEN_TASK_KEY, _old_seen2)
     os.environ.pop("NAPCAT_API_URL", None)
 
 for _k, _v in _saved_pro.items():
@@ -2173,7 +2217,7 @@ for _k, _v in _saved_pro.items():
 proactive.brain.persona = _persona_real
 proactive._PACK["at"] = 0.0
 proactive._PACK["value"] = {}
-print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务")
+print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务、到点的承诺与追问")
 
 
 # ---------------------------------------------------------------- 消息段（M3.16）

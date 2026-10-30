@@ -110,6 +110,8 @@ export function markDone(root, id, now = Date.now()) {
   if (!row.done) {
     row.done = true;
     row.done_at = new Date(now).toISOString();
+    // 追问只许一次：问过就算 done。`asked` 只是观察窗的读数，不参与任何判定。
+    if (row.kind === 'followup') row.asked = (Number(row.asked) || 0) + 1;
     rewrite(file, rows);
   }
   return { ok: true, row, file };
@@ -139,6 +141,11 @@ if (isMain) {
   assert.throws(() => add(root, { chat: 'u1', kind: 'nonsense', matter: 'x' }), /kind/);
   assert.equal(markDone(root, row.id).ok, true);
   assert.equal(pending(load(root).rows, now).length, 2, 'done 的不再算待办');
+  const ask = add(root, { chat: 'u3', kind: 'followup', matter: '问一下他那个方案定没定', now });
+  assert.equal(ask.row.kind, 'followup');
+  markDone(root, ask.row.id);
+  const asked = load(root).rows.find((r) => r.id === ask.row.id);
+  assert.equal(asked.asked, 1, '追问只许一次：问过 asked=1 且 done');
   const old = add(root, { chat: 'u2', matter: '过期的', ttlH: 1, now: now - 5 * HOUR });
   assert.equal(pending(load(root).rows, now).some((r) => r.id === old.row.id), false, 'ttl 过了自动作废');
   console.log('promises.mjs 自检通过');

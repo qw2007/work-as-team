@@ -1,8 +1,13 @@
 """主动说话：只在真有内容时说，一天说得完，夜里闭嘴。
 
-**为什么只做「任务落地」这一类**：告警那条已经由 `notify.dispatch()` 推到 QQ 了，
-这里再发一遍就是同一条消息响两次。「追问」（答应过要告诉你结果）要先把「承诺」
-记下来才谈得上兑现，属于下一步——没有那本账就主动「想起来」，就是在编。
+两类来源，**共用同一套闸**（每天条数、免打扰时段、`/mute`）：
+- 任务落地：`db.recent_tasks()` 里刚变成 done/failed 的那些；
+- 到点的承诺：`brain` 那本 `memory/promises.jsonl` 里 `due_at` 过了的（`GET /promises?due=1`），
+  兑现完 `POST /promise-done` 标记——追问也只问一次。
+
+**为什么兑现必须在 app**：插件只在一次 `/ask` 里活着，没有时钟；账本本身在 brain。
+**为什么到点作废不算「他没回答」**：判断「用户这句算不算回答」是语义判断，必错，所以只认
+`ttl_h` 超时与 `done` 标记（见 `docs/bot-backlog.md` 第 14 条）。
 
 纪律（阈值都在人格包 `persona/pack.json` 的 `proactive` 段，`BOT_PROACTIVE_DAILY` 显式设了就压过它）：
 - 一天最多几条（`perDay`，默认 10）；0 = 关掉；
@@ -206,6 +211,100 @@ def announce(kind: str, task: dict) -> dict:
     return {"sent": True, "detail": via, "text": text}
 
 
+# ---- 到点的承诺与追问（账本在 brain 的 `memory/promises.jsonl`） -------------
+
+PROMISE_CLAIM = "wat:bot:promise:"
+PROMISE_PER_TICK = 2
+
+
+def _ev(chat: str) -> dict:
+    """账本里的 chat 换成发送目标。插件已剥掉 `private:`/`proactive:` 前缀，群是 `group:<gid>`。"""
+    raw = (chat or "").strip()
+    if raw.startswith("group:"):
+        return {"kind": "group", "qq": "", "group": raw[len("group:") :]}
+    return {"kind": "private", "qq": raw, "group": ""}
+
+
+def _claim(pid: str) -> bool:
+    """发之前占座：占不到说明刚发过。进程在「发出去」与「标记 done」之间挂掉也不会重发。"""
+    client = bot_chat._client()
+    if client is None:
+        return True
+    try:
+        return bool(client.set(PROMISE_CLAIM + pid, "1", nx=True, ex=600))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _release(pid: str) -> None:
+    client = bot_chat._client()
+    if client is None:
+        return
+    try:
+        client.delete(PROMISE_CLAIM + pid)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _promise_prompt(row: dict) -> str:
+    what = (
+        "这是个**追问**：你之前说要问他这件事，现在该问了。"
+        if row.get("kind") == "followup"
+        else "这是个**承诺**：你之前答应过给他一个结果，现在到点了。"
+    )
+    return (
+        "（这不是对方发来的消息，是系统事件；别回答它，直接说你要发给他的那句。）\n"
+        f"{what}\n那件事：{str(row.get('matter') or '')[:200]}\n"
+        "用一两句话直接说；事实拿不准就说「我还没查到」，不要编。不想说就只回一个「。」。"
+    )
+
+
+def speak_promise(row: dict) -> dict:
+    """兑现一条：到点说一句，然后标记 done。返回 {sent, detail, text}。"""
+    pid = str(row.get("id") or "").strip()
+    chat = str(row.get("chat") or "").strip()
+    if not pid or not chat:
+        return {"sent": False, "detail": "这条没有 id 或 chat"}
+    why = blocked()
+    if why:
+        return {"sent": False, "detail": why}
+    if not _claim(pid):
+        return {"sent": False, "detail": "这条刚发过"}
+
+    text = ""
+    via = "plain"
+    if brain.ready():
+        try:
+            out = brain.ask(f"proactive:{chat}", _promise_prompt(row))
+            text = bot_segments.strip(out.get("reply") or "")
+            via = "brain"
+        except Exception as exc:  # noqa: BLE001
+            log.warning("承诺没润色出来，退回原话：%s: %s", type(exc).__name__, exc)
+    if text == "。":
+        # 她觉得没什么好说的：也算处理过，别下一轮再问一遍。
+        brain.promise_done(pid)
+        return {"sent": False, "detail": "大脑觉得没什么好说的"}
+    if not text:
+        via = "plain"
+        text = f"你让我留意的这件事——{str(row.get('matter') or '')[:200]}"
+
+    ev = _ev(chat)
+    try:
+        bot_onebot.send(
+            os.environ.get("NAPCAT_API_URL", ""),
+            os.environ.get("NAPCAT_TOKEN", ""),
+            ev,
+            text[: bot_onebot.TEXT_LIMIT] if hasattr(bot_onebot, "TEXT_LIMIT") else text,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _release(pid)  # 没发出去就放掉座位，下一轮还能重试
+        return {"sent": False, "detail": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+    _bump()
+    brain.promise_done(pid)  # 兑现；追问也 done —— 只问一次
+    return {"sent": True, "detail": via, "text": text}
+
+
 def _mark(key: str, value: int) -> None:
     client = bot_chat._client()
     if client is None:
@@ -253,7 +352,26 @@ def tick() -> dict:
         detail = got.get("detail", "")
         if got.get("sent"):
             spoken += 1
-    return {"ok": True, "seen": len(fresh), "sent": spoken, "detail": detail}
+
+    # 第二档来源：到点的承诺与追问。共用同一套闸（条数/免打扰/静音），不另开限流。
+    due_rows = brain.promises()
+    promised = 0
+    for row in due_rows[:PROMISE_PER_TICK]:
+        got = speak_promise(row)
+        if got.get("sent"):
+            promised += 1
+            continue
+        detail = got.get("detail", detail)
+        break  # 静音 / 免打扰 / 到上限：这一轮一条都别再说
+
+    return {
+        "ok": True,
+        "seen": len(fresh),
+        "sent": spoken,
+        "detail": detail,
+        "promises": len(due_rows),
+        "promised": promised,
+    }
 
 
 __all__ = [
@@ -264,5 +382,6 @@ __all__ = [
     "quiet",
     "said_today",
     "set_muted",
+    "speak_promise",
     "tick",
 ]
