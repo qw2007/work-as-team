@@ -24,8 +24,8 @@
 | `redis` | 限速、去重、静默、额度计数 | 6379 | `mem_limit: 192m`，**`--save ""` 不持久化**，重启就清 |
 | `napcat` | QQ 协议端 | 3000（只绑回环）、6099（WebUI，只绑回环） | `mem_limit: 768m`，整机重启必掉登录态 |
 | `brain` | 我（DSH headless + 记忆 + 工具） | 8080；宿主 127.0.0.1:8088 | `mem_limit: 1536m`；三个插件（crop-zoom / memory-persona / web-search-pro） |
-| `stt` | SenseVoice 语音转文字 | 8070 | `mem_limit: 1024m`，模型 231 MB 在 `stt-models` 卷；懒加载 |
-| 宿主 systemd | `wat-gsv.service`：千夏音色 TTS | 172.18.0.1:7070 | 跑在 `/root/gsv/venv`，不在 compose 里 |
+| `stt` | SenseVoice 语音转文字 | 8070 | `mem_limit: 1024m`，模型 231 MB 在 `stt-models` 卷；启动时后台预热（日志 `STT 预热完成`） |
+| `gsv` | 千夏音色 TTS（`scripts/gsv_server.py`） | 7070（只在 compose 内网） | `mem_limit: 3072m`、`cpu_shares: 512`；**一次合成峰值 1.56 GB**，给 1536m 会被 cgroup OOM 杀掉且容器只显示 exit 0；跑在 `python:3.10-slim` + 只读挂 `/root/gsv`（venv 与模型仍在宿主） |
 
 **我自己的可写范围**（2026-10-30 收口后）：只有 `/brain/memory/` 与 `/brain/inbox/` 可写；
 `/brain/AGENTS.md`、`/brain/knowledge/`、`/brain/server.mjs` 都是**只读**（挂载成 `:ro`），
@@ -79,4 +79,10 @@ docker compose --profile bot exec -T brain sh -lc "ls /brain/inbox | tail"
     Git 不跟踪属主，被重写成 root 后 `remember` 与 `/digest` 会 `Permission denied`。
 11. **`/brain` 主体是只读挂载**：往里写（包括 `AGENTS.md`、`knowledge/`、`server.mjs`）会直接
     `Permission denied`；能写的只有 `memory/` 与 `inbox/`。新文件要么在宿主放好，要么放 `/tmp`。
+12. **容器「静默重启」先看 `dmesg`，别信 `OOMKilled`** —— 2026-10-30 的 gsv 反复重启，
+    `docker inspect` 给的是 `ExitCode=0 OOMKilled=false`，真相是 `Memory cgroup out of memory: … anon-rss:1566516kB`。
+13. **`build app` 不会重建 `stt` / `gsv`** —— 每个服务各自镜像，改了就得分服务 `build`（stt 还要带 `PIP_INDEX_URL`）。
+14. **venv 里的 `python` 是符号链接**：`/root/gsv/venv/bin/python → 宿主 /usr/bin/python3.10`，进容器就没了。
+    用镜像自带 `python3` + `PYTHONPATH=/opt/gsv/venv/lib/python3.10/site-packages`；配置里存宿主路径的
+    要用 `GSV_PATH_MAP=/root/gsv:/opt/gsv` 翻译。
 

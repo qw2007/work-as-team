@@ -1137,6 +1137,37 @@ chown -R 10001:10001 brain/memory brain/inbox
 否则被 git 重写成 root 属主的 `facts.md`/`state.md` 会让 `remember`、`/digest` 报
 `Permission denied`（目录权限 Git 不跟踪，文件属主也不跟踪 —— 这是这套挂载的唯一维护成本）。
 
+### 掉线能报警、合成进 compose、语音有缓存、STT 纠热词（M3.25，2026-10-30）
+
+对着 §「14 条问题」里的 bot 侧八条做的（5/6/8/9/10/11/12/14），commit `e577784`。
+
+- **掉线不再「没人回」（#5）**：`/health` 多了 `napcat` 组件（`app/main.py` 的 `_napcat()` 探
+  `/get_login_info`，连不上或 `retcode≠0` 就 `ok: False`），detail 里直接写恢复办法（隧道 + 扫码命令）。
+  `scripts/healthcheck.sh` 的 DEGRADED 告警现在把每个组件的 detail 拼进正文。实测掉线时
+  `status: degraded / degraded: ["napcat"]`，登录后变 `ok: True / 已登录 100000001（妲霏雨）`。
+- **审计（#8）**：`brain/server.mjs` 从 NDJSON 的 `tool_call`/`tool_result` 攒出
+  `｜ 工具：bash(ffmpeg -i …)→ok；read_file(/brain/x.py)→ok` 追加进 journal，`/ask` 响应也带 `tools`。
+- **STT 三缺陷（#9）**：热词表（`达菲语/妲非雨/达霏雨/妲妃雨/打菲雨→妲霏雨`，`签夏/乾夏→千夏`）在
+  `clean()` 末尾整词替换；`stt_server` 启动时后台 `warmup()`，日志 `STT 预热完成（模型已进内存）`、
+  `/health` `ready: True` —— 首条语音不再多等 16.9 秒。16k 单声道那条是模型本身限制，写进约束不改。
+- **语音缓存（#10）**：`bot_media.speak()` 先查 Redis `wat:bot:tts:<sha1(引擎|文本)>`（TTL 7 天）。
+  实测同句第二次 **0 ms**；新句 `别急。` 6.36s、`我看看。` 6.38s、`这个我得查一下。` 18.2s（字数线性）。
+- **合成进 compose（#11）**：新增 `gsv` 服务（`python:3.10-slim` + 只读挂宿主 `/root/gsv`，
+  `PYTHONPATH` 指 venv 的 site-packages，`GSV_PATH_MAP` 翻译宿主路径），宿主 `wat-gsv.service` 已
+  `disable --now`。**代价没变**：venv 与模型仍在宿主目录，换机器要重新准备 `/root/gsv`。
+- **TTS 鉴权（#14）**：`GSV_TOKEN` → 请求头 `X-Gsv-Token`，配了就必须带；实测算力不再白嫖（403）。
+- **扫码工具化（#6，只能做到这一步）**：新增 `scripts/qr-url.sh`（`--fresh` 重启后等 mtime 变化再取码、
+  `--png` 拷图并判新鲜度）。扫码本身仍要人。
+
+**四个只在真机出现的坑**：①容器里 `python` 是符号链接到宿主 `/usr/bin/python3.10`，得用镜像自带
+`python3` + `PYTHONPATH`；②配置里存宿主路径要 `GSV_PATH_MAP` 翻译，否则 `FileNotFoundError`；
+③**gsv 反复「重启」但 `ExitCode=0`、`OOMKilled=false`**，`dmesg` 里才是
+`Memory cgroup out of memory … anon-rss:1566516kB`（一次合成峰值 1.56 GB，1536m 不够，提到 3072m）；
+④`build app` 不会重建 `stt`/`gsv`（各服务各自镜像），预热一直不生效，必须单独 `build stt`。
+
+**#12（G4 判据）没动**：现在 3 秒判据被实测打穿（纯文字 3.0–6.5 秒、带 `web_search` 37.5 秒）。
+我的建议是按实测改成分层 + 记 P50/P95，而不是先做流式首块 —— 等用户拍板。
+
 ### 环境与能力的现状（2026-10-30 现场复核，数字都是当场量的）
 
 每次「重新检查环境」都按这一节对一遍，过期的数字当场改掉（这一节已经比 10-25、10-29 两版准）。
