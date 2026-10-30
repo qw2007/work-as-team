@@ -1535,6 +1535,41 @@ SINCE_DAYS=30 bash scripts/promise-stats.sh   # 看一个月
 
 「误报」数不出来：脚本只能数计数，要人工看兑现时发的那几句话，是不是在编一件没发生过的事。
 
+### 换窗：太长了自己换一段（插件侧 patch，2026-10-31，`648625b`）
+
+插件线给了三处改动（`docs/patch-rotate-server.md`，在插件仓库），这里落地并真机验过。**为什么必须改
+`server.mjs` 而不能只加个工具**：`bot-sessions.json` 只有 `brain/server.mjs` 一个读写方，每轮 `/ask` 成功后
+都会把 session id 写回。插件里的工具在写回之前执行，自己删 key 会被同一轮的写回覆盖——**静默失效**，
+和「改 `AGENTS.md` 被覆盖」「`chown` 没改对」是同一类坑。所以协议是：插件写要点进 `state.md` + 放标记，
+`server.mjs` 在**写回之前**看见标记并跳过写回；标记格式只在插件 `src/rotate.js` 里定义，这里只调
+`readMarker`/`clearMarker`，不自己解析 JSON（两边各写一份格式就是 §9.2 那个 `ORDER` 事故的同款）。
+
+三处：①懒加载 `getRotateModule()`（读不到就打一行日志当没有，**换不成窗比聊天崩了好**）；②`ask()` 写回前
+消费标记：`present` 就 `clearMarker` + `delete sessions[chat]` + 保存（`stale` 超过 10 分钟的当没有、照样写回）；
+③`digest()` 成功后自动轮换——整理完记忆已落盘，是唯一可以安全丢上下文的时刻，只清映射、**不删会话文件**
+（留着当审计），`probe*` 等诊断 key 保留。
+
+真机读数（VPS，探针 key `probe:rot1`，不碰真人映射）：
+
+```
+放标记      true 要点记进 state.md 了，换窗标记也放好了：这一轮说完，下一句就是新的一段。
+state.md    - 2026-10-30 换窗前记下：ROTATEPROBE 换窗协议验证
+/ask        {"ok":true,"reply":"好","ms":2304}
+日志        [rotate] probe:rot1 换窗：要点已进 state.md，下一轮新会话
+映射        0（该 key 已删）        标记        无残留
+下一轮      probe:rot1 → session-cc9cba1f…（新建，不是原来的 0375262b…）
+```
+
+**降级也验过**（把 `rotate.js` 临时挪走、重启、再发一条）：聊天照常回，日志是
+`[rotate] 换窗模块读不了，这一轮不换： Cannot find module '…/src/rotate.js' imported from /brain/server.mjs`，
+文件随后放回（6374 B）。回归：`GET /memory` 仍 `{"ok":true,"missing":[],...}`。
+
+探针痕迹已清：`state.md` 里 `ROTATEPROBE` 那行、`journal` 里 `probe:rot1` 的行都删了（`sed -i` 后 `grep -c` = 0）。
+
+两件**没做**，写在这里免得当成 bug：①「整理之后自动轮换」那一半只有代码，没跑真 digest（要等她自己每天
+那一次整理写下 `DIGEST ok` 才会发生，`dropped > 0` 才有日志）；②会话文件会线性变大——现在
+`sessions/--brain--/` 已 64 个会话、7.0 MB，`scripts/prune-sessions.sh` 还没写（旧会话不删不影响正确性，只占磁盘）。
+
 **P4 剩下那一半（只问一次）的真机验收**（2026-10-31 00:2x，`/tmp/probe_p4_followup.py`）：
 
 ```
