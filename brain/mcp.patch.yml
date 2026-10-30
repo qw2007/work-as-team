@@ -38,3 +38,17 @@
 - insert:
     - id: memory-persona
       name: dsh-memory-persona
+
+# web-search-pro：证据包搜索。给模型两个工具 `web_index`（看有哪些检索动作）
+# 和 `web_call`（跑一个动作，比如 `search.run` 拿证据包、`read.fetch` 读页面）。
+# 它比内置 `web_search` 强的地方：一次搜索直接回「能回答问题的段落」，不是一串标题。
+#
+# deepseek 源按请求计费（0.2.3 起默认排第一），这里显式关掉；要高质量中文结果时
+# 把 `disabled` 里的 `deepseek` 去掉即可。浏览器渲染那半是可选的、headless 用不到。
+# 包装在镜像里（见 Dockerfile），这里只负责挂上。
+- insert:
+    - id: web-search-pro
+      name: dsh-web-search-pro
+      config:
+        sources:
+          disabled: [deepseek]

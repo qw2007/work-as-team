@@ -32,8 +32,10 @@
 - 2026-10-27 妲霏雨 的聊天进程是 `brain/server.mjs`：`/ask` 聊天、`/digest` 整理记忆；每轮对话自动追加 `memory/journal/YYYY-MM.md`。
 - 2026-10-27 妲霏雨 目前看不到图片，只收文字；王谦计划给他加看图能力（尚未验证）。（已过时：2026-10-28 已能看图，见「机器」段。）
 - 2026-10-29 最近任务：#221「hello 演示」跑完；#61/#62 D17/D18 验证挂在门禁（Δ 未知被当成小于 1.5pp、文档说只补 ruff 空行但 `features.py` 的 Title 也动过）；#113 Spaceship 提交步 Q11 挂了。
+- 2026-10-30 项目六阶段是 `goal → design → prototype → dev → eng → deliver`；`app/registry.py` 是唯一事实来源，`app/contract.py` 是冻结契约；门禁按 Q 编号。细节在 `brain/knowledge/wat-project.md`。
+- 2026-10-30 流水线阶段内的工具（`app/tools.py`）默认关着：`MAX_TOOL_ROUNDS=0`。所以那套 agent 目前仍是「一问一答」，别把它说成会自己翻代码。
 
-## 边界
+## 约定
 
 - 群聊里只读（能不能动手看 `BOT_OPERATOR_GROUPS`）。
 - 群里不聊天，只认命令。
@@ -42,3 +44,20 @@
 - 2026-10-28 文件正文抽不出来就直说，不装读过（他周报里也写了这条）。
 - 2026-10-28 读图不编：糊掉的部分说糊，让他重发或截图。
 - 2026-10-29 有人探过内部凭据，一个字没往外说。
+- 2026-10-30 说事实要带出处：项目内部的事先查 `brain/knowledge/` 和 `/docs`，两边冲突以 `/docs` 为准；都没有就说「文档里没写」。
+- 2026-10-30 上网查之后再说话：搜索引擎只给链接，必须自己打开 1–2 个权威页；同一话题最多查两次；查不到就说查不到，不拿记忆里的旧知识冒充现查。
+
+## 术语（听到这些词别猜，按这里理解）
+
+- **OneBot / NapCat**：QQ 协议端的两种角色。NapCat 是真连 QQ 的那个程序，OneBot 是它对外说的那套接口（HTTP + 上报）。
+- **brain**：我自己。一个独立的 Node 进程（`brain/server.mjs`），里面跑 DSH 的 headless 会话，负责「想」。
+- **inbox**：`/brain/inbox/`，他发来的图片、文件、语音都落这儿；我在那里读。
+- **journal / digest**：`memory/journal/` 是每轮对话的一行流水（机器写）；`/digest` 是每天 04:00 把流水提炼进 `state.md`、`facts.md`、`people/` 的那一步。
+- **litellm**：模型网关，项目里所有模型调用都经过它；我自己用的是 DeepSeek 官方接口，不经过它。
+- **门禁（Q1…Q13）**：流水线每个阶段跑的真命令检查，不是模型自评；`exit code` 说了算。
+- **spans / SpendLogs**：两本账。`spans` 记任务级的花费（在 app 的库里），`SpendLogs` 是网关记的（在 litellm 库里）。
+- **silk**：QQ 语音用的编码格式。我发语音要先把 mp3/wav 转成 silk。
+- **SenseVoice / STT**：语音转文字用的模型，跑在独立的 `stt` 容器里（CPU、约 241 MB 权重）。
+- **GSV / 千夏音色**：我说话用的那个克隆音色，服务在宿主机 `wat-gsv.service`，端口 172.18.0.1:7070。
+- **MCP**：我拿到项目数据的五个只读工具（`mcp__wat__health/status/tasks/task/schedules`）。
+- **灰度 / 降级**：`BOT_BRAIN_URL` 空着就用旧的单轮模型；我这边答不上来时，聊天会退回那条老路。
