@@ -121,7 +121,13 @@
     做法与验收见插件仓库 `docs/bot-persona-memory-design.md` **§11**（12 项可 DIY 清单、traits 四个
     倾向、AI 改裁判层的分级授权、favorites 改复数）。四步：P6 抽包（不改行为）→ P7 数值外置 →
     P8 裁判层分级（`appraisal.learned.md` 归 AI、`appraisal.md` 归人）→ P9 名单 DIY。
-    另一条同时待做的：`app/proactive.py` 的 10 条/天与 22–08 免打扰写死在代码里，属于可 DIY 项之一。
+    原先列在这里的「`app/proactive.py` 的 10 条/天与 22–08 免打扰写死在代码里」**已搬进包**
+    （`4e4f355` 之后、`2911159` 完成）：`persona/pack.json` 的 `proactive` 段
+    （`perDay` / `quietStart` / `quietEnd`）→ brain 的 `GET /persona` → `app/brain.py:persona()`
+    → `app/proactive.py` 的 `daily_limit()` / `quiet()`（5 分钟缓存）。
+    **关键一条**：`docker-compose.yml` 里那行 env 的默认值必须是空 `${BOT_PROACTIVE_DAILY:-}`，
+    填着 `10` 就永远是 10、包里的值永远轮不到；显式设了它才以 env 为准（`=0` 仍是紧急刹车）。
+    `/api/monitor` 的 `limits.daily_limit` 就是当前生效值。
 
     **P6 落地（`b9cfd20` 抽取、`a78cdd6` 接线）**：人格正文进了 `brain/persona/`（`voice.md` 1003 B /
     21 行、`memory.md` 2203 B / 35 行），`AGENTS.md` 只留入口表与红线；清单与每轮开场指令改成同源——

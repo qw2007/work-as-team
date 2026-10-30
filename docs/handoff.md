@@ -1403,7 +1403,33 @@ md5 facts.md → 330e1ed3926a5c9ed9b4f917be8d7066（藏之前一致）
 顺带一个正面证据：漂移检测器自己把它逮住了——
 `2026-10-30T22:15:01+08:00 DRIFT 工作树有未提交改动： M brain/server.mjs`（队列 1 的检查在真事上生效了）。
 
-### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
+### 主动开口的数值搬进人格包（§11.13 宿主侧，2026-10-31，`2911159` + `c04a059`）
+
+到这一步之前，「一天说几句」和「夜里闭嘴」是**写在代码里的两个常数**：`app/proactive.py` 的
+`DEFAULT_DAILY = 10` 与 `quiet()` 里的 `22`/`8`，`docker-compose.yml` 再用
+`BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-10}` 把 10 显式塞进环境变量。人格包
+（`brain/persona/pack.json`）里改多少都不生效——**因为环境变量永远有值**。
+
+三处改动，顺序不能反：
+
+1. `docker-compose.yml`：`BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-}`（默认**空串**）。
+   这一步不做，后面两步全是白费力气。
+2. `app/brain.py` 新增 `persona()`（`GET /persona`，异常一律返回 `{}`——包的数值读不到不是故障，
+   退回出厂值继续跑）；`app/proactive.py` 的 `daily_limit()` / `quiet()` 改读
+   `_pack()`（5 分钟缓存）里的 `proactive` 段。**env 显式设了仍然压过包**，`=0` 是紧急刹车。
+3. `brain/persona/pack.json` 加 `"proactive": {"perDay": 6, "quietStart": 22, "quietEnd": 8}`。
+
+真机读数（VPS）：容器内 `BOT_PROACTIVE_DAILY = ''`、`daily_limit = 6`、`_pack() = {'perDay': 6,
+'quietStart': 22, 'quietEnd': 8}`；brain `/persona` → `{"perDay":6,"quietStart":22,"quietEnd":8}`；
+`/api/monitor` 的 `limits.daily_limit = 6`（该接口要登录，我是容器内直接调 `api_monitor()` 验的）。
+
+两个坑：
+
+- **冒烟会假红**：VPS 上 brain 是活的、包里就是 6，于是「没配就是默认 10 条」这条断言拿到 6。
+  修法是这一节开头先把 `proactive.brain.persona` 换成 `lambda timeout=None: {}`、清 `_PACK`，
+  节末再换回来——**测「没有包」时必须假装没有包**，不能指望环境恰好没有。
+- `pack.json` 用 `json.dumps` 重排会写出 50 增 7 删的纯噪声，改它要用 `edit` 定点插。
+
 
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
