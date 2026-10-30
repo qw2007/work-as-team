@@ -1314,6 +1314,38 @@ GET /memory                      → {"ok":true,"missing":[],"expected_missing":
 不进镜像）→ `docker compose --profile bot restart brain` 就生效；`app/main.py` 改了才需要
 `docker compose build app && docker compose up -d app`。
 
+### 延迟按档量：`[timing]` 加两个字段 + 一个汇总脚本（2026-10-30，`e68d5d8` + `d697cf4`）
+
+G4 的判据（`docs/target-bot-companion.md` §4 G4-①）本来就是**分档**的：纯文字 P50 ≤3.5 秒 / P95 ≤8 秒、
+带图 ≤8 秒、语音不设首句、带联网检索不压时限但必须先说「我去查」。但日志里原来那行
+`[timing] … total=…ms rounds=… chars=…` 只有总时长，算出来是**一个混在一起的均值**——
+「带检索 37 秒」和「纯文字 2 秒」平均出来的数谁都不像，拿它判达标等于自己骗自己。
+
+两处改动：
+
+- `brain/server.mjs` 的 timing 行尾部加 `imgs=`（这条消息带了几张图，从文本里的 `/brain/inbox/…` 数）
+  与 `tools=`（这一轮真调用了哪些工具，`res.tools` 去重后逗号连接，没有就 `-`）：
+  `[timing] private:100000000 spawn=4ms boot=1424ms first=2386ms total=2470ms rounds=1 chars=12 imgs=0 tools=-`
+- `scripts/timing-summary.sh`：抓 `docker compose logs --since SINCE brain` 里的 `[timing]`，
+  按 纯文字 / 带图 / 带工具 / 带检索 分档算 P50、P95、max（外加 first P50、boot P50 供定位，
+  boot 是 dsh 冷启那 1.1–1.4 秒），并直接打「达标 / 未达标 / 样本不足（默认 <5 条不下结论）」。
+  `--json` 给面板/CI；有档不过退出码 1。分档顺序是带图优先于检索——一条带图又带检索的消息，
+  用户感知的瓶颈是图那一头。
+
+第一次真机读数（2026-10-30 22:0x，VPS）：
+
+```
+窗口 12h，共 54 条        旧格式  n=54  total P50 2.61s  P95 9.64s  max 12.02s  first P50 2.53s  boot P50 1.33s
+重启 brain 后新格式        纯文字  n=1   total P50 2.47s  （样本不足，不下结论）
+```
+
+「旧格式」这一档是**故意留着**的：2026-10-30 之前的行没有 `imgs`/`tools`，把它们算成纯文字会把
+带图/带检索的慢样本混进最快的那一档。旧格式不参与判据，只在表里报个数。
+
+用法：`SINCE=7d scripts/timing-summary.sh`、`SINCE=30d MIN_N=20 scripts/timing-summary.sh`、
+`scripts/timing-summary.sh --json`。**样本要攒**：现在真实流量一天只有十几条，`N≥5` 才下结论，
+所以 P95 的结论现在一律是「样本不足」——这是诚实，不是没做。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |

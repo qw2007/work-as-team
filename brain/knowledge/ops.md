@@ -91,4 +91,10 @@ docker compose --profile bot exec -T brain sh -lc "ls /brain/inbox | tail"
     后面还没执行的脚本内容当输入吃掉，脚本跑到一半就静默结束（2026-10-30 实测）。给它加 `</dev/null`。
 17. **VPS 上 `origin/main` 是陈旧的**（代码靠 `git bundle` 同步，从不 `fetch`）——任何「落后远端几个提交」
     的检查在 VPS 上都不会触发，别把它当成同步状态的证据。
+18. **bash 里 `python3 -c '...'` 套单引号会掐断脚本** —— python 里只要出现一个单引号
+    （哪怕只是 `f"{'档':<8}"` 里的引号），bash 的单引号串就提前结束，整段 python 被当命令执行，
+    报错长得像 `line 29: } {ms(lim95)}"): No such file or directory`。改用 heredoc
+    （`python3 - "$tmp" <<'PY'`，引号防展开）+ 数据走临时文件，别让 heredoc 与管道抢 stdin。
+19. **宿主上 brain 是 `127.0.0.1:8088`，不是 8080** —— 8080 是容器内端口；`curl 127.0.0.1:8080/health`
+    返回 `000` 不代表服务挂了，先看 `docker compose --profile bot port brain 8080`。
 
