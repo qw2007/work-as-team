@@ -59,12 +59,18 @@
 1. ~~**告警推送到 QQ**~~ —— **已完成**（M3.5，`f12298a`）：`notify.CHANNELS` 第三个渠道 `qq`，
    推给 `BOT_ALLOWED_QQ` 里第一个号，掉线记 `failed` 带原始异常。
 2. ~~**`/health` 自检 cron**~~ —— **已做**（M3.8）：宿主 cron `/etc/cron.d/wat-health` 每 5 分钟跑
-   `scripts/healthcheck.sh`；`DOWN` / `DEGRADED` / `status != ok` 三种情况都会调
+   `scripts/healthcheck.sh`；`DOWN` / `DEGRADED` / `status != ok` / **`DRIFT`** 四种情况都会调
    `docker compose run --rm -T --no-deps app python -m app.alerts --kind health …`。
+   `DRIFT`（2026-10-30 加）只看**被跟踪文件**：`git status --porcelain --untracked-files=no` 非空
+   （有人在 VPS 上手改了入库文件）或 `git rev-list --count HEAD..@{u}` > 0（落后远端）。
+   用独立 `--dedup-key health/drift` 与 6 小时静默，免得常驻告警把真正的掉线淹掉；
+   `.env`、`config/providers.env`、`rotate-keys.py`、`/root/gsv` 这些非跟踪文件不算违规。
+   加它的理由很具体：今天两次 `merge --ff-only` 被 `scp` 覆盖过的文件挡住——挡住是好事，
+   **悄悄改了且没人知道**才是要防的。
    **不走 HTTP 端点、不另写一套投递**：`app/alerts.py` 直接调 `db.upsert_alert` + `notify.dispatch`，
    和监控线程同一个函数（面板第 ④ 页亮、QQ 收到私聊、静默窗口内重复的只 `count +1`）。
    用 `compose run` 而不是 `exec`，是为了 app 容器自己躺着时也能发——那正是最要紧的场景。
-   `--dry-run` 只落库不叫人，测管道用。
+   `--dry-run` 只落库不叫人，测管道用（`HEALTH_ALERT_DRY=1` 让脚本带上它）。
 3. ~~**富媒体与未知消息**~~ —— **已做**（M3.7）：`parse_event` 给事件加了 `media` 标记
    （`_has_media()`：除 `text`/`at`/`reply` 之外的段都算），只用来决定「要不要回一句」，
    **不解析内容、不下载**。文字为空且带媒体的消息回 `MEDIA_HINT`（「我只会看文字：图片、语音、
