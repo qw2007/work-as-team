@@ -1535,6 +1535,22 @@ SINCE_DAYS=30 bash scripts/promise-stats.sh   # 看一个月
 
 「误报」数不出来：脚本只能数计数，要人工看兑现时发的那几句话，是不是在编一件没发生过的事。
 
+**P4 剩下那一半（只问一次）的真机验收**（2026-10-31 00:2x，`/tmp/probe_p4_followup.py`）：
+
+```
+记下追问: 201 0d3cd7b4 | 到期: 2026-10-30T15:26:20Z
+到期列表里有它: 1
+第一次: {"sent": true, "detail": "brain"}
+  说的: 「P4 那条追问也到点弹出来了。不过这个「方案」我手上没正文，是验收串吧？真有要我追的，你直说一句，我记着。」
+账本: {"id": "0d3cd7b4", "kind": "followup", "asked": 1, "done": true, "done_at": "…15:26:56.741Z"}
+第二次: {"sent": false, "detail": "这条刚发过"}      ← 10 分钟占座挡的
+还在到期列表里吗: 0
+```
+
+`asked=1` + `done=true` + 第二次被挡，三件事同时成立才算「只问一次」成立；只验第一条会漏掉
+「问完还算没完」那一半。验收留下的行已 `rm -f brain/memory/promises.jsonl` 清掉（账本不入库，
+留着会污染 P5 的计数），清完 `promise-stats.sh` 回到 `合计全 0`，冒烟 `PASS 1027`。
+
 
 | 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
