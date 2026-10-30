@@ -531,6 +531,38 @@ def _schema() -> dict:
     return {"ok": True, "detail": detail}
 
 
+def _napcat() -> dict:
+    """QQ 通道到底能不能收消息。
+
+    为什么必须单独一条：NapCat 掉登录态时，它的 OneBot HTTP 服务**根本不监听**，
+    app 的 /health 却照样是 ok（依赖都在），容器 `Up`、`docker compose ps` 也漂亮。
+    结果就是「bot 不理人」永远不会被发现——2026-10-26、10-28、10-30 三次重启都这样。
+
+    判据只看 `get_login_info` 的 retcode 与 user_id：能返回这两个值才叫登录着。
+    """
+    base = (os.environ.get("NAPCAT_API_URL") or "").strip()
+    if not base:
+        return {"ok": True, "detail": "没配 NAPCAT_API_URL（QQ 通道没开，不算故障）"}
+    token = os.environ.get("NAPCAT_TOKEN") or ""
+    req = urllib.request.Request(
+        base.rstrip("/") + "/get_login_info",
+        headers={"Authorization": "Bearer " + token} if token else {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": (
+            "连不上/没登录（%s: %s）。恢复：ssh -N -L 6099:127.0.0.1:6099 开 WebUI 扫码，"
+            "或从 `docker compose logs napcat | grep 二维码解码URL` 取那张码"
+            % (type(exc).__name__, str(exc)[:120]))}
+    info = data.get("data") or {}
+    if int(data.get("retcode") or 0) != 0 or not info.get("user_id"):
+        return {"ok": False, "detail": "NapCat 说没登录：retcode=%s %s" % (
+            data.get("retcode"), str(data.get("message") or "")[:100])}
+    return {"ok": True, "detail": "已登录 %s（%s）" % (
+        info.get("user_id"), info.get("nickname") or "")}
+
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -543,6 +575,8 @@ def health() -> dict:
         "monitor": _probe(_monitor),
         "scheduler": _probe(_scheduler),
         "schema": _probe(_schema),
+        # QQ 通道：掉登录态时能在这里露出来（否则「bot 不理人」永远没人知道）
+        "napcat": _probe(_napcat),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {

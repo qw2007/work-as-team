@@ -2702,6 +2702,61 @@ check(bot_media.voice_enabled() is True or __import__("os").environ.get("STT_URL
 
 print("ok  voice       收语音转文字、[[语音]] 开关、标签清洗（不联网、不下模型、不花钱）")
 
+# ---- QQ 通道探针 / 热词纠错 / 合成鉴权（M3.25） ------------------------------
+# 为什么这些值得断：它们都是「坏了没人知道」那类。
+#   · napcat 探针：掉登录态要能在 /health 里露出来，否则「bot 不理人」永远没人管
+#   · 热词纠错：名字听错是一错就显眼的错
+#   · GSV token：合成服务在网桥上，无鉴权等于对全栈免费开放
+import importlib as _il
+
+_main_mod = _il.import_module("app.main")
+
+_saved_nap = {k: __import__("os").environ.get(k) for k in ("NAPCAT_API_URL", "NAPCAT_TOKEN")}
+try:
+    __import__("os").environ.pop("NAPCAT_API_URL", None)
+    _h = _main_mod._napcat()
+    check(_h["ok"] is True and "没配" in _h["detail"],
+          "没配 NAPCAT_API_URL 时不算故障（不然纯面板部署全是红）")
+
+    # 指到一个必然连不上的地址：必须报「没登录」，并且把恢复办法写在 detail 里——
+    # 告警正文直接抄这一句就能用。
+    __import__("os").environ["NAPCAT_API_URL"] = "http://127.0.0.1:9"
+    _h = _main_mod._napcat()
+    check(_h["ok"] is False, "连不上 NapCat 时 ok 必须是 False（这才是掉线的样子）")
+    check("6099" in _h["detail"] and "二维码" in _h["detail"],
+          "探针的 detail 里要带恢复办法（隧道端口 + 扫码），告警才照着能做")
+finally:
+    for _k, _v in _saved_nap.items():
+        if _v is None:
+            __import__("os").environ.pop(_k, None)
+        else:
+            __import__("os").environ[_k] = _v
+
+check(_main_mod.health()["components"]["napcat"]["ok"] in (True, False), "napcat 进了 /health 的组件表")
+
+# 热词：模型把「妲霏雨」听成「达菲语」，表格里那几条必须真的换来。
+check(_stt.clean("<|zh|>达菲语在吗") == "妲霏雨在吗", "达菲语 → 妲霏雨")
+check(_stt.clean("妲非雨") == "妲霏雨", "妲非雨 → 妲霏雨")
+check(_stt.clean("签夏的语音") == "千夏的语音", "角色名也要纠")
+check(_stt.clean("普通一句话") == "普通一句话", "不在表里的不许乱改")
+
+# GSV 鉴权头：配了才带，没配则一个头都不加（老部署零改动）。
+from app import gsv as _gsv  # noqa: E402
+
+_saved_tok = __import__("os").environ.get("GSV_TOKEN")
+try:
+    __import__("os").environ.pop("GSV_TOKEN", None)
+    check(_gsv._auth() == {}, "没配 GSV_TOKEN 时不加头")
+    __import__("os").environ["GSV_TOKEN"] = "abc123"
+    check(_gsv._auth() == {"X-Gsv-Token": "abc123"}, "配了就带 X-Gsv-Token")
+finally:
+    if _saved_tok is None:
+        __import__("os").environ.pop("GSV_TOKEN", None)
+    else:
+        __import__("os").environ["GSV_TOKEN"] = _saved_tok
+
+print("ok  napcat       QQ 通道进 /health，掉线能报警；热词纠错与合成鉴权都对")
+
 
 # ---------------------------------------------------------------- 千夏的音色（GSV）
 # 这一节只测「接线」：分档、开关、以及挂了要退回微软音色。

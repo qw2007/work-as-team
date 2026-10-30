@@ -40,11 +40,23 @@ fi
 
 degraded=$(printf '%s' "$body" | python3 -c \
     'import json,sys; d=json.load(sys.stdin).get("degraded") or []; print("; ".join(map(str,d)))' 2>/dev/null)
+# 下降级的**原因**：光有名字，收到告警的人还得自己再去查一遍才知道该干什么。
+# 例如 napcat 挂掉那条自带「用哪条命令开隧道扫码」，这才是能照着做的信息。
+degraded_why=$(printf '%s' "$body" | python3 -c \
+    'import json,sys
+d=json.load(sys.stdin)
+names=d.get("degraded") or []
+comps=d.get("components") or {}
+out=[]
+for n in names:
+    why=str((comps.get(n) or {}).get("detail") or "").strip()
+    out.append(f"{n}：{why}" if why else str(n))
+print(" | ".join(out))' 2>/dev/null)
 status=$(printf '%s' "$body" | python3 -c \
     'import json,sys; print(json.load(sys.stdin).get("status") or "")' 2>/dev/null)
 
 if [ -n "$degraded" ]; then
-    msg="DEGRADED $degraded"
+    msg="DEGRADED ${degraded_why:-$degraded}"
     echo "$(date -Is) $msg" >>"$LOG"
     notify_alert warn "$msg"
     rc=1

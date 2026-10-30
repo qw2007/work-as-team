@@ -290,6 +290,8 @@ services:
       # 留空 = 只用微软音色；填了但服务没起来也自动退回微软音色，不会哑。
       GSV_URL: ${GSV_URL:-}
       GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
+      # 合成服务如果配了 GSV_TOKEN，这边要带同一个值（见 gsv 服务）。
+      GSV_TOKEN: ${GSV_TOKEN:-}
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
@@ -458,6 +460,39 @@ services:
       # 五个模型文件两百多兆，放卷里：重建镜像不用重下，删卷才会重下。
       - stt-models:/srv/models
     mem_limit: 1024m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  # 千夏的音色（GPT-SoVITS 克隆）。原先只有宿主上的 systemd 单元在跑，
+  # 换台机器要手工重装 venv 与模型——2026-10-30 挪进 compose：一条 up 就能起。
+  #
+  # 为什么用 `image: python:3.10-slim` 而不是构建镜像：venv 里是 torch，
+  # 装一遍是 1.7G 下载、几十分钟；宿主上的 venv 本来就是 Debian 12 / cp310，
+  # 和这个镜像同一个 ABI，直接只读挂进来最省事。**代价**：venv 与模型仍是
+  # 宿主上的目录（不在镜像里），换机器要重新准备 `/root/gsv`。
+  gsv:
+    image: python:3.10-slim
+    restart: unless-stopped
+    profiles: ["bot"]
+    command: ["/opt/gsv/venv/bin/python", "/srv/scripts/gsv_server.py"]
+    environment:
+      GSV_BIND: 0.0.0.0
+      GSV_PORT: "7070"
+      GSV_PROFILE: /srv/config/gsv-voice.json
+      GSV_MODELS: /opt/gsv/models
+      # 配了就要带 X-Gsv-Token（app 侧读同一个变量）。留空=老行为。
+      GSV_TOKEN: ${GSV_TOKEN:-}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./:/srv:ro
+      - /root/gsv:/opt/gsv:ro
+    # 不开 ports：只给 compose 内网用（app → http://gsv:7070）。
+    mem_limit: 1536m
+    # 推理是 CPU 密集的，别把 app/brain 抢干（原 systemd 单元的 Nice/CPUQuota）。
+    cpu_shares: 512
     logging:
       driver: json-file
       options:

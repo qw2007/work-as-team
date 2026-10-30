@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -64,6 +65,9 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     stt.ensure_model()  # 启动时就下好，别让第一条语音等两分钟
+    # 再把权重加载进内存：否则第一条语音还要多等约 17 秒（2026-10-28 实测 16851ms）。
+    # 放后台线程，别挡住端口监听——外面正在等 /health。
+    threading.Thread(target=stt.warmup, name="stt-warmup", daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     log.info("stt 听在 :%d，模型目录 %s", PORT, stt.MODEL_DIR)
     server.serve_forever()
