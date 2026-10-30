@@ -4,6 +4,32 @@
 > 项目的真相在工作区里（git ＋ 文件），不在文档里。这份文档只补两样东西：
 > 「现在到哪了」和「环境会怎么咬人」。
 
+## 零、谁在改什么（2026-10-30 起：三线并行时的唯一事实来源）
+
+> 系统线已暂停，等 bot 与插件开发完成。**这张表只写正在进行中的行**——做完就删，不留历史。
+> 表存在的原因是今天已经付过三次代价：`git add -A` 把别人半成品带上线、两次 `merge --ff-only`
+> 被 VPS 上手动 `scp` 覆盖挡住、`git rm` 连带删掉运行时记忆。
+
+| 行 | 文件 | 负责会话 | 部署权（谁能 restart / 重建） | 预计时间 |
+| --- | --- | --- | --- | --- |
+| bot | `app/**`、`config/bot-*`、`scripts/*.sh`、`docker-compose.yml` | bot 线 | bot 线：`build --no-cache app` + `up -d app` | 持续 |
+| bot | `brain/server.mjs`、`brain/persona-wiring.mjs`（新增） | bot 线 | bot 线：`restart brain` | 2026-10-30 当天 |
+| 人格 | `brain/persona/*.md`、`brain/AGENTS.md` 的人格段 | 插件线 | 插件线：`restart brain`（prompt 在 boot 读，不重启等于没改） | P7 起 |
+| 记忆 | `brain/memory/**`（运行时数据） | 她 + `scripts/pull-brain-memory.sh` | 无（容器内自写；恢复走 `--restore`） | 持续 |
+| 插件 | 独立仓库 `dsh-personality&memory`（不在本工作树） | 插件线 | 插件线自己，不进这套栈 | P7–P9 |
+
+三条硬规矩（比表本身重要）：
+
+1. **VPS 上只有三条写入口**：改代码 → `git pull`（不许 `scp` 单文件覆盖）；改记忆 →
+   `scripts/pull-brain-memory.sh --restore`（唯一的目录级写入口）；改完 → `docker compose
+   restart brain` + 验 `GET /memory` + 一条真机回复。**非 git 跟踪的文件是合法例外**
+   （`.env`、宿主 `chmod 777 config`、`/root/gsv`）——`scripts/healthcheck.sh` 的 drift 检查只看
+   被跟踪的文件，正是为了不把这些当违规。
+2. **`brain` 只有一个容器，两线都能 restart 它**：restart 前先看这张表。这不是权限问题，
+   是「一重启就打断对方正在量的延迟数字和正在跑的真机测试」。
+3. **同一个文件同时只有一个人改**：`brain/server.mjs` 与新增的 `brain/persona-wiring.mjs` 归
+   bot 线；要改先在表里加一行再动手，别直接上。
+
 ## 一、先读什么
 
 | 顺序 | 文件 | 为什么读它 |
