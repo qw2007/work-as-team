@@ -31,7 +31,22 @@ _tts = None
 
 
 def profile() -> dict:
-    return json.loads(Path(PROFILE).read_text(encoding="utf-8"))
+    """读音色配置，并把参考音频的路径映射到本进程看得见的位置。
+
+    为什么需要映射：配置里存的是**宿主**路径（`/root/gsv/soft/ref-*.wav`），
+    跑 systemd 时它天然存在；进了容器宿主目录挂在 `/opt/gsv`，同一个文件变成
+    `/opt/gsv/soft/ref-*.wav`。`GSV_PATH_MAP=/root/gsv:/opt/gsv` 这一行就是翻译表。
+    2026-10-30 实测：不映射时容器里报
+    `FileNotFoundError: '/root/gsv/soft/ref-d-死亡CG12.wav'`。
+    """
+    cfg = json.loads(Path(PROFILE).read_text(encoding="utf-8"))
+    mapping = os.environ.get("GSV_PATH_MAP", "")
+    if mapping and ":" in mapping:
+        old, new = mapping.split(":", 1)
+        ref = str(cfg.get("ref") or "")
+        if old and ref.startswith(old.rstrip("/") + "/"):
+            cfg["ref"] = new.rstrip("/") + ref[len(old.rstrip("/")):]
+    return cfg
 
 
 def tier(text: str) -> dict:
