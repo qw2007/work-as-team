@@ -1466,8 +1466,44 @@ git       git status --porcelain 为空（账本已进 .gitignore，没污染仓
    `/root/server.mjs.vps-wip-2243`、再 `git checkout --`、再 ff-merge，最后 `diff` 确认那份手改
    内容等于 `51b1e08`（别人已经提交的同一份改动）——**没丢东西**。别用 `git checkout .` 一把梭。
 
-**下一步**：P2 插件侧 `promise()` 工具（判断「这句算不算承诺」只能在模型那侧做）→ P3 `proactive.tick()`
-加第二档来源（共用 `perDay` / 免打扰 / `/mute` / 去重）→ P4 追问规则（一天最多 1 条、只问一次、超时作废）。
+**下一步**：P2 插件侧 `promise()` 工具（已由插件线上线）→ P3 `proactive.tick()` 加第二档来源
+（已上线，见下一节）→ P4 追问规则（一天最多 1 条、只问一次、超时作废）。
+
+### 承诺到点会自己开口：`tick()` 的第二档来源（P3，2026-10-31，`b548b96`）
+
+账本能记（P1/P2）之后缺的那一半：**到期没人说话**。`proactive.tick()` 现在每轮先扫任务落地，
+再扫一遍到点的承诺——`brain.promises()`（`GET /promises?due=1`）→ 一条一条 `speak_promise()`：
+问 brain 用她自己的话攒一句（问不到就退回「你让我留意的这件事——＜原文＞」）→ 发出去 →
+`brain.promise_done(id)` 标记。
+
+四处**刻意复用**而不是另起一套：
+
+- 每天条数、免打扰、`/mute` 都走原来的 `blocked()`——承诺与任务通报是同一张嘴，分两套限流，
+  「今天 6 条」就会被两边各数一半；
+- 一轮最多 2 条（`PROMISE_PER_TICK`），被闸挡住就 `break`：免打扰/静音时一条都不发；
+- 发之前在 Redis 占座（`wat:bot:promise:<id>`，600 秒），发失败释放座位——「发出去」与
+  「标记 done」之间挂掉不会响两遍；
+- `asked` 只在 `markDone()` 里加，不参与判定；`done` 就是「追问只问一次」的唯一依据。
+
+真机（VPS `23:13`，`docker compose --profile bot build app` + `restart brain` 之后）：
+
+```
+brain http://brain:8080 | quiet True | limit 6        ← 夜里本来就在免打扰里
+记一条（due_at 给的是过去）  201 {"dup":false,"row":{"id":"82724f5a","due_at":"…15:12:57Z"}}
+到期列表  1
+发言结果  {"sent": true, "detail": "brain"}
+发的原话  「P3 那条到点了，准时弹到我手里，是承诺账本自己弹的，不是你发的。
+          以后答应你的事，就这样到点来找你。」
+之后      到期列表 0（已标记 done）
+```
+
+**两个验收时的坑**（写进 `bot-backlog.md` 第 14 条了）：
+①`due_at` 留空 = 往后推 2 小时，验收时必须**显式给一个过去的时间**，否则「到期列表」当然是空的；
+②同一件事重复记返回**原行**（`due_at` 以第一次为准），想改期只能先 `promise-done` 再记一条。
+
+**观察边界**：夜里 `tick()` 整条链路被免打扰挡住是**对的**，所以「自动到点开口」只能在白天观察；
+这一轮验的是同一个 `speak_promise()`，只把 `quiet` 一个条件放开，其余（条数、静音、Redis、
+brain、NapCat）全是真的。
 
 
 | --- | --- | --- |
