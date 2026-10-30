@@ -86,6 +86,8 @@ b1fb817  feat   Kaggle 实验执行门禁 Q10：读数由门禁在沙箱里跑�
 
 命令都在 `D:\DSh\work-AS-team` 下执行。
 
+要连 VPS（换会话/换机器都看这份）：[docs/ssh.md](ssh.md)——端口 2222、只放行 \36.152.24.0/24\、\-F none\ 不能省。
+
 ```powershell
 # 1. 起 Docker Desktop（它不会自己留着，实测反复掉线）
 Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
