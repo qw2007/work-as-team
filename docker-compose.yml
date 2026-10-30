@@ -414,8 +414,18 @@ services:
       WAT_BASE_URL: ${WAT_BASE_URL:-http://app:8010}
     volumes:
       # 记忆就在仓库里：AGENTS.md、memory/、knowledge/。宿主上是 /root/work-as-team/brain。
-      # 注意：rw 挂载不等于可写——写记忆要宿主上 `chmod 777 brain/memory`（目录）。
-      - ./brain:/brain
+      #
+      # 权限收口（2026-10-30）：主体**只读**，只有 memory/ 与 inbox/ 可写。
+      # 理由：她的沙箱是 workspace-write，`write`/`edit`/`bash` 都能落盘；如果不拦，
+      # 她可以改 AGENTS.md（自己的纪律）、knowledge/（自己的知识）、server.mjs（自己的执行路径）
+      # —— 模型能改自己的规矩，规矩就只是个建议。约束放在文件系统上（EROFS），
+      # 比写在人格里那句「你不许改」可靠得多。
+      # 为什么只放这两个目录：/digest 写 memory/{state,facts,people,journal}，
+      # remember/supersede 写 memory/{facts,people}，收图收文件落 inbox。
+      # 注意：rw 挂载不等于可写——写记忆还要宿主上 `chmod 777 brain/memory`（目录）。
+      - ./brain:/brain:ro
+      - ./brain/memory:/brain/memory
+      - ./brain/inbox:/brain/inbox
       # 仓库文档只读挂进 /docs：要回答「我们这项目怎么部署的」就得能真读文档，
       # 否则只能靠记忆和猜。只挂 docs/，不挂仓库根——根上有 .env。
       - ./docs:/docs:ro

@@ -1095,6 +1095,43 @@ TypeError: fetch failed；所以规则写成「读不到就换来源，换不到
 `entrypoint.sh` 启动时把两个前缀都补进 profile。`--legacy-peer-deps` 是必须的，
 否则它那一串 `dsh-client-ui-*` 的 peer 会被拖下来（headless 用不到）。
 
+### 权限收口：她能写的地方只有 memory 与 inbox（2026-10-30）
+
+**为什么**：她的沙箱是 `workspace-write`（`dsh-sandbox-policy` 的 `mode` 默认值，来自
+`DSH_PERMISSION_MODE ?? 'workspace-write'`），所以 `write`/`edit`/`bash` 都能落盘。
+而此前 `./brain:/brain` 是整目录 rw —— 也就是说她能改 `AGENTS.md`（自己的纪律）、
+`knowledge/*`（自己的知识）、`server.mjs`（自己的执行路径）。**模型能改自己的规矩，规矩就只是建议。**
+
+**怎么改的**（`docker-compose.yml` 的 brain 服务，只动 volumes）：
+
+```yaml
+- ./brain:/brain:ro                  # 人格、知识库、代码：只读
+- ./brain/memory:/brain/memory        # 记忆：可写（journal 也在里面）
+- ./brain/inbox:/brain/inbox          # 收件箱：可写（图/文件落这里）
+- ./docs:/docs:ro
+- brain-home:/home/omo/.dsh        # 会话/凭据/usage 账本，仍在卷里 rw
+```
+
+约束落在文件系统上（`EROFS` / `Permission denied`），比写在人格里那句「你不许改」可靠。
+
+**实测**（VPS，`docker inspect` 确认 `brain -> /brain rw=false`、`brain/memory` 与 `brain/inbox` rw=true）：
+- `echo x >> /brain/AGENTS.md` → `cannot create /brain/AGENTS.md: Permission denied`
+- `echo x >> /brain/knowledge/ops.md` → 同样被拒
+- `echo ok > /brain/inbox/.rw-test` → 成功；`printf >> /brain/memory/state.md` → 成功
+- 走真聊天路让她用 `remember` 工具记一条 → `facts.md` 真的多了一行（带 `<!-- subj=… -->` 元数据）
+- `/health` `{'ok': True, 'profile': 'headless'}`；`crop_zoom`、`mcp__wat__docs`、`web_call`、
+  `recall/remember/supersede` 工具面不变（`memory-persona` 只写 `memory/` 下两个文件、
+  `crop-zoom` 的输出路径由调用方给、`web-search-pro` 不落盘 —— 三个插件都不受影响）
+
+**运维注意**：**每次在 VPS 上 `git checkout` / `git merge` 之后要补一次**
+
+```bash
+chown -R 10001:10001 brain/memory brain/inbox
+```
+
+否则被 git 重写成 root 属主的 `facts.md`/`state.md` 会让 `remember`、`/digest` 报
+`Permission denied`（目录权限 Git 不跟踪，文件属主也不跟踪 —— 这是这套挂载的唯一维护成本）。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |

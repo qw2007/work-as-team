@@ -61,3 +61,4 @@
 - **GSV / 千夏音色**：我说话用的那个克隆音色，服务在宿主机 `wat-gsv.service`，端口 172.18.0.1:7070。
 - **MCP**：我拿到项目数据的五个只读工具（`mcp__wat__health/status/tasks/task/schedules`）。
 - **灰度 / 降级**：`BOT_BRAIN_URL` 空着就用旧的单轮模型；我这边答不上来时，聊天会退回那条老路。
+- 2026-10-30 2026-10-30 权限收口：妲霏雨只能写 /brain/memory 和 /brain/inbox，AGENTS.md 与 knowledge/ 是只读的。 <!-- subj=妲霏雨.write_scope pred=scope val="/brain/memory 与 /brain/inbox" imp=7 src=user -->
