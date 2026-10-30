@@ -20,6 +20,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 // 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
 import { expected, promptLine, required } from './persona-wiring.mjs';
+// 承诺账本（欠了谁一句话、什么时候该兑现）。写入判断归插件，到点开口归 app，这里只是账本。
+import { add as addPromise, due as duePromises, load as loadPromises, markDone as markPromiseDone, pending as pendingPromises } from './promises.mjs';
 
 const PORT = Number(process.env.BRAIN_PORT || 8080);
 const ROOT = process.env.BRAIN_DIR || '/brain';
@@ -568,6 +570,47 @@ const server = createServer(async (req, res) => {
       levels: resolved.numbers.levels,
     });
   }
+  // 承诺账本（`docs/bot-backlog.md` 第 14 条）：她答应过的事，到点才许提。
+  // 三条规矩落在这里：同一件事只记一条、一天最多 3 条、ttl 过了自己作废。
+  // 不做的：不判断「用户这句算不算回答」（语义判断必错），也不在这里发消息（插件没有时钟）。
+  if (req.method === 'GET' && req.url.startsWith('/promises')) {
+    const now = Date.now();
+    const { rows, bad, file } = loadPromises(ROOT);
+    const wantDue = new URL(req.url, 'http://x').searchParams.get('due');
+    const list = wantDue ? duePromises(rows, now) : pendingPromises(rows, now);
+    return send(200, { ok: true, all: rows.length, bad, ledger: path.relative(ROOT, file), list });
+  }
+  if (req.method === 'POST' && (req.url === '/promise-add' || req.url === '/promise-done')) {
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch (err) {
+      return send(400, { ok: false, detail: `请求体不是 JSON：${err.message}` });
+    }
+    if (req.url === '/promise-done') {
+      const done = markPromiseDone(ROOT, body.id);
+      if (!done.ok) return send(404, { ok: false, detail: `账本里没有 ${body.id}` });
+      return send(200, { ok: true, row: done.row });
+    }
+    try {
+      const added = addPromise(ROOT, {
+        chat: body.chat,
+        kind: body.kind,
+        matter: body.matter,
+        dueAt: body.due_at || body.dueAt,
+        ttlH: body.ttl_h ?? body.ttlH,
+      });
+      // 201 是「记下了」；200 是「这条已经在了」（去重命中，不是错误）
+      return send(added.dup ? 200 : 201, {
+        ok: true,
+        dup: added.dup,
+        row: added.row,
+        ledger: path.relative(ROOT, added.file),
+      });
+    } catch (err) {
+      return send(400, { ok: false, detail: err.message });
+    }
+  }
   // GET /file?path=/brain/inbox/x.png —— 把 inbox 里的图交给 NapCat 去发。
   // 为什么不让 app 读文件：图在 brain 的挂载里，app 容器看不到；与其给 app 多挂一个
   // 目录（永久权限面），不如让 NapCat 直接按 URL 取（OneBot 的 image 段支持 http 地址）。
@@ -733,7 +776,7 @@ const server = createServer(async (req, res) => {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak、/encode 与 /encode-wav' });
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak、/encode、/encode-wav、/promises、/promise-add、/promise-done，以及 /health、/memory、/persona' });
 
 
   let payload;
