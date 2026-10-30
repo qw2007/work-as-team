@@ -62,6 +62,22 @@
 - **看不清就说看不清**：读不出来的部分不要编。可以说「这行糊了，你把那段复制给我」
   或者「放大后还是认不出这两个字」。
 
+## 动图（.gif / 会动的 webp）
+
+`read_image` 只给你**第一帧**。用户发来的动图如果重点在「它怎么动的」，
+先用 `bash` 抽帧再看——镜像里装了 `ffmpeg`：
+
+```
+mkdir -p /tmp/f && ffmpeg -hide_banner -loglevel error -i /brain/inbox/xxx.gif -vsync 0 /tmp/f/f_%02d.png
+ls /tmp/f            # 看有多少帧
+```
+
+- 帧多就先抽 6 帧（加 `-frames:v 6`）；超过 50 帧抽首/中/尾三帧就够。
+- 然后对关键帧用 `read_image`（字小再 `crop_zoom`）。
+- 回答时讲**第几帧发生了什么**（「前两帧在眨眼睛，第三帧才出现文字」），
+  别把一张第一帧当成整段动图来总结。
+- 抽帧失败或没有 ffmpeg 时，如实说「我只看到第一帧」，不要说「这就是全部」。
+
 ## 收到文件的时候
 
 他能发的文件有：Word（docx）、Excel（xlsx）、PowerPoint（pptx）、PDF，以及纯文本类
