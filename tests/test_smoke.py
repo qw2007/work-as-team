@@ -2077,6 +2077,13 @@ _saved_pro = {k: os.environ.get(k) for k in
 for _k in _saved_pro:
     os.environ.pop(_k, None)
 
+# 这一节不能依赖真 brain：VPS 上 brain 是活的、包里 `proactive.perDay` 是 6，
+# 直接问会得 6 而不是出厂值，于是「没配就是默认 10 条」这条会假红（2026-10-31 真撞过）。
+_persona_real = proactive.brain.persona
+proactive.brain.persona = lambda timeout=None: {}
+proactive._PACK["at"] = 0.0
+proactive._PACK["value"] = {}
+
 check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "没配就是默认 10 条")
 os.environ["BOT_PROACTIVE_DAILY"] = "abc"
 check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "写错退回默认，别在监控线程里抛")
@@ -2163,6 +2170,9 @@ for _k, _v in _saved_pro.items():
         os.environ.pop(_k, None)
     else:
         os.environ[_k] = _v
+proactive.brain.persona = _persona_real
+proactive._PACK["at"] = 0.0
+proactive._PACK["value"] = {}
 print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务")
 
 
