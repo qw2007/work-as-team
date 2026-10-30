@@ -344,8 +344,13 @@ async function ask(chat, text) {
   await appendJournal(chat, text, res.reply, res.tools);
   const t = res.timing || {};
   // 一行一处，方便 `docker compose logs brain | grep timing` 直接看分布。
+  // imgs / tools 是用来**分档**的：G4 的判据是分档的（纯文字 P50≤3.5s、P95≤8s；
+  // 带图≤8s；带联网检索不压时限），没有这两个字段就只能算一个混在一起的均值，
+  // 而混起来的均值恰好会把「带检索 37 秒」和「纯文字 2 秒」平均成一个谁都不像的数。
+  const toolNames = [...new Set((res.tools || []).map((x) => x.tool).filter(Boolean))];
+  const imgs = (text.match(/\/brain\/inbox\/[^\s)）]+/g) || []).length;
   console.error(
-    `[timing] ${chat} spawn=${t.spawn}ms boot=${t.boot}ms first=${t.first}ms total=${t.total}ms rounds=${t.rounds} chars=${text.length}`
+    `[timing] ${chat} spawn=${t.spawn}ms boot=${t.boot}ms first=${t.first}ms total=${t.total}ms rounds=${t.rounds} chars=${text.length} imgs=${imgs} tools=${toolNames.join(',') || '-'}`
   );
   return res;
 }
