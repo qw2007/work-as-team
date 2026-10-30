@@ -2838,6 +2838,9 @@ def _fake_encode(base, path, payload):
 from app import tts as _ttsmod  # noqa: E402
 _s1, _s2 = gsv.synth, _ttsmod.synth
 _e1 = bot_media._encode
+# 关掉 silk 缓存：这一节断言的是「调用顺序」，而缓存会把第一次跑出来的结果写进 Redis，
+# 下一次跑就直接命中、一条 gsv 调用都不发——自污染的测试（2026-10-30 在本地撞到的那 5 条红）。
+_tts_cache, bot_media._tts = bot_media._tts, lambda: None
 try:
     gsv.synth = _fake_gsv_synth
     _ttsmod.synth = _fake_tts_synth
@@ -2875,6 +2878,7 @@ try:
 finally:
     gsv.synth, _ttsmod.synth = _s1, _s2
     bot_media._encode = _e1
+    bot_media._tts = _tts_cache
     for _k, _v in _gsv_saved.items():
         if _v is None:
             __import__("os").environ.pop(_k, None)
@@ -3373,6 +3377,63 @@ try:
 finally:
     _drop_scratch()
 print("ok  migrate     空库能跑完全部迁移、台账全绿、重复执行幂等（H）")
+
+# --- 运行时记忆探针（app /health 的 memory 组件） -------------------------------
+# 为什么值得一条断言：2026-10-30 `git rm` 把 memory/*.md 与 persona/appraisal.md
+# 从库里删掉，磁盘上的也跟着没了；插件读不到文件时的行为是**跳过**，好感与人物档案
+# 静默回到「第一次见」，没有任何报错。这一节钉住「缺文件必须变成 degraded」。
+import http.server
+import threading
+
+import app.main as _main
+
+
+def _fake_brain(payload: dict):
+    class _H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):  # 静音：冒烟输出里不要一堆访问日志
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_port}"
+
+
+_old_brain = os.environ.get("BOT_BRAIN_URL")
+try:
+    os.environ.pop("BOT_BRAIN_URL", None)
+    check(_main._memory()["ok"] is True, "没配 BOT_BRAIN_URL 时记忆探针不误报")
+
+    _srv, _url = _fake_brain({"ok": True, "missing": [], "people": ["100000000.md"]})
+    os.environ["BOT_BRAIN_URL"] = _url
+    _ok = _main._memory()
+    check(_ok["ok"] is True and "1 份" in _ok["detail"], "记忆齐时探针说 ok 并报人数档案份数")
+    _srv.shutdown()
+
+    _srv, _url = _fake_brain({"ok": False, "missing": ["memory/facts.md", "persona/appraisal.md"],
+                              "people": []})
+    os.environ["BOT_BRAIN_URL"] = _url
+    _bad = _main._memory()
+    check(_bad["ok"] is False and "memory/facts.md" in _bad["detail"],
+          "缺记忆文件必须报出来——github 上那次 git rm 就是静默地把人当第一次见")
+    check("pull-brain-memory.sh" in _bad["detail"], "报错里要给出恢复办法，不能只说坏了")
+    _srv.shutdown()
+
+    os.environ["BOT_BRAIN_URL"] = "http://127.0.0.1:9"  # 关掉的端口
+    check(_main._memory()["ok"] is False, "brain 连不上也算 degraded，不是假装 ok")
+finally:
+    if _old_brain is None:
+        os.environ.pop("BOT_BRAIN_URL", None)
+    else:
+        os.environ["BOT_BRAIN_URL"] = _old_brain
+print("ok  memory      运行时记忆缺文件要变成 degraded，别静默当成第一次见")
+
 
 
 print()

@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -244,6 +245,16 @@ async function appendJournal(chat, said, reply, tools) {
 // 身份归一：`private:100000000` / `proactive:100000000` 都要落到同一份人物档案上，
 // 而 people 下的文件名是裸 QQ 号（2026-10-29 实测：带前缀的路径从来没命中过）。
 const personOf = (chat) => String(chat || '').split(':').pop();
+
+// 运行时记忆该有哪些文件。缺了**不算进程故障**（服务照跑），但必须喊出来：
+// 2026-10-30 有人为了「不入库」把 memory/*.md 与 persona/appraisal.md 从库里删掉，
+// 磁盘上的文件跟着没了；插件读到空，于是好感账本、人物档案、last_seen 全当「第一次见」，
+// 不报错也不告警。静默比崩溃难发现，所以这里把「缺」变成一条可查的事实。
+const MEMORY_REQUIRED = ['memory/state.md', 'memory/facts.md', 'persona/appraisal.md'];
+
+function missingMemory() {
+  return MEMORY_REQUIRED.filter((rel) => !existsSync(path.join(ROOT, rel)));
+}
 
 // 感觉账本 = dsh-memory-persona 插件的一半（注入那半在插件里）。
 // 这里只做两件事：把模型留在正文末尾的 `[[aff ±N 理由]]` 剥掉，然后把这一笔记进去。
@@ -488,6 +499,18 @@ const server = createServer(async (req, res) => {
       dsh_home: DSH_HOME,
     });
   }
+  // GET /memory —— 运行时记忆文件在不在（给 app 的 /health 与探针用）。
+  // 只报「有哪些/缺哪些」，不吐内容：记忆里有用户的原话。
+  if (req.method === 'GET' && req.url === '/memory') {
+    const missing = missingMemory();
+    let people = [];
+    try {
+      people = readdirSync(path.join(ROOT, 'memory', 'people')).filter((f) => f.endsWith('.md'));
+    } catch {
+      // people/ 还没建就是「一份档案都没有」，不是错误
+    }
+    return send(200, { ok: missing.length === 0, missing, people });
+  }
   // GET /file?path=/brain/inbox/x.png —— 把 inbox 里的图交给 NapCat 去发。
   // 为什么不让 app 读文件：图在 brain 的挂载里，app 容器看不到；与其给 app 多挂一个
   // 目录（永久权限面），不如让 NapCat 直接按 URL 取（OneBot 的 image 段支持 http 地址）。
@@ -700,4 +723,18 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`妲霏雨 brain listening :${PORT} profile=${PROFILE} dir=${ROOT}`);
+  // 起来的时候先看一眼运行时记忆还在不在。
+  // 为什么要有这一句：2026-10-30 有人把 memory/*.md 与 persona/appraisal.md 从库里删掉
+  // （本意只是「不入库」，但 git rm 会连磁盘一起删），插件读到空文件后**静默**把好感与
+  // 人物档案当「第一次见面」，不报错、不告警——这种失败比崩溃难发现一百倍。
+  const miss = missingMemory();
+  if (miss.length) {
+    console.error(`运行时记忆缺文件：${miss.join('、')}（恢复：scripts/pull-brain-memory.sh --restore）`);
+    const now = new Date();
+    const line =
+      `- ${cst(now).slice(0, 16)} [system] 启动时发现运行时记忆缺文件：${miss.join('、')}` +
+      '（插件会静默当成「第一次见面」，别只当它不存在）\n';
+    appendFile(path.join(ROOT, 'memory', 'journal', `${now.toISOString().slice(0, 7)}.md`), line)
+      .catch((exc) => console.error('连 journal 都写不进：', exc.message));
+  }
 });
