@@ -2175,6 +2175,9 @@ if bot_chat._client() is not None:
     try:
         # 水位推高到不可能有「没说过」的任务：这一节只考承诺那一档，别被真任务搅进来。
         _client.set(proactive.SEEN_TASK_KEY, 10 ** 9)
+        # 上一次跑留在 Redis 里的占座（600 秒）会让这一节假红：先清掉自己用过的三个 id。
+        for _pid in ("p1", "g1", "p2"):
+            _client.delete(proactive.PROMISE_CLAIM + _pid)
         proactive.blocked = lambda now=None: ""  # 冒烟可能在夜里跑，免打扰时段不该让这节变红
         proactive._bump = lambda now=None: None  # 别把今天真人的条数顶掉
         proactive.brain.promises = lambda due=True, timeout=None: [
@@ -2203,6 +2206,7 @@ if bot_chat._client() is not None:
         proactive.brain.promises, proactive.brain.promise_done = _orig_pr, _orig_done
         proactive.bot_onebot.send, proactive._bump, proactive.blocked = _orig_send, _orig_bump, _orig_blocked
         _client.delete(proactive.PROMISE_CLAIM + "p1")
+        _client.delete(proactive.PROMISE_CLAIM + "g1")
         if _old_seen2 is None:
             _client.delete(proactive.SEEN_TASK_KEY)
         else:
@@ -3570,11 +3574,12 @@ if _p6_brain.is_dir():
     check("memory/promises.jsonl" in _pj_src, "账本文件固定是 brain/memory/promises.jsonl")
     check("renameSync" in _pj_src,
           "改账本要走「临时文件 + rename」：写一半断掉也不能留下半个账本")
-    check("today >= DAILY_CAP" in _pj_src, "一天最多 3 条的上限要在写入处生效")
+    check("used >= cap" in _pj_src and "FOLLOWUP_CAP" in _pj_src,
+          "上限要按 kind 分开卡（承诺 3 条 / 追问 5 条），且都在写入处生效")
     for _route in ("'/promises'", "'/promise-add'", "'/promise-done'"):
         check(_route in _p6_srv, f"server.mjs 要接 {_route}")
     check("from './promises.mjs'" in _p6_srv, "server.mjs 的账本要用 promises.mjs，不许就地写 JSON")
-    print("ok  promises   承诺账本：一张账本文件、三个端点、去重与每日上限都在写入处")
+    print("ok  promises   承诺账本：一张账本文件、三个端点、去重与按 kind 分开的每日上限都在写入处")
     print("ok  persona     AGENTS.md 指针、persona-wiring 的单表与开场指令同源，都指向真文件")
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")

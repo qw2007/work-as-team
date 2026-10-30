@@ -180,13 +180,17 @@
     | `done` / `done_at` | 兑现或已解决 | app 或插件 |
 
     **三个端点（都在 brain）**：`GET /promises?due=1`（到期未兑现的，含 `total`/`bad`）、
-    `POST /promise-add`（去重 + 每天每 chat 上限 3 条）、`POST /promise-done {id}`。
+    `POST /promise-add`（去重 + 每天每 chat、**按 kind 分开的上限**：承诺 3 条 / 追问 5 条）、
+    `POST /promise-done {id}`。
 
     **违反直觉但必须遵守的四条**：
     1. **到点作废，不判语义**——绝不判断「用户这句算不算回答」，那是语义判断、必错。只认超时、`done` 标记与 TTL。
     2. **追问只许一次**：`asked:1` 之后永不再发；`ttl_h` 过了直接当没有。
     3. **不许情绪追问**（「你为什么不回我」）——账本只许记具体问题。
     4. **同一件事只记一条**（`chat+matter` 未完成即去重），否则一天能许十个愿、第一天就烧光额度。
+    5. **额度按 kind 分开**：承诺一天 3 条、追问一天 5 条（`DAILY_CAP` / `FOLLOWUP_CAP`，都在
+       `add()` 里卡）。追问问的是「他有没有回我」，跟「我欠他一句结果」是两回事，混在一个额度里
+       会让「今天问了三次」把承诺挤掉。
 
     **顺序**：P0 定形（本节 + 冒烟断言）→ P1 brain 三端点（`GET /promises`、`POST /promise-add`、
     `POST /promise-done`，能手粘一行就验得通）→ P2 插件 `promise()` 工具 → P3 `tick()` 兑现档
