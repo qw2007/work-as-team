@@ -64,3 +64,5 @@ brain/vendor/*/
 brain/memory/*.md
 brain/memory/people/
 brain/persona/appraisal.md
+# 记忆回传的本地快照（scripts/pull-brain-memory.sh 写的，不入库）
+_audit/

@@ -321,8 +321,10 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     """
     raw = await request.body()
     token = auth.bot_header_token(request.headers) or request.query_params.get("access_token")
-    signed = auth.signature_ok(os.environ.get("BOT_TOKEN", ""), raw, request.headers.get("x-signature"))
-    if not (auth.bot_token_ok(token) or signed):
+    # 上报认的是 `NAPCAT_REPORT_TOKEN`（没配才退回 BOT_TOKEN）：BOT_TOKEN 留给
+    # 我们自己调 NapCat，两把轮换互不牵连——换 NapCat 那把要重启，重启就掉登录态。
+    signed = auth.signature_ok(auth.report_secret(), raw, request.headers.get("x-signature"))
+    if not (auth.report_token_ok(token) or signed):
         raise HTTPException(401, "bot token 不对")
     ev = bot_onebot.parse_event(event)
     if ev is None:
@@ -627,6 +629,33 @@ def _napcat() -> dict:
         info.get("user_id"), info.get("nickname") or "")}
 
 
+def _memory() -> dict:
+    """她的运行时记忆文件还在不在。
+
+    为什么值得单列一条：2026-10-30 `git rm` 把 `memory/state.md`、`memory/facts.md`、
+    `memory/people/*.md` 与 `persona/appraisal.md` 从库里删掉，磁盘上的也跟着没了。
+    插件读不到文件时的行为是**跳过**——好感、上次聊到哪、这个人是谁，全部静默回到「第一次见」，
+    没有任何一处报错。这一条把「缺文件」变成 `/health` 里看得见的 degraded。
+    """
+    base = (os.environ.get("BOT_BRAIN_URL") or "").strip()
+    if not base:
+        return {"ok": True, "detail": "没配 BOT_BRAIN_URL（不查运行时记忆）"}
+    req = urllib.request.Request(base.rstrip("/") + "/memory")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "查不到 brain 的 /memory（%s: %s）" % (
+            type(exc).__name__, str(exc)[:100])}
+    missing = data.get("missing") or []
+    if missing:
+        return {"ok": False, "detail": (
+            "运行时记忆缺 %s。git rm 会连磁盘一起删；恢复：`scripts/pull-brain-memory.sh --restore <快照>`,"
+            " 再 `chown -R 10001:10001 brain/memory brain/persona`"
+            % "、".join(missing))}
+    return {"ok": True, "detail": "记忆文件齐（people %d 份）" % len(data.get("people") or [])}
+
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -641,6 +670,8 @@ def health() -> dict:
         "schema": _probe(_schema),
         # QQ 通道：掉登录态时能在这里露出来（否则「bot 不理人」永远没人知道）
         "napcat": _probe(_napcat),
+        # 运行时记忆：文件被删了插件会静默当「第一次见」，这里让它变成 degraded
+        "memory": _probe(_memory),
         # 新鲜度也是「在不在工作」：备份没跑、上报断了，容器照样 Up
         "backup": _probe(_backup),
         "bot": _probe(_bot_report),
