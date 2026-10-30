@@ -96,27 +96,42 @@
 - **不做向量库**：现在对话量小，`read`/`grep` 够；上向量检索是「记忆插件」那一摊的事。
 - **不为了像人而加延迟**：延迟要真的变短，不是演出来的。
 
-## 6. 现有环境给的硬约束（2026-10-29 在 VPS 上量的，2026-10-30 复量并改正，不是估计）
+## 6. 现有环境给的硬约束（2026-10-30 第三次复核；数字全部现场复量，不是估计）
 
 这一节是给以后的自己看的：**有些目标不是「还没做」，是这台机器上做不了**。
 换机器、加预算之后要重量一遍，别拿旧数字当借口，也别拿它当目标。
 
 ### 6.1 机器本身
 
-| 项 | 现状 | 压制了什么 |
+| 项 | 现状（2026-10-30 13:30 复量） | 压制了什么 |
 |---|---|---|
-| CPU / 内存 | 4 核 / 7.7 GB（可用 ~5 GB） | 并发只能一个人；群聊排队 |
-| 磁盘 | 40 GB **已用 18 GB，剩 20 GB**（2026-10-30 复量；10-29 写的「用 32 GB 剩 6.1 GB」已过期） | 仍旧装不下「再跑一个大模型」的日常开销（GPT-SoVITS v4 推理要 torch 3–5 GB，装得下也吃不消 CPU/内存）；但它不再是「连镜像都拉不动」的瓶颈，别再拿旧数字当借口 |
-| `app` 容器 | `mem_limit: 512m` | 任何推理都塞不进去：SenseVoice 实测内核 OOM（`rc=137`、`anon-rss:436476kB`），所以 STT 单独一个容器、TTS 走在线服务 |
+| CPU / 内存 | 4 核 / 7.7 GB（`Mem available` ~5 GB） | 并发只能一个人；群聊排队；任何「本地再跑一个大模型」都别想 |
+| 磁盘 | 40 GB **已用 21 GB，剩 17 GB**（10-29 的「用 32 GB 剩 6.1 GB」、10-30 上午的「用 18 GB 剩 20 GB」都已过期） | 装得下工具与模型，但 GPT-SoVITS v4 推理要 torch 3–5 GB 且 CPU 吃不消（见 6.4 千夏 1.64 秒/字）；别再拿磁盘当借口，真正的瓶颈是 CPU 与内存 |
+| `app` 容器 | `mem_limit: 512m`（`536870912`） | 任何推理都塞不进去：SenseVoice 实测内核 OOM（`rc=137`、`anon-rss:436476kB`），所以 STT 单独一个容器、TTS 走在线服务 |
+| `brain` 容器 | `mem_limit: 1536m`（`1610612736`） | 同时跑 DSH + 三个插件（crop-zoom / memory-persona / web-search-pro）+ MCP，实测 RSS 约 14–40 MB 级别，余量够；但它的 `docker stats` 不含 spawn 出来的 `dsh` 子进程峰值，长任务别开太多 |
+| `stt` 容器 | `mem_limit: 1024m` | SenseVoice INT8 权重 231 MB，推理峰值 ~440 MB；塞回 app 会 OOM |
 | NapCat 容器 | `mem_limit: 768m`，`restart: unless-stopped` | 它活着 ≠ 登录着（见 6.3） |
+| 其余 | `litellm: 2048m`、`postgres: 640m`、`redis: 192m` | — |
 
-### 6.2 网络：能连的地方很少，方向也单一
 
-- **Docker Hub 直连不通**（`docker pull` 是 `000`），拉基础镜像要走 `docker.m.daocloud.io` 中转。
-- **`huggingface.co` / `hf-mirror.com` TCP 不通**；模型只能走 **ModelScope**（实测 17.6 MB/s）。
-- **GitHub 只有 ~11 KB/s**（1 GB 的包要 25 小时）：大二进制别指望 GitHub release。
-- npm 走 `registry.npmmirror.com`、pip 走清华源、apt 走阿里云 —— 都要显式传 build-arg，不然一次
-  `apt-get update` 能等到十几分钟（真等过 13 分钟）。
+### 6.2 网络：能连的地方很少，方向也单一（2026-10-30 从 brain 容器内逐条复测）
+
+| 目标 | 结果 |
+|---|---|
+| `registry.npmjs.org` | 200 / 1.1 s（但构建仍走 `registry.npmmirror.com` 更快） |
+| `pypi.org` | 200 / 0.95 s（构建用清华源） |
+| `github.com` | 200 / 0.28 s（**网页能开，大文件仍 ~11 KB/s**） |
+| `www.modelscope.cn` | 200 / 0.28 s（**下模型唯一可用的大带宽来源**，实测 17.6 MB/s） |
+| `huggingface.co` | `URLError`（13 ms 就失败，TCP 不通） |
+| `hf-mirror.com` | `URLError`（8.1 s 超时，也不通） |
+| `registry-1.docker.io` | `URLError`（8 s 超时）→ 拉基础镜像要走 `docker.m.daocloud.io` 中转 |
+| `api.deepseek.com` | 可达（401 是我们没带 key 的正常响应） |
+| `nodejs.org` | 200 / 0.78 s |
+
+- npm、pip、apt 都要显式传 build-arg（`NPM_REGISTRY` / `PIP_INDEX_URL` / `APT_MIRROR`），
+  不然一次 `apt-get update` 能等到十几分钟（真等过 13 分钟）。
+- **别把「GitHub 网页 200」当成「GitHub 能下载」**：两个数字差三个数量级。
+
 
 ### 6.3 QQ 这一侧：只有一个号，而且必然会掉
 
@@ -171,23 +186,38 @@
 - **记忆在仓库里**（`brain/memory/`），会随两个远端推出去；`journal/`、`inbox/` 已 gitignore。
   隐私边界写在这里：记忆一旦提交就进了 Git 历史，删不干净。
 
-### 6.6 权限：它能说，也能在 `memory/` 里动（2026-10-30 实测改正）
+### 6.6 权限：它能说，也能在 `memory/` 与 `inbox/` 里动（2026-10-30 两次实测后定稿）
 
 - ~~brain 是 `read-only` 预设：33 个工具里没有 `write`~~ —— **这条是错的**。headless 预设的
   `sandbox-policy` 在 `DSH_PERMISSION_MODE` 未设时就是 `workspace-write`，`write`/`edit` 都在
   工具表里（`dsh-tool-fs` 提供 `read/read_image/write/edit`）。DSH 的沙箱是**工作区级**：
   可写边界 = 会话 cwd，而 brain 的 cwd 是 `/brain`，所以收口前它能改自己的 `AGENTS.md`。
-- **已收口（2026-10-30，`deploy-vps.md` §13.4 有完整步骤与探针）**：文件属主管「改已有文件」，
-  目录模式管「造新文件」，两样都得动 ——
-  ①`/brain` 下 `AGENTS.md`、`entrypoint.sh`、`mcp.patch.yml`、`mcp-wat.py`、`voice.mjs` 与
-  `vendor/` 改 `root:root`；②`chmod 555 /brain`；③`memory/` 保持 `777`、`inbox/` 保持 `755`。
-  七条探针以 uid 10001 全 PASS（`memory/` 可写、`AGENTS.md` 追加/覆写/`mv` 顶替/`truncate`
-  四条全拒、`/etc/passwd` 拒、`/tmp` 故意放行）。副作用：`/brain` 根下从此不能新建文件，
-  新文件要在宿主机放好再 `chown root:root`。
+- **现在有两道闸，主闸是挂载（2026-10-30 加，`docker-compose.yml` 的 brain.volumes）**：
+
+  ```
+  ./brain:/brain:ro          # 主体只读：AGENTS.md / knowledge/ / server.mjs / mcp-wat.py 都写不动
+  ./brain/memory:/brain/memory   # 可写（rw）：facts/state/people/journal
+  ./brain/inbox:/brain/inbox     # 可写（rw）：收图、收文件
+  ./docs:/docs:ro
+  brain-home:/home/omo/.dsh  # 会话与插件目录，仍是卷里 rw
+  ```
+
+  为什么用挂载而不是只靠 `chown`/`chmod`：文件属主和目录模式**Git 不跟踪**，一次
+  `git checkout`/`merge` 就把它们重置回 root:root 644（实测撞到过：
+  `cannot create /brain/memory/state.md: Permission denied`）。挂载写在 compose 里，
+  跟仓库一起走，重建容器也不会失效。
+- **第二道闸保留**：`deploy-vps.md` §13.4 的 `chown root:root` + `chmod 555 /brain`（历史与
+  手工校验用）。两道的实测结论一致：`AGENTS.md`、`knowledge/` 一律 `Permission denied`；
+  `memory/`、`inbox/` 可写；插件只写 `memory/`（`memory-persona` 的 `resolvePaths()` 就落在
+  `memory/{facts.md,people/}`），`crop_zoom` 的输出路径由调用方给，`web-search-pro` 不落盘。
+- **运维成本一条**：每次在 VPS 上 `git checkout` / `git merge` 之后补
+  `chown -R 10001:10001 brain/memory brain/inbox`，否则 `remember` 与 `/digest` 会
+  `Permission denied`。
 - **所以 G6（自己改记忆）现在可以验收**，但只到「改 `memory/`」：人格文件仍然只能人改，
   这条边界是**文件系统证明的**，不是靠提示词自觉。
 - 剩下的缺口不是权限，是**审计**：`brain/memory/journal/` 只记一问一答的前 120 字，
   「她调了哪些工具」事后仍然查不到（§6.5）。G5 要的那句「可追溯」目前靠记忆文件本身。
+
 
 ### 6.7 在线依赖与花钱
 
@@ -197,6 +227,25 @@
   `BOT_CHAT_DAILY_USD`（聊天花费）、主动说话 10 条/天。
 - 音色的版权边界：千夏的参考音频是游戏语音片段，**只放 VPS、不进仓库**；
   社区模型合集是 CC-BY-NC 4.0（禁商用、禁二次配布、要署名），真要用得先把这几条写进 README。
+
+### 6.8 宿主上的几件「看起来有、其实没有」
+
+- **备份不是常态**：`/etc/cron.d/wat-backup` 是 03:15 跑 `scripts/backup.sh`，
+  但实测 `/root/backups` 里只有 **2026-10-25 那两份**（`config-*.tgz` 0.1 MB + `wat-*.dump` 0.2 MB，
+  共 336 KB），且 `/var/log/wat-backup.log` **根本不存在** —— 那些天 03:15 机器是关着的
+  （整机重启好几次）。结论：**「有备份 cron」不等于「有备份」**，真要依赖它得先让它白天也跑一次，
+  并检查 log 有没有新行。
+- **`app` 容器握着 Docker 的控制权**：`/var/run/docker.sock` 以 rw 挂进了 app，而 app 的进程
+  `uid=10001(app)` 同时在 `0(root)` 与 `999` 组里 —— 也就是说 app 里任何能执行代码的漏洞
+  （或将来给它的写盘/执行能力）都**等同宿主 root**。这条不是「bot 的能力」，是**整个栈的最大攻击面**；
+  bot 那条线没有用到它，别顺手给 brain 也挂上。
+- **端口暴露面**（`ss -lntp` 实测）：`127.0.0.1:3000`（NapCat OneBot）、`127.0.0.1:6099`（NapCat WebUI）、
+  `127.0.0.1:4000`（litellm）、`127.0.0.1:8010`（app）、`127.0.0.1:8088`（brain 调试用），
+  外加 `172.18.0.1:7070`（宿主 systemd 的千夏 TTS，只给 docker 网桥）。
+  **一个公网端口都没有**：面板走 Cloudflare Tunnel + Access，其余全靠 SSH 隧道。
+- **定时任务清单**（`ls /etc/cron.d/`）：`wat-backup` 03:15、`wat-brain-digest` 09–23 点每整点
+  17 分（`-mmin -1200` 去重，等于两小时内只整理一次）、`wat-health` 每 5 分钟。
+  三者都写 `/var/log/wat-*.log`；**日志不存在 = 那天没跑**，别假设它在跑。
 
 ## 7. 和其它文档的关系
 

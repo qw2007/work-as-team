@@ -10,14 +10,22 @@
 3. `docs/deploy-vps.md` 第 8 节（Cloudflare Tunnel + Access）、第 9 节（NapCat）
 4. `docs/checklist-m1.md` —— 逐条勾选清单，F1–F6 已验完
 
-## 环境事实
+## 环境事实（2026-10-30 复核）
 
-- VPS：`root@121.196.169.10`（没申请弹性 IP，随时可能变；但 2026-10-26 07:48 整机重启后实测**没变**，
-  别据此假设它稳定），仓库 `/root/work-as-team`
+- VPS：**当前 `root@115.29.8.53`**（IP 换过至少五次：`121.196.169.10` → `121.41.195.96` →
+  `121.41.200.199` → `115.29.10.195` → `115.29.8.53`；换 IP 后 SSH 要带
+  `-o StrictHostKeyChecking=no` 重写 known_hosts），仓库 `/root/work-as-team`
 - 本机私钥：`.ssh/vps3_ed25519`，`known_hosts`：`.ssh/known_hosts.vps2`
-- 小号 QQ `100000001`（昵称 omo）；容器 `work-as-team-napcat-1`（compose profile `bot`）
+- 小号 QQ `100000001`（人格名 **妲霏雨**，2026-10-28 从 omo 改名）；容器 `work-as-team-napcat-1`（profile `bot`）
 - 面板：`https://panel.example.com`（Cloudflare Access，登录邮箱 `Wang.qian_@outlook.com`）
-- 变量：VPS `.env` 与本机 `.stage/vps-tokens.txt`（`BOT_TOKEN` / `NAPCAT_TOKEN` / `BOT_ALLOWED_QQ` / `BOT_ACTOR`）
+- 变量：VPS `.env`（`BOT_TOKEN` / `NAPCAT_TOKEN` / `BOT_ALLOWED_QQ` / `BOT_ACTOR` /
+  `BRAIN_DEEPSEEK_API_KEY`（独立 key，第 45 行）/ `GSV_URL` / `GSV_TIMEOUT=110` /
+  `BOT_VOICE_MAX_CHARS=50` / `MAX_TOOL_ROUNDS=0`）与本机 `.stage/vps-tokens.txt`
+- 七个容器：`app`(512m) `brain`(1536m) `stt`(1024m) `napcat`(768m) `litellm`(2048m)
+  `postgres`(640m) `redis`(192m)，另加宿主 systemd `wat-gsv.service`（千夏 TTS，`172.18.0.1:7070`）
+- 磁盘 40 GB 已用 21 GB（剩 17 GB）；4 核 / 7.7 GB（可用 ~5 GB）
+- **完整约束清单只有一处**：`docs/target-bot-companion.md` §6（含网络可达性、延迟、权限、备份陈旧、`docker.sock` 风险）
+
 
 ## 已踩过的坑（别再踩一遍）
 

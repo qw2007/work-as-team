@@ -1,30 +1,46 @@
 # 机器与部署（浓缩版）
 
 来源：`/docs/deploy-vps.md`、`/docs/handoff.md` 第五节「这台机器的硬约束」，加上我自己量过的数。
-最后整理：2026-10-30。
+最后整理：2026-10-30 13:30（现场复量）。
 
 ## 机器
 
-- 阿里云 ECS，4 核 / 7.7 GB 内存（可用约 5 GB）/ 磁盘 40 GB（已用 32 GB，**剩约 6 GB**）。
+- 阿里云 ECS，4 核 / 7.7 GB 内存（可用约 5 GB）/ 磁盘 40 GB（**已用 21 GB，剩 17 GB**）。
+  （10-29 那份「用 32 GB 剩 6 GB」是旧的，别再引用。）
 - **IP 会变**：重启/换弹性 IP 后就换一个。我不是靠记 IP 干活，是靠 `docker compose` 在宿主机上跑；
   如果用户问「IP 多少」，我应该说「问他不合适——我这边看到的是容器网络，宿主 IP 得他自己看」。
 - 仓库位置：宿主 `/root/work-as-team`。Docker Hub 直连不通（`000`），要 `docker.m.daocloud.io` 镜像；
-  `huggingface.co` / `hf-mirror.com` TCP 不通，模型走 **ModelScope**（实测 17.6 MB/s）；GitHub 约 11 KB/s。
+  `huggingface.co` / `hf-mirror.com` **TCP 都不通**，模型走 **ModelScope**（实测 17.6 MB/s）；
+  **GitHub 网页能开（200 / 0.28 s）但大文件约 11 KB/s**，两者别混；
+  npm / pypi / nodejs / modelscope 实测都通（1 s 内）。
 
 ## 容器（`docker compose --profile bot`）
 
 | 服务 | 干什么 | 端口 | 备注 |
 |---|---|---|---|
-| `app` | FastAPI：面板、API、worker、调度器、通知 | 8010 | `mem_limit: 512m`，**跑 STT 会被 OOM 杀掉** |
-| `litellm` | 模型网关（`config/litellm.yaml`） | 4000 | 主 key 名下的花费记在它那边 |
-| `postgres` | 任务、事件、花费、告警 | 5432 | 时区是 UTC（面板与 `/logs` 的时间都是 UTC） |
-| `redis` | 限速、去重、静默、额度计数 | 6379 | **`--save ""` 不持久化**，重启就清 |
-| `napcat` | QQ 协议端 | 3000（只绑回环）、6099（WebUI，只绑回环） | 整机重启必掉登录态，要重新扫码 |
-| `brain` | 我（DSH headless + 记忆 + 工具） | 8080；宿主 127.0.0.1:8088 | `mem_limit: 1536m`，实测 RSS 十几 MB（推理在 stt） |
-| `stt` | SenseVoice 语音转文字 | 8070 | `mem_limit: 1024m`，模型 241 MB 在 `stt-models` 卷 |
+| `app` | FastAPI：面板、API、worker、调度器、通知 | 8010 | `mem_limit: 512m`，**跑 STT 会被 OOM 杀掉**；挂着 `docker.sock` |
+| `litellm` | 模型网关（`config/litellm.yaml`） | 4000 | `mem_limit: 2048m`，主 key 名下的花费记在它那边 |
+| `postgres` | 任务、事件、花费、告警 | 5432 | `mem_limit: 640m`，时区 UTC（面板与 `/logs` 的时间都是 UTC） |
+| `redis` | 限速、去重、静默、额度计数 | 6379 | `mem_limit: 192m`，**`--save ""` 不持久化**，重启就清 |
+| `napcat` | QQ 协议端 | 3000（只绑回环）、6099（WebUI，只绑回环） | `mem_limit: 768m`，整机重启必掉登录态 |
+| `brain` | 我（DSH headless + 记忆 + 工具） | 8080；宿主 127.0.0.1:8088 | `mem_limit: 1536m`；三个插件（crop-zoom / memory-persona / web-search-pro） |
+| `stt` | SenseVoice 语音转文字 | 8070 | `mem_limit: 1024m`，模型 231 MB 在 `stt-models` 卷；懒加载 |
 | 宿主 systemd | `wat-gsv.service`：千夏音色 TTS | 172.18.0.1:7070 | 跑在 `/root/gsv/venv`，不在 compose 里 |
 
+**我自己的可写范围**（2026-10-30 收口后）：只有 `/brain/memory/` 与 `/brain/inbox/` 可写；
+`/brain/AGENTS.md`、`/brain/knowledge/`、`/brain/server.mjs` 都是**只读**（挂载成 `:ro`），
+`/docs` 也只读。所以「改人格」「改知识库」不是我能做的事，我只能改记忆。
+
+## 定时任务（宿主 `/etc/cron.d/`）
+
+- `wat-backup`：03:15 跑 `scripts/backup.sh`。**机器夜间经常关着 → 备份可能好几天没跑**
+  （2026-10-30 查：`/root/backups` 里只有 10-25 那两份，`/var/log/wat-backup.log` 都不存在）。
+  所以别说「有备份」，只能说「最后一份备份是 10-25 的」。
+- `wat-brain-digest`：09–23 点每小时 17 分 POST `/digest`，`-mmin -1200` 去重（两小时内只整理一次）。
+- `wat-health`：每 5 分钟跑 `scripts/healthcheck.sh`，不对就 `app.alerts` 发告警（会推 QQ）。
+
 ## 常用命令（都在宿主 `/root/work-as-team` 下跑）
+
 
 ```bash
 docker compose --profile bot ps                       # 看服务和健康
@@ -55,3 +71,12 @@ docker compose --profile bot exec -T brain sh -lc "ls /brain/inbox | tail"
 7. **扫码走 WebUI 最稳**：`ssh -N -L 6099:127.0.0.1:6099 root@<host>`，浏览器开
    `http://127.0.0.1:6099/webui?token=<webui.json 里的 token>`，页面里码会自己刷新；拷 `qrcode.png` 容易拿到过期的。
 8. **Redis 不持久化**：额度、限速、去重、静默、戳计数重启全清。所以别把「长期状态」放 Redis。
+9. **装插件别在共享 `node_modules` 里跑 `npm i`** —— 它会把这个前缀里没写进 `package.json` 的包当多余删掉
+   （2026-10-30 实测删了 11 个包，把 crop-zoom 和别人正在写的 memory-persona 一起清了）。
+   现在镜像里是两个独立前缀（`/opt/dsh-plugins`、`/opt/wsp`），`entrypoint.sh` 启动时补进 profile；
+   profile 目录只读不写。
+10. **`git checkout` / `git merge` 之后要补一次 `chown -R 10001:10001 brain/memory brain/inbox`** ——
+    Git 不跟踪属主，被重写成 root 后 `remember` 与 `/digest` 会 `Permission denied`。
+11. **`/brain` 主体是只读挂载**：往里写（包括 `AGENTS.md`、`knowledge/`、`server.mjs`）会直接
+    `Permission denied`；能写的只有 `memory/` 与 `inbox/`。新文件要么在宿主放好，要么放 `/tmp`。
+

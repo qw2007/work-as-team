@@ -1132,6 +1132,53 @@ chown -R 10001:10001 brain/memory brain/inbox
 否则被 git 重写成 root 属主的 `facts.md`/`state.md` 会让 `remember`、`/digest` 报
 `Permission denied`（目录权限 Git 不跟踪，文件属主也不跟踪 —— 这是这套挂载的唯一维护成本）。
 
+### 环境与能力的现状（2026-10-30 现场复核，数字都是当场量的）
+
+每次「重新检查环境」都按这一节对一遍，过期的数字当场改掉（这一节已经比 10-25、10-29 两版准）。
+
+**机器**：4 核 / 7.7 GB（`Mem available` ~5 GB）/ 磁盘 40 GB **已用 21 GB 剩 17 GB**。
+
+**七个容器与内存上限**（`docker inspect … .HostConfig.Memory`）：
+
+| 服务 | 上限 | 状态 |
+|---|---|---|
+| `app` | 512m | healthy，uid 10001，**挂着 `docker.sock`（见下）** |
+| `brain` | 1536m | 跑 DSH + 三个插件 + 6 个 MCP 工具 |
+| `stt` | 1024m | SenseVoice INT8 常驻，`/health` `{ok:true, ready:false}`（懒加载） |
+| `napcat` | 768m | 活着 ≠ 登录着 |
+| `litellm` | 2048m | healthy |
+| `postgres` | 640m | healthy，时区 UTC |
+| `redis` | 192m | healthy，`--save ""` 不持久化 |
+
+**挂载**（`docker inspect` 实测）：`brain` 的 `/brain rw=false`、`/docs rw=false`、
+`brain/memory rw=true`、`brain/inbox rw=true`、`brain-home rw=true`；
+`app` 的 `/srv/backups rw=false`、`/srv/config rw=true`、`/srv/workspaces rw=true`、
+`/var/run/docker.sock rw=true`。
+
+**端口**：只有 `127.0.0.1:3000/4000/6099/8010/8088` 与 `172.18.0.1:7070`（千夏 TTS，宿主 systemd
+`wat-gsv.service`）。一个公网端口都没有——面板走 Cloudflare Tunnel + Access，其余全 SSH 隧道。
+
+**出网**（brain 容器内逐条打）：npm / pypi / github / **modelscope** / nodejs 通；
+**huggingface.co 与 hf-mirror.com 都不通**；`registry-1.docker.io` 不通（走 `docker.m.daocloud.io`）；
+GitHub 网页 200 但大文件 ~11 KB/s。
+
+**能力面**（`dsh --profile headless --json "只输出你手上所有工具的名称"`，**38 个**）：
+`bash create_goal crop_zoom edit exit_plan_mode get_goal glob grep interrupt_agent job_kill job_list
+job_output list_agents list_mcp_resource_templates list_mcp_resources mcp__wat__{docs,health,schedules,
+status,task,tasks} read read_image read_mcp_resource recall remember send_message skill subagent
+subagent_fork supersede todo_write update_goal web_call web_fetch web_index web_search workflow write`。
+三个插件：`dsh-crop-zoom`、`dsh-memory-persona`、`dsh-web-search-pro`（各自独立前缀装进镜像）。
+
+**定时任务**（`/etc/cron.d/`）：`wat-backup` 03:15、`wat-brain-digest` 09–23 点每小时 17 分
+（`-mmin -1200` 去重）、`wat-health` 每 5 分钟。
+
+**三条「看起来有、其实没有」**（新量出来的，别假设）：
+1. **备份陈旧**：`/root/backups` 只有 10-25 那两份（合计 336 KB），`/var/log/wat-backup.log`
+   根本不存在 —— 那些天 03:15 机器是关着的。有 cron ≠ 有备份。
+2. **`app` 握着 Docker 控制权**：`docker.sock` rw 挂进 app，进程又在 `0(root)` 与 `999` 组里
+   ⇒ app 里任何代码执行等同宿主 root。这是整个栈最大的攻击面，bot 线没用到它。
+3. **`/health` 只报组件连通性**，不报「备份新不新」「登录着没」——这两件得单独看。
+
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
 | 文档 | 讲什么 | 开工信号 |

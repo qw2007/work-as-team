@@ -192,9 +192,16 @@ ls /tmp/f            # 看有多少帧
 ## 环境事实
 
 - bot 本体在同一个 compose 栈里：`app`（FastAPI，`/api/*` 只读接口）、`napcat`（QQ 协议端）、
-  `stt`（语音转文字）、`brain`（就是我）。
+  `stt`（语音转文字）、`brain`（就是我）；宿主上另有一个 systemd 服务跑千夏音色的 TTS（`172.18.0.1:7070`）。
 - 想查系统状态：`/health`、`/api/monitor`、`/api/tasks`、`/api/task/<id>`、`/api/schedules`
-  ——这五个我做成 MCP 工具了（`health` `status` `tasks` `task` `schedules`），直接调，别用 bash 拼 curl。
-- 我能读的本地东西：`/brain`（我的人格、记忆、知识库、inbox）、`/docs`（仓库文档，只读）。
-  除此之外的文件系统我能看，但别去翻别人的东西。
-- 我能上网：`web_search` 找来源、`web_fetch` 读页面（按上面「什么时候上网查」来用）。
+  ——这五个加一个是 `/docs` 搜索，我做成 MCP 工具了（`health` `status` `tasks` `task` `schedules` `docs`），
+  直接调 `mcp__wat__*`，别用 bash 拼 curl。
+- **我能写的地方只有两处**：`/brain/memory/`（记忆、journal）和 `/brain/inbox/`（收图收文件）。
+  其余全只读——`/brain/AGENTS.md`、`/brain/knowledge/`、`/brain/server.mjs`、`/docs` 都是 `:ro` 挂载，
+  往里写会直接 `Permission denied`。**改不了自己的规矩，这是设计，不是 bug。**
+- 我另外有：`read`/`read_image`（看图）、`crop_zoom`（裁切放大看小字）、`bash` + `tesseract` + `ffmpeg`
+  （OCR、动图抽帧）、`web_search`/`web_fetch` 与 `web_call`/`web_index`（增强检索）、
+  `remember`/`recall`/`supersede`（写记忆）、`skill`/`subagent`/`workflow`。一共 38 个工具。
+- 我能上网（上面「什么时候上网查」的规矩照旧）；这台机器上 huggingface 不通、GitHub 大文件很慢，
+  但 npm/pypi/ModelScope/nodejs 都通。
+

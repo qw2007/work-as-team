@@ -591,6 +591,13 @@ curl -sS -X POST http://127.0.0.1:8088/ask -H 'content-type: application/json' \
 
 ### 13.4 权限收口：只写 `memory/`，改不了 `AGENTS.md`（G6，2026-10-30 实测）
 
+> **2026-10-30 补（晚于本节写作时间）**：主闸已换成 **compose 的只读挂载**——
+> `./brain:/brain:ro`，外加单独 rw 挂 `brain/memory` 与 `brain/inbox`（见 `docker-compose.yml`
+> 的 brain.volumes）。原因：下面的 `chown`/`chmod` **Git 不跟踪**，一次 `git checkout`/`merge`
+> 就被重置回 `root:root 644`，实测撞到 `cannot create /brain/memory/state.md: Permission denied`。
+> 本节步骤保留作**第二道闸与手工复核**（探针仍有效）；新部署以挂载为准，
+> 合并后记得 `chown -R 10001:10001 brain/memory brain/inbox`。
+
 这一步不是安全加固的锦上添花，是 **G6 的唯一可证明边界**：人格文件只能人改。
 做完之后模型进程（uid 10001）能写 `memory/`，写不动 `AGENTS.md`、`server.mjs`、`mcp.patch.yml`。
 
