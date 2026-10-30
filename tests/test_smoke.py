@@ -55,6 +55,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -1532,6 +1533,29 @@ try:
     check(session is not None and session.kind == "session", "会话 cookie → session 身份")
     check(auth.identify(fake_request()) is None, "外网、无凭据 → 未登录")
     check(auth.identify(fake_request(host="127.0.0.1")).kind == "local", "回环 → local")
+
+    # --- 新鲜度探针：备份、QQ 上报（2026-10-30 加） ---------------------------
+    # 病根是「cron 在、日志没有」：容器 Up、依赖 ok，只有这两个年龄能说明它在不在工作。
+    import tempfile
+    from app import main as app_main
+    with tempfile.TemporaryDirectory() as _tmp:
+        os.environ["BACKUP_DIR"] = _tmp
+        check(app_main._backup()["ok"] is False, "备份目录为空 → 探针报警（别把空目录当健康）")
+        fresh = Path(_tmp) / "wat-20260101-000000.dump"
+        fresh.write_bytes(b"x")
+        now_ts = time.time()
+        os.utime(fresh, (now_ts, now_ts))
+        check(app_main._backup()["ok"] is True, "最新 dump 是刚刚 → 探针通过")
+        old = Path(_tmp) / "wat-20250101-000000.dump"
+        old.write_bytes(b"x")
+        os.utime(old, (now_ts - 40 * 3600, now_ts - 40 * 3600))
+        fresh.unlink()
+        stale = app_main._backup()
+        check(stale["ok"] is False and "小时前" in stale["detail"],
+              "dump 过期（>26h）→ 探针报警并给出年龄")
+    os.environ.pop("BACKUP_DIR", None)
+    check(isinstance(app_main._bot_report()["ok"], bool),
+          "上报探针也给布尔 ok（没有记录时算「通道没开」，不算故障）")
 
     check(auth.actor_for(fake_request(host="127.0.0.1"), "自称") == "自称",
           "本机继续信请求体里的 actor（冒烟与容器内脚本走这条）")
