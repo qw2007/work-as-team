@@ -3514,6 +3514,23 @@ if _p6_brain.is_dir():
     check("brain/persona/" not in _p6_srv,
           "server.mjs 里不许手写 brain/persona/ 路径（开场指令的路径只能从表里来）")
     check("f.inPrompt" in _p6_wire, "promptLine 要按表里的 inPrompt 过滤，不许另写一份清单")
+
+    # 承诺账本（P1，2026-10-31，docs/bot-backlog.md 第 14 条）：三个端点 + 一张账本文件。
+    # 这些也是「不报错」的错：端点少了，插件写进去、app 读不到，表现是「她答应了但从不兑现」。
+    _pj = _p6_brain / "promises.mjs"
+    check(_pj.is_file(), "brain/promises.mjs 要存在——账本只有一处实现，别让插件和 app 各写一份格式")
+    _pj_src = _pj.read_text(encoding="utf-8") if _pj.is_file() else ""
+    for _fn in ("export function add", "export function load", "export function markDone",
+                "export const due", "export const pending"):
+        check(_fn in _pj_src, f"promises.mjs 要提供 {_fn.split()[-1].split('(')[0]}（写入/读取/兑现各一处）")
+    check("memory/promises.jsonl" in _pj_src, "账本文件固定是 brain/memory/promises.jsonl")
+    check("renameSync" in _pj_src,
+          "改账本要走「临时文件 + rename」：写一半断掉也不能留下半个账本")
+    check("today >= DAILY_CAP" in _pj_src, "一天最多 3 条的上限要在写入处生效")
+    for _route in ("'/promises'", "'/promise-add'", "'/promise-done'"):
+        check(_route in _p6_srv, f"server.mjs 要接 {_route}")
+    check("from './promises.mjs'" in _p6_srv, "server.mjs 的账本要用 promises.mjs，不许就地写 JSON")
+    print("ok  promises   承诺账本：一张账本文件、三个端点、去重与每日上限都在写入处")
     print("ok  persona     AGENTS.md 指针、persona-wiring 的单表与开场指令同源，都指向真文件")
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")

@@ -63,6 +63,9 @@ brain/vendor/*/
 # brain 的运行时记忆：每轮都在写，属于机器状态，不入库（用户 2026-10-31 定）
 brain/memory/*.md
 brain/memory/people/
+# 承诺账本：她欠了谁一句话，运行时数据；靠记忆快照恢复（scripts/pull-brain-memory.sh）
+brain/memory/promises.jsonl
+brain/memory/promises.jsonl.tmp
 brain/persona/appraisal.md
 # 记忆回传的本地快照（scripts/pull-brain-memory.sh 写的，不入库）
 _audit/
