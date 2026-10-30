@@ -519,12 +519,15 @@ docker compose up -d app
 **内存**：实测 `brain` 容器 RSS 只有 14 MB，`/home/omo/.dsh` 156 KB；`mem_limit: 1536m`
 是给「多轮 + 压缩」留的余量，别按它算容量。
 
-**记忆回传**（brain 在 VPS 上写的是工作树里的未提交改动；`journal/` 已被 gitignore）：
+**记忆回传**：`memory/` 与 `persona/` 是运行时记忆（**不入库**，`.gitignore` 已盖），brain 在 VPS 上写的是工作树里的文件，所以「抓回来留一份」和「推回去恢复」都要能一对一执行。别再手工 `scp -r`（漏一半最难发现）：
 
 ```bash
-scp -r root@<vps>:/root/work-as-team/brain/memory ./brain/
-git add brain && git commit -m "memory: <日期>"
+scripts/pull-brain-memory.sh                    # 抓一份快照到 _audit/memory/<YYYYmmdd-HHMM>/
+scripts/pull-brain-memory.sh --list             # 手上已有哪几份
+scripts/pull-brain-memory.sh --restore [目录]    # 推回去 + chown 10001 + 重启 brain
 ```
+
+为什么必须留这条后路：插件读不到 `facts.md`/`state.md`/`persona/appraisal.md` 时是**静默**跳过的（好感、人物档案、`last_seen` 全按「第一次见」算）。`/health` 的 `memory` 组件盯着这件事——缺文件就是 `degraded`，detail 里直接给 `--restore` 命令。`_audit/` 已 gitignore。
 
 ### 13.1 每天 04:00 归纳（cron 与「up -d 不重载代码」）
 

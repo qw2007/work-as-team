@@ -713,8 +713,13 @@ eason；已在清单里改掉。
     不说、`/mute` 一直闭嘴直到 `/unmute`（这两个算写命令：只读群开不了口，也走 5 秒去重）。
     润色走大脑，大脑挂了退回一句陈述事实的话，大脑回「。」就真不说。实测：把水位退一格后
     `tick()` 发出「哎，39 号那个 Kaggle 真提交冒烟跑完了，才花五分钱，跟你说一声。」
-  - 还没做：记忆回传还是手工 `scp -r root@<vps>:/root/work-as-team/brain/memory/* brain/memory/`
-    再 commit（§12 有命令），没脚本化。
+  - 记忆回传已脚本化（`ae7f110`，`scripts/pull-brain-memory.sh`）：`pull` 抓一份快照到
+    `_audit/memory/<YYYYmmdd-HHMM>/`（`_audit/` 已 gitignore）、`--list` 列快照、`--restore [目录]`
+    推回 VPS 并 `chown -R 10001:10001 brain/{memory,persona}` + 重启 brain。
+    **为什么值得有脚本**：`memory/` 与 `persona/` 里的运行时记忆不入库，插件读不到就**静默**当
+    「第一次见」（好感、人物档案、`last_seen` 全丢）。2026-10-30 真出过一次——并行会话用
+    `git rm` 想让它们不入库，结果删除进了提交历史，VPS 一 merge 就把工作树里的文件删了。
+    所以现在两道保险：`/health` 的 `memory` 组件（缺文件 = degraded，detail 里给恢复命令）与这个脚本。
 - **人格改名 妲霏雨 ＋ 只读 MCP 工具（M3.12 第五步，commit `127124c`）**。人格名从 omo 改成
   **妲霏雨**（`brain/AGENTS.md` 的标题、`config/bot-persona.md`、`bot_chat.FALLBACK`、文档与冒烟断言；
   `/home/omo` 路径、容器用户 `omo`、小号 QQ 的昵称、`memory/journal/` 历史流水都不动——后两个是事实和日志）。
@@ -920,9 +925,40 @@ OneBot 的 `image` 段支持 http 地址，NapCat 自己来取。
 `图片` → `['text','image']` 且 url 是 `http://brain:8080/file?path=/brain/inbox/…png`，三条都发到 QQ。
 冒烟 `PASS 841 checks`。
 
-**表情表只收「看过长相」的 id**：`config/bot-faces.json` 里是经典那批（微笑 14、呲牙 13、白眼 22…），
-新式表情（捂脸、狗头）**没加**——宁可没有，也别发错表情。要加新 id 的流程：
-发一条 `[[表情:<id>]]` 看它长什么样，确认了再写进表。
+**表情表只收「看过长相」的 id**：`config/bot-faces.json` 里是经典那批（微笑 14、呲牙 13、白眼 22…）。
+要加新 id 的流程见下一节——**别再用「发一条看长相」那条老办法去试错**，有权威表可查。
+
+### 表情 id 校准（2026-10-30）——一张表、两个 bug
+
+原来那张表里 32 条有 **12 条是错的**，而且错的不是笔误，是**换了编号体系**：经典 QQ 表情的
+序号在 `qface` 表里是 **0 起**（惊讶 0、撇嘴 1、发呆 3…），老表按 1 起写，于是从「撇嘴」往后
+整段偏位；几个「新式」动作（菜刀、抱拳、猪头、太阳、鼓掌、握手）差得更远。
+
+**权威表在 NapCat 自己身上**（WebUI 的表情面板就用它），不用联网、不用试错：
+
+```bash
+docker compose exec -T napcat sh -lc 'cat /app/napcat/static/assets/qface-*.js' \
+  | grep -o '{"QSid":"[0-9]*","QDes":"/[^"]*"' | head -40
+```
+
+每条 `{"QSid":"<id>","QDes":"/<名字>"}` 里，**`QSid` 就是 face segment 里的 id**（`IQLid`/`AQLid`
+是另一套内部编号，别用）。按它重写后：`冷汗 96`、`发呆 3`、`撇嘴 1`、`惊讶 0`、`鼓掌 99`、
+`强→赞 76`、`弱→踩 77`、`握手 78`、`抱拳 118`、`菜刀 112`、`猪头 46`、`太阳 74`；顺手补了
+17 个新式表情（`捂脸 264`、`吃瓜 271`、`doge 179`、`笑哭 182`、`卖萌 175`、`好棒 199`、
+`点赞 201`、`比心 319`、`嫌弃 323`、`生气 326`、`得意 4`、`闭嘴 7`、`憨笑 28`、`疑问 32`、
+`擦汗 97`、`委屈 106`、`快哭了 107`），表从 32 条变 51 条。
+
+**顺带修掉两个「id 0」的 bug**（都是把 0 当「没有」）：
+
+- `app/bot_segments.py` 的 `faces()` 写 `if 1 <= number`：id 0 被当脏数据丢掉，于是表里有名字也发不出来；
+- 同一文件的 `_face()` 写 `if not number: return None`：`faces().get("惊讶")` 回 0，`not 0` 为真 → 同样丢弃。
+
+改法是 `0 <= number <= FACE_MAX` 与 `if number is None`。冒烟加两条（表里 id 0 能读进来、
+`[[表情:惊讶]]` 真的发出 id 0），`PASS 1018 checks`。
+
+**一条弯路（记下来省下次）**：我原本用 QQ 表情图 CDN `https://qzonestyle.gtimg.cn/qzone/em/e<id>.gif`
+拼对照图想「自己看长相」，结果那张表里 `e14` 是微笑、`e79` 是太阳——**这套编号和 face id 不是一回事**，
+拿它核对会得出满屏假错。真机验收只有一条：发出去看 QQ 里显示什么。
 
 **没做的**：合并转发（`send_forward_msg` 已验可行，但一对一聊天里没有「转发一段对话」的场景）。
 
@@ -1225,7 +1261,7 @@ subagent_fork supersede todo_write update_goal web_call web_fetch web_index web_
 | 文档 | 讲什么 | 开工信号 |
 | --- | --- | --- |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
-| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具。只剩记忆回传脚本化 |
+| [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具 + 记忆回传脚本化（`scripts/pull-brain-memory.sh`）。**运行时记忆 `memory/`、`persona/` 不入库**，靠脚本快照/恢复 |
 | [`target-bot-companion.md`](target-bot-companion.md) | **「像人」的需求文档**：九个真事痛点（P1 记得住靠会话残留、P5 回话 1.8–5.4 秒、P9 掉线是静默的…）、七条可验收目标（G1 重建后还记得 / G4 20 条人工评 / G7 掉线可见）、明确不做的事、六个待拍板 | **未开工**，且前提是「记忆与人格插件」先定形态（用户会专门设计） |
 
 **两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）

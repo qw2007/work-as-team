@@ -112,6 +112,15 @@
     P8 裁判层分级（`appraisal.learned.md` 归 AI、`appraisal.md` 归人）→ P9 名单 DIY。
     另一条同时待做的：`app/proactive.py` 的 10 条/天与 22–08 免打扰写死在代码里，属于可 DIY 项之一。
 
+12. ~~**记忆回传脚本化 ＋ 运行时记忆的归属**~~ —— **已做**（`ae7f110`，2026-10-30）：
+    `scripts/pull-brain-memory.sh`（`pull` 抓快照到 `_audit/memory/<YYYYmmdd-HHMM>/`、`--list`、
+    `--restore [目录]` 推回 VPS + `chown -R 10001:10001 brain/{memory,persona}` + 重启 brain）；
+    `/health` 新增 `memory` 组件，brain 新增 `GET /memory`（只报缺哪些文件，不吐内容）。
+    归属定论：**人维护、带出处、不随人变 → `knowledge/` 入库；运行时学到、会过期、按人分 →
+    `memory/`／`persona/` 不入库但必须可恢复**。起因是一次真事故：并行会话为「不入库」用了
+    `git rm`，删除进了提交历史，VPS 一 merge 就把工作树里的运行时记忆删了；插件读不到是**静默**
+    跳过（好感、人物档案、`last_seen` 全按「第一次见」）。现在缺文件会 `degraded` 并给出恢复命令。
+
 ## 边界（别越线）
 
 - 模型名只在 `config/litellm.yaml`；模板不许加阶段之外的节点。
@@ -123,5 +132,5 @@
 
 第 0 条（聊天模式）、第 2 条（`/health` 自检 cron）、第 3 条（富媒体回一句）、第 5 条（`/cost`
 `/logs` `/backup`）、第 6 条（按群分权）、第 7 条（写命令防连发）、第 8 条（token 轮换）、
-第 9 条（NapCat 快速登录）、第 10 条（两级口令）都已完工——**这张表现在是空的**，新需求请先改
-`docs/requirements-v1.0.md` 再回来加条目。
+第 9 条（NapCat 快速登录）、第 10 条（两级口令）、第 12 条（记忆回传）都已完工——**这张表现在是空的**，新需求请先改
+`docs/requirements-v1.0.md` 再回来加条目。（第 11 条人格包 DIY 仍未开工。）

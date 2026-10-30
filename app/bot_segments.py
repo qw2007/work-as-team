@@ -55,7 +55,8 @@ def faces() -> dict[str, int]:
             number = int(value)
         except (TypeError, ValueError):
             continue
-        if 1 <= number <= FACE_MAX:
+        # 0 是合法 id：QQ 的「惊讶」就是 0（一对一的口径来自 NapCat 自带的 qface 表）。
+        if 0 <= number <= FACE_MAX:
             out[str(name)] = number
     return out
 
@@ -77,11 +78,12 @@ def _face(raw: str) -> dict | None:
         return None
     if value.isdigit():
         number = int(value)
-        if not 1 <= number <= FACE_MAX:
+        if not 0 <= number <= FACE_MAX:
             return None
         return {"type": "face", "data": {"id": str(number)}}
     number = faces().get(value)
-    if not number:
+    # 用 is None 判断：0 是合法 id（「惊讶」），写成 `if not number` 会把它当没有。
+    if number is None:
         return None
     return {"type": "face", "data": {"id": str(number)}}
 

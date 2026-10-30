@@ -6,7 +6,8 @@
 > 每天 04:00 的 `POST /digest` 把流水提炼进 `facts/people/state`，宿主 cron 已装
 > （`b82cc14`）；主动说话——任务落地说一句，`BOT_PROACTIVE_DAILY=10`、
 > 22:00–08:00 闭嘴、`/mute` 能关（`e13357b`）。
-> **还没做的**：记忆回传还是手工 `scp` + commit（§12 有命令），没脚本化（见 §11）。
+> **记忆回传已脚本化**（`ae7f110`，`scripts/pull-brain-memory.sh`：`pull` / `--list` / `--restore`）；
+> 但结论变了一半：`memory/`、`persona/` 这类**运行时**记忆**不入库**（2026-10-30 拍板，见 §11 末）。
 >
 > 已拍板（用户 m02275 与 m02296，2026-10-26）：
 > - **记忆进 git，且跟代码一起 review** → 落成主仓库的 `brain/` 子目录（已落地）；
@@ -240,13 +241,16 @@ curl -s localhost:8088/health           # {"ok":true,"profile":"headless",…}
 curl -s localhost:8088/ask -d '{"chat":"100000000","text":"在吗"}'
 ```
 
-**记忆回传**（brain 在 VPS 上写的是工作树里的未提交改动，`journal/` 被 gitignore）
+**记忆回传**（`memory/`、`persona/` 是运行时记忆，不入库；抓取与恢复都走脚本）
 
 ```bash
-# 在本地仓库根执行，把归纳后的记忆拉回来再提交
-scp -r root@<vps>:/root/work-as-team/brain/memory ./brain/
-git add brain && git commit -m "memory: <日期> 的记忆"
+scripts/pull-brain-memory.sh                    # 抓一份到 _audit/memory/<YYYYmmdd-HHMM>/
+scripts/pull-brain-memory.sh --list
+scripts/pull-brain-memory.sh --restore [目录]    # 推回 VPS + chown 10001 + 重启 brain
 ```
+
+插件读不到 `facts.md`/`state.md`/`persona/appraisal.md` 时**静默**按「第一次见」处理，
+所以 `/health` 有 `memory` 组件盯着（缺文件 = degraded）。
 
 **坑（都踩过）**
 
