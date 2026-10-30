@@ -302,6 +302,25 @@ async function getPackModule() {
   return packModule;
 }
 
+// 换窗标记：模型调 `rotate_session` 时由插件写（要点进 state.md，标记落到 memory/）。
+// 为什么必须在这里消费：`bot-sessions.json` 只有本文件读写，插件删 key 会被同一轮的写回覆盖。
+// 标记格式只在插件 src/rotate.js 里定义，这里不解析 JSON，只调它的函数。
+// 加载失败当没有标记 —— 换不成窗比崩溃好。
+const ROTATE_URL = pathToFileURL(
+  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'rotate.js')
+).href;
+let rotateModule = null; // null = 没试过，false = 试过失败，对象 = 可用
+async function getRotateModule() {
+  if (rotateModule !== null) return rotateModule || undefined;
+  try {
+    rotateModule = await import(ROTATE_URL);
+  } catch (err) {
+    console.error('[rotate] 换窗模块读不了，这一轮不换：', err.message);
+    rotateModule = false;
+  }
+  return rotateModule || undefined;
+}
+
 // 只认单独占一行的 `[[aff +2 一句理由]]`；正文里夹着的不管，免得吃掉正常文字。
 const AFF_MARK = /^[ \t]*\[\[\s*aff\s+([+-]?\d+(?:\.\d+)?)\s*([^\]]*)\]\][ \t]*$/gim;
 
@@ -358,7 +377,31 @@ async function ask(chat, text) {
       throw exc;
     }
   }
-  if (res.sessionId && res.sessionId !== sessions[chat]) {
+  // 换窗：插件在工具里放了标记，就在**写回之前**这一步消费。
+  // 消费掉就这一轮不写回 session id ⇒ 下一轮 ask 找不到 key，自然从新会话开始。
+  // 过期标记（server 当时没接住，超过 10 分钟）当它不存在，照样写回。
+  const rotator = await getRotateModule();
+  const memoryDir = path.join(ROOT, 'memory');
+  let rotated = false;
+  if (rotator) {
+    try {
+      const mark = rotator.readMarker(memoryDir, chat);
+      if (mark.present) {
+        rotator.clearMarker(memoryDir, chat);
+        rotated = !mark.stale;
+        if (mark.stale) {
+          console.error(`[rotate] ${chat} 标记过期，忽略：${JSON.stringify(mark.data)}`);
+        }
+      }
+    } catch (err) {
+      console.error('[rotate] 读标记失败，这一轮不换：', err.message);
+    }
+  }
+  if (rotated) {
+    delete sessions[chat];
+    await saveSessions(sessions);
+    console.error(`[rotate] ${chat} 换窗：要点已进 state.md，下一轮新会话`);
+  } else if (res.sessionId && res.sessionId !== sessions[chat]) {
     sessions[chat] = res.sessionId;
     await saveSessions(sessions);
   }
@@ -410,7 +453,21 @@ const DIGEST_TASK =
   `做完在最后一行写「DIGEST ok」，前面用一两句话说明你改了什么、哪些流水被你判定为一次性的。`;
 
 async function digest() {
-  return runDsh(DIGEST_TASK, null, '', DIGEST_TIMEOUT_MS);
+  const res = await runDsh(DIGEST_TASK, null, '', DIGEST_TIMEOUT_MS);
+  // 整理成功（写了 DIGEST ok）之后轮换：记忆已经落盘，这时丢上下文不会丢信息。
+  // 只清映射，**不删会话文件**——旧会话留着当审计（`sessions/--brain--/session-*/`）。
+  // 探针/diagnostic 的 key 留着，免得调试时每次都被换掉。
+  if (res?.reply && /DIGEST\s*ok/i.test(String(res.reply))) {
+    const sessions = await loadSessions();
+    const kept = {};
+    for (const [key, sid] of Object.entries(sessions)) {
+      if (/^(probe|mcp-probe|key-probe|final-check)/.test(key)) kept[key] = sid;
+    }
+    const dropped = Object.keys(sessions).length - Object.keys(kept).length;
+    await saveSessions(kept);
+    if (dropped > 0) console.error(`[rotate] digest 之后轮换 ${dropped} 个会话（记忆已落盘）`);
+  }
+  return res;
 }
 
 function readBody(req, limit = MAX_BODY) {
