@@ -72,6 +72,22 @@ def ask(chat: str, text: str) -> dict:
     }
 
 
+def persona(timeout: float | None = None) -> dict:
+    """人格包的生效数值（`GET /persona`）。读不到就返回 {}——主动开口退回出厂值，不影响聊天。
+
+    为什么是 HTTP 而不是直接读文件：app 只挂了 `./config` 与 `./workspaces`，看不见 `/brain`；
+    包里的数值由 brain 那边解析（它自己就是读 `brain/persona/pack.json` 的那一方）。
+    """
+    base = url()
+    if not base:
+        return {}
+    try:
+        with urllib.request.urlopen(base + "/persona", timeout=timeout or 5) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001 —— 人格包读不到不是故障，退回出厂值继续跑
+        return {}
+
+
 def state() -> dict:
     """给 /api/monitor 用：大脑接没接、超时多少。不探活（探活会把 3 秒冷启动摊到页面上）。"""
     base = url()

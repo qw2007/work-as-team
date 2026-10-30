@@ -43,7 +43,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, keys, kill, migrate, monitor, notify, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -1445,6 +1445,10 @@ def api_monitor() -> dict:
             "stall_minutes": monitor.STALL_MINUTES,
             "cost_warn_usd": monitor.COST_WARN_USD,
             "silence_minutes": monitor.SILENCE_MINUTES,
+            # 主动开口一天最多几条：来自人格包 `persona/pack.json` 的 proactive.perDay
+            #（env BOT_PROACTIVE_DAILY 显式设了就以 env 为准）。面板要能看见这个数，
+            # 否则「今天为什么没主动说话」永远是个谜。
+            "daily_limit": proactive.daily_limit(),
         },
     }
 
