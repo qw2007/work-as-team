@@ -1431,7 +1431,45 @@ md5 facts.md → 330e1ed3926a5c9ed9b4f917be8d7066（藏之前一致）
 - `pack.json` 用 `json.dumps` 重排会写出 50 增 7 删的纯噪声，改它要用 `edit` 定点插。
 
 
-| 文档 | 讲什么 | 开工信号 |
+### 承诺账本的第一半：账本文件与三个端点（P1，2026-10-31，`3d337fa`）
+
+字段、四个不能省的规矩、以及 P2–P5 的分工都在 [`bot-backlog.md`](bot-backlog.md) 第 14 条，
+这里只记实现与真机读数。
+
+- `brain/promises.mjs`：账本固定 `brain/memory/promises.jsonl`，一行一条。写走
+  「临时文件 + `renameSync`」（写一半断掉不留半个账本）；坏行只计数、不炸整个账本（她自己也可能写坏一行）；
+  `ttl_h` 过了自动作废；**同一件事只记一条**、**一天最多 3 条**（按北京时间当天，不按 UTC）。
+  文件尾巴带一处自检 `node brain/promises.mjs`（解析、去重、上限、超时、兑现各演一遍）。
+- `brain/server.mjs` 三个端点：`GET /promises?due=1`、`POST /promise-add`（`201` 新记 / `200` 去重命中）、
+  `POST /promise-done {id}`。**兑现不在这里做**——插件没有时钟，到点开口是 app 的 `proactive.tick()`。
+- 冒烟加一节（`ok promises`）：账本只有一处实现、三个端点都在、改账本必须走 `rename`、每日上限写在写入处。
+  跟人格抽包那节一样，只在仓库检出里跑，容器里 skip（app 镜像不带 `brain/`）。
+
+真机（VPS，`docker compose --profile bot restart brain` 之后）：
+
+```
+空账本    {"ok":true,"all":0,"bad":0,"list":[]}
+记一条    201 {"dup":false,"row":{"id":"39ba681e","kind":"promise",…,"due_at":"…14:49:32Z"}}
+再来一次  200 {"dup":true,"row":{"id":"39ba681e",…}}      ← 同一件事只记一条
+到期列表  list=[{…39ba681e…}] all=1
+兑现      200 {"row":{…"done":true,"done_at":"…14:50:33Z"}}
+再看      list=[] all=1                                   ← done 的不再列出
+属主      -rw-r--r-- 10001 10001 252  brain/memory/promises.jsonl
+git       git status --porcelain 为空（账本已进 .gitignore，没污染仓库）
+```
+
+两个坑（都补进 `brain/knowledge/ops.md` 了）：
+
+1. **`docker compose exec` 跟 `run` 一样会吃 stdin**：脚本用 `... | ssh 'bash -s'` 喂进去时，
+   第一条 `exec … node -e` 把后面半份脚本当输入读走，表现是「跑到第 1 步就静默结束」。加 `</dev/null`。
+2. 合并时发现 VPS 的 `brain/server.mjs` 被人手改过（22:43，`root:root`）：先另存
+   `/root/server.mjs.vps-wip-2243`、再 `git checkout --`、再 ff-merge，最后 `diff` 确认那份手改
+   内容等于 `51b1e08`（别人已经提交的同一份改动）——**没丢东西**。别用 `git checkout .` 一把梭。
+
+**下一步**：P2 插件侧 `promise()` 工具（判断「这句算不算承诺」只能在模型那侧做）→ P3 `proactive.tick()`
+加第二档来源（共用 `perDay` / 免打扰 / `/mute` / 去重）→ P4 追问规则（一天最多 1 条、只问一次、超时作废）。
+
+
 | --- | --- | --- |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
 | [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具 + 记忆回传脚本化（`scripts/pull-brain-memory.sh`）。**运行时记忆 `memory/`、`persona/` 不入库**，靠脚本快照/恢复 |
