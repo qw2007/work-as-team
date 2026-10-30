@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const PORT = Number(process.env.BRAIN_PORT || 8080);
 const ROOT = process.env.BRAIN_DIR || '/brain';
@@ -204,6 +205,60 @@ async function appendJournal(chat, said, reply) {
 // 而 people 下的文件名是裸 QQ 号（2026-10-29 实测：带前缀的路径从来没命中过）。
 const personOf = (chat) => String(chat || '').split(':').pop();
 
+// 感觉账本 = dsh-memory-persona 插件的一半（注入那半在插件里）。
+// 这里只做两件事：把模型留在正文末尾的 `[[aff ±N 理由]]` 剥掉，然后把这一笔记进去。
+// 为什么不自己算：衰减、阻尼、日累计顶全在插件的 src/state.js 里，复制一份就会漂。
+// 加载失败什么都不做 —— 账本坏了不许拦住聊天。
+const LEDGER_URL = pathToFileURL(
+  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'ledger.js')
+).href;
+let ledger = null;
+async function getLedger() {
+  if (ledger) return ledger;
+  try {
+    ledger = await import(LEDGER_URL);
+  } catch (err) {
+    console.error('[feel] 账本加载失败，这一轮不结算：', err.message);
+    ledger = undefined;
+  }
+  return ledger;
+}
+
+// 只认单独占一行的 `[[aff +2 一句理由]]`；正文里夹着的不管，免得吃掉正常文字。
+const AFF_MARK = /^[ \t]*\[\[\s*aff\s+([+-]?\d+(?:\.\d+)?)\s*([^\]]*)\]\][ \t]*$/gim;
+
+function takeAffinity(raw) {
+  const notes = [];
+  const text = String(raw || '')
+    .replace(AFF_MARK, (_all, delta, reason) => {
+      const value = Number(delta);
+      if (Number.isFinite(value) && value !== 0) {
+        notes.push({ delta: value, reason: String(reason || '').trim() });
+      }
+      return '';
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  // 剥完只剩空白就退回原文，免得整轮回话被清空。
+  return { text: text || String(raw || '').trim(), notes };
+}
+
+// 一轮一次。故意只认第一条：模型不该在一轮里刷好几笔。
+async function settleFeel(chat, notes) {
+  const api = await getLedger();
+  if (!api) return;
+  try {
+    if (notes.length) {
+      const { delta, reason } = notes[0];
+      if (notes.length > 1) console.error(`[feel] ${chat} 一轮写了 ${notes.length} 笔，只结算第一笔`);
+      api.noteAffinity({ chat, delta, reason });
+    }
+    api.touchPerson({ chat });
+  } catch (err) {
+    console.error('[feel] 结算失败：', err.message);
+  }
+}
+
 async function ask(chat, text) {
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
@@ -229,6 +284,10 @@ async function ask(chat, text) {
     sessions[chat] = res.sessionId;
     await saveSessions(sessions);
   }
+  // 剥尾注必须在 app 的 bot_segments.build() 之前发生，否则 `[[aff …]]` 会被当普通文字发进 QQ。
+  const { text: said, notes } = takeAffinity(res.reply);
+  res.reply = said;
+  await settleFeel(chat, notes);
   await appendJournal(chat, text, res.reply);
   const t = res.timing || {};
   // 一行一处，方便 `docker compose logs brain | grep timing` 直接看分布。

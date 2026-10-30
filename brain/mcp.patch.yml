@@ -28,3 +28,13 @@
 - insert:
     - id: crop-zoom
       name: dsh-crop-zoom
+
+# memory-persona：把「记忆怎么读、怎么写、怎么判重复」从模型手里收进插件。
+# 现状是 server.mjs 每轮让模型自己 read 三个文件，facts.md 根本不在那份清单里；
+# 装上之后注入由 prompt section 拼好，写入只走 remember / supersede / recall 三个受约束的工具。
+#
+# 包不在镜像里：它在 `dsh-personality&memory` 工作区开发，部署时推到宿主
+# `profiles/node_modules/dsh-memory-persona`（brain-home 卷内），重建镜像不会带上。
+- insert:
+    - id: memory-persona
+      name: dsh-memory-persona
