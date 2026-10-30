@@ -29,9 +29,11 @@ RUN if [ -n "$APT_MIRROR" ]; then \
         python3 \
         tesseract-ocr \
         tesseract-ocr-chi-sim \
+        ffmpeg \
  && rm -rf /var/lib/apt/lists/* \
  && python3 -V \
- && tesseract --version | head -1
+ && tesseract --version | head -1 \
+ && ffmpeg -hide_banner -version | head -1
 
 ARG DSH_VERSION=0.2.0-rc.2
 # 国内机器拉 npmjs 很慢时，用 `--build-arg NPM_REGISTRY=https://registry.npmmirror.com`。
