@@ -188,6 +188,18 @@ du -xh -d1 / | sort -h | tail -6   # 再往下钻一层，看是不是 /var/lib/
 
 数据盘不是第一反应：20 GiB 云盘 ¥0.042/时≈¥30/月，40 GiB≈¥61/月，而缓存清理通常是免费的 15 GB。真要挂，选 **40 GiB**（20 GiB 两三个月就满），并勾「随实例释放」。
 
+### 7.1 备份调度：用 systemd timer，不用 cron
+
+```bash
+sudo bash /root/work-as-team/scripts/install-backup-timer.sh
+systemctl list-timers wat-backup.timer --no-pager     # 有「下次触发」才对
+curl -s http://127.0.0.1:8010/health | python3 -c "import json,sys;print(json.load(sys.stdin)['components']['backup'])"
+```
+
+- timer 带 `Persistent=true`：机器关机错过了 03:15，开机后补跑（cron 不会）；
+- 原来是 cron 跑的，脚本会把它改名成 `/etc/cron.d/wat-backup.disabled-*` 留档；
+- `BACKUP_DIR` 空串 = 本机不检查备份新鲜度（本地开发用），`/srv/backups` = 检查
+  （VPS 用；`.env` 里写 `BACKUP_DIR=/srv/backups`）。**别写成 `:-` 兜底**，空串会被兜回默认值。
 ## 8. 公网入口：Cloudflare Tunnel ＋ Access（M0）
 
 从这一版起 8010 **只绑 127.0.0.1**，公网入口只有 Tunnel 一条。裸端口暴露时

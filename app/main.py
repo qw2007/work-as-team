@@ -341,6 +341,9 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     if not bot_chat.mark_seen(ev.get("message_id")):
         return {"ok": True, "handled": False, "detail": "这条处理过了"}
 
+    # 上报新鲜度：`_bot_report` 读这一条（60 秒内只记一次，不按消息条数写事件表）
+    _mark_report()
+
     if ev.get("poke"):
         # 被戳一下（M3.17/M3.18）：先想一句（大脑），想不出来再回固定句。
         # 不在这里 await：戳是轻动作，让 NapCat 的 HTTP 立刻拿到 200，回话在后台发。
@@ -531,6 +534,67 @@ def _schema() -> dict:
     return {"ok": True, "detail": detail}
 
 
+_LAST_REPORT = 0.0
+
+
+def _mark_report() -> None:
+    """记一条「刚收到 QQ 上报」，供 `/health` 的 bot 探针读。
+
+    只记 60 秒内的第一条：上报按消息走，一条一条写事件表会把账本淹掉。
+    """
+    global _LAST_REPORT
+    now = time.time()
+    if now - _LAST_REPORT < 60:
+        return
+    _LAST_REPORT = now
+    try:
+        db.add_event("bot.report", box=None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _backup() -> dict:
+    """备份到底跑没跑。
+
+    为什么单独一条：cron/systemd timer 没跑时系统看起来一切正常——`/root/backups`
+    里躺着上周的 dump 也照样「能恢复」。判据只看最新一份 `wat-*.dump` 的年龄，
+    超过 `BACKUP_MAX_AGE_H`（默认 26 小时，给「每天 03:15」留 2 小时抖动）就报警。
+    """
+    root = (os.environ.get("BACKUP_DIR") if "BACKUP_DIR" in os.environ else "/srv/backups").strip()
+    if not root:
+        return {"ok": True, "detail": "BACKUP_DIR 为空：本机没启用备份检查"}
+    try:
+        dumps = sorted(Path(root).glob("wat-*.dump"), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return {"ok": True, "detail": "没挂备份目录（本地开发，不算故障）"}
+    if not dumps:
+        return {"ok": False, "detail": "%s 里没有任何 wat-*.dump" % root}
+    age_h = (time.time() - dumps[-1].stat().st_mtime) / 3600.0
+    limit = float(os.environ.get("BACKUP_MAX_AGE_H") or 26)
+    return {"ok": age_h <= limit, "detail": "最新 %s，%.1f 小时前" % (dumps[-1].name, age_h)}
+
+
+def _bot_report() -> dict:
+    """最后一次 QQ 上报是几点。
+
+    `_napcat` 证明「NapCat 自己登录着」，这条证明「它真的把事件送到 app 了」——
+    两者会分叉：token 配错、上报地址写错时，NapCat 登录正常、app 一条也收不到。
+    """
+    try:
+        with db.get_pool().connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT max(ts) FROM events WHERE kind = 'bot.report'")
+                row = cur.fetchone()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "查不到上报记录：%s" % str(exc)[:120]}
+    last = row[0] if row else None
+    if last is None:
+        return {"ok": True, "detail": "还没收到过上报（通道没开）"}
+    age_h = (time.time() - last.timestamp()) / 3600.0
+    limit = float(os.environ.get("BOT_REPORT_MAX_AGE_H") or 48)
+    return {"ok": age_h <= limit, "detail": "最后一次上报 %.1f 小时前" % age_h}
+
+
 def _napcat() -> dict:
     """QQ 通道到底能不能收消息。
 
@@ -577,6 +641,9 @@ def health() -> dict:
         "schema": _probe(_schema),
         # QQ 通道：掉登录态时能在这里露出来（否则「bot 不理人」永远没人知道）
         "napcat": _probe(_napcat),
+        # 新鲜度也是「在不在工作」：备份没跑、上报断了，容器照样 Up
+        "backup": _probe(_backup),
+        "bot": _probe(_bot_report),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {

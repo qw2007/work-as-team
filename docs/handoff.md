@@ -443,6 +443,11 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
   VPS 现场自检：limit=0.006、造 0.05 花费 → 任务 25 秒未动、告警落库、面板可读，恢复后归零。
   冒烟 627（本机）/ 634（VPS）全过。
 
+### 新鲜度探针与 timer 调度（2026-10-30，`/health` 新增两个组件）
+
+- `components.backup`：看 `/srv/backups` 里最新 `wat-*.dump` 的年龄，超过 `BACKUP_MAX_AGE_H`（默认 26）就 degraded；`BACKUP_DIR` 空串 = 本机不检查。
+- `components.bot`：看 `events` 里 `kind='bot.report'` 的最后一条（上报时 60 秒只记一次），超过 `BOT_REPORT_MAX_AGE_H`（默认 48）就 degraded——`napcat` 只能证明「它自己登录着」，这条才证明「事件真的到 app 了」。
+- 备份调度从 cron 换成 `wat-backup.timer`（`Persistent=true` + `OnBootSec=10min`）：cron 在关机的夜里不补跑，实测 10-25 之后 5 天一条 dump 都没有，而 crontab 里两行都在。安装：`sudo bash scripts/install-backup-timer.sh`。
 ## 七、关于这个会话本身（为什么会有这份文档）
 
 旧会话的存储已经是这些数字：`session.v4.jsonl.zstd` **14 MB**，旁边还有 4 个

@@ -1,6 +1,6 @@
 # 备份恢复演练：怎么做、怎么判、实测数字
 
-`scripts/backup.sh` 每天 03:15 跑一次（cron `/etc/cron.d/wat-backup`），产出
+`scripts/backup.sh` 每天 03:15 跑一次（**systemd timer `wat-backup.timer`**，见文末「为什么从 cron 换成 timer」），产出
 `/root/backups/wat-<stamp>.dump`（`pg_dump -Fc`）与 `config-<stamp>.tgz`（`.env`、
 `docker-compose.yml`、`config/*.yaml`），本地保留 30 天；03:30 的
 `scripts/upload-offsite.sh` 再把这两份传到 OSS（bucket `wat-backup`，前缀
@@ -55,3 +55,23 @@ config 包可解: .env / docker-compose.yml / config/{tiers,litellm,providers.en
 - 「配置包可解」只证明 tar 能列目录；真要演练配置恢复，是把包解到另一台机器再 `compose up`，
   那属于换机演练，不在本脚本范围。
 - 恢复库名带 epoch，脚本失败时可能残留 `wat_drill_*`；`psql -d postgres -c '\l'` 看一眼再删。
+
+## 为什么从 cron 换成 timer（2026-10-30 实测）
+
+VPS 夜里关机，`/etc/cron.d/wat-backup` 里两行明明都在（03:15 本地、03:30 异地），
+但 `/var/log/wat-backup.log` **从来没生成过**——cron 在机器关着的那段时间不会补跑，
+而 `crontab -l` 看着一切正常。这就是「有 cron ≠ 有备份」。
+
+换法（幂等，`scripts/install-backup-timer.sh`）：
+
+```bash
+sudo bash scripts/install-backup-timer.sh
+```
+
+- `wat-backup.service`：`backup.sh` 与 `offsite-backup.sh` 顺序执行，任一失败都算这次没跑完；
+- `wat-backup.timer`：`OnCalendar=*-*-* 03:15:00` + **`Persistent=true`**（关机错过的那次开机补跑）
+  + `OnBootSec=10min`（机器整天开关机时每天仍至少一份）；
+- 原来的 `/etc/cron.d/wat-backup` 被改名成 `.disabled-<时间戳>` 留档，不删。
+
+**怎么验**：`systemctl list-timers wat-backup.timer` 有下次触发；`/health` 里的
+`components.backup` 会报「最新 wat-*.dump，X 小时前」，超过 `BACKUP_MAX_AGE_H`（默认 26）就 degraded。

@@ -250,7 +250,9 @@ services:
       # 其余群降级只看。两边都空 → 谁都不能动手（白名单已经先拦一道）。
       BOT_OPERATOR_GROUPS: ${BOT_OPERATOR_GROUPS:-}
       # M3.10 `/backup`：备份在宿主上，容器看不到，所以只读挂进来（见 volumes）。
-      BACKUP_DIR: ${BACKUP_DIR:-/srv/backups}
+      # 用 `-` 而不是 `:-`：空串是「本机没启用备份检查」，不该被兜回 /srv/backups；
+      # 只有变量完全没定义时才用容器内的默认路径。
+      BACKUP_DIR: ${BACKUP_DIR-/srv/backups}
       NAPCAT_API_URL: ${NAPCAT_API_URL:-http://napcat:3000}
       NAPCAT_TOKEN: ${NAPCAT_TOKEN:-}
       SELF_BASE_URL: ${SELF_BASE_URL:-http://127.0.0.1:8010}
@@ -477,12 +479,19 @@ services:
     image: python:3.10-slim
     restart: unless-stopped
     profiles: ["bot"]
-    command: ["/opt/gsv/venv/bin/python", "/srv/scripts/gsv_server.py"]
+    # 用镜像自带的 python3，把宿主 venv 的 site-packages 挂进 PYTHONPATH。
+    # 为什么不直接跑 `/opt/gsv/venv/bin/python`：那是符号链接到宿主的
+    # `/usr/bin/python3.10`，容器里没有这个路径（实测 `no such file or directory`）。
+    # 两边都是 cp310 / Debian 12，纯二进制轮子能直接用（实测 torch 2.14.1+cpu 进得来）。
+    command: ["python3", "/srv/scripts/gsv_server.py"]
     environment:
       GSV_BIND: 0.0.0.0
       GSV_PORT: "7070"
       GSV_PROFILE: /srv/config/gsv-voice.json
       GSV_MODELS: /opt/gsv/models
+      PYTHONPATH: /opt/gsv/venv/lib/python3.10/site-packages
+      # 配置里存的是宿主路径，容器里要翻译成挂载点（见 gsv_server.profile()）。
+      GSV_PATH_MAP: /root/gsv:/opt/gsv
       # 配了就要带 X-Gsv-Token（app 侧读同一个变量）。留空=老行为。
       GSV_TOKEN: ${GSV_TOKEN:-}
       TZ: Asia/Shanghai
@@ -490,9 +499,12 @@ services:
       - ./:/srv:ro
       - /root/gsv:/opt/gsv:ro
     # 不开 ports：只给 compose 内网用（app → http://gsv:7070）。
-    mem_limit: 1536m
     # 推理是 CPU 密集的，别把 app/brain 抢干（原 systemd 单元的 Nice/CPUQuota）。
     cpu_shares: 512
+    # 内存：一次合成就到 1.56 GB（2026-10-30 实测 `anon-rss:1566516kB`，
+    # 原 1536m 被 cgroup OOM 杀掉、而且容器只显示 exit 0 —— 看着像"静默重启"）。
+    # 3 GB 是留余量，不是需求。
+    mem_limit: 3072m
     logging:
       driver: json-file
       options:
