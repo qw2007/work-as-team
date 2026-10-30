@@ -250,7 +250,12 @@ const personOf = (chat) => String(chat || '').split(':').pop();
 // 2026-10-30 有人为了「不入库」把 memory/*.md 与 persona/appraisal.md 从库里删掉，
 // 磁盘上的文件跟着没了；插件读到空，于是好感账本、人物档案、last_seen 全当「第一次见」，
 // 不报错也不告警。静默比崩溃难发现，所以这里把「缺」变成一条可查的事实。
-const MEMORY_REQUIRED = ['memory/state.md', 'memory/facts.md', 'persona/appraisal.md'];
+const MEMORY_REQUIRED = [
+  'memory/state.md', 'memory/facts.md', 'persona/appraisal.md',
+  // P6（2026-10-30）从 AGENTS.md 拆出来的人格两份：缺了不会崩，但会悄悄变成另一个人
+  // （voice 缺 = 说别人的话；memory 缺 = 退回自己 edit 记忆文件，§9.1 第 4 条那个坑）。
+  'persona/voice.md', 'persona/memory.md',
+];
 
 function missingMemory() {
   return MEMORY_REQUIRED.filter((rel) => !existsSync(path.join(ROOT, rel)));
@@ -313,7 +318,7 @@ async function settleFeel(chat, notes) {
 async function ask(chat, text) {
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
-    `先读 brain/AGENTS.md、memory/state.md 与 memory/facts.md；如果 memory/people/${personOf(chat)}.md 存在也读它。\n` +
+    `先读 brain/AGENTS.md、brain/persona/voice.md、brain/persona/memory.md、memory/state.md 与 memory/facts.md；如果 memory/people/${personOf(chat)}.md 存在也读它。\n` +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
