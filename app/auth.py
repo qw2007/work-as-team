@@ -147,6 +147,24 @@ def bot_token_ok(token: str | None) -> bool:
     )
 
 
+def report_secret() -> str:
+    """NapCat→app 上报该用哪把密钥。
+
+    为什么要和 `BOT_TOKEN` 分开（2026-10-30）：同一把密钥活着双职——app 用它校验
+    NapCat 上报，我们的脚本又用它调 NapCat 的 HTTP API。轮换任意一头都会打断另一头，
+    而 NapCat 换 token 要重启、重启就掉登录态（要重新扫码）。
+    现在上报只认 `NAPCAT_REPORT_TOKEN`；没配才退回 `BOT_TOKEN`（老部署不用改）。
+    """
+    return _env("NAPCAT_REPORT_TOKEN") or _env("BOT_TOKEN")
+
+
+def report_token_ok(token: str | None) -> bool:
+    expected = report_secret()
+    return bool(expected) and bool(token) and hmac.compare_digest(
+        str(token).encode(), expected.encode()
+    )
+
+
 def signature_ok(secret: str, raw: bytes, header: str | None) -> bool:
     """OneBot 11 的 HTTP 签名：`X-Signature: sha1=<hex(hmac_sha1(body, token))>`。
 
