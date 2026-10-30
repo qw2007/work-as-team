@@ -85,4 +85,10 @@ docker compose --profile bot exec -T brain sh -lc "ls /brain/inbox | tail"
 14. **venv 里的 `python` 是符号链接**：`/root/gsv/venv/bin/python → 宿主 /usr/bin/python3.10`，进容器就没了。
     用镜像自带 `python3` + `PYTHONPATH=/opt/gsv/venv/lib/python3.10/site-packages`；配置里存宿主路径的
     要用 `GSV_PATH_MAP=/root/gsv:/opt/gsv` 翻译。
+15. **`scp` 用大写 `-P` 给端口，`ssh` 用小写 `-p`** —— 混用会让 `scp` 把 `2222` 当源文件：
+    `stat local "2222": No such file or directory`。这个错看起来像文件丢了，其实参数吃错了。
+16. **`docker compose run` 会读 stdin** —— 脚本被 `... | ssh host 'bash -s'` 喂进去时，compose 会把
+    后面还没执行的脚本内容当输入吃掉，脚本跑到一半就静默结束（2026-10-30 实测）。给它加 `</dev/null`。
+17. **VPS 上 `origin/main` 是陈旧的**（代码靠 `git bundle` 同步，从不 `fetch`）——任何「落后远端几个提交」
+    的检查在 VPS 上都不会触发，别把它当成同步状态的证据。
 
