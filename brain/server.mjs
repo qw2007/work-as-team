@@ -27,6 +27,10 @@ const DSH_HOME =
   process.env.DSH_HOME || path.join(process.env.HOME || '/home/brain', '.dsh');
 const PROFILE = process.env.BRAIN_PROFILE || 'headless';
 const TIMEOUT_MS = Number(process.env.BRAIN_TIMEOUT_MS || 90000);
+// 每天的整理比一次聊天长得多：它要读几百行流水、逐份比对四个文件再写回。
+// 90 秒会把它砍在半路 —— 2026-10-31 实测：写到一半超时，10 条已落盘但「DIGEST ok」没写，
+// 看上去像失败，其实是没跑完。后台活没人等它，给 5 分钟。
+const DIGEST_TIMEOUT_MS = Number(process.env.BRAIN_DIGEST_TIMEOUT_MS || 300000);
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 4000;
 const SESSIONS = path.join(DSH_HOME, 'bot-sessions.json');
@@ -89,7 +93,7 @@ async function saveSessions(map) {
 //   first   = 到模型吐出第一段文字（用户真正"看到她在打字"的时刻）
 //   total   = 到进程退出
 // 为什么要这个：慢的时候分不清是"起进程慢"还是"模型慢"，这两种的修法完全不同。
-function runDsh(task, sessionId, chat) {
+function runDsh(task, sessionId, chat, timeoutMs = TIMEOUT_MS) {
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const args = ['--profile', PROFILE, '--json'];
@@ -122,7 +126,7 @@ function runDsh(task, sessionId, chat) {
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       reject(Object.assign(new Error('超时'), { code: 'timeout' }));
-    }, TIMEOUT_MS);
+    }, timeoutMs);
 
     child.stdout.on('data', (buf) => {
       out += buf.toString('utf8');
@@ -392,10 +396,19 @@ const DIGEST_TASK =
   `   写之前先 grep 一遍现有条目：已经写过的不重写；发现别处也写过同一件事，就在别处补一行「（已过时：已并到 X）」。\n` +
   `7. 口令、token、密码、模型名，一个字都不许写进记忆文件。\n` +
   `8. 每条事实后面带上日期（YYYY-MM-DD），写在行首。\n` +
+  `9. 每条新写的记忆，行尾再补一个重要性，写成注释 \`<!-- imp=N -->\`，N 是 1–10 的整数。\n` +
+  `   判据是「弄错或忘掉会怎样」，不是「读起来是否重要」：\n` +
+  `   · 9–10：不能弄错，弄错就出事（他能做什么、碰不得的边界、身份、承诺、谁的话不能转给谁）\n` +
+  `   · 7–8：稳定，以后一定还会用到（机器参数、协作约定、他长期的习惯与偏好）\n` +
+  `   · 4–6：有用但会变（最近在做的事、项目当前状态、上次聊到哪）\n` +
+  `   · 1–3：留着好看的细节（喜欢什么颜色、某次玩笑）\n` +
+  `   没把握就给 4。**别把所有行都写 8**——全一样就等于没有重要性，注入排序会失效。\n` +
+  `   另外：老行如果还没有 \`<!-- imp=… -->\` 而你现在看得懂它有多重要，可以顺手在行尾补一个，\n` +
+  `   但**一次最多补 10 行**，挑最有用的补。宁可少补，不要为了让文件看起来齐整而批量刷分。\n` +
   `做完在最后一行写「DIGEST ok」，前面用一两句话说明你改了什么、哪些流水被你判定为一次性的。`;
 
 async function digest() {
-  return runDsh(DIGEST_TASK, null);
+  return runDsh(DIGEST_TASK, null, '', DIGEST_TIMEOUT_MS);
 }
 
 function readBody(req, limit = MAX_BODY) {
