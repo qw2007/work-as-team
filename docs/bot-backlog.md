@@ -103,15 +103,23 @@
    文件是宿主 root 的 0644、容器是 uid 10001 → `set_triggers()` 改成「临时文件 + `os.replace`」
    （只需目录可写），宿主 `chmod 777 config` 一次（目录权限不进 Git，merge 不会重置它）。
 
-11. **人格包 DIY（P6–P9，未开工）** —— 现在「她是谁」散在三处都换不了：`brain/AGENTS.md`
-    （人格与操作规程混在一起；实测 2026-10-30：**207 行 / 6175 字 / 13294 B**，其中真正是人格的
-    约 20 行——「说话方式」6–15 与「主动说话」47–53；P6 抽取后预计还剩 ~180 行）、`src/*.js` 的 `const`（好感半衰期、
+11. **人格包 DIY（P6 已做，P7–P9 未开工）** —— 现在「她是谁」散在三处都换不了：`brain/AGENTS.md`
+    （人格与操作规程混在一起；实测 2026-10-30 P6 之后：**164 行 / 10621 B**，人格正文已经搬走，
+    剩下的是 runbook 与红线）、`src/*.js` 的 `const`（好感半衰期、
     单次/日上限、等级阈值、用心概率、注入预算）、以及**工具 description 里的示例人名**（「王谦
     喝咖啡只喝冰美式」——它进的是模型看到的工具说明，换人之后模型还在按王谦的例子理解 `subj`）。
     做法与验收见插件仓库 `docs/bot-persona-memory-design.md` **§11**（12 项可 DIY 清单、traits 四个
     倾向、AI 改裁判层的分级授权、favorites 改复数）。四步：P6 抽包（不改行为）→ P7 数值外置 →
     P8 裁判层分级（`appraisal.learned.md` 归 AI、`appraisal.md` 归人）→ P9 名单 DIY。
     另一条同时待做的：`app/proactive.py` 的 10 条/天与 22–08 免打扰写死在代码里，属于可 DIY 项之一。
+
+    **P6 落地（`b9cfd20` 抽取、`a78cdd6` 接线）**：人格正文进了 `brain/persona/`（`voice.md` 1003 B /
+    21 行、`memory.md` 2203 B / 35 行），`AGENTS.md` 只留入口表与红线；清单与每轮开场指令改成同源——
+    `brain/persona-wiring.mjs` 一张表（`rel` / `level` / `inPrompt` / `gloss`）派生 `required()` /
+    `expected()` / `promptLine()`，`server.mjs` 的 `/memory`、启动自检、每轮指令都从它取。
+    分级：`voice` `appraisal` `state` `facts` **必须**（缺了 `degraded`），`memory.md` 只是**期望**
+    （缺了只降级，`/health` 里写「期望的 … 缺失（只降级，不报红）」）。人格段预算 16 KB 只算
+    `persona/`（现约 3.7 KB），`AGENTS.md` 里约 7 KB runbook 单列不进池。
 
 12. ~~**记忆回传脚本化 ＋ 运行时记忆的归属**~~ —— **已做**（`ae7f110`，2026-10-30）：
     `scripts/pull-brain-memory.sh`（`pull` 抓快照到 `_audit/memory/<YYYYmmdd-HHMM>/`、`--list`、

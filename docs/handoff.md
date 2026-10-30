@@ -12,8 +12,7 @@
 
 | 行 | 文件 | 负责会话 | 部署权（谁能 restart / 重建） | 预计时间 |
 | --- | --- | --- | --- | --- |
-| bot | `app/**`、`config/bot-*`、`scripts/*.sh`、`docker-compose.yml` | bot 线 | bot 线：`build --no-cache app` + `up -d app` | 持续 |
-| bot | `brain/server.mjs`、`brain/persona-wiring.mjs`（新增） | bot 线 | bot 线：`restart brain` | 2026-10-30 当天 |
+| bot | `app/**`、`config/bot-*`、`scripts/*.sh`、`docker-compose.yml`、`brain/server.mjs`、`brain/persona-wiring.mjs` | bot 线 | bot 线：`build --no-cache app` + `up -d app`；`restart brain` | 持续 |
 | 人格 | `brain/persona/*.md`、`brain/AGENTS.md` 的人格段 | 插件线 | 插件线：`restart brain`（prompt 在 boot 读，不重启等于没改） | P7 起 |
 | 记忆 | `brain/memory/**`（运行时数据） | 她 + `scripts/pull-brain-memory.sh` | 无（容器内自写；恢复走 `--restore`） | 持续 |
 | 插件 | 独立仓库 `dsh-personality&memory`（不在本工作树） | 插件线 | 插件线自己，不进这套栈 | P7–P9 |
@@ -1282,6 +1281,38 @@ subagent_fork supersede todo_write update_goal web_call web_fetch web_index web_
 2. **`app` 握着 Docker 控制权**：`docker.sock` rw 挂进 app，进程又在 `0(root)` 与 `999` 组里
    ⇒ app 里任何代码执行等同宿主 root。这是整个栈最大的攻击面，bot 线没用到它。
 3. **`/health` 只报组件连通性**，不报「备份新不新」「登录着没」——这两件得单独看。
+
+### 人格抽包的接线：清单与开场指令同源（2026-10-30，`b9cfd20` + `a78cdd6`）
+
+P6 把「她是谁」从 `brain/AGENTS.md` 搬进了 `brain/persona/{voice,memory}.md`（`appraisal.md` 原本就在那儿）。
+搬完之后出现了**两份手写清单**：`brain/server.mjs` 里的 `MEMORY_REQUIRED`（哪些文件必须存在）和
+`ask()` 里那句「先读 …」（每轮开场指令）。两处手写的清单一定会漂——加一份人格文件只改一处，另一处
+继续当它不存在；而且**错了不报错**：模型读到空人格照常回话，只是不是她。
+
+现在只有一张表：
+
+- `brain/persona-wiring.mjs` —— `FILES` 五条 `{ rel, level, inPrompt, gloss }`，派生 `required()`（voice /
+  appraisal / state / facts）、`expected()`（`persona/memory.md`）、`promptLine(peopleRel)`。
+- `brain/server.mjs` —— `GET /memory`、启动自检、每轮开场指令全从它取；原来那个 `MEMORY_REQUIRED`
+  常量**已删**，谁再手写第二份清单，冒烟 §21 会先拦住（断言 `server.mjs` 里不含 `const MEMORY_REQUIRED`、
+  不含 `brain/persona/` 路径字面量）。
+- 分级理由：`appraisal.md` 缺了好感裁判整段失效，静默变成没有好恶的人，比缺 `voice` 更难发现 → required；
+  `memory.md` 缺了只是行为退化（她会退回自己 `edit` 记忆文件，人还在、规矩松了）→ expected，
+  `/health` 里写成「期望的 … 缺失（只降级，不报红）」。
+
+真机验过（2026-10-30 21:13，VPS `a78cdd6`）：
+
+```
+GET /memory                      → {"ok":true,"missing":[],"expected_missing":[],"people":["100000000.md","999888777.md"]}
+把 persona/memory.md 挪开         → {"ok":true,"missing":[],"expected_missing":["persona/memory.md"], …}
+/health 的 memory 组件            → ok True, detail「记忆文件齐（people 2 份）；期望的 persona/memory.md 缺失（只降级，不报红）」
+入站一句话                        → handled, mode=chat；journal「wiring 自检：一句话回我 ｜ 妲霏雨：线通着，我在。」
+[timing] private:100000000 spawn=4ms boot=1379ms first=2337ms total=2424ms rounds=1 chars=15
+```
+
+**改完怎么部署**：`brain/server.mjs` 与 `persona-wiring.mjs` 是 bind-mount（`WORKDIR /brain`，
+不进镜像）→ `docker compose --profile bot restart brain` 就生效；`app/main.py` 改了才需要
+`docker compose build app && docker compose up -d app`。
 
 ### 两个「下一个大方向」（一个是目标、一个已跑通第一步）
 
