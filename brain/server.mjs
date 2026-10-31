@@ -731,8 +731,14 @@ const server = createServer(async (req, res) => {
       return send(503, { ok: false, detail: '叫法模块还没装上（插件没导出 matchesAlias）' });
     }
     const payload = JSON.parse((await readBody(req)) || '{}');
+    // 插件的契约是 `matchesAlias(text, ['老张', '张哥'])`——一个**扁平列表**。
+    // 这里只是把 app 手里的映射摊平（它只有 {qq: [叫法]}），判定仍然只在插件里。
+    const raw = payload.aliases || {};
+    const names = Array.isArray(raw)
+      ? raw
+      : [...new Set(Object.values(raw).flat().filter((x) => typeof x === 'string' && x.trim()))];
     try {
-      const hits = mod.matchesAlias(String(payload.text || ''), payload.aliases || {}) || [];
+      const hits = mod.matchesAlias(String(payload.text || ''), names) || [];
       return send(200, { ok: true, hits });
     } catch (err) {
       console.error('[aliases] 匹配出错，这一轮按没叫处理：', err.message);
