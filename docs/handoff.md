@@ -1666,6 +1666,31 @@ allowed(ev, allowed_qq, allowed_groups)  # 按 kind 分发，签名不变
 还没做的：真群里端到端（`BOT_ALLOWED_GROUPS` 现在为空，没有白名单群）；`#8` 群里 @ 回去与
 表情/图片策略；`#9` 群聊额度（建议独立池 3 条/天，别吃私聊那 6 条）。
 
+**#12 会话文件会自己修剪（2026-10-31，`scripts/prune-sessions.sh` + cron 03:45）**
+
+先纠正形状：会话**不是平铺的 `.jsonl`**，而是 `sessions/--brain--/session-<uuid>/` 一个会话一个目录，
+里面 `session.lock`（0 B）+ `session.v4.jsonl.zstd`（约 51 KB）。`/ask` 每条消息先 spawn 一个 dsh、
+成功后把 session id 写回 `bot-sessions.json`，所以换窗、探针、清映射之后目录只会越攒越多：
+2026-10-31 实测 **82 个 / 9.4 MB**。它们只是历史——记忆在 `memory/`，删了不丢人设、不丢档案。
+
+三条护栏（缺一条就会删掉正在用的会话）：
+
+| 护栏 | 值 | 为什么 |
+|---|---|---|
+| 映射里指着的 id 不删 | `mapped.has(name)` | 它还指着下一次 `--session-id` |
+| 目录里最新文件 mtime < 2 小时不删 | `PRUNE_MIN_AGE_MIN=120` | `/ask` 是先 spawn 再写回映射，中间那段删了就删了活的 |
+| digest 10 分钟内跑过就整体跳过 | `PRUNE_DIGEST_GUARD=600` | 整理本身在读写记忆，别在这时候动文件 |
+
+真机读数：干跑 `{"total":82,"deleted":66,"kept":16,"mapped_kept":2,"fresh_kept":14,"mb":6.5,"dry":true}`
+→ 真跑同数字 → **82 → 16 个目录、9.4 MB → 2.3 MB**，映射里两段会话都在；删完真发一句
+「修剪之后还认得我吗」，她回「认得。王谦，喝咖啡只喝冰美式不加糖。剪掉的是自检、戳一戳那些流水，
+这些没动。」——**记忆不在会话文件里**，这句是这条设计的现场验证。
+
+两个只在真机上出现的坑：①`DRY=1 docker compose exec ...` **传不进容器**（`exec` 不转发宿主任意
+环境变量），干跑会静默变成真删；参数必须走 argv（`node -e '<script>' "$DRY" "$MIN_AGE_MIN"`）。
+②`Out-File -Encoding ascii` 写的 `.sh` 是 CRLF，远端 `bash` 报 `$'\r': command not found`；
+远端脚本一律本地拼好 base64 后 `ssh "echo <b64> | base64 -d > /root/x.sh && bash /root/x.sh"`。
+
 
 | 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |

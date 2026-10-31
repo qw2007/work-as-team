@@ -2506,6 +2506,16 @@ finally:
         pass
 print("ok  group-chat    @ 回去、只打字、额度独立")
 
+# --- 会话修剪（#12）----------------------------------------------------------------
+# 会话目录一个会话一个：`sessions/--brain--/session-*`。它们只是历史，记忆在 `memory/`。
+_prune = (Path(__file__).resolve().parent.parent / "scripts" / "prune-sessions.sh").read_text(encoding="utf-8")
+check("sessions" in _prune and "bot-sessions.json" in _prune,
+      "修剪要同时看会话目录与映射：映射里指着的那个不能删")
+check('"$DRY" "$MIN_AGE_MIN"' in _prune,
+      "参数走 argv——`docker compose exec` 不会把宿主的环境变量带进容器（DRY 传不进去就静默变成真删）")
+check("DIGEST_GUARD" in _prune and "mapped.has(name)" in _prune,
+      "三道护栏都在：digest 刚跑过跳过、映射里不删、2 小时内不删")
+
 
 
 

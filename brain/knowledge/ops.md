@@ -38,6 +38,9 @@
   所以别说「有备份」，只能说「最后一份备份是 10-25 的」。
 - `wat-brain-digest`：09–23 点每小时 17 分 POST `/digest`，`-mmin -1200` 去重（两小时内只整理一次）。
 - `wat-health`：每 5 分钟跑 `scripts/healthcheck.sh`，不对就 `app.alerts` 发告警（会推 QQ）。
+- `wat-session-prune`：03:45 跑 `scripts/prune-sessions.sh`，删「没人认领且 2 小时没动」的会话目录
+  （会话目录是 `sessions/--brain--/session-*`，一个会话一个目录；2026-10-31 首跑 82 → 16 个、9.4 → 2.3 MB）。
+  映射里指着的那个不删，刚写完两小时的也不删，digest 跑过 10 分钟内跳过。
 
 ## 常用命令（都在宿主 `/root/work-as-team` 下跑）
 
