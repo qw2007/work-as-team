@@ -15,8 +15,9 @@
 **保守是刻意的**：过滤错了的代价是「她在群里显得聋」，不过滤错的代价是「她插嘴」——
 后者在群里更贵（封号、被人骂、把别人的话题搅乱）。要「参与感」得先有观察窗数据。
 
-叫法的精确匹配（`老张飞起来了` 不算叫「老张」）最终要由插件的 `matchesAlias` 说了算，
-这里先做边界匹配的近似版，等它导出 `readAliases`/`matchesAlias` 再换实现——**不要在两边各写一份**。
+叫法的精确匹配（`老张飞起来了` 不算叫「老张」）由插件的 `matchesAlias` 说了算，
+我们只发一次 `POST /alias-match`——**不要在两边各写一份正则**，那正是这个文件原来那版近似
+（`_mentions`）漏判的原因；2026-10-31 插件导出后已删掉。
 """
 
 from __future__ import annotations
@@ -25,10 +26,7 @@ import time
 
 from . import brain, group_state
 
-BIG_NAME = "妲霏雨"  # 她的大名：名字出现就等价于点名
-# 叫法两侧的边界：空格、@、标点。中文没有空格，所以「老张你好」这种紧贴的也算——
-# 代价是「老张飞起来了」会误判（那其实是张飞），这一点等插件的 matchesAlias 来修。
-_BOUNDARY = set(" \t\n@，,。.！!？?、:：;；~～…()（）[]【】{}<>\"'“”‘’/\\|+-_*#")
+BIG_NAME = "妲霏雨"  # 她的大名：名字出现就等价于点名，本地一次 in 就够
 _ALIAS_TTL = 300
 _alias_cache = {"at": float("-inf"), "value": {}}
 
@@ -46,32 +44,22 @@ def aliases() -> dict:
     return _alias_cache["value"]
 
 
-def _mentions(text: str, names) -> bool:
-    """`names` 里有没有哪个名字，在文本里是「贴着边界」出现的。"""
-    if not text or not names:
-        return False
-    for name in names:
-        if not name:
-            continue
-        start = 0
-        while True:
-            at = text.find(name, start)
-            if at < 0:
-                break
-            before = text[at - 1] if at > 0 else " "
-            after = text[at + len(name)] if at + len(name) < len(text) else " "
-            if before in _BOUNDARY and (after in _BOUNDARY or not after.isascii()):
-                return True
-            start = at + 1
-    return False
+def _asks(text: str) -> bool:
+    return "？" in text or "?" in text
 
 
 def called(text: str) -> bool:
-    """有人叫了她的名字（大名或任何一个人的叫法）。"""
-    names = [BIG_NAME]
-    for calls in aliases().values():
-        names.extend(calls or [])
-    return _mentions(text, names)
+    """有人叫了她的名字（大名，或任何一个人被叫过的叫法）。
+
+    大名在本地判（一次 `in`，稳）；叫法交给插件 `matchesAlias`——那边带着测试，
+    本地再写一份边界正则，就是「老张飞起来了」那个误判的来源。
+    """
+    if BIG_NAME in (text or ""):
+        return True
+    rows = aliases()
+    if not rows:
+        return False
+    return bool(brain.alias_matches(text, rows))
 
 
 def should_deliver(ev: dict) -> tuple[bool, str]:
@@ -93,10 +81,6 @@ def should_deliver(ev: dict) -> tuple[bool, str]:
     if group_state.awake(ev.get("group") or "") and _asks(text):
         return True, "awake-question"
     return False, "not-called"
-
-
-def _asks(text: str) -> bool:
-    return "？" in text or "?" in text
 
 
 def state() -> dict:

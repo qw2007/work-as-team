@@ -342,7 +342,8 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 这是过滤而不是限速——限速是「她听到了但不理」，过滤是「她压根没听见」。
     # 只有在真的叫她时，这个群才醒一会儿（`group.awakeSeconds`，出厂 600 秒）。
     if ev["kind"] == "group":
-        deliver, why = group_gate.should_deliver(ev)
+        # 丢到线程里：叫法匹配要问 brain 一次（`POST /alias-match`），同步 urllib 不能压在事件循环上。
+        deliver, why = await asyncio.to_thread(group_gate.should_deliver, ev)
         if not deliver:
             return {"ok": True, "handled": False, "detail": f"群里没叫她（{why}）"}
         group_state.wake(ev["group"])
