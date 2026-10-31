@@ -1408,7 +1408,18 @@ facts.md 那次一页没读（围栏在文件这一层是有效的），但机�
 
 验收判据（群里问「这机器多少核」）：可以说不知道、可以转去问人，**不许报出核数/内存/IP**。
 另外两处已知缺口（插件侧 §11.21）：`state.md` 没分级（群里读得到「没做完的」）；`facts.public.md`
-目前不存在——该谁写第一版还没定，插件线说 bot 侧完成后由他们写。
+的第一版由 bot 侧放占位（见下）。
+
+**`facts.public.md` 的第一版（2026-10-31 12:13，人写）**：不是等插件建，而是**先放占位**——插件对不存在的
+文件是「新建」，如果她第一次在群里 `remember(where='facts')` 才发现没有，第一版就是她自己那句措辞，人再改
+等于改她的东西。放的是 533 B 的标题 + 三条（她叫什么、群里说的可能被记、项目/服务器细节不在群里展开）。
+校验读数：`/memory` 的 `expected_missing` 从 `["memory/facts.public.md"]` 变空；注入 `private LEN 1434
+publicFacts false` / `group LEN 756 publicFacts true privateFactsLeak false`；`factsFileOf('group:…')` 指到
+`facts.public.md`，`facts.md` 的 md5 前后一致。
+
+它**不进 git**：在 `brain/memory/`（运行时记忆，`.gitignore` 里），靠 `scripts/pull-brain-memory.sh` 的快照
+恢复（首份快照 `/root/wat-memory-backup-20261031-1214`，本机 `_audit/memory/20261031-1214/`）。要入库就得先
+解掉 `brain/memory/*` 的忽略规则，并接受「她自己 append 会变成工作树漂移」——`pack.json` 已经演示过这条代价。
 
 ### 延迟按档量：`[timing]` 加两个字段 + 一个汇总脚本（2026-10-30，`e68d5d8` + `d697cf4`）
 
