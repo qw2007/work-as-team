@@ -56,13 +56,13 @@
     "quietEnd": 8
   },
   "traits": {
-    "verbosity": 0.4,
-    "warmth": 0.6,
-    "pride": 0.8,
-    "jealousy": 0.45,
-    "humor": 0.75,
-    "volatility": 0.6,
-    "formality": 0.2,
-    "curiosity": 0.8
+    "verbosity": 0.5,
+    "warmth": 0.5,
+    "pride": 0.5,
+    "jealousy": 0.5,
+    "humor": 0.5,
+    "volatility": 0.5,
+    "formality": 0.5,
+    "curiosity": 0.5
   }
 }
