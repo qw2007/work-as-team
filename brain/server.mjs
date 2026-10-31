@@ -668,6 +668,10 @@ const server = createServer(async (req, res) => {
       proactive: resolved.numbers.proactive,
       traits: resolved.numbers.traits,
       levels: resolved.numbers.levels,
+      // 群聊 B 批 #6：群里被 @ 之后「还醒着」多久，写在人格包 group.awakeSeconds。
+      // 出厂值由插件的 DEFAULT_PACK 给（600 秒）；这里只把它带出来，读法与 proactive 同源，
+      // 免得 app 为了一个整数自己去解析 pack.json——那会是第二份格式。
+      group: resolved.numbers.group,
     });
   }
   // 承诺账本（`docs/bot-backlog.md` 第 14 条）：她答应过的事，到点才许提。
