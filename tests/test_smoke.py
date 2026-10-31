@@ -2447,6 +2447,44 @@ check("aliases: mod.readAliases" in _srv or "aliases }" in _srv or "aliases," in
 print("ok  group-speaker  会话走 chat、身份走 from；署名只给模型看")
 
 
+# --- 群聊聊天线（B 批 #8/#9） -----------------------------------------------------
+# 群里被叫到就正常聊天（不是回「可用命令」），但只打字：先 @ 回去、丢掉图片段、
+# 关掉语音；额度是**每个群一个独立池**，不跟私聊那 200 条抢。
+import asyncio  # noqa: E402
+
+_main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+check('ev["kind"] == "group" and not bot_onebot.is_command' in _main_src,
+      "群聊要能走到聊天线——不然 @ 她只回一句「可用命令」")
+check("is_group = ev.get(\"kind\") == \"group\"" in _main_src and "want_voice = (not is_group)" in _main_src,
+      "群里不发语音：1.64 秒/字，群里没人等")
+
+check(hasattr(bot_chat, "group_msgs_left") and hasattr(bot_chat, "add_group_msg"),
+      "群额度要有独立的一套（#9 的第一版）")
+check(bot_chat._group_key("42").startswith("wat:bot:groupmsgs:42:"),
+      "群额度的键按群分，别把两个群算进一个池子")
+
+_gs_orig = (bot_chat.group_msgs_left, bot_chat._client, bot_onebot.send_segments, bot_chat.reply)
+try:
+    bot_chat.group_msgs_left = lambda group: 0
+    _g_ev = {"kind": "group", "qq": "7777777", "group": "42", "text": "在吗",
+             "message_id": 1, "sender_name": "老张"}
+    check("说得够多了" in bot_chat.reply(_g_ev),
+          "群额度用完 → 明说一句，别静默（静默像挂了，客人会一直 @）")
+
+    _sent: list = []
+    bot_onebot.send_segments = lambda napcat, token, ev, segs: _sent.append((ev, segs))
+    bot_chat.reply = lambda ev: "嗯[[表情:微笑]][[图片:/brain/inbox/x.png]]"
+    asyncio.run(mainmod._chat_reply(_g_ev))
+    _ev, _segs = _sent[-1]
+    check(_segs[0]["type"] == "at" and _segs[0]["data"]["qq"] == "7777777",
+          "群里回复要 @ 回去（308 人的群不 @ 没人知道在跟谁说话）")
+    check(all(s["type"] != "image" for s in _segs), "群里不发图：只打字")
+    check(any(s["type"] == "face" for s in _segs), "表情照发——那是语气，不是表演")
+finally:
+    (bot_chat.group_msgs_left, bot_chat._client, bot_onebot.send_segments, bot_chat.reply) = _gs_orig
+print("ok  group-chat    @ 回去、只打字、额度独立")
+
+
 
 
 # ---------------------------------------------------------------- 消息段（M3.16）
