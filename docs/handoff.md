@@ -479,6 +479,26 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - `components.backup`：看 `/srv/backups` 里最新 `wat-*.dump` 的年龄，超过 `BACKUP_MAX_AGE_H`（默认 26）就 degraded；`BACKUP_DIR` 空串 = 本机不检查。
 - `components.bot`：看 `events` 里 `kind='bot.report'` 的最后一条（上报时 60 秒只记一次），超过 `BOT_REPORT_MAX_AGE_H`（默认 48）就 degraded——`napcat` 只能证明「它自己登录着」，这条才证明「事件真的到 app 了」。
 - 备份调度从 cron 换成 `wat-backup.timer`（`Persistent=true` + `OnBootSec=10min`）：cron 在关机的夜里不补跑，实测 10-25 之后 5 天一条 dump 都没有，而 crontab 里两行都在。安装：`sudo bash scripts/install-backup-timer.sh`。
+
+### 记忆整理也进了 /health（2026-10-31，`components.digest`）
+
+整理是后台活：没人等它，失败了也不影响任何人当场回话——所以它能悄悄停好几天。
+2026-10-30 就是这个形态：cron 那行 `curl` 不带 `-f`，`/digest` 回 502 时退出码仍是 0，
+`&& touch stamp` 把失败记成成功，再被 `find -mmin -1200` 静默压掉 20 小时的重试。
+
+- brain 侧：`digest()` 无论成败都在 `finally` 里 `recordDigest({ok, ms})`，落
+  `DSH_HOME/wat-digest.json`（运行时状态，不入库，跟 `brain-home` 卷走）；
+  `GET /health` 带 `digest: {known, ok, ms, at, age_s, stale}`，
+  阈值 `DIGEST_STALE_MS = 26 小时`（cron 20 小时去重 + 一轮余量）。
+- app 侧：`components.digest`。正常时 detail 是「最近一次整理成功，104 秒，2.0 小时前（正常区间 50–140 秒，取决于这轮有多少新流水）」；
+  `>26 小时没成功` 或 `>300 秒`（会被 `BRAIN_DIGEST_TIMEOUT_MS` 砍在半路）判 degraded，
+  并在 detail 里给出手工重试命令 `curl -sSf -X POST http://127.0.0.1:8088/digest`。
+- 正常区间是实测的：2026-10-31 三次分别是 **53 秒**（刚整完一轮、只补了几条）、
+  **104 秒**（input 39k / output 16.8k）、**134 秒**（input 45k / output 24.6k）。
+  比 140 秒慢得多、或者 `age_s` 一直往上走，就是有问题。
+- 冒烟钉四种状态（正常 / 太久没成功 / 超时 / 还没跑过）+ 三条静态断言（`recordDigest`、
+  `digestStatus()` 进 `/health`、`DIGEST_STALE_MS` 有明确阈值）。
+
 ## 七、关于这个会话本身（为什么会有这份文档）
 
 旧会话的存储已经是这些数字：`session.v4.jsonl.zstd` **14 MB**，旁边还有 4 个

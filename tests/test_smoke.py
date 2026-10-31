@@ -3542,7 +3542,7 @@ try:
     _d = _main._digest()
     check(_d["ok"] is True and "104 秒" in _d["detail"] and "2.0 小时前" in _d["detail"],
           "整理正常时探针报耗时与距今，并写清正常区间")
-    check("100–135 秒" in _d["detail"], "把正常区间写进 detail——不然没人知道 104 秒算好还是算坏")
+    check("50–140 秒" in _d["detail"], "把正常区间写进 detail——不然没人知道 104 秒算好还是算坏")
     _srv.shutdown()
 
     _srv, _url = _fake_brain({"ok": True, "digest": {"known": True, "ok": True, "ms": 104196,
