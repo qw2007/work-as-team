@@ -1733,6 +1733,14 @@ allowed(ev, allowed_qq, allowed_groups)  # 按 kind 分发，签名不变
 （只挂了 `./config` 与 `./workspaces`），所以数值必须由 brain 带出来；解析与出厂值仍在插件里，
 **不要为了一个整数在两边各写一份 pack 解析**。
 
+**注意：`pack.json` 里目前没有 `group` 段**（2026-10-31 复核），`/persona` 回的那三个数
+（`awakeSeconds:600 / groupPerDay:3 / maxDelta:2`）全部来自插件的 `DEFAULT_PACK`。也就是说改它们
+现在要改代码里的出厂值，不是改文件；要让它变成人调的旋钮，得在 `pack.json` 显式写一段 `group`
+（`validatePack` 认这个键，坏值会让整包回落到出厂——注意 `proactive.perDay` 也会一起回落）。
+**要按群区分就另说**：`group` 是全局单例，308 人的班级群与 2 人的 workers 群将来很可能要不同额度，
+那需要的是 `groups.<gid>` 覆盖表（`group_state.awake_seconds()` 已经有读包的位置，加一层覆盖即可），
+把全局 `group` 段写进文件反而会让人误以为已经能分组配了。
+
 **#7 投递过滤（骨架，`app/group_gate.py`）**：判在进 `/ask` **之前**——不投递 = 不进历史、不花一分钱。
 这是过滤不是限速：限速是「她听见了但不理」，过滤是「她压根没听见」。
 
