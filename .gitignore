@@ -66,6 +66,8 @@ brain/memory/people/
 # 承诺账本：她欠了谁一句话，运行时数据；靠记忆快照恢复（scripts/pull-brain-memory.sh）
 brain/memory/promises.jsonl
 brain/memory/promises.jsonl.tmp
-brain/persona/appraisal.md
+# brain/persona/appraisal.md 已入库（2026-10-31）：裁判规则是人格包的契约，不是她学到的东西。
+# 她学到的那部分在 memory/ 下（案例走 memory/appraisal.learned.md），不入库。
+# 别再把它加回忽略列表 —— 不入库就没有版本历史，也没有 git 回滚。
 # 记忆回传的本地快照（scripts/pull-brain-memory.sh 写的，不入库）
 _audit/
