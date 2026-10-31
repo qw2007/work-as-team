@@ -114,4 +114,10 @@ docker compose --profile bot exec -T brain sh -lc "ls /brain/inbox | tail"
     表示「不想说」（这是产品行为：也算处理过、标记 done）。于是断言「应该发出去两条」会随她的
     心情假红。只考「发不发、发给谁、发完标没标记」的测试，`proactive.brain.ready = lambda: False`
     让她走原文，别把她的措辞当成被测对象。
+24. **cron 里等一个会失败的 HTTP 请求，`curl` 必须带 `-f`** —— 不带时 4xx/5xx 的退出码仍是 0，
+    `&& touch stamp` 就把失败记成成功；再叠上 `find -mmin -1200` 这类「跑过就跳过」的守卫，
+    **一次假成功会静默压掉接下来 20 小时的所有重试**（2026-10-30 的 `wat-brain-digest` 就是这样：
+    stamp 20:18 写下的那一刻起，后面两次真超时都没被看见）。判断「服务端是不是返 502」和
+    判断「cron 认不认得出 502」是两件事：`brain/server.mjs` 的 `/digest` 早就 `catch` 后回 502 了，
+    错的是 cron 那一行不认退出码。修完还要 `rm -f` 那枚假 stamp，否则改了也看不出效果。
 
