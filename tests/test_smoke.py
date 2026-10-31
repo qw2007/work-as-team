@@ -3910,6 +3910,17 @@ if _p6_brain.is_dir():
           "server.mjs 里不许手写 brain/persona/ 路径（开场指令的路径只能从表里来）")
     check("f.inPrompt" in _p6_wire, "promptLine 要按表里的 inPrompt 过滤，不许另写一份清单")
 
+    # facts 分级（D-2，2026-10-31，插件侧按场景注入）：开场指令里不许再出现 facts.md。
+    # 这不是洁癖：插件注入的是按场景挑过的那份（群里只有 facts.public.md），
+    # 她再自己 read 一次 facts.md，等于把分级的围栏从里面打开。
+    _facts_line = next((ln for ln in _p6_wire.splitlines() if "rel: 'memory/facts.md'" in ln), "")
+    check("inPrompt: false" in _facts_line,
+          "facts.md 不许进开场指令——facts 由插件按场景注入，再读一遍就绕过了分级")
+    check(_p6_lv.get("memory/facts.public.md") == "expected",
+          "facts.public.md 只算 expected：群里没有它就是「没有 facts」，属设计不属故障")
+    check("memory/facts.md 里是私事" in _p6_srv,
+          "群聊的开场指令要明说「facts.md 是私事，不要读」——persona/memory.md 第 8 行就写着这个路径")
+
     # 整理结果要落盘并在 /health 里报（2026-10-31）：cron 的 stamp 只记「跑过」，
     # 而「整理其实没跑成」是只能靠 brain 日志发现的一类故障，日志没人天天翻。
     check("recordDigest(" in _p6_srv, "digest() 要记下上次跑成没跑成、花了多久")

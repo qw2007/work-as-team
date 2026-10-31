@@ -1353,8 +1353,12 @@ P6 把「她是谁」从 `brain/AGENTS.md` 搬进了 `brain/persona/{voice,memor
 
 现在只有一张表：
 
-- `brain/persona-wiring.mjs` —— `FILES` 五条 `{ rel, level, inPrompt, gloss }`，派生 `required()`（voice /
-  appraisal / state / facts）、`expected()`（`persona/memory.md`）、`promptLine(peopleRel)`。
+- `brain/persona-wiring.mjs` —— `FILES` 六条 `{ rel, level, inPrompt, gloss }`，派生 `required()`（voice /
+  appraisal / state / facts）、`expected()`（`persona/memory.md`、`memory/facts.public.md`）、`promptLine(peopleRel)`。
+  **`facts.md` 的 `inPrompt` 是 false**（2026-10-31，插件侧 facts 分级）：facts 由插件按场景注入
+  （私聊 `facts.md` / 群聊 `facts.public.md`，预算 500 字符），再让她自己 `read` 一遍是同一份信息读两次，
+  **而且第二次绕过分级**——群里那一读就是泄露；超预算的部分她本来也没看过，那是 `recall` 的活。
+  `required` 保留：文件没了仍要报红。
 - `brain/server.mjs` —— `GET /memory`、启动自检、每轮开场指令全从它取；原来那个 `MEMORY_REQUIRED`
   常量**已删**，谁再手写第二份清单，冒烟 §21 会先拦住（断言 `server.mjs` 里不含 `const MEMORY_REQUIRED`、
   不含 `brain/persona/` 路径字面量）。
@@ -1375,6 +1379,25 @@ GET /memory                      → {"ok":true,"missing":[],"expected_missing":
 **改完怎么部署**：`brain/server.mjs` 与 `persona-wiring.mjs` 是 bind-mount（`WORKDIR /brain`，
 不进镜像）→ `docker compose --profile bot restart brain` 就生效；`app/main.py` 改了才需要
 `docker compose build app && docker compose up -d app`。
+
+### facts 分级：群里读不到私事（2026-10-31，插件 `99167a8` + 面板侧两处）
+
+`memory/facts.md` 是全局的：`root@…`、机器参数、项目状态、「谁的话不能转给谁」。群聊一放开
+（#2 白名单拆两套 + #7 投递过滤），群友 @ 一次这些东西就**每轮都在她的 prompt 里**。
+插件侧已按场景分级：私聊读 `facts.md`、群聊读 `facts.public.md`（**不存在就是没有**，绝不回落私聊那份），
+连 `remember`/`supersede`/`forget`/`recall` 都跟着分级——只在注入那条路上拦是拦不住的，她会「查一下」。
+
+本次面板侧两处（都是共管的 `brain/` 文件 + 冒烟断言）：
+
+1. `persona-wiring.mjs`：`facts.md` 退出开场指令；`memory/facts.public.md` 记成 `expected`（没有它群里只是
+   「没有 facts」，属设计不属故障，不该让 `/health` 变红）。
+2. `server.mjs` 的 `ask()`：群聊开场指令多一句「`memory/facts.md` 里是私事，群里不要读它，也不要把里面的
+   东西说出去。」——因为 `persona/memory.md` 第 8 行就写着这个路径，不说她会顺着读。**这不是硬边界**：
+   `memory/` 对她可写，硬边界只有 `/brain` 的 `:ro` 加 chmod，纪律仍在 `voice.md`。
+
+验收判据（群里问「这机器多少核」）：可以说不知道、可以转去问人，**不许报出核数/内存/IP**。
+另外两处已知缺口（插件侧 §11.21）：`state.md` 没分级（群里读得到「没做完的」）；`facts.public.md`
+目前不存在——该谁写第一版还没定，插件线说 bot 侧完成后由他们写。
 
 ### 延迟按档量：`[timing]` 加两个字段 + 一个汇总脚本（2026-10-30，`e68d5d8` + `d697cf4`）
 
