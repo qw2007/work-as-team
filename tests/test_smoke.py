@@ -1686,6 +1686,20 @@ check(not bot_onebot.allowed(group_no_at, str(ev["qq"]), "42"), "群里没 @ 机
 check(bot_onebot.allowed(group_ev, str(ev["qq"]), "42"), "群号 + @ 都对 → 响应")
 check(not bot_onebot.allowed(group_ev, str(ev["qq"]), "7"), "群号不在白名单 → 不响应")
 
+# 2026-10-31 白名单拆两套：群里换成任何一个人说话都该理她（原来还要求来人是白名单那个人）
+check(bot_onebot.allowed(group_ev, "", "42"),
+      "群聊不看人：BOT_ALLOWED_QQ 留空，群里照样响应——按人卡等于「只有你能 @ 她」")
+stranger_ev = bot_onebot.parse_event(msg_event(kind="group", at=True, qq="7777777", group=777))
+check(bot_onebot.allowed(stranger_ev, "100000000", "777"),
+      "群里别人 @ 她 → 响应（群白名单只认群号）")
+check(not bot_onebot.allowed(group_ev, "100000000", ""),
+      "群白名单留空 → 哪个群都不理（默认全关，不能一漏配就等于被拉进任何群）")
+check(not bot_onebot.allowed(ev, "", "42"),
+      "反过来也一样：私聊不看群白名单，人不在 BOT_ALLOWED_QQ 里就不认")
+check(bot_onebot.allowed_private(ev, " 100000000 , 10001 ") and
+      not bot_onebot.allowed_private(ev, "100000000 , 10002"),
+      "私聊白名单会 trim 逗号两侧的空格，别指望蒙对")
+
 cmd, args = bot_onebot.parse_command("／批准 70 看着行")
 check(cmd == "approve" and args == ["70", "看着行"], "/批准 70 看着行 → approve [70, 看着行]")
 check(bot_onebot.parse_command("今天天气不错") == ("help", []), "不认识的话 → help")
