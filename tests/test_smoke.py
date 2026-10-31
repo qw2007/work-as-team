@@ -2371,7 +2371,7 @@ try:
     check(not hasattr(group_gate, "_mentions"),
           "本地那份边界正则已删——匹配只许有一份实现，在插件里")
     _gate_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
-    check("group_gate.should_deliver(" in _gate_src and 'detail": f"群里没叫她' in _gate_src,
+    check("group_gate.should_deliver" in _gate_src and 'detail": f"群里没叫她' in _gate_src,
           "main.py 要真的用它挡投递——只写模块不接线等于白写")
     check("asyncio.to_thread(group_gate.should_deliver" in _gate_src,
           "叫法匹配要问 brain，必须丢线程里，不能压在事件循环上")
