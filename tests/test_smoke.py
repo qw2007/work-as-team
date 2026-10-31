@@ -2081,7 +2081,7 @@ for _k in _saved_pro:
 # 直接问会得 6 而不是出厂值，于是「没配就是默认 10 条」这条会假红（2026-10-31 真撞过）。
 _persona_real = proactive.brain.persona
 proactive.brain.persona = lambda timeout=None: {}
-proactive._PACK["at"] = 0.0
+proactive._PACK["at"] = float("-inf")
 proactive._PACK["value"] = {}
 
 check(proactive.daily_limit() == proactive.DEFAULT_DAILY, "没配就是默认 10 条")
@@ -2098,7 +2098,7 @@ _orig_persona = proactive.brain.persona
 try:
     proactive.brain.persona = lambda timeout=None: {
         "ok": True, "proactive": {"perDay": 6, "quietStart": 23, "quietEnd": 7}}
-    proactive._PACK["at"] = 0.0
+    proactive._PACK["at"] = float("-inf")
     os.environ.pop("BOT_PROACTIVE_DAILY", None)
     check(proactive.daily_limit() == 6, "env 留空时读人格包的 perDay")
     check(proactive.quiet(_pdt(2026, 10, 27, 22, 30, tzinfo=_cst)) is False,
@@ -2109,7 +2109,7 @@ try:
     os.environ.pop("BOT_PROACTIVE_DAILY", None)
 finally:
     proactive.brain.persona = _orig_persona
-    proactive._PACK["at"] = 0.0
+    proactive._PACK["at"] = float("-inf")
     proactive._PACK["value"] = {}
 os.environ["BOT_PROACTIVE_DAILY"] = "10"
 
@@ -2170,9 +2170,14 @@ if bot_chat._client() is not None:
     # 第二档来源：到点的承诺与追问。闸共用，发出去就标记 done，同一条 10 分钟内不重发。
     _orig_pr, _orig_done = proactive.brain.promises, proactive.brain.promise_done
     _orig_send, _orig_bump, _orig_blocked = proactive.bot_onebot.send, proactive._bump, proactive.blocked
+    _orig_ready = proactive.brain.ready
     _sent, _done = [], []
     _old_seen2 = _client.get(proactive.SEEN_TASK_KEY)
     try:
+        # 别让真大脑润色这一节：她可能回一个「。」表示不想说（那是正常产品行为），
+        # 于是这一节一条都发不出去，四条断言全红——2026-10-31 在 VPS 上就是这么假红的。
+        # 这一节考的是「发不发、发给谁、发完标没标记」，不是措辞，所以把大脑关掉走原文。
+        proactive.brain.ready = lambda: False
         # 水位推高到不可能有「没说过」的任务：这一节只考承诺那一档，别被真任务搅进来。
         _client.set(proactive.SEEN_TASK_KEY, 10 ** 9)
         # 上一次跑留在 Redis 里的占座（600 秒）会让这一节假红：先清掉自己用过的三个 id。
@@ -2204,6 +2209,7 @@ if bot_chat._client() is not None:
               "静音时一条都不发——闸是共用的，不是承诺单独一套")
     finally:
         proactive.brain.promises, proactive.brain.promise_done = _orig_pr, _orig_done
+        proactive.brain.ready = _orig_ready
         proactive.bot_onebot.send, proactive._bump, proactive.blocked = _orig_send, _orig_bump, _orig_blocked
         _client.delete(proactive.PROMISE_CLAIM + "p1")
         _client.delete(proactive.PROMISE_CLAIM + "g1")
@@ -2219,7 +2225,7 @@ for _k, _v in _saved_pro.items():
     else:
         os.environ[_k] = _v
 proactive.brain.persona = _persona_real
-proactive._PACK["at"] = 0.0
+proactive._PACK["at"] = float("-inf")
 proactive._PACK["value"] = {}
 print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务、到点的承诺与追问")
 
