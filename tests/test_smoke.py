@@ -3527,6 +3527,58 @@ finally:
         os.environ["BOT_BRAIN_URL"] = _old_brain
 print("ok  memory      运行时记忆缺文件要变成 degraded，别静默当成第一次见")
 
+# --- 记忆整理探针（app /health 的 digest 组件） --------------------------------
+# 整理是后台活，失败的唯一痕迹原本只有 brain 日志里一行；cron 那枚 stamp 还只记「跑过」。
+# 这一节钉住三种状态：正常（100–135 秒）、太久没成功（26 小时）、超时（>300 秒）。
+_old_brain = os.environ.get("BOT_BRAIN_URL")
+try:
+    os.environ.pop("BOT_BRAIN_URL", None)
+    check(_main._digest()["ok"] is True, "没配 BOT_BRAIN_URL 时整理探针不误报")
+
+    _srv, _url = _fake_brain({"ok": True, "digest": {"known": True, "ok": True, "ms": 104196,
+                                                    "at": "2026-10-31T02:20:00.000Z",
+                                                    "age_s": 7200, "stale": False}})
+    os.environ["BOT_BRAIN_URL"] = _url
+    _d = _main._digest()
+    check(_d["ok"] is True and "104 秒" in _d["detail"] and "2.0 小时前" in _d["detail"],
+          "整理正常时探针报耗时与距今，并写清正常区间")
+    check("100–135 秒" in _d["detail"], "把正常区间写进 detail——不然没人知道 104 秒算好还是算坏")
+    _srv.shutdown()
+
+    _srv, _url = _fake_brain({"ok": True, "digest": {"known": True, "ok": True, "ms": 104196,
+                                                    "at": "2026-10-28T00:00:00.000Z",
+                                                    "age_s": 30 * 3600, "stale": True}})
+    os.environ["BOT_BRAIN_URL"] = _url
+    _stale = _main._digest()
+    check(_stale["ok"] is False and "26 小时" in _stale["detail"],
+          "超过 26 小时没成功过必须 degraded——整理悄悄停了是最难发现的一类故障")
+    check("curl -sSf" in _stale["detail"], "报错里给出怎么手工试一次")
+    _srv.shutdown()
+
+    _srv, _url = _fake_brain({"ok": True, "digest": {"known": True, "ok": False, "ms": 302000,
+                                                    "at": "2026-10-31T01:00:00.000Z",
+                                                    "age_s": 3600, "stale": False}})
+    os.environ["BOT_BRAIN_URL"] = _url
+    _slow = _main._digest()
+    check(_slow["ok"] is False and "300 秒" in _slow["detail"],
+          "上一次超过 300 秒要报出来——那是被 BRAIN_DIGEST_TIMEOUT_MS 砍在半路的形态")
+    _srv.shutdown()
+
+    _srv, _url = _fake_brain({"ok": True, "digest": {"known": False}})
+    os.environ["BOT_BRAIN_URL"] = _url
+    check(_main._digest()["ok"] is True, "还没整理过（第一次 cron 之前）不算 degraded")
+    _srv.shutdown()
+
+    os.environ["BOT_BRAIN_URL"] = "http://127.0.0.1:9"
+    check(_main._digest()["ok"] is False, "brain 连不上时整理探针也 degraded，不假装 ok")
+finally:
+    if _old_brain is None:
+        os.environ.pop("BOT_BRAIN_URL", None)
+    else:
+        os.environ["BOT_BRAIN_URL"] = _old_brain
+print("ok  digest      记忆整理：正常区间、26 小时没成功、超过 300 秒，三种都要看得出来")
+print("ok  brain       整理结果落盘并在 /health 里报（见 brain/server.mjs 的 digestStatus）")
+
 
 # ---- 人格抽包（P6，2026-10-30）：AGENTS.md 只留指针，正文在 persona/ 下；
 # 清单（required/expected）与每轮开场指令同源于 brain/persona-wiring.mjs——一次定义、三处消费。
@@ -3568,6 +3620,13 @@ if _p6_brain.is_dir():
     check("brain/persona/" not in _p6_srv,
           "server.mjs 里不许手写 brain/persona/ 路径（开场指令的路径只能从表里来）")
     check("f.inPrompt" in _p6_wire, "promptLine 要按表里的 inPrompt 过滤，不许另写一份清单")
+
+    # 整理结果要落盘并在 /health 里报（2026-10-31）：cron 的 stamp 只记「跑过」，
+    # 而「整理其实没跑成」是只能靠 brain 日志发现的一类故障，日志没人天天翻。
+    check("recordDigest(" in _p6_srv, "digest() 要记下上次跑成没跑成、花了多久")
+    check("digestStatus()" in _p6_srv and "digest: digestStatus()" in _p6_srv,
+          "brain /health 要带 digest 字段，app 才接得住这条")
+    check("DIGEST_STALE_MS" in _p6_srv, "「多久没成功就算不对劲」要有明确阈值，不能散在几处")
 
     # 承诺账本（P1，2026-10-31，docs/bot-backlog.md 第 14 条）：三个端点 + 一张账本文件。
     # 这些也是「不报错」的错：端点少了，插件写进去、app 读不到，表现是「她答应了但从不兑现」。
