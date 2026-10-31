@@ -2327,6 +2327,7 @@ print("ok  group-awake 醒多久从人格包读、按群记、Redis 不在就退
 from app import group_gate  # noqa: E402
 
 _gg_brain = group_gate.brain.aliases
+_gg_match = group_gate.brain.alias_matches
 _gg_awake = group_gate.group_state.awake
 try:
     group_gate.brain.aliases = lambda timeout=None: {}
@@ -2354,21 +2355,29 @@ try:
           "私聊永远投——人已经在白名单里了")
 
     group_gate.brain.aliases = lambda timeout=None: {"555000111": ["老李", "李哥"]}
+    group_gate.brain.alias_matches = lambda text, rows, timeout=None: (
+        ["老李"] if "老李，" in text or "@老李" in text else [])
     group_gate._alias_cache["at"] = float("-inf")
     check(group_gate.called("老李，帮我看看"), "叫法出现在句首 → 算叫她")
     check(group_gate.called("@老李 在吗"), "@ 后紧跟叫法 → 算叫她")
-    check(not group_gate.called("这个老李哥是谁"),
-          "叫法前面紧贴别的字（这个老李哥）→ 不算叫她，别把「老李哥是谁」当成在叫老李")
+    check(not group_gate.called("这个老李哥是谁"), "叫法前面紧贴别的字 → 不算叫她")
+    check(not group_gate.called("老张飞起来了"),
+          "边界判定在插件里（`matchesAlias`）——本地那版近似会把「老张飞起来了」当成叫老张")
 
     group_gate.brain.aliases = lambda timeout=None: None  # brain 挂了
     group_gate._alias_cache["at"] = float("-inf")
     check(group_gate.aliases() == {}, "叫法读不到 → 空映射，只认 @、引用与大名，不崩")
 
+    check(not hasattr(group_gate, "_mentions"),
+          "本地那份边界正则已删——匹配只许有一份实现，在插件里")
     _gate_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
     check("group_gate.should_deliver(" in _gate_src and 'detail": f"群里没叫她' in _gate_src,
           "main.py 要真的用它挡投递——只写模块不接线等于白写")
+    check("asyncio.to_thread(group_gate.should_deliver" in _gate_src,
+          "叫法匹配要问 brain，必须丢线程里，不能压在事件循环上")
 finally:
     group_gate.brain.aliases = _gg_brain
+    group_gate.brain.alias_matches = _gg_match
     group_gate.group_state.awake = _gg_awake
     group_gate._alias_cache["at"] = float("-inf")
     group_gate._alias_cache["value"] = {}
@@ -2444,6 +2453,10 @@ check("await ask(chat, text, from)" in _srv, "/ask 必须把校验过的 from �
 check("$/" in _srv and "\\d{5,12}" in _srv, "from 只认 5–12 位数字，占位符别当人")
 check("aliases: mod.readAliases" in _srv or "aliases }" in _srv or "aliases," in _srv,
       "/aliases 的返回键按契约叫 aliases（不叫 rows）")
+check("/alias-match" in _srv and "matchesAlias(" in _srv,
+      "叫法匹配的判定只在插件里，我们发 `POST /alias-match` 问一次")
+check("if (!mod) return send(503" in _srv,
+      "叫法模块没装上要 503，别假装「这人没有叫法」——两者在 app 侧看起来一样")
 print("ok  group-speaker  会话走 chat、身份走 from；署名只给模型看")
 
 

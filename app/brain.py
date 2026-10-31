@@ -155,6 +155,31 @@ def promise_done(pid: str, timeout: float | None = None) -> bool:
     return bool(data.get("ok"))
 
 
+def alias_matches(text: str, aliases: dict, timeout: float | None = None) -> list[str]:
+    """这句里有没有人在叫他们（`POST /alias-match`）。读不到返回 []。
+
+    判定规则在插件里（`matchesAlias`），我们只发一次请求——app 看不见 `memory/aliases.md`，
+    而跨语言各写一份「叫法边界」正则，两份必然漂（「老张飞起来了」就是本地近似版漏的那条）。
+    """
+    base = url()
+    if not base or not text:
+        return []
+    body = json.dumps({"text": text, "aliases": aliases or {}}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        base + "/alias-match",
+        data=body,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or 5) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001 - 匹配问不到就当没叫她（少说话的一边）
+        return []
+    hits = data.get("hits") if isinstance(data, dict) else None
+    return [str(h) for h in (hits or []) if str(h).strip()]
+
+
 def state() -> dict:
     """给 /api/monitor 用：大脑接没接、超时多少。不探活（探活会把 3 秒冷启动摊到页面上）。"""
     base = url()

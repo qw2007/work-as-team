@@ -315,9 +315,9 @@ async function getPackModule() {
 
 // 叫法映射（群聊 B 批 #7 的钥匙）：`memory/aliases.md` → { "<qq>": ["老张", "张哥"] }。
 // app 读不到 `memory/`（compose 只挂 ./config、./workspaces），所以这一步必须在这里做；
-// **解析格式只在插件 src/aliases.js 里定义**（`readAliases`），这里不自己拆 Markdown——
-// 两边各写一份解析就是 ORDER 事故同款。模块还没导出就用空映射：过滤退化成「只认 @ 与大名」，
-// 这是保守的一边（少说话），不是坏掉。
+// **解析与匹配都只在插件 src/aliases.js 里定义**（`readAliases` / `matchesAlias`），
+// 这里不自己拆 Markdown、也不自己写正则——两边各写一份就是 ORDER 事故同款。
+// 模块装不上就 503（app 侧按「没人叫她」处理）：假装「这个人没有叫法」会让人查错方向。
 const ALIASES_URL = pathToFileURL(
   path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'aliases.js')
 ).href;
@@ -327,9 +327,9 @@ async function getAliasModule() {
   try {
     const mod = await import(ALIASES_URL);
     aliasModule = typeof mod.readAliases === 'function' ? mod : false;
-    if (!aliasModule) console.error('[aliases] 插件没有导出 readAliases，群聊过滤退化成「只认 @ 与大名」');
+    if (!aliasModule) console.error('[aliases] 插件没有导出 readAliases，叫法这条路先停用');
   } catch (err) {
-    console.error('[aliases] 叫法模块读不了，群里只认 @ 与大名：', err.message);
+    console.error('[aliases] 叫法模块读不了，群里只认 @、引用与大名：', err.message);
     aliasModule = false;
   }
   return aliasModule;
@@ -711,14 +711,32 @@ const server = createServer(async (req, res) => {
   // 「这句是不是在叫她」才存在的；吐空（模块没导出）时过滤退化成「只认 @ 与大名」。
   if (req.method === 'GET' && req.url === '/aliases') {
     const mod = await getAliasModule();
-    if (!mod) return send(200, { ok: true, present: false, aliases: {} });
+    // 模块没装上就说 503，别假装「这个人没有叫法」——两者在 app 侧看起来一样，
+    // 但一个该修插件、一个该等她自己学。日志已经在 getAliasModule 里打过一行。
+    if (!mod) return send(503, { ok: false, detail: '叫法模块还没装上（插件没导出 readAliases）' });
     try {
       // 入参是**记忆根** `/brain/memory`，不是 `/brain`：传错插件会静默回 {}。
       const aliases = mod.readAliases(path.join(ROOT, 'memory')) || {};
       return send(200, { ok: true, present: true, aliases });
     } catch (err) {
       console.error('[aliases] 读叫法出错，这一轮按空处理：', err.message);
-      return send(200, { ok: true, present: true, aliases: {}, detail: err.message });
+      return send(503, { ok: false, detail: err.message });
+    }
+  }
+  // POST /alias-match —— 「这句里有没有人在叫她」。判定规则在插件里（`matchesAlias`），
+  // app 一个请求问一次：匹配逻辑跨语言各写一份，两份必然漂。
+  if (req.method === 'POST' && req.url === '/alias-match') {
+    const mod = await getAliasModule();
+    if (!mod || typeof mod.matchesAlias !== 'function') {
+      return send(503, { ok: false, detail: '叫法模块还没装上（插件没导出 matchesAlias）' });
+    }
+    const payload = JSON.parse((await readBody(req)) || '{}');
+    try {
+      const hits = mod.matchesAlias(String(payload.text || ''), payload.aliases || {}) || [];
+      return send(200, { ok: true, hits });
+    } catch (err) {
+      console.error('[aliases] 匹配出错，这一轮按没叫处理：', err.message);
+      return send(503, { ok: false, detail: err.message });
     }
   }
   // 承诺账本（`docs/bot-backlog.md` 第 14 条）：她答应过的事，到点才许提。
