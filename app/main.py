@@ -389,6 +389,13 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
             _spawn(_chat_reply(ev, action, says))
             return {"ok": True, "handled": True, "mode": action}
 
+    # 群聊 B 批 #8：群里被叫到（@ / 引用 / 叫名字 / 醒着接话，都由 group_gate 判过）
+    # 就正常聊天，而不是把话扔进命令线回一句「可用命令」。
+    # 只聊命令以外的话：`/status` 这类在群里照旧走命令线，权限由 readonly 卡。
+    if ev["kind"] == "group" and not bot_onebot.is_command(ev.get("text") or ""):
+        _spawn(_chat_reply(ev))
+        return {"ok": True, "handled": True, "mode": "chat"}
+
     api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
                              os.environ.get("BOT_TOKEN", ""))
     actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
@@ -482,7 +489,9 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
     # ② 模型自己写了 [[语音]]：短句、有情绪时它才会写。
     # 长回复不转语音：TTS 一句要 1–2 秒，而且一长串语音没人愿意听。上限见 BOT_VOICE_MAX_CHARS。
     spoken = bot_segments.strip(text)
-    want_voice = (ev.get("spoke") or bot_segments.wants_voice(text)) and spoken
+    is_group = ev.get("kind") == "group"
+    # 群里只打字（#8）：群里发语音是表演，而且 1.64 秒/字只会把回答拖到没人等。
+    want_voice = (not is_group) and (ev.get("spoke") or bot_segments.wants_voice(text)) and spoken
     if want_voice and bot_media.voice_enabled():
         try:
             limit = int(os.environ.get("BOT_VOICE_MAX_CHARS") or 120)
@@ -510,6 +519,13 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
                 ev, piece, os.environ.get("BOT_BRAIN_URL", ""))
             if dropped:
                 log.info("丢了 %d 个消息标记（不认识或超上限）", dropped)
+        if is_group:
+            # 群里先 @ 回去：308 人的群里没人知道她在跟谁说话；
+            # 图片段丢掉（群里发图是表演），语音那条路上面已经关了。
+            body = [s for s in segments if s["type"] != "image"]
+            if not body:
+                continue
+            segments = [{"type": "at", "data": {"qq": str(ev.get("qq") or "")}}] + body
         payload = segments if any(s["type"] != "text" for s in segments) else None
         try:
             if payload:

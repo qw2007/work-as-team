@@ -412,6 +412,38 @@ def add_brain_msg() -> None:
         pass
 
 
+# 群聊额度（B 批 #9 的第一版）：**每个群一个独立池**，白天不跟私聊抢。
+# 为什么必须独立：私聊那 200 条是「她答应你的事」，群里聊得再欢也不该把它花掉；
+# 反过来群里的上限要低得多——群里高频回话是拿小号换封号，这是硬上限不是体验参数。
+DEFAULT_GROUP_MSGS = 30
+
+
+def _group_key(group: str) -> str:
+    return f"wat:bot:groupmsgs:{group}:{datetime.date.today().isoformat()}"
+
+
+def group_msgs_left(group: str) -> int:
+    limit = int(os.environ.get("BOT_GROUP_DAILY_MSGS") or DEFAULT_GROUP_MSGS)
+    client = _client()
+    if client is None:
+        return limit  # 闸坏了放行：跟私聊同一条原则
+    try:
+        return limit - int(float(client.get(_group_key(group)) or 0))
+    except Exception:  # noqa: BLE001
+        return limit
+
+
+def add_group_msg(group: str) -> None:
+    client = _client()
+    if client is None:
+        return
+    try:
+        client.incr(_group_key(group))
+        client.expire(_group_key(group), 2 * 24 * 3600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ------------------------------------------------------------------ 写命令去重
 
 
@@ -670,6 +702,10 @@ def reply(ev: dict) -> str:
     if budget_left() <= 0:
         return "今天的聊天额度用完了（BOT_CHAT_DAILY_USD）。要查系统照旧发 /help。"
 
+    # 群聊独立池（#9）：用完就明说一句，然后这一轮不再花大脑的钱。
+    if ev.get("kind") == "group" and group_msgs_left(str(ev.get("group") or "")) <= 0:
+        return "今天在这个群说得够多了（BOT_GROUP_DAILY_MSGS），明天再聊。"
+
     if brain.ready():
         if brain_msgs_left() <= 0:
             return "今天跟我聊得够多了（BOT_BRAIN_DAILY_MSGS），明天再接着聊。要查系统照旧发 /help。"
@@ -680,6 +716,8 @@ def reply(ev: dict) -> str:
         else:
             answer = out["reply"]
             add_brain_msg()
+            if ev.get("kind") == "group":
+                add_group_msg(str(ev.get("group") or ""))
             # 延迟埋点：一条日志看完整链路（app 收图/取图那段在 bot_media 里另记）。
             t = out.get("timing") or {}
             log.info(
@@ -703,6 +741,8 @@ def reply(ev: dict) -> str:
         return f"模型那头出错了：{type(exc).__name__}: {str(exc)[:200]}"
 
     add_spend(getattr(call, "cost_usd", 0) or 0)
+    if ev.get("kind") == "group":
+        add_group_msg(str(ev.get("group") or ""))
     answer = (content or "").strip() or "（我没想出该说什么）"
     remember(chat, "user", text)
     remember(chat, "bot", answer)
