@@ -3921,6 +3921,18 @@ if _p6_brain.is_dir():
     check("memory/facts.md 里是私事" in _p6_srv,
           "群聊的开场指令要明说「facts.md 是私事，不要读」——persona/memory.md 第 8 行就写着这个路径")
 
+    # state.md 分级（2026-10-31）：项目做到哪、什么没做完也是私事，群里不注入、也不许读。
+    # 「不注入」这件事必须由那张表标记，不能又在 ask() 里手写一份黑名单。
+    _state_line = next((ln for ln in _p6_wire.splitlines() if "rel: 'memory/state.md'" in ln), "")
+    check("groupHidden: true" in _state_line,
+          "state.md 要标 groupHidden：群聊开场指令里不该出现它")
+    check("opts.group && f.groupHidden" in _p6_wire,
+          "promptLine 的群聊过滤要读表里的 groupHidden，不许在调用处另写清单")
+    check("promptLine(`memory/people/${who}.md`, { group: isGroup })" in _p6_srv,
+          "ask() 要把「这是不是群聊」传进 promptLine，否则群聊过滤永远不生效")
+    check("memory/state.md 里是项目进度" in _p6_srv,
+          "群聊开场指令要明说 state.md 是私事、不要说进度（否则她照样 read 一次）")
+
     # 整理结果要落盘并在 /health 里报（2026-10-31）：cron 的 stamp 只记「跑过」，
     # 而「整理其实没跑成」是只能靠 brain 日志发现的一类故障，日志没人天天翻。
     check("recordDigest(" in _p6_srv, "digest() 要记下上次跑成没跑成、花了多久")
