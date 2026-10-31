@@ -22,13 +22,17 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
 from . import brain, group_state
 
-BIG_NAME = "妲霏雨"  # 她的大名：名字出现就等价于点名，本地一次 in 就够
+log = logging.getLogger(__name__)
+
+BIG_NAME = "妲霏雨"  # 她的大名：作为「一个叫法」交给插件判（2026-10-31 起不再本地 in）
 _ALIAS_TTL = 300
 _alias_cache = {"at": float("-inf"), "value": {}}
+_fallback_logged = {"at": False}
 
 
 def aliases() -> dict:
@@ -51,15 +55,20 @@ def _asks(text: str) -> bool:
 def called(text: str) -> bool:
     """有人叫了她的名字（大名，或任何一个人被叫过的叫法）。
 
-    大名在本地判（一次 `in`，稳）；叫法交给插件 `matchesAlias`——那边带着测试，
-    本地再写一份边界正则，就是「老张飞起来了」那个误判的来源。
+    **判定只在插件里**：大名也当成一个叫法传过去（`matchesAlias` 对它一样走边界判断，
+    「妲霏雨飞起来了」不会被误判成点名）。本地留一句 `in`，只在问不到插件时兜底——
+    brain 一挂就谁叫都不理，那是把「少说话」做成了「聋掉」。
     """
-    if BIG_NAME in (text or ""):
-        return True
+    text = text or ""
     rows = aliases()
-    if not rows:
-        return False
-    return bool(brain.alias_matches(text, rows))
+    names = [BIG_NAME] + [n for row in rows.values() for n in (row or [])]
+    hits = brain.alias_matches(text, names)
+    if hits is None:
+        if not _fallback_logged["at"]:
+            _fallback_logged["at"] = True
+            log.info("叫法匹配问不到 brain，先只认她自己的名字（%s）", BIG_NAME)
+        return BIG_NAME in text
+    return bool(hits)
 
 
 def should_deliver(ev: dict) -> tuple[bool, str]:

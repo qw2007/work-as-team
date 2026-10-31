@@ -155,16 +155,24 @@ def promise_done(pid: str, timeout: float | None = None) -> bool:
     return bool(data.get("ok"))
 
 
-def alias_matches(text: str, aliases: dict, timeout: float | None = None) -> list[str]:
-    """这句里有没有人在叫他们（`POST /alias-match`）。读不到返回 []。
+def alias_matches(
+    text: str, names: list[str] | dict, timeout: float | None = None
+) -> list[str] | None:
+    """这句里有没有人在叫他们（`POST /alias-match`）。**问不到返回 `None`**，没叫到返回 `[]`。
 
     判定规则在插件里（`matchesAlias`），我们只发一次请求——app 看不见 `memory/aliases.md`，
     而跨语言各写一份「叫法边界」正则，两份必然漂（「老张飞起来了」就是本地近似版漏的那条）。
+
+    `names` 可以是名字列表，也可以是 `{qq: [叫法]}`（旧调用形状），后者在这里摊平。
+    `None` 与 `[]` 必须分开：`[]` 是「问过了，没人叫她」，`None` 是「没问到」——后者调用方
+    要退回本地那点判断（至少认她自己的名字），否则 brain 一挂她就聋了。
     """
     base = url()
     if not base or not text:
-        return []
-    body = json.dumps({"text": text, "aliases": aliases or {}}, ensure_ascii=False).encode("utf-8")
+        return None
+    if isinstance(names, dict):
+        names = [n for row in names.values() for n in (row or [])]
+    body = json.dumps({"text": text, "aliases": list(names or [])}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         base + "/alias-match",
         data=body,
@@ -174,9 +182,11 @@ def alias_matches(text: str, aliases: dict, timeout: float | None = None) -> lis
     try:
         with urllib.request.urlopen(req, timeout=timeout or 5) as resp:
             data = json.loads(resp.read().decode("utf-8") or "{}")
-    except Exception:  # noqa: BLE001 - 匹配问不到就当没叫她（少说话的一边）
-        return []
-    hits = data.get("hits") if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001 - 问不到 ≠ 没叫她，交给调用方决定怎么退
+        return None
+    if not isinstance(data, dict) or not data.get("ok"):
+        return None
+    hits = data.get("hits")
     return [str(h) for h in (hits or []) if str(h).strip()]
 
 
