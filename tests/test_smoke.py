@@ -3948,6 +3948,28 @@ if _p6_brain.is_dir():
     print("ok  persona     AGENTS.md 指针、persona-wiring 的单表与开场指令同源，都指向真文件")
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")
+
+# ---- 掉线告警的送达（#10）：检测在 /health，送达补在「恢复那一刻」 -------------
+# 为什么断言这五处：NapCat 掉线时 qq 渠道必然 failed（掉的就是它），telegram 没配就 skipped，
+# 只剩面板第 ④ 页。现在这套「恢复补报」是唯一的自动送达路径，掉哪一处都退回「靠人去看面板」。
+_hc = Path(__file__).resolve().parents[1] / "scripts" / "healthcheck.sh"
+if _hc.exists():
+    _hc_src = _hc.read_text(encoding="utf-8")
+    check('NAPCAT_STATE=' in _hc_src,
+          "healthcheck 要把掉线起点记在宿主文件里——app 自己躺着时这条也得成立")
+    check('HEALTH_NAPCAT_STATE' in _hc_src, "状态文件路径要能覆盖，否则测管道只能去动 /var/lib")
+    check('health/napcat-recovered' in _hc_src,
+          "恢复补报用独立 dedup_key：和 health/cli 混用会让下一次真掉线被静默窗口吃掉")
+    check('QQ 掉的就是它' in _hc_src,
+          "掉线那条告警要明说「这条只在面板与日志里」，不然它看起来像已经通知到人了")
+    check('rm -f "$NAPCAT_STATE"' in _hc_src,
+          "补报完要清掉状态，否则下一次恢复会把上一次的时长再说一遍")
+    _al = (Path(__file__).resolve().parents[1] / "app" / "alerts.py").read_text(encoding="utf-8")
+    check('for row in got.get("notify")' in _al and "row['status']" in _al,
+          "alerts 命令行要逐渠道打印投递结果——「发了但没人收到」得在日志里看得见")
+    print("ok  napcat     掉线告警：检测在 /health、送达补在「恢复那一刻」、掉线期间如实标注")
+else:
+    print("skip napcat    当前环境没有仓库里的 scripts/（app 镜像不带它）")
 print()
 if failures:
     print(f"FAIL  {len(failures)} of {checks} checks failed:")
