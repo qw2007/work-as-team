@@ -728,8 +728,11 @@ eason；已在清单里改掉。
     所以「记得住」靠两层：DSH 会话（多轮上下文、删卷就没）＋ 记忆文件（跨会话、进 git）。
   - 每天 04:00 归纳：`brain/server.mjs` 的 `POST /digest`（`b82cc14`）让大脑读 journal 全部、
     只把以后用得上的搬进 `facts/people/state`（自带 `DIGEST ok` 收尾），宿主 cron
-    `/etc/cron.d/wat-brain-digest` 一条 `curl -sS -m 900 -X POST http://127.0.0.1:8088/digest`。
-    实测一次 55.6s、cacheRead 222k，产出的记忆质量可用（把寒暄、猜菜名、单次自检都过滤掉了）。
+    `/etc/cron.d/wat-brain-digest` 一条 `curl -sSf -m 900 -X POST http://127.0.0.1:8088/digest`
+    （**`f` 不能省**：`/digest` 内部超时回 502，不带 `-f` 时 curl 退出码仍是 0，`&& touch stamp`
+    会把失败记成成功，再被 `-mmin -1200` 静默压掉 20 小时，见 `ops.md` 第 24 条）。
+    实测一次 55.6s、cacheRead 222k；2026-10-31 复量一次 2 分 14 秒、input 45k / output 24.6k。
+    产出的记忆质量可用（把寒暄、猜菜名、单次自检都过滤掉了）。
     **改了 `server.mjs` 要 `docker compose --profile bot restart brain`**——`up -d` 不会重载
     bind-mount 里的新代码（`/health` 的 `uptime_s` 不归零就是还在跑老的）。
   - 主动说话：`app/proactive.py`（`e13357b`）。只有一类触发——**任务落地**（`done`/`failed`，

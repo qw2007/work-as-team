@@ -561,12 +561,18 @@ md5 facts.md      330e1ed3926a5c9ed9b4f917be8d7066（与藏起来之前一致）
 
 ### 13.1 每天 04:00 归纳（cron 与「up -d 不重载代码」）
 
-宿主 `/etc/cron.d/wat-brain-digest` 一条就够（`curl` 的 `-m 900`：一次归纳实测 55 秒，
-但大脑卡住时不该把 cron 一起拖死）：
+宿主 `/etc/cron.d/wat-brain-digest` 一条就够（`curl` 的 `-m 900`：一次归纳实测 2 分 14 秒、
+input 45k / output 24.6k tokens；大脑卡住时不该把 cron 一起拖死）：
 
 ```bash
-0 4 * * * root curl -sS -m 900 -X POST http://127.0.0.1:8088/digest >> /var/log/wat-brain-digest.log 2>&1
+# 注意 -sSf 里的 f：/digest 内部超时会回 502，不带 -f 时 curl 的退出码仍是 0，
+# 于是 `&& touch` 把失败记成成功，再叠上 -mmin -1200 的守卫，一次假成功会静默压掉
+# 接下来 20 小时的所有重试（2026-10-30 真发生过：stamp 20:18 落盘，随后两次 digest 超时）。
+17 9-23 * * * root [ -z "$(find /var/lib/wat-digest.stamp -mmin -1200 2>/dev/null)" ] && curl -sSf -m 900 -X POST http://127.0.0.1:8088/digest >> /var/log/wat-brain-digest.log 2>&1 && touch /var/lib/wat-digest.stamp
 ```
+
+改完**要顺手 `rm -f /var/lib/wat-digest.stamp`**：那枚假 stamp 还在压制，
+不删的话「修好了」也看不出任何区别（下一次仍被 `-mmin -1200` 跳过）。
 
 **改了 `brain/server.mjs` 必须 `docker compose --profile bot restart brain`**：这个文件是
 bind-mount 进容器的，`up -d` 认为「配置没变」不会重建，于是你面对的还是老进程。判断方法：
