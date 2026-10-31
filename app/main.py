@@ -662,6 +662,39 @@ def _memory() -> dict:
     return {"ok": True, "detail": detail}
 
 
+def _digest() -> dict:
+    """上一次记忆整理（`/digest`）跑成没跑成、花了多久。
+
+    为什么值得单列一条：整理是后台活，没人等它。失败的唯一痕迹是 brain 日志里一行
+    `digest 失败： timeout 超时`，而宿主 cron 的那枚 stamp 只记「跑过」（还是不带 `-f` 时的
+    假成功）。2026-10-30 就是这个组合：一次假 stamp 压掉 20 小时的重试，没人发现记忆已经
+    好些天没整理。正常一次 100–135 秒（2026-10-31 实测 104 秒与 134 秒）。
+    """
+    base = (os.environ.get("BOT_BRAIN_URL") or "").strip()
+    if not base:
+        return {"ok": True, "detail": "没配 BOT_BRAIN_URL（不查记忆整理）"}
+    req = urllib.request.Request(base.rstrip("/") + "/health")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "查不到 brain 的 /health（%s: %s）" % (
+            type(exc).__name__, str(exc)[:100])}
+    st = data.get("digest") or {}
+    if not st.get("known"):
+        # 还没跑过第一次属正常：cron 每天 9–23 点每小时看一眼，装完不必立刻有数。
+        return {"ok": True, "detail": "还没整理过（第一次 cron 之前属正常）"}
+    secs = float(st.get("ms") or 0) / 1000.0
+    hours = float(st.get("age_s") or 0) / 3600.0
+    head = "最近一次整理%s，%.0f 秒，%.1f 小时前" % ("成功" if st.get("ok") else "失败", secs, hours)
+    if st.get("stale"):
+        return {"ok": False, "detail": head + "——超过 26 小时没成功过（cron 20 小时去重 + 一轮余量）；"
+                "手工试一次：`curl -sSf -X POST http://127.0.0.1:8088/digest`"}
+    if secs > 300:
+        return {"ok": False, "detail": head + "——超过 300 秒会被 `BRAIN_DIGEST_TIMEOUT_MS` 砍在半路"}
+    return {"ok": True, "detail": head + "（正常区间 100–135 秒）"}
+
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -678,6 +711,8 @@ def health() -> dict:
         "napcat": _probe(_napcat),
         # 运行时记忆：文件被删了插件会静默当「第一次见」，这里让它变成 degraded
         "memory": _probe(_memory),
+        # 记忆整理：后台活没人等它，失败的唯一痕迹原本只有 brain 日志里一行
+        "digest": _probe(_digest),
         # 新鲜度也是「在不在工作」：备份没跑、上报断了，容器照样 Up
         "backup": _probe(_backup),
         "bot": _probe(_bot_report),

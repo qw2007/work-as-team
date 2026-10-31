@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 // 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
@@ -33,6 +33,12 @@ const TIMEOUT_MS = Number(process.env.BRAIN_TIMEOUT_MS || 90000);
 // 90 秒会把它砍在半路 —— 2026-10-31 实测：写到一半超时，10 条已落盘但「DIGEST ok」没写，
 // 看上去像失败，其实是没跑完。后台活没人等它，给 5 分钟。
 const DIGEST_TIMEOUT_MS = Number(process.env.BRAIN_DIGEST_TIMEOUT_MS || 300000);
+// 上一次整理的结果落盘。宿主 cron 的那枚 stamp 只记「跑过」、不记「跑成没跑成、花了多久」，
+// 而「整理其实没跑成」是最难发现的一类故障（2026-10-30 就是假 stamp 压掉了 20 小时的重试）。
+// 记在 DSH_HOME 而不是仓库：这是运行时状态，不进 git，跟着 brain-home 卷走。
+const DIGEST_STATUS = path.join(DSH_HOME, 'wat-digest.json');
+// cron 是 20 小时去重，再加一轮余量：超过 26 小时没成功过一次就算不对劲。
+const DIGEST_STALE_MS = 26 * 3600 * 1000;
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 4000;
 const SESSIONS = path.join(DSH_HOME, 'bot-sessions.json');
@@ -453,21 +459,57 @@ const DIGEST_TASK =
   `做完在最后一行写「DIGEST ok」，前面用一两句话说明你改了什么、哪些流水被你判定为一次性的。`;
 
 async function digest() {
-  const res = await runDsh(DIGEST_TASK, null, '', DIGEST_TIMEOUT_MS);
-  // 整理成功（写了 DIGEST ok）之后轮换：记忆已经落盘，这时丢上下文不会丢信息。
-  // 只清映射，**不删会话文件**——旧会话留着当审计（`sessions/--brain--/session-*/`）。
-  // 探针/diagnostic 的 key 留着，免得调试时每次都被换掉。
-  if (res?.reply && /DIGEST\s*ok/i.test(String(res.reply))) {
-    const sessions = await loadSessions();
-    const kept = {};
-    for (const [key, sid] of Object.entries(sessions)) {
-      if (/^(probe|mcp-probe|key-probe|final-check)/.test(key)) kept[key] = sid;
+  const t0 = Date.now();
+  let ok = false;
+  try {
+    const res = await runDsh(DIGEST_TASK, null, '', DIGEST_TIMEOUT_MS);
+    ok = Boolean(res?.reply && /DIGEST\s*ok/i.test(String(res.reply)));
+    // 整理成功（写了 DIGEST ok）之后轮换：记忆已经落盘，这时丢上下文不会丢信息。
+    // 只清映射，**不删会话文件**——旧会话留着当审计（`sessions/--brain--/session-*/`）。
+    // 探针/diagnostic 的 key 留着，免得调试时每次都被换掉。
+    if (ok) {
+      const sessions = await loadSessions();
+      const kept = {};
+      for (const [key, sid] of Object.entries(sessions)) {
+        if (/^(probe|mcp-probe|key-probe|final-check)/.test(key)) kept[key] = sid;
+      }
+      const dropped = Object.keys(sessions).length - Object.keys(kept).length;
+      await saveSessions(kept);
+      if (dropped > 0) console.error(`[rotate] digest 之后轮换 ${dropped} 个会话（记忆已落盘）`);
     }
-    const dropped = Object.keys(sessions).length - Object.keys(kept).length;
-    await saveSessions(kept);
-    if (dropped > 0) console.error(`[rotate] digest 之后轮换 ${dropped} 个会话（记忆已落盘）`);
+    return res;
+  } finally {
+    // 成功失败都记：一次失败之后「上一次成功是几个小时前」才是真正要看的数。
+    recordDigest({ ok, ms: Date.now() - t0 });
   }
-  return res;
+}
+
+// 上一次整理的记录（`{ok, ms, at}`）。文件坏了/没写过都当成「还不知道」，不抛。
+function digestStatus() {
+  try {
+    const raw = JSON.parse(readFileSync(DIGEST_STATUS, 'utf8'));
+    const at = Number(raw.at || 0);
+    return {
+      known: at > 0,
+      ok: Boolean(raw.ok),
+      ms: Number(raw.ms || 0),
+      at: at > 0 ? new Date(at).toISOString() : '',
+      age_s: at > 0 ? Math.round((Date.now() - at) / 1000) : null,
+      stale: at > 0 ? Date.now() - at > DIGEST_STALE_MS : false,
+    };
+  } catch {
+    return { known: false, ok: false, ms: 0, at: '', age_s: null, stale: false };
+  }
+}
+
+function recordDigest({ ok, ms }) {
+  try {
+    const tmp = `${DIGEST_STATUS}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ ok: Boolean(ok), ms: Number(ms) || 0, at: Date.now() }) + '\n');
+    renameSync(tmp, DIGEST_STATUS);
+  } catch (exc) {
+    console.error('[digest] 上次整理的结果没记下来：', exc.message);
+  }
 }
 
 function readBody(req, limit = MAX_BODY) {
@@ -595,6 +637,7 @@ const server = createServer(async (req, res) => {
       profile: PROFILE,
       uptime_s: Math.round((Date.now() - started) / 1000),
       dsh_home: DSH_HOME,
+      digest: digestStatus(),
     });
   }
   // GET /memory —— 运行时记忆文件在不在（给 app 的 /health 与探针用）。
