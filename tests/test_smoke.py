@@ -2482,6 +2482,15 @@ try:
     check(any(s["type"] == "face" for s in _segs), "表情照发——那是语气，不是表演")
 finally:
     (bot_chat.group_msgs_left, bot_chat._client, bot_onebot.send_segments, bot_chat.reply) = _gs_orig
+    # 冒烟不许在真 Redis 上留下额度计数（上一轮 group-speaker 那节走过真 reply()，
+    # 留下过 wat:bot:groupmsgs:42:* = 2，第二天看见会以为群里聊过）。
+    try:
+        _rc = bot_chat._client()
+        if _rc is not None:
+            for _k in list(_rc.scan_iter("wat:bot:groupmsgs:42:*")):
+                _rc.delete(_k)
+    except Exception:  # noqa: BLE001
+        pass
 print("ok  group-chat    @ 回去、只打字、额度独立")
 
 
