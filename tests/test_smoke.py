@@ -2310,6 +2310,59 @@ finally:
     group_state._cache["value"] = group_state.TTL_DEFAULT
 print("ok  group-awake 醒多久从人格包读、按群记、Redis 不在就退化成「必须 @」")
 
+# --- 群聊投递过滤（B 批 #7 骨架） ---------------------------------------------------
+# 不投递 = 不进历史、不花钱。这一节只测「判得对不对」，发送链路在 proactive/一人一句那几节。
+from app import group_gate  # noqa: E402
+
+_gg_brain = group_gate.brain.aliases
+_gg_awake = group_gate.group_state.awake
+try:
+    group_gate.brain.aliases = lambda timeout=None: {}
+    group_gate._alias_cache["at"] = float("-inf")
+    group_gate.group_state.awake = lambda group: False
+
+    def _gev(text, *, at=False, quotes=None, group=42, kind="group"):
+        return {"kind": kind, "qq": "7", "group": str(group), "at_bot": at,
+                "text": text, "quotes": quotes or []}
+
+    check(group_gate.should_deliver(_gev(" 在吗", at=True)) == (True, "at"), "被 @ → 投")
+    check(group_gate.should_deliver(_gev("今天中午吃什么")) == (False, "not-called"),
+          "没叫她、也没问句 → 不投（不投就是不进历史、不花钱）")
+    check(group_gate.should_deliver(_gev("妲霏雨你在吗"))[0] is True,
+          "大名出现等价于点名——紧贴着中文也算（中文没有空格断词）")
+    check(group_gate.should_deliver(_gev("？")) == (False, "not-called"),
+          "只带问句、没醒着 → 不投（群里每句问号都值得答的时代还没到）")
+    group_gate.group_state.awake = lambda group: True
+    check(group_gate.should_deliver(_gev("这个怎么弄？")) == (True, "awake-question"),
+          "刚被叫过、窗口里带问句 → 投（这叫接着说，不是插嘴）")
+    group_gate.group_state.awake = lambda group: False
+    check(group_gate.should_deliver(_gev("回你一句", quotes=["12345"])) == (True, "reply"),
+          "有人用「回复」接话 → 投（拿不到被引用的是谁说的，宁可多答一句）")
+    check(group_gate.should_deliver(_gev("私聊的话", kind="private")) == (True, "private"),
+          "私聊永远投——人已经在白名单里了")
+
+    group_gate.brain.aliases = lambda timeout=None: {"555000111": ["老李", "李哥"]}
+    group_gate._alias_cache["at"] = float("-inf")
+    check(group_gate.called("老李，帮我看看"), "叫法出现在句首 → 算叫她")
+    check(group_gate.called("@老李 在吗"), "@ 后紧跟叫法 → 算叫她")
+    check(not group_gate.called("这个老李哥是谁"),
+          "叫法前面紧贴别的字（这个老李哥）→ 不算叫她，别把「老李哥是谁」当成在叫老李")
+
+    group_gate.brain.aliases = lambda timeout=None: None  # brain 挂了
+    group_gate._alias_cache["at"] = float("-inf")
+    check(group_gate.aliases() == {}, "叫法读不到 → 空映射，只认 @、引用与大名，不崩")
+
+    _gate_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+    check("group_gate.should_deliver(" in _gate_src and 'detail": f"群里没叫她' in _gate_src,
+          "main.py 要真的用它挡投递——只写模块不接线等于白写")
+finally:
+    group_gate.brain.aliases = _gg_brain
+    group_gate.group_state.awake = _gg_awake
+    group_gate._alias_cache["at"] = float("-inf")
+    group_gate._alias_cache["value"] = {}
+print("ok  group-gate  只投「@ / 引用 / 名叫 / 醒着且带问句」，其余不进历史也不花钱")
+
+
 
 
 # ---------------------------------------------------------------- 消息段（M3.16）

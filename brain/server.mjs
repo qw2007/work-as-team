@@ -308,6 +308,28 @@ async function getPackModule() {
   return packModule;
 }
 
+// 叫法映射（群聊 B 批 #7 的钥匙）：`memory/aliases.md` → { "<qq>": ["老张", "张哥"] }。
+// app 读不到 `memory/`（compose 只挂 ./config、./workspaces），所以这一步必须在这里做；
+// **解析格式只在插件 src/aliases.js 里定义**（`readAliases`），这里不自己拆 Markdown——
+// 两边各写一份解析就是 ORDER 事故同款。模块还没导出就用空映射：过滤退化成「只认 @ 与大名」，
+// 这是保守的一边（少说话），不是坏掉。
+const ALIASES_URL = pathToFileURL(
+  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'aliases.js')
+).href;
+let aliasModule = null;
+async function getAliasModule() {
+  if (aliasModule !== null) return aliasModule;
+  try {
+    const mod = await import(ALIASES_URL);
+    aliasModule = typeof mod.readAliases === 'function' ? mod : false;
+    if (!aliasModule) console.error('[aliases] 插件没有导出 readAliases，群聊过滤退化成「只认 @ 与大名」');
+  } catch (err) {
+    console.error('[aliases] 叫法模块读不了，群里只认 @ 与大名：', err.message);
+    aliasModule = false;
+  }
+  return aliasModule;
+}
+
 // 换窗标记：模型调 `rotate_session` 时由插件写（要点进 state.md，标记落到 memory/）。
 // 为什么必须在这里消费：`bot-sessions.json` 只有本文件读写，插件删 key 会被同一轮的写回覆盖。
 // 标记格式只在插件 src/rotate.js 里定义，这里不解析 JSON，只调它的函数。
@@ -674,6 +696,20 @@ const server = createServer(async (req, res) => {
       group: resolved.numbers.group,
     });
   }
+  // GET /aliases —— 叫法映射，给 app 的群聊投递过滤用（B 批 #7）。
+  // 只吐「谁被叫什么」，不吐别的东西：这份数据里可能有真名与昵称，但它本来就是为了判断
+  // 「这句是不是在叫她」才存在的；吐空（模块没导出）时过滤退化成「只认 @ 与大名」。
+  if (req.method === 'GET' && req.url === '/aliases') {
+    const mod = await getAliasModule();
+    if (!mod) return send(200, { ok: true, present: false, rows: {} });
+    try {
+      const rows = mod.readAliases(path.join(ROOT, 'memory')) || {};
+      return send(200, { ok: true, present: true, rows });
+    } catch (err) {
+      console.error('[aliases] 读叫法出错，这一轮按空处理：', err.message);
+      return send(200, { ok: true, present: true, rows: {}, detail: err.message });
+    }
+  }
   // 承诺账本（`docs/bot-backlog.md` 第 14 条）：她答应过的事，到点才许提。
   // 三条规矩落在这里：同一件事只记一条、一天最多 3 条、ttl 过了自己作废。
   // 不做的：不判断「用户这句算不算回答」（语义判断必错），也不在这里发消息（插件没有时钟）。
@@ -885,7 +921,7 @@ const server = createServer(async (req, res) => {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }
   }
-  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak、/encode、/encode-wav、/promises、/promise-add、/promise-done，以及 /health、/memory、/persona' });
+  if (req.method !== 'POST' || req.url !== '/ask') return send(404, { ok: false, detail: '只有 /ask、/digest、/image、/file、/voice、/speak、/encode、/encode-wav、/promises、/promise-add、/promise-done，以及 /health、/memory、/persona、/aliases' });
 
 
   let payload;
