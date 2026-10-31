@@ -499,7 +499,36 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - 冒烟钉四种状态（正常 / 太久没成功 / 超时 / 还没跑过）+ 三条静态断言（`recordDigest`、
   `digestStatus()` 进 `/health`、`DIGEST_STALE_MS` 有明确阈值）。
 
-## 七、关于这个会话本身（为什么会有这份文档）
+### 掉线告警：检测早就有，送达补在「恢复那一刻」（2026-10-31，`#10`）
+
+NapCat 掉线这件事**一直能被测出来**（`/health` 的 `napcat` 组件调 `get_login_info`，
+不是看容器状态），但 2026-10-31 10:15–10:45 那次的证据说明「测出来」≠「有人知道」：
+
+```
+alert 304  health/cli  count=7  detail: DEGRADED napcat：连不上/没登录（… Connection refused）
+  qq:        failed   URLError: <urlopen error [Errno 111] Connection refused>   ← 掉的就是它
+  telegram:  skipped  没配 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID
+  web:       sent     （面板第 ④ 页）
+```
+
+三次检查、七条计数、全部只在面板里。所以 `scripts/healthcheck.sh` 加第五件事：
+**恢复那一刻补报一条**（`info`，dedup `health/napcat-recovered`，静默 1 分钟）——
+掉了多久、几次检查失败、期间告警落在哪。选这个时机的理由很实在：那一刻 QQ 刚回来，
+是全流程里**唯一保证能送达**的窗口。
+
+- 状态存宿主文件 `HEALTH_NAPCAT_STATE`（默认 `/var/lib/wat-napcat.state`，内容 `<since秒> <次数>`）。
+  不存库：healthcheck 跑在宿主 cron 上，app 自己躺着时这条也得成立；补报完 `rm -f`，
+  否则下一次恢复会把上一次的时长再说一遍。
+- 掉线那条告警的正文后面补一句「（QQ 掉的就是它：这条只在面板与 logs/healthcheck.log 里）」——
+  一条看起来正常、实际没人收到的通知，比没有通知更坏。
+- `app/alerts` 命令行本来就逐渠道打印投递结果（`qq: failed` 这种行就是现场证据），
+  冒烟现在就钉住它：**「发了但没人收到」必须在日志里看得见**。
+- 冒烟断言六处（状态文件、可覆盖的环境变量、独立 dedup、诚实标注、补报后清状态、逐渠道打印）。
+
+要「掉线期间就推到手机上」，得接一个不经过 NapCat 的出口（Telegram 或任意 webhook）——
+那需要一个外部账号/URL，属于要单独拍板的事，现在没做。
+
+
 
 旧会话的存储已经是这些数字：`session.v4.jsonl.zstd` **14 MB**，旁边还有 4 个
 `bak-*` 备份（说明它被外部修过 4 次），客户端原生压缩落地过 **4 次**，最近一次

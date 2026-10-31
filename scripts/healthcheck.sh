@@ -2,11 +2,15 @@
 # 外部自检：每 5 分钟由 cron 调一次（/etc/cron.d/wat-health）。
 #
 # 为什么要有它：/health 是 app 自己的说法，「app 自己说自己挂了」这件事
-# 只有外部来问才算数。这里只做四件事——问一次、超时就记 DOWN、
-# degraded 非空就记 DEGRADED、仓库有未提交改动或落后远端就记 DRIFT，
-# 四种情况都把告警送进 app 的告警管道：
+# 只有外部来问才算数。这里只做五件事——问一次、超时就记 DOWN、
+# degraded 非空就记 DEGRADED、仓库有未提交改动或落后远端就记 DRIFT、
+# NapCat 掉线恢复的那一刻补报一条（掉了多久、几次检查失败），
+# 前四种情况都把告警送进 app 的告警管道：
 # 面板第 ④ 页亮、QQ 收到私聊（`docker compose run` 用同一个镜像，
 # 所以 app 容器自己躺着也能发——这条链最要紧的场景恰恰是「app 不太对」）。
+#
+# 第五件是 #10 的答案：NapCat 掉线时「QQ 收到私聊」这条渠道必然失败，
+# 掉的就是它。恢复补报把「这次掉线有多久」这条信息放回唯一保证能送达的窗口。
 #
 # 退出码：0 正常；1 打不通或 status 不是 ok。cron 只把它记成日志，
 # 真正的「有人知道」靠日志 + 告警管道，不靠退出码。
@@ -66,6 +70,11 @@ status=$(printf '%s' "$body" | python3 -c \
 
 if [ -n "$degraded" ]; then
     msg="DEGRADED ${degraded_why:-$degraded}"
+    # NapCat 掉线时，这条告警的 QQ 渠道必然是 failed——掉的就是它。
+    # 写明「这条只在面板和日志里」，比发一条看起来正常、实际没人收到的通知诚实。
+    case "$degraded" in
+        *napcat*) msg="$msg（QQ 掉的就是它：这条只在面板与 logs/healthcheck.log 里）" ;;
+    esac
     echo "$(date -Is) $msg" >>"$LOG"
     notify_alert warn "$msg"
     rc=1
@@ -96,6 +105,41 @@ fi
 if [ -n "$drift" ]; then
     echo "$(date -Is) DRIFT $drift" >>"$LOG"
     notify_alert warn "DRIFT $drift" health/drift "${HEALTH_DRIFT_SILENCE_MINUTES:-360}"
+fi
+
+# 掉线告警的送达问题（#10）：NapCat 掉的时候 qq 渠道必然 failed、telegram 没配就 skipped，
+# 只剩「面板第 ④ 页」——即「有人知道」依赖有人正好在页面前。补一条不依赖即时送达的路子：
+# **恢复那一刻主动补报**（掉了多久、几次检查失败、期间告警落在哪）。发送时机天然可用——
+# 那一刻 QQ 刚回来，正是唯一保证能送达的窗口。
+#
+# 状态放在宿主文件里而不是库里：healthcheck 跑在宿主 cron 上，且 app 自己躺着时这条也要成立。
+NAPCAT_STATE="${HEALTH_NAPCAT_STATE:-/var/lib/wat-napcat.state}"
+if printf '%s' "$degraded" | grep -q napcat; then
+    now=$(date +%s)
+    if [ -f "$NAPCAT_STATE" ]; then
+        read -r since count <"$NAPCAT_STATE" || { since=$now; count=0; }
+        case "$since" in ''|*[!0-9]*) since=$now ;; esac
+        case "$count" in ''|*[!0-9]*) count=0 ;; esac
+        count=$((count + 1))
+    else
+        since=$now
+        count=1
+    fi
+    printf '%s %s\n' "$since" "$count" >"$NAPCAT_STATE"
+else
+    if [ -f "$NAPCAT_STATE" ]; then
+        now=$(date +%s)
+        read -r since count <"$NAPCAT_STATE" || { since=$now; count=0; }
+        case "$since" in ''|*[!0-9]*) since=$now ;; esac
+        case "$count" in ''|*[!0-9]*) count=0 ;; esac
+        [ "$since" -gt "$now" ] && since=$now
+        down_m=$(( (now - since) / 60 ))
+        msg="NapCat 掉线恢复了：$(date -d "@$since" '+%m-%d %H:%M') → $(date -d "@$now" '+%H:%M')，约 ${down_m} 分钟、${count} 次检查失败。掉线期间那几条告警只在面板与 logs/healthcheck.log——QQ 掉的就是它，所以现在才送到。"
+        echo "$(date -Is) RECOVERED $msg" >>"$LOG"
+        # 静默 1 分钟即可：恢复只该说一次，但下一次真掉线必须还能再说。
+        notify_alert info "$msg" health/napcat-recovered 1
+        rm -f "$NAPCAT_STATE"
+    fi
 fi
 
 tail -n "$KEEP" "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"
