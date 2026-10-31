@@ -88,6 +88,27 @@ def persona(timeout: float | None = None) -> dict:
         return {}
 
 
+def aliases(timeout: float | None = None) -> dict:
+    """叫法映射（`GET /aliases`）：QQ 号 → 他有时候被叫什么。
+
+    读不到返回 `{}`——叫法读不到只是「少认几种叫法」，群聊照旧能靠 @ 与大名被叫到。
+    解析格式的活不在这里：app 看不见 `brain/memory/`，那份文件由 brain 读（它自己就挂在那里），
+    格式定义在插件里（`readAliases`），我们只消费结果——两边各写一份解析就是 ORDER 事故同款。
+    """
+    base = url()
+    if not base:
+        return {}
+    try:
+        with urllib.request.urlopen(base + "/aliases", timeout=timeout or 5) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001
+        return {}
+    rows = data.get("rows") if isinstance(data, dict) else None
+    if not isinstance(rows, dict):
+        return {}
+    return {str(k): [str(x) for x in (v or []) if str(x).strip()] for k, v in rows.items()}
+
+
 def promises(due: bool = True, timeout: float | None = None) -> list[dict]:
     """到点的承诺/追问（`GET /promises?due=1`）。读不到返回 []。
 

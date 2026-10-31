@@ -43,7 +43,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_state, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -338,10 +338,13 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
 
-    # 群聊 B 批 #6：能走到这里说明这个群在白名单里、并且 @ 了她（allowed_group 的第二个条件），
-    # 那个群就醒一会儿——`group.awakeSeconds`，出厂 600 秒。醒来有什么用是下一批（#7 投递过滤）
-    # 的事；这里只负责记下「刚才她在这个群被叫过」。Redis 不在就当没醒，不拦任何事。
+    # 群聊 B 批 #6/#7：先判断「这句到底是不是在跟她说话」。不投递 = 不进历史、不花一分钱，
+    # 这是过滤而不是限速——限速是「她听到了但不理」，过滤是「她压根没听见」。
+    # 只有在真的叫她时，这个群才醒一会儿（`group.awakeSeconds`，出厂 600 秒）。
     if ev["kind"] == "group":
+        deliver, why = group_gate.should_deliver(ev)
+        if not deliver:
+            return {"ok": True, "handled": False, "detail": f"群里没叫她（{why}）"}
         group_state.wake(ev["group"])
 
     # 同一条消息只回一次（M3.22）：app 重启期间 NapCat 会把上报重发一遍，
