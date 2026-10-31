@@ -2516,6 +2516,18 @@ check('"$DRY" "$MIN_AGE_MIN"' in _prune,
 check("DIGEST_GUARD" in _prune and "mapped.has(name)" in _prune,
       "三道护栏都在：digest 刚跑过跳过、映射里不删、2 小时内不删")
 
+# --- 群里的工具台账 -------------------------------------------------------------------
+# 「群里不许用 bash 现查机器参数」是纪律，纪律有没有被守住只能数出来（2026-10-31 加的规矩，
+# 加之前实测有过一次 `bash(ls /brain/memory/people/)`）。这个脚本只读 journal，不改她任何能力。
+_audit = (Path(__file__).resolve().parent.parent / "scripts" / "group-tool-audit.sh").read_text(encoding="utf-8")
+check("brain/memory/journal" in _audit, "台账读的是她自己的 journal（工具行就在那儿），不新开一份记录")
+check("DANGER = {" in _audit and '"bash"' in _audit and '"write"' in _audit,
+      "越界名单要写死：群里只算 bash/pwsh/write/edit，read 是正常能力")
+check("AFTER" in _audit and "BEFORE" in _audit,
+      "要能按时间切开（规矩是某天 12:11 加的，切不开就分不清越界是不是规矩之前的）")
+check("sys.exit(1 if bad else 0)" in _audit, "有越界要退出码 1，否则 cron 里等于没报警")
+check("trap 'rm -f \"$TMP\"' EXIT" in _audit, "临时文件要收干净（journal 是私事，别留在 /tmp）")
+
 
 
 

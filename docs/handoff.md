@@ -1796,6 +1796,48 @@ allowed(ev, allowed_qq, allowed_groups)  # 按 kind 分发，签名不变
 ②`Out-File -Encoding ascii` 写的 `.sh` 是 CRLF，远端 `bash` 报 `$'\r': command not found`；
 远端脚本一律本地拼好 base64 后 `ssh "echo <b64> | base64 -d > /root/x.sh && bash /root/x.sh"`。
 
+### 群里的工具台账：纪律守没守住，靠数不靠感觉（2026-10-31，`scripts/group-tool-audit.sh`）
+
+背景不是「我们想统计」，是**有一条纪律没有硬边界**：2026-10-31 起，群里不许用 `bash` 现查机器参数
+（那条规矩本身就是被一次实测逼出来的——群里问「这机器多少核」，她先读了 `facts.md` 没读到，一条
+`bash(nproc; free -h; /proc/meminfo)` 就把参数背了一遍）。硬边界要做的话得给群聊叠一层
+`dsh --patch` 拿掉 `tool-bash`/`tool-pwsh`/`tool-fs`（约 1 小时首次），所以先记账再决定。
+
+这个脚本对「已经放权给她的能力」**零影响**，可以放心加：只读 `brain/memory/journal/*.md` 里
+每条回复末尾的 `工具：…` 段，按 chat 前缀（`group:` / `private:` / `system`）分类计数，
+群里出现 `bash/pwsh/write/edit` 就打印并**退出码 1**。它不写 journal、不碰 Redis、不改 prompt、
+不改 spawn 参数、不改任何 profile——她甚至不知道它存在。
+
+```bash
+bash scripts/group-tool-audit.sh                 # 默认最近 7 天
+SINCE_DAYS=1 bash scripts/group-tool-audit.sh    # 只看今天
+AFTER=12:11 bash scripts/group-tool-audit.sh     # 只看「规矩生效之后」
+bash scripts/group-tool-audit.sh --json          # 给别的东西吃
+```
+
+窗口按**行内日期**算，不按文件 mtime（journal 按月一个文件，按 mtime 筛等于「整月」，`SINCE_DAYS=1`
+会报出 7 天前的数——第一版就这么错的，`78 条 / 1 天` vs `363 条 / 7 天` 是修好之后的对照）。
+
+头条读数（2026-10-31 首次跑，7 天窗口 `363 条回复：群 3 / 私聊 358 / 系统 2`）：
+
+| 分类 | 工具 |
+|---|---|
+| `group` | `read×6`、`bash×1` |
+| `private` | `read×38`、`bash×14`、`read_image×6`、`mcp__wat__health×2`、`glob×1`、`mcp__wat__schedules×1` |
+
+那唯一一次群里的 `bash` 是 `11:41`（`bash({"command":"ls /brain/memory/people/ 2>/dev/null"})`，
+规矩生效**之前**的现场）。切成两段就干净了：
+
+```
+AFTER=12:11 → 群 1 条、group read×1，结论「纪律守住了」，退出码 0
+BEFORE=12:11 → 报那次越界，退出码 1
+```
+
+判据（一周后再读，别提前改主意）：群里 `bash/pwsh/write/edit` **0 次** → 纪律够用，不上硬边界；
+**≥1 次**（哪怕只是试一下）或任何一次私事泄漏 → 上 `--patch` 那层。注意那条硬边界只是「半条」：
+拿掉 `bash`/`fs` 之后 `read`/`grep`/`glob` 还在，`facts.md` 与 `state.md` 仍读得到——真正堵住私事的
+是注入层（`facts.public.md` 分级 与 `state.md` 的 `groupHidden`），台账只负责告诉你纪律有没有漏。
+
 
 | 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
