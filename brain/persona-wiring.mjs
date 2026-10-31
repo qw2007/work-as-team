@@ -27,7 +27,14 @@ export const FILES = [
   // 每轮把「这份是你自己的账本」讲一遍，只会让她把账本念出来，而不是用它。
   { rel: 'persona/appraisal.md', level: 'required', inPrompt: false, gloss: '' },
   { rel: 'memory/state.md', level: 'required', inPrompt: true, gloss: '' },
-  { rel: 'memory/facts.md', level: 'required', inPrompt: true, gloss: '' },
+  // facts **故意不进开场指令**（2026-10-31，插件侧 facts 分级）：facts 由插件按场景注入
+  // （私聊 facts.md / 群聊 facts.public.md，预算 500 字符）。再让她自己 read 一遍，
+  // 是同一份信息读两次，**而且第二次绕过分级**——群里那一读就是泄露。
+  // 超预算的部分她本来也没看过，那是 recall 工具的活。required 保留：文件没了要报红。
+  { rel: 'memory/facts.md', level: 'required', inPrompt: false, gloss: '' },
+  // 群聊那份长期事实：人维护、可能不存在（不存在＝群里就没有 facts，是设计不是故障）。
+  // 所以只算 expected：丢了在 /memory 里报一句，不让 /health 变红——私聊照常工作。
+  { rel: 'memory/facts.public.md', level: 'expected', inPrompt: false, gloss: '' },
 ];
 
 const pick = (level) => FILES.filter((f) => f.level === level).map((f) => f.rel);
