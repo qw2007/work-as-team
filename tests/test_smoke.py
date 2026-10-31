@@ -3855,7 +3855,8 @@ if _p6_brain.is_dir():
     for _fn in ("export function add", "export function load", "export function markDone",
                 "export const due", "export const pending"):
         check(_fn in _pj_src, f"promises.mjs 要提供 {_fn.split()[-1].split('(')[0]}（写入/读取/兑现各一处）")
-    check("memory/promises.jsonl" in _pj_src, "账本文件固定是 brain/memory/promises.jsonl")
+    check("memory/promises.jsonl" in _pj_src or "path.join('memory', 'promises.jsonl')" in _pj_src,
+          "账本文件固定是 brain/memory/promises.jsonl")
     check("renameSync" in _pj_src,
           "改账本要走「临时文件 + rename」：写一半断掉也不能留下半个账本")
     check("used >= cap" in _pj_src and "FOLLOWUP_CAP" in _pj_src,
