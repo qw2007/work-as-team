@@ -105,4 +105,13 @@ docker compose --profile bot exec -T brain sh -lc "ls /brain/inbox | tail"
     root 手改）。`git merge --ff-only` 会因为「本地改动会被覆盖」拒绝，机制上是好事。处理顺序：
     先 `cp` 另存 `/root/<文件>.vps-wip-<时间>`，再 `git checkout -- <文件>`，合并，然后
     `diff` 确认那份手改要么已经在某个提交里、要么真的丢了要补 —— 别直接 `git checkout .` 一把梭。
+22. **`time.monotonic()` 的零点是「机器开机」，不是「进程启动」** —— 拿 `0.0` 当「上次取值时间」
+    的哨兵会踩雷：刚重启的机器上 `monotonic()` 还比缓存 TTL 小，`now - 0.0 > 300` 为假，
+    于是永不刷新、一直读到空包。2026-10-31 换 IP 重启后冒烟 5 条红（`daily_limit()` 回 10
+    而不是人格包里的 6），开机满 5 分钟后自己变绿 —— 症状是「随时间自愈」。哨兵用
+    `float("-inf")`，别用 `0.0`。
+23. **测「发不发」时要把大脑关掉** —— `speak_promise()` 里的润色走真 brain，她有时回一个「。」
+    表示「不想说」（这是产品行为：也算处理过、标记 done）。于是断言「应该发出去两条」会随她的
+    心情假红。只考「发不发、发给谁、发完标没标记」的测试，`proactive.brain.ready = lambda: False`
+    让她走原文，别把她的措辞当成被测对象。
 

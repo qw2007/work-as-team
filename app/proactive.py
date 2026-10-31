@@ -54,12 +54,18 @@ def daily_limit() -> int:
 
 # 人格包里的主动开口数值（`persona/pack.json` 的 proactive 段）。缓存 5 分钟：
 # 一天最多几条、哪几个小时闭嘴是「她多黏人」，不属于运维，所以不进 env 默认值。
-_PACK = {"at": 0.0, "value": {}}
+#
+# 过期判据里的「上次取的时间」初值必须是 `-inf`，不能是 0：`time.monotonic()` 的零点
+# 是「机器开机」，刚重启的机器上它可能比 300 还小，`now - 0.0 > 300` 就成了假，
+# 于是永远不刷新、一直读到空包（2026-10-31 在刚换 IP 重启过的 VPS 上真踩过：
+# 冒烟 5 条红，`daily_limit()` 回 10 而不是包里的 6，机器开机满 5 分钟后自己变绿）。
+_PACK_TTL = 300
+_PACK = {"at": float("-inf"), "value": {}}
 
 
 def _pack() -> dict:
     now = time.monotonic()
-    if now - _PACK["at"] > 300:
+    if now - _PACK["at"] > _PACK_TTL:
         _PACK["at"] = now
         _PACK["value"] = (brain.persona() or {}).get("proactive") or {}
     return _PACK["value"]
