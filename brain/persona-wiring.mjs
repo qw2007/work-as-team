@@ -26,7 +26,10 @@ export const FILES = [
   // 下面三份是运行时读的账本与状态。进开场指令（她得读），但不加说明：
   // 每轮把「这份是你自己的账本」讲一遍，只会让她把账本念出来，而不是用它。
   { rel: 'persona/appraisal.md', level: 'required', inPrompt: false, gloss: '' },
-  { rel: 'memory/state.md', level: 'required', inPrompt: true, gloss: '' },
+  // state.md 也是私事（项目做到哪、什么没做完）。2026-10-31 定了群里不注入它：
+  // 群聊开场指令里那份「先读 …」不含 state.md，并且 factsNote 里明说不许读它、不许说进度。
+  // required 保留——文件没了私聊也要报红。
+  { rel: 'memory/state.md', level: 'required', inPrompt: true, groupHidden: true, gloss: '' },
   // facts **故意不进开场指令**（2026-10-31，插件侧 facts 分级）：facts 由插件按场景注入
   // （私聊 facts.md / 群聊 facts.public.md，预算 500 字符）。再让她自己 read 一遍，
   // 是同一份信息读两次，**而且第二次绕过分级**——群里那一读就是泄露。
@@ -48,10 +51,11 @@ export const expected = () => pick('expected');
 /**
  * 每轮开场指令里那句「先读 …」。路径与说明都从 FILES 取，手写就会漂。
  * @param {string} peopleRel 这一轮的人物档案相对路径（memory/people/<qq>.md）
+ * @param {{group?: boolean}} [opts] 群聊时跳过 `groupHidden` 的条目（现在只有 memory/state.md）
  */
-export const promptLine = (peopleRel) =>
+export const promptLine = (peopleRel, opts = {}) =>
   '先读 brain/AGENTS.md、' +
-  FILES.filter((f) => f.inPrompt)
+  FILES.filter((f) => f.inPrompt && !(opts.group && f.groupHidden))
     .map((f) => `brain/${f.rel}${f.gloss ? `（${f.gloss}）` : ''}`)
     .join('、') +
   `；如果 ${peopleRel} 存在也读它。`;
