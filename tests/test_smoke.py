@@ -1682,7 +1682,10 @@ group_no_at = bot_onebot.parse_event(msg_event(kind="group", at=False))
 
 check(not bot_onebot.allowed(ev, "", ""), "白名单空 → 一个人都不认")
 check(bot_onebot.allowed(ev, str(ev["qq"]), ""), "白名单命中 → 私聊放行")
-check(not bot_onebot.allowed(group_no_at, str(ev["qq"]), "42"), "群里没 @ 机器人 → 不响应")
+# 2026-10-31 起群聊这一层**不再要求 @**：@ 只是「投不投」的一条判据，交给 group_gate。
+# 把 @ 拦在 allowed() 会让 gate 的「叫名字」「醒着时接着问」永远收不到消息（实测踩到过）。
+check(bot_onebot.allowed(group_no_at, str(ev["qq"]), "42"),
+      "群里没 @ 也放进来——@ 与否由 group_gate 判，它才是投递决策那层")
 check(bot_onebot.allowed(group_ev, str(ev["qq"]), "42"), "群号 + @ 都对 → 响应")
 check(not bot_onebot.allowed(group_ev, str(ev["qq"]), "7"), "群号不在白名单 → 不响应")
 
@@ -1699,6 +1702,15 @@ check(not bot_onebot.allowed(ev, "", "42"),
 check(bot_onebot.allowed_private(ev, " 100000000 , 10001 ") and
       not bot_onebot.allowed_private(ev, "100000000 , 10002"),
       "私聊白名单会 trim 逗号两侧的空格，别指望蒙对")
+
+# 发言人昵称（P18 #0）：只用来拼署名，身份永远是 qq。
+_named = msg_event(kind="group", at=True, qq="7777777", group=777)
+_named["sender"] = {"card": " 老 张 ", "nickname": "zhang"}
+check(bot_onebot.parse_event(_named)["sender_name"] == "老 张", "群名片优先于昵称")
+_named["sender"] = {"card": "", "nickname": "zhang"}
+check(bot_onebot.parse_event(_named)["sender_name"] == "zhang", "没群名片就用昵称")
+_named["sender"] = {}
+check(bot_onebot.parse_event(_named)["sender_name"] == "", "两样都没有 → 空串（署名退化成 qq）")
 
 cmd, args = bot_onebot.parse_command("／批准 70 看着行")
 check(cmd == "approve" and args == ["70", "看着行"], "/批准 70 看着行 → approve [70, 看着行]")
@@ -2054,10 +2066,10 @@ _brain_ev = {"kind": "private", "qq": "900000001", "group": "", "text": "你在�
 _orig_brain_ask = bot_chat.brain.ask
 _orig_agent_ask = bot_chat.agent.ask
 try:
-    bot_chat.brain.ask = lambda chat, text: {"reply": "在。", "ms": 4000, "usage": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "在。", "ms": 4000, "usage": {}}
     check(bot_chat.reply(_brain_ev) == "在。", "接了大脑就用它回，不再调 app 内那个单轮接口")
 
-    def _boom(chat, text):
+    def _boom(chat, text, from_qq=""):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
@@ -2363,6 +2375,78 @@ finally:
 print("ok  group-gate  只投「@ / 引用 / 名叫 / 醒着且带问句」，其余不进历史也不花钱")
 
 
+# --- 群里「说话的是谁」（P18 #1–#3） -----------------------------------------------
+# `chat` 是会话（一个群一段历史），`from` 是人的身份（一个人一份档案）。
+# 混成一个，群聊就变成「一个人一段历史」；署名只拼给模型看，发出去的回复不能带。
+_seen_bodies: list = []
+_orig_urlopen = brain.urllib.request.urlopen
+
+
+class _FakeResp:
+    def __init__(self, data):
+        self._data = json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_urlopen(req, timeout=None):
+    _seen_bodies.append(json.loads(req.data.decode("utf-8")))
+    return _FakeResp({"ok": True, "reply": "在。", "ms": 1})
+
+
+try:
+    brain.urllib.request.urlopen = _fake_urlopen
+    brain.ask("private:1", "你好")
+    check("from" not in _seen_bodies[-1], "私聊不传 from：body 与改造前逐字节一致")
+    brain.ask("group:42", "在吗", from_qq="7777777")
+    check(_seen_bodies[-1].get("from") == "7777777", "群聊把发言人 QQ 带下去（from 字段）")
+finally:
+    brain.urllib.request.urlopen = _orig_urlopen
+
+_gc_orig = (bot_chat.brain.ask, bot_chat.budget_left, bot_chat.brain_msgs_left,
+            bot_chat.rate_limited, bot_chat.brain.ready)
+_gc_calls: list = []
+try:
+    bot_chat.budget_left = lambda: 100.0
+    bot_chat.brain_msgs_left = lambda: 100
+    bot_chat.rate_limited = lambda chat, kind="group": False
+    bot_chat.brain.ready = lambda: True
+
+    def _gc_ask(chat, text, from_qq=""):
+        _gc_calls.append((chat, text, from_qq))
+        return {"reply": "在。", "ms": 1, "timing": {}}
+
+    bot_chat.brain.ask = _gc_ask
+    bot_chat.reply({"kind": "group", "qq": "7777777", "group": "42",
+                    "text": "在吗", "sender_name": "老张"})
+    _c = _gc_calls[-1]
+    check(_c[0] == "group:42" and _c[2] == "7777777",
+          "群聊：会话仍是 group:<gid>，发言人单独走 from")
+    check(_c[1] == "老张(7777777): 在吗", "群里拼署名给模型看：老张(7777777): 内容")
+    bot_chat.reply({"kind": "private", "qq": "7777777", "group": "", "text": "在吗"})
+    _c = _gc_calls[-1]
+    check(_c[2] == "" and _c[1] == "在吗", "私聊既不署名也不传 from")
+finally:
+    (bot_chat.brain.ask, bot_chat.budget_left, bot_chat.brain_msgs_left,
+     bot_chat.rate_limited, bot_chat.brain.ready) = _gc_orig
+
+_srv = (Path(__file__).resolve().parent.parent / "brain" / "server.mjs").read_text(encoding="utf-8")
+check("BOT_FROM" in _srv and "FROM_RE" in _srv,
+      "server.mjs 要把 from 转成 BOT_FROM（插件只认环境变量，不读 body）")
+check("await ask(chat, text, from)" in _srv, "/ask 必须把校验过的 from 交给 ask")
+check("$/" in _srv and "\\d{5,12}" in _srv, "from 只认 5–12 位数字，占位符别当人")
+check("aliases: mod.readAliases" in _srv or "aliases }" in _srv or "aliases," in _srv,
+      "/aliases 的返回键按契约叫 aliases（不叫 rows）")
+print("ok  group-speaker  会话走 chat、身份走 from；署名只给模型看")
+
+
 
 
 # ---------------------------------------------------------------- 消息段（M3.16）
@@ -2522,19 +2606,19 @@ try:
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 10
-    bot_chat.brain.ask = lambda chat, text: {"reply": "嗯？我在。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "嗯？我在。", "ms": 1, "timing": {}}
 
     _poke_reset()
     check(bot_chat.poke(_poke_test_ev) == "嗯？我在。", "被戳时用大脑自己想出来的那句")
 
-    bot_chat.brain.ask = lambda chat, text: {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
     check(bot_chat.poke(_poke_test_ev) == "嗯", "被戳的话里不许漏出媒体标记")
 
-    bot_chat.brain.ask = lambda chat, text: {"reply": "   ", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "   ", "ms": 1, "timing": {}}
     _poke_reset()
     check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "大脑回了个空白就退回固定句")
 
-    def _boom(chat, text):
+    def _boom(chat, text, from_qq=""):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
@@ -2552,7 +2636,7 @@ try:
 
     # 连戳：第 1–5 下每下都想一句，第 6 下「不理你了」，之后静默（None）
     bot_chat.brain_msgs_left = lambda: 99
-    bot_chat.brain.ask = lambda chat, text: {"reply": "干嘛。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "干嘛。", "ms": 1, "timing": {}}
     _poke_reset()
     _streak = [bot_chat.poke(_poke_test_ev) for _ in range(5)]
     check(_streak == ["干嘛。"] * 5, "前五下每一下都想一句（不是只回一下）")
@@ -2562,7 +2646,7 @@ try:
 
     # 竞态（真机撞到过）：第 5 下还在「想」，第 6 下已经翻脸；第 5 下那句晚到的回复
     # 不能再发出去，否则看起来像「说完不理你之后又冒一句」。
-    bot_chat.brain.ask = lambda chat, text: {"reply": "晚到的一句", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "晚到的一句", "ms": 1, "timing": {}}
     _poke_reset()
     for _ in range(5):
         bot_chat.poke(_poke_test_ev)
@@ -2605,7 +2689,7 @@ bot_chat.reset_poke_streak = lambda c: (_reset_calls.append(c), _real_reset_stre
 _saved_chat_brain = (bot_chat.brain.ask, bot_chat.brain.ready,
                      bot_chat.budget_left, bot_chat.brain_msgs_left)
 try:
-    bot_chat.brain.ask = lambda chat, text: {"reply": "嗯。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "嗯。", "ms": 1, "timing": {}}
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 100

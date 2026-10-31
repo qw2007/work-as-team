@@ -101,7 +101,10 @@ async function saveSessions(map) {
 //   first   = 到模型吐出第一段文字（用户真正"看到她在打字"的时刻）
 //   total   = 到进程退出
 // 为什么要这个：慢的时候分不清是"起进程慢"还是"模型慢"，这两种的修法完全不同。
-function runDsh(task, sessionId, chat, timeoutMs = TIMEOUT_MS) {
+//   from    = 群里这条消息是谁说的（QQ 号）。**不是**会话编号：
+//             `chat` 是会话（一个群一段历史，上下文才接得上），`from` 是人的身份
+//             （一个人一份档案）。混成一个会把群聊变成「一个人一段历史」，上下文就断了。
+function runDsh(task, sessionId, chat, timeoutMs = TIMEOUT_MS, from = '') {
   const t0 = Date.now();
   return new Promise((resolve, reject) => {
     const args = ['--profile', PROFILE, '--json'];
@@ -112,7 +115,9 @@ function runDsh(task, sessionId, chat, timeoutMs = TIMEOUT_MS) {
       cwd: ROOT,
       // BOT_CHAT：memory-persona 插件靠它知道自己现在在跟谁说话 —— 不传的话它就不注入，
       // 模型会退回到「people 目录里只有一份档案」然后写错人（2026-10-29 实测踩到）。
-      env: { ...process.env, DSH_HOME, NO_COLOR: '1', BOT_CHAT: chat || '' },
+      //   BOT_FROM：群里 @ 她时「说话的是谁」。插件靠它把记忆/档案落到那个人身上，
+      //   而不是落到群号上（群号档案就是「一个群一个人格」，会记错人）。
+      env: { ...process.env, DSH_HOME, NO_COLOR: '1', BOT_CHAT: chat || '', BOT_FROM: from || '' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -384,10 +389,15 @@ async function settleFeel(chat, notes) {
   }
 }
 
-async function ask(chat, text) {
+// from：群里说话那个人的 QQ 号（私聊与主动开口都是空串）。
+// 它只影响「读谁的档案」这一件事，会话仍然是 chat 那一条。
+const FROM_RE = /^\d{5,12}$/;
+
+async function ask(chat, text, from = '') {
+  const who = FROM_RE.test(String(from || '')) ? String(from) : personOf(chat);
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
-    promptLine(`memory/people/${personOf(chat)}.md`) + '\n' +
+    promptLine(`memory/people/${who}.md`) + '\n' +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
@@ -395,12 +405,12 @@ async function ask(chat, text) {
   let sid = sessions[chat] || null;
   let res;
   try {
-    res = await runDsh(task, sid, chat);
+    res = await runDsh(task, sid, chat, TIMEOUT_MS, from);
   } catch (exc) {
     // 会话过期/不存在：DSH 会直接报错，丢掉旧编号重来一次
     if (sid && /session|未知|unknown|not found/i.test(exc.stderr || exc.message || '')) {
       sid = null;
-      res = await runDsh(task, null, chat);
+      res = await runDsh(task, null, chat, TIMEOUT_MS, from);
     } else {
       throw exc;
     }
@@ -701,13 +711,14 @@ const server = createServer(async (req, res) => {
   // 「这句是不是在叫她」才存在的；吐空（模块没导出）时过滤退化成「只认 @ 与大名」。
   if (req.method === 'GET' && req.url === '/aliases') {
     const mod = await getAliasModule();
-    if (!mod) return send(200, { ok: true, present: false, rows: {} });
+    if (!mod) return send(200, { ok: true, present: false, aliases: {} });
     try {
-      const rows = mod.readAliases(path.join(ROOT, 'memory')) || {};
-      return send(200, { ok: true, present: true, rows });
+      // 入参是**记忆根** `/brain/memory`，不是 `/brain`：传错插件会静默回 {}。
+      const aliases = mod.readAliases(path.join(ROOT, 'memory')) || {};
+      return send(200, { ok: true, present: true, aliases });
     } catch (err) {
       console.error('[aliases] 读叫法出错，这一轮按空处理：', err.message);
-      return send(200, { ok: true, present: true, rows: {}, detail: err.message });
+      return send(200, { ok: true, present: true, aliases: {}, detail: err.message });
     }
   }
   // 承诺账本（`docs/bot-backlog.md` 第 14 条）：她答应过的事，到点才许提。
@@ -932,6 +943,10 @@ const server = createServer(async (req, res) => {
   }
   const chat = String(payload.chat || '').trim();
   const text = String(payload.text || '').trim();
+  // 只认 5–12 位数字：app 那边会塞空串或占位符，别把它当成一个人。
+  const rawFrom = String(payload.from || '').trim();
+  const from = FROM_RE.test(rawFrom) ? rawFrom : '';
+  if (from !== rawFrom) console.error(`[ask] ${chat} 的 from 不是 QQ 号，忽略：${JSON.stringify(rawFrom.slice(0, 20))}`);
   if (!chat) return send(400, { ok: false, detail: 'chat 必填' });
   if (!text) return send(400, { ok: false, detail: 'text 必填' });
   if (text.length > MAX_TEXT) return send(400, { ok: false, detail: '太长' });
@@ -940,7 +955,7 @@ const server = createServer(async (req, res) => {
   const job = prev.then(async () => {
     const t0 = Date.now();
     try {
-      const out = await ask(chat, text);
+      const out = await ask(chat, text, from);
       return {
         ok: true,
         reply: out.reply,

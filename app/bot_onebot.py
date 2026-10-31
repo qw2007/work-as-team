@@ -117,6 +117,7 @@ def parse_event(event: dict) -> dict | None:
             "images": [],
             "message_id": None,
             "poke": True,
+            "sender_name": _sender_name(event),
         }
     if event.get("post_type") != "message":
         return None
@@ -137,6 +138,8 @@ def parse_event(event: dict) -> dict | None:
         "records": _records(message),
         "quotes": _quotes(message),
         "message_id": event.get("message_id"),
+        # 群聊里拼给模型看的署名（`老张(100000000): 内容`）。身份仍然只有 qq。
+        "sender_name": _sender_name(event),
     }
 
 
@@ -258,6 +261,19 @@ def _has_media(message) -> bool:
     return any(isinstance(seg, dict) and seg.get("type") not in ignored for seg in message)
 
 
+def _sender_name(event: dict) -> str:
+    """群名片优先，其次昵称。只用来拼署名，**身份永远是 qq**。
+
+    群名片今天叫老张、明天叫张哥，拿它当身份就会在记忆里造出两个陌生人。
+    """
+    sender = event.get("sender") or {}
+    for key in ("card", "nickname"):
+        name = str(sender.get(key) or "").strip()
+        if name:
+            return name[:32]
+    return ""
+
+
 def _text_of(message, self_id) -> tuple[str, bool]:
     if isinstance(message, str):
         return message, True  # 纯文本（私聊/已过滤）不当群 @ 判据，交由白名单决定
@@ -288,16 +304,18 @@ def allowed_private(ev: dict, allowed_qq: str) -> bool:
 
 
 def allowed_group(ev: dict, allowed_groups: str) -> bool:
-    """群聊白名单：只认群，**不看是谁说的**。
+    """群聊白名单：只认群，**不看是谁说的、也不要求 @**。
 
     群里说话的人成千上万，按人卡等于「只有你一个人能 @ 她」，那不是群聊。
     但因此群白名单**必须留空即全关**：不配 `BOT_ALLOWED_GROUPS` 就是哪个群都不理，
-    否则「她被人拉进任意一个群、有人 @ 一下就跟人聊起来」是默认行为。
+    否则「她被人拉进任意一个群、有人说句话就跟人聊起来」是默认行为。
 
-    还要求 @ 了她（`at_bot`）：群消息不带 @ 就每句都插嘴，是封号风险最高的那种。
+    这里只管「这个群允许被听见」；**投不投**由 `app/group_gate.py` 判（@ 了、引用了、
+    叫了她的名字、或者她刚被叫过还醒着）。把 @ 拦在这一层会让那些判据永远收不到消息——
+    2026-10-31 就是这么发现的：gate 写好了，但没 @ 的消息在 `allowed()` 就被挡掉了。
     """
     group = ev.get("group")
-    return bool(group) and group in _numbers(allowed_groups) and bool(ev.get("at_bot"))
+    return bool(group) and group in _numbers(allowed_groups)
 
 
 def allowed(ev: dict, allowed_qq: str, allowed_groups: str) -> bool:
