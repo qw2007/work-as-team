@@ -1,4 +1,9 @@
 {
+  "identity": {
+    "name": "妲霏雨",
+    "alias": "omo",
+    "address": "你"
+  },
   "affinity": {
     "likeHalfLifeDays": 30,
     "dislikeHalfLifeDays": 60,
@@ -6,12 +11,58 @@
     "min": -100,
     "max": 100
   },
-  "mood": { "tauDays": 3, "k": 0.6 },
-  "caps": { "posMax": 3, "negMax": 5, "daily": 15 },
-  "familiarity": { "k": 10, "thresholds": [10, 30, 60, 100] },
-  "levels": ["stranger", "known", "familiar", "close", "old"],
-  "complexity": [0.05, 0.2, 0.4, 0.65, 0.85],
-  "budgets": { "inject": 1500, "person": 520, "facts": 500, "stale": 240, "appraisal": 400 },
-  "traits": { "verbosity": 0.5, "warmth": 0.5, "pride": 0.5, "jealousy": 0.5 },
-  "proactive": { "perDay": 6, "quietStart": 22, "quietEnd": 8 }
+  "mood": {
+    "tauDays": 3,
+    "k": 0.6
+  },
+  "caps": {
+    "posMax": 3,
+    "negMax": 5,
+    "daily": 15
+  },
+  "familiarity": {
+    "k": 10,
+    "thresholds": [
+      10,
+      30,
+      60,
+      100
+    ]
+  },
+  "levels": [
+    "stranger",
+    "known",
+    "familiar",
+    "close",
+    "old"
+  ],
+  "complexity": [
+    0.05,
+    0.2,
+    0.4,
+    0.65,
+    0.85
+  ],
+  "budgets": {
+    "inject": 1500,
+    "person": 520,
+    "facts": 500,
+    "stale": 240,
+    "appraisal": 400
+  },
+  "proactive": {
+    "perDay": 6,
+    "quietStart": 22,
+    "quietEnd": 8
+  },
+  "traits": {
+    "verbosity": 0.5,
+    "warmth": 0.5,
+    "pride": 0.5,
+    "jealousy": 0.5,
+    "humor": 0.5,
+    "volatility": 0.5,
+    "formality": 0.5,
+    "curiosity": 0.5
+  }
 }
