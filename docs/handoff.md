@@ -1412,10 +1412,21 @@ facts.md 那次一页没读（围栏在文件这一层是有效的），但机�
 
 **`facts.public.md` 的第一版（2026-10-31 12:13，人写）**：不是等插件建，而是**先放占位**——插件对不存在的
 文件是「新建」，如果她第一次在群里 `remember(where='facts')` 才发现没有，第一版就是她自己那句措辞，人再改
-等于改她的东西。放的是 533 B 的标题 + 三条（她叫什么、群里说的可能被记、项目/服务器细节不在群里展开）。
+等于改她的东西。放的是标题 + 三条（她叫什么、群里说的可能被记、项目/服务器细节不在群里展开）。
 校验读数：`/memory` 的 `expected_missing` 从 `["memory/facts.public.md"]` 变空；注入 `private LEN 1434
 publicFacts false` / `group LEN 756 publicFacts true privateFactsLeak false`；`factsFileOf('group:…')` 指到
 `facts.public.md`，`facts.md` 的 md5 前后一致。
+
+**12:29 补了两句（同一轮，人写）**：920 B / 358 字。补的不是事实，是**群里的规矩**——
+①群里她不主动插话（@ 她、引用她、叫她名字含叫法才接，其余不答「不是她坏了」，对上 `#7` 的真实行为）；
+②私聊说的话她不会搬到群里（分组承诺，群友有权知道）。文件头另加一句给她的规矩：「往里加之前先问一句：
+这句话能不能给 308 个不认识的人看」——因为群里 `remember(where='facts')` 写的正是这份文件，
+**文件分级挡得住「读「，挡不住「她往里写」**；内容门槛按两个群里最大的那个（班级群 308 人）来定。
+改后读数：`group LEN 851`（+95），`private LEN 1443 publicFacts false`（私聊那份没动）。
+
+渲染细节（值得记）：注入里**不出现 `# 标题` 那一行**，插件只把 `- 列表行` 拼到「你说的长期事实：」下面，
+所以改这份文件时，真正进 prompt 的只有列表行；正文说明是给人看的。快照 `/root/wat-memory-backup-20261031-1229`、
+本机 `_audit/memory/20261031-1229/`（md5 `6de255a53dc06425657725edd4b9781a`）。
 
 它**不进 git**：在 `brain/memory/`（运行时记忆，`.gitignore` 里），靠 `scripts/pull-brain-memory.sh` 的快照
 恢复（首份快照 `/root/wat-memory-backup-20261031-1214`，本机 `_audit/memory/20261031-1214/`）。要入库就得先
