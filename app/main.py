@@ -692,7 +692,9 @@ def _digest() -> dict:
                 "手工试一次：`curl -sSf -X POST http://127.0.0.1:8088/digest`"}
     if secs > 300:
         return {"ok": False, "detail": head + "——超过 300 秒会被 `BRAIN_DIGEST_TIMEOUT_MS` 砍在半路"}
-    return {"ok": True, "detail": head + "（正常区间 100–135 秒）"}
+    # 区间是实测的：53 秒（刚整完一轮，没什么新流水）/ 104 秒 / 134 秒（攒了十几个小时）。
+    # 写区间而不是写死一个数，免得「53 秒」看起来像异常。
+    return {"ok": True, "detail": head + "（正常区间 50–140 秒，取决于这轮有多少新流水）"}
 
 
 @app.get("/health")
