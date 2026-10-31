@@ -1797,7 +1797,6 @@ allowed(ev, allowed_qq, allowed_groups)  # 按 kind 分发，签名不变
 远端脚本一律本地拼好 base64 后 `ssh "echo <b64> | base64 -d > /root/x.sh && bash /root/x.sh"`。
 
 ### 群里的工具台账：纪律守没守住，靠数不靠感觉（2026-10-31，`scripts/group-tool-audit.sh`）
-
 背景不是「我们想统计」，是**有一条纪律没有硬边界**：2026-10-31 起，群里不许用 `bash` 现查机器参数
 （那条规矩本身就是被一次实测逼出来的——群里问「这机器多少核」，她先读了 `facts.md` 没读到，一条
 `bash(nproc; free -h; /proc/meminfo)` 就把参数背了一遍）。硬边界要做的话得给群聊叠一层
@@ -1837,6 +1836,43 @@ BEFORE=12:11 → 报那次越界，退出码 1
 **≥1 次**（哪怕只是试一下）或任何一次私事泄漏 → 上 `--patch` 那层。注意那条硬边界只是「半条」：
 拿掉 `bash`/`fs` 之后 `read`/`grep`/`glob` 还在，`facts.md` 与 `state.md` 仍读得到——真正堵住私事的
 是注入层（`facts.public.md` 分级 与 `state.md` 的 `groupHidden`），台账只负责告诉你纪律有没有漏。
+
+### 大名也交给插件判：`group_gate` 的双轨收掉了（2026-10-31，`7bf02d7`）
+
+在那之前 `app/group_gate.py` 是双轨：**大名**在本地 `BIG_NAME in text`，**叫法**问插件的
+`POST /alias-match`。双轨是暂时的（当时插件还没导出 `matchesAlias`），代价是同一件
+「这句话是不是在叫她」被两条规则判，且本地那条没有任何边界——「妲霏雨飞起来了」会被当成点名。
+
+现在大名作为一个**叫法**一起发过去（`names = [BIG_NAME] + 所有人的叫法`），判定只有插件一处：
+
+```
+妲霏雨你在吗   → hits ["妲霏雨"]
+妲霏雨飞起来了 → hits []          ← 与「老张飞起来了」同一套边界规则
+今天中午吃什么 → 不投递（not-called）
+```
+
+`app/brain.py` 的 `alias_matches` 顺手把两种「空」分开：**`[]` = 问过了，没人叫她；`None` = 没问到**
+（连不上 / 503 / `ok:false`）。分不开的后果是把「少说话」做成「聋掉」——brain 一挂，谁叫她都不理。
+所以 `None` 时退回本地那一句 `BIG_NAME in text`，并记一行日志（只记第一次，免得刷屏）。
+
+真机上有一个必须记住的顺序：**装/换插件之后一定要 `restart brain`**。`getAliasModule()` 是
+三态缓存（`null` 没试 / `false` 失败 / 对象可用），插件在跑之前被问过一次就会把 `false` 缓住，
+表现是 `/alias-match` 一直 503、而 `readAliases` 早就装好了（这次就是这么发现的：restart 前后
+同一个端点一个 503 一个正常）。
+
+## 人格八轴：现在全 0.5（P11 之后的形状）
+
+`brain/persona/pack.json` 的 `traits` 是 **8 轴**（P7 时只有 4 轴，`humor/volatility/formality/
+curiosity` 是 P11 加的），2026-10-31 复核全为 `0.5`，`/persona` 读回来也是八个键：
+
+```
+{"verbosity":0.5,"warmth":0.5,"pride":0.5,"jealousy":0.5,
+ "humor":0.5,"volatility":0.5,"formality":0.5,"curiosity":0.5}
+```
+
+八轴是「倾向」不是形容词，`renderTraits` 把每一轴映射成一句可执行的行为指令，**0.35–0.65 是死区**
+（不输出任何指令）——所以全 0.5 的意思就是「这一版先不加人格指令」，等她有真实行为样本再逐轴调。
+调的时候记住 `validatePack` 校验整包：**任何一个键写坏，整包回落出厂值**（`proactive.perDay` 会从 6 回 10）。
 
 
 | 文档 | 是什么 | 现在到哪 |
