@@ -43,7 +43,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_state, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -337,6 +337,12 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 不读环境变量才测得住。
     ev["readonly"] = not bot_onebot.can_operate(
         ev["kind"], ev["group"], os.environ.get("BOT_OPERATOR_GROUPS", ""))
+
+    # 群聊 B 批 #6：能走到这里说明这个群在白名单里、并且 @ 了她（allowed_group 的第二个条件），
+    # 那个群就醒一会儿——`group.awakeSeconds`，出厂 600 秒。醒来有什么用是下一批（#7 投递过滤）
+    # 的事；这里只负责记下「刚才她在这个群被叫过」。Redis 不在就当没醒，不拦任何事。
+    if ev["kind"] == "group":
+        group_state.wake(ev["group"])
 
     # 同一条消息只回一次（M3.22）：app 重启期间 NapCat 会把上报重发一遍，
     # 不挡就变成「同一句话她答两遍」——20:41 那次真机上就是这么冒出两条一样的。

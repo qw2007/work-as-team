@@ -2243,6 +2243,74 @@ proactive._PACK["at"] = float("-inf")
 proactive._PACK["value"] = {}
 print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、只说话水位之后的任务、到点的承诺与追问")
 
+# --- 群聊「醒着」状态（B 批 #6） ---------------------------------------------------
+# 醒多久写在人格包 group.awakeSeconds；状态本身在 Redis，按群记、自己过期。
+from app import group_state  # noqa: E402
+
+_gs_persona = group_state.brain.persona
+_gs_client = bot_chat._client
+try:
+    group_state._cache["at"] = float("-inf")  # 别让上一条测试的缓存替这一节答题
+    group_state.brain.persona = lambda timeout=None: {}
+    check(group_state.awake_seconds() == 600, "包读不到 → 出厂 600 秒，群聊不能因为包坏了就哑掉")
+
+    group_state._cache["at"] = float("-inf")
+    group_state.brain.persona = lambda timeout=None: {"group": {"awakeSeconds": 900}}
+    check(group_state.awake_seconds() == 900, "包里的 group.awakeSeconds 是权威值")
+
+    for _bad, _want in ((5, 60), (99999, 7200), ("abc", 600)):
+        group_state._cache["at"] = float("-inf")
+        group_state.brain.persona = lambda timeout=None, _b=_bad: {"group": {"awakeSeconds": _b}}
+        check(group_state.awake_seconds() == _want,
+              f"awakeSeconds={_bad!r} → 夹到 {_want}（插件那边 60–7200 也校验，这里是第二道）")
+
+    class _FakeRedis:
+        def __init__(self):
+            self.data = {}
+            self.ttl = {}
+            self.setex_calls = []
+
+        def setex(self, key, seconds, value):
+            self.setex_calls.append((key, seconds, value))
+            self.data[key] = value
+            self.ttl[key] = seconds
+
+        def exists(self, key):
+            return 1 if key in self.data else 0
+
+        def delete(self, key):
+            self.data.pop(key, None)
+
+    _fake = _FakeRedis()
+    bot_chat._client = lambda: _fake
+    group_state._cache["at"] = float("-inf")
+    group_state.brain.persona = lambda timeout=None: {"group": {"awakeSeconds": 300}}
+    check(group_state.wake("42") == 300 and _fake.setex_calls == [("wat:bot:awake:42", 300, "1")],
+          "被 @ 一次 → 这个群醒 300 秒（键带群号，按群记不按人）")
+    check(group_state.awake("42") is True and group_state.awake("7") is False,
+          "醒着只对这个群成立，别的群还是哑的")
+    group_state.sleep("42")
+    check(group_state.awake("42") is False, "让她睡就立刻醒不过来（不用等 TTL）")
+
+    bot_chat._client = lambda: None
+    check(group_state.wake("42") == 0 and group_state.awake("42") is False,
+          "Redis 没起 → 当没醒（保守那一边：退化成「必须 @」而不是乱插嘴）")
+
+    _main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+    check('if ev["kind"] == "group":' in _main_src and "group_state.wake(" in _main_src,
+          "入站那一步要真的叫醒群——只写模块不接线等于白写")
+    _brain_file = Path(__file__).resolve().parent.parent / "brain" / "server.mjs"
+    if _brain_file.exists():  # app 镜像不带 brain/（容器里只跑得到上面那些），仓库检出里才有
+        check("group: resolved.numbers.group" in _brain_file.read_text(encoding="utf-8"),
+              "/persona 要把 group 段带出来，app 只挂了 config/workspaces、读不到 pack.json")
+finally:
+    group_state.brain.persona = _gs_persona
+    bot_chat._client = _gs_client
+    group_state._cache["at"] = float("-inf")
+    group_state._cache["value"] = group_state.TTL_DEFAULT
+print("ok  group-awake 醒多久从人格包读、按群记、Redis 不在就退化成「必须 @」")
+
+
 
 # ---------------------------------------------------------------- 消息段（M3.16）
 print("== 消息段 ==")
