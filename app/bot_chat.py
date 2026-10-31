@@ -634,7 +634,7 @@ def poke(ev: dict) -> str | None:
         if not brain.ready() or budget_left() <= 0 or brain_msgs_left() <= 0:
             return bot_onebot.poke_reply()
         try:
-            out = brain.ask(chat, POKE_PROMPT)
+            out = brain.ask(chat, POKE_PROMPT, from_qq=str(ev.get("qq") or ""))
         except Exception as exc:  # noqa: BLE001
             log.warning("戳一下没想出来，用固定句：%s: %s", type(exc).__name__, exc)
             return bot_onebot.poke_reply()
@@ -656,6 +656,12 @@ def reply(ev: dict) -> str:
         return bot_onebot.MEDIA_HINT if ev.get("media") else "（我没看到文字）"
 
     chat = chat_key(ev)
+    # 群聊：是谁说的要带下去（`from`），并且拼进给模型看的那句话里。
+    # 拼在**交给大脑这一层**，不是发出去那一层——后缀/前缀发到群里就成了 bug。
+    from_qq = str(ev.get("qq") or "") if ev.get("kind") == "group" else ""
+    if from_qq:
+        who = (ev.get("sender_name") or "").strip() or from_qq
+        text = f"{who}({from_qq}): {text}"
     # 好好聊了一句 = 这一串戳到此为止：计数清零、静默解除（用户定的规矩）。
     reset_poke_streak(chat)
     if rate_limited(chat, ev.get("kind", "group")):
@@ -668,7 +674,7 @@ def reply(ev: dict) -> str:
         if brain_msgs_left() <= 0:
             return "今天跟我聊得够多了（BOT_BRAIN_DAILY_MSGS），明天再接着聊。要查系统照旧发 /help。"
         try:
-            out = brain.ask(chat, text)
+            out = brain.ask(chat, text, from_qq=from_qq)
         except Exception as exc:  # noqa: BLE001 —— 大脑挂了也别让聊天整个消失
             log.warning("大脑没答上来，退回 app 内单轮：%s: %s", type(exc).__name__, exc)
         else:

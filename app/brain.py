@@ -34,12 +34,20 @@ def timeout() -> float:
         return DEFAULT_TIMEOUT
 
 
-def ask(chat: str, text: str) -> dict:
-    """把一句话交给大脑，返回 {"reply", "ms", "usage"}。失败抛 RuntimeError。"""
+def ask(chat: str, text: str, from_qq: str = "") -> dict:
+    """把一句话交给大脑，返回 {"reply", "ms", "usage"}。失败抛 RuntimeError。
+
+    `from_qq`：群里这条消息是谁说的（QQ 号）。`chat` 仍是会话编号（一个群一段历史），
+    发言人只走 `from`——混成一个会让群聊变成「一个人一段历史」。私聊与主动开口传空，
+    不传时 body 与改造前逐字节相同。
+    """
     base = url()
     if not base:
         raise RuntimeError("没配 BOT_BRAIN_URL")
-    body = json.dumps({"chat": str(chat), "text": text}, ensure_ascii=False).encode("utf-8")
+    payload = {"chat": str(chat), "text": text}
+    if from_qq:
+        payload["from"] = str(from_qq)
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         base + "/ask",
         data=body,
@@ -103,7 +111,7 @@ def aliases(timeout: float | None = None) -> dict:
             data = json.loads(resp.read().decode("utf-8") or "{}")
     except Exception:  # noqa: BLE001
         return {}
-    rows = data.get("rows") if isinstance(data, dict) else None
+    rows = data.get("aliases") if isinstance(data, dict) else None
     if not isinstance(rows, dict):
         return {}
     return {str(k): [str(x) for x in (v or []) if str(x).strip()] for k, v in rows.items()}
