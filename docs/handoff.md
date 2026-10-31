@@ -1609,6 +1609,31 @@ state.md    - 2026-10-30 换窗前记下：ROTATEPROBE 换窗协议验证
 「问完还算没完」那一半。验收留下的行已 `rm -f brain/memory/promises.jsonl` 清掉（账本不入库，
 留着会污染 P5 的计数），清完 `promise-stats.sh` 回到 `合计全 0`，冒烟 `PASS 1027`。
 
+### 白名单拆两套：私聊看人、群聊看群（群聊 A 批 #2，2026-10-31）
+
+原来 `bot_onebot.allowed()` 一句话管两种场景：**先要求来人在 `BOT_ALLOWED_QQ` 里，群聊再要求群号在
+`BOT_ALLOWED_GROUPS` 里且 @ 了她**。后果是群聊被卡成「只有你一个人能 @ 她」，那不叫群聊；反过来
+把 `BOT_ALLOWED_GROUPS` 留空又等于「任何群都能 @ 她」（旧代码里 `groups` 为空就跳过了群号判断）。
+两条都不对，干脆拆成两个函数：
+
+```python
+allowed_private(ev, allowed_qq)     # 只认人，空 = 谁都不认
+allowed_group(ev, allowed_groups)   # 只认群 + 必须 @ 她，不看是谁说的
+allowed(ev, allowed_qq, allowed_groups)  # 按 kind 分发，签名不变
+```
+
+三个决定与理由：
+
+1. **群聊不看人**——群成员不受白名单控制，按人卡就没有群聊；代价是「群里 @ 一下就花一次钱」，
+   所以群聊另有限速（`BOT_CHAT_RATE_SECONDS`，默认 5 秒）。
+2. **`BOT_ALLOWED_GROUPS` 留空 = 哪个群都不理**（默认全关）。这不是保守，是因为「不看人」之后
+   把默认值做成「任意群」等于「她被人拉进任何群、有人 @ 一下就跟人聊起来」。
+3. **@ 她的要求留着**——群消息不带 @ 就每句都插嘴，是封号风险最高的形态；B 批 #7 会用「投递过滤」
+   把这条换掉，在那之前它是唯一的护栏。
+
+`.env.example` 两段的注释同步改了两套语义；冒烟加了五条（群里别人 @ 她照样响应、群白名单留空全关、
+私聊不受群白名单影响、逗号空格要 trim），本地 `PASS 1040 checks`。
+
 
 | 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |

@@ -274,17 +274,37 @@ def _text_of(message, self_id) -> tuple[str, bool]:
     return "".join(text), at_bot
 
 
+def _numbers(raw: str) -> set[str]:
+    return {x.strip() for x in (raw or "").split(",") if x.strip()}
+
+
+def allowed_private(ev: dict, allowed_qq: str) -> bool:
+    """私聊白名单：只认人。
+
+    **留空就是谁都不认**——空字符串不能理解成「不限」，否则一次漏配 .env
+    就等于把这个号交给任何能给它发消息的人。
+    """
+    return bool(ev.get("qq")) and ev.get("qq") in _numbers(allowed_qq)
+
+
+def allowed_group(ev: dict, allowed_groups: str) -> bool:
+    """群聊白名单：只认群，**不看是谁说的**。
+
+    群里说话的人成千上万，按人卡等于「只有你一个人能 @ 她」，那不是群聊。
+    但因此群白名单**必须留空即全关**：不配 `BOT_ALLOWED_GROUPS` 就是哪个群都不理，
+    否则「她被人拉进任意一个群、有人 @ 一下就跟人聊起来」是默认行为。
+
+    还要求 @ 了她（`at_bot`）：群消息不带 @ 就每句都插嘴，是封号风险最高的那种。
+    """
+    group = ev.get("group")
+    return bool(group) and group in _numbers(allowed_groups) and bool(ev.get("at_bot"))
+
+
 def allowed(ev: dict, allowed_qq: str, allowed_groups: str) -> bool:
-    """单账号白名单：QQ 号必填；群聊还要求群号在白名单里且 @ 了机器人。"""
-    qq_list = {x.strip() for x in allowed_qq.split(",") if x.strip()}
-    if not qq_list or ev["qq"] not in qq_list:
-        return False
-    if ev["kind"] == "group":
-        groups = {x.strip() for x in allowed_groups.split(",") if x.strip()}
-        if groups and ev["group"] not in groups:
-            return False
-        return bool(ev["at_bot"])
-    return True
+    """私聊看人、群聊看群（2026-10-31 拆两套，原来群聊还要同时满足「来人是白名单那个人」）。"""
+    if ev.get("kind") == "group":
+        return allowed_group(ev, allowed_groups)
+    return allowed_private(ev, allowed_qq)
 
 
 def can_operate(kind: str, group: str, operator_groups: str) -> bool:
