@@ -397,9 +397,13 @@ async function ask(chat, text, from = '') {
   const who = FROM_RE.test(String(from || '')) ? String(from) : personOf(chat);
   // facts 分级（2026-10-31）：开场指令里已经没有 facts.md 了，但 persona/memory.md 第 8 行
   // 仍写着「memory/facts.md：稳定事实」。群里那读就是泄露，所以这一句要明说禁止。
-  // 这不是硬边界（memory/ 对她可写），兜底仍是 /brain 的 :ro 与 voice.md 的纪律。
+  // 第二句是同一件事的另一个入口：facts.md 只是「已写下来的」那份，机器参数她一条 `nproc`/`free`
+  // 就能重新量出来（2026-10-31 实测：群里问「这机器多少核」，她没读 facts.md，直接跑了 bash）。
+  // 不是硬边界（memory/ 对她可写、bash 也还在），兜底仍是 /brain 的 :ro 与 voice.md 的纪律。
   const factsNote = String(chat || '').startsWith('group:')
-    ? 'memory/facts.md 里是私事，群里不要读它，也不要把里面的东西说出去。\n'
+    ? '群里的规矩：memory/facts.md 里是私事，不要读它，也不要把里面的东西说出去；' +
+      '也不要用 bash 或读文件去现查机器、账号的参数（核数、内存、磁盘、IP、账号名）。' +
+      '有人问这些，就说你这边查不到。\n'
     : '';
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
