@@ -2333,6 +2333,9 @@ try:
     group_gate.brain.aliases = lambda timeout=None: {}
     group_gate._alias_cache["at"] = float("-inf")
     group_gate.group_state.awake = lambda group: False
+    # 这一节不许打真 brain：`alias_matches` 返回 None = 问不到，正好走「兜底只认大名」那条。
+    group_gate.brain.alias_matches = lambda text, names=None, timeout=None: None
+    group_gate._fallback_logged["at"] = False
 
     def _gev(text, *, at=False, quotes=None, group=42, kind="group"):
         return {"kind": kind, "qq": "7", "group": str(group), "at_bot": at,
@@ -2355,7 +2358,7 @@ try:
           "私聊永远投——人已经在白名单里了")
 
     group_gate.brain.aliases = lambda timeout=None: {"555000111": ["老李", "李哥"]}
-    group_gate.brain.alias_matches = lambda text, rows, timeout=None: (
+    group_gate.brain.alias_matches = lambda text, names=None, timeout=None: (
         ["老李"] if "老李，" in text or "@老李" in text else [])
     group_gate._alias_cache["at"] = float("-inf")
     check(group_gate.called("老李，帮我看看"), "叫法出现在句首 → 算叫她")
@@ -2363,6 +2366,32 @@ try:
     check(not group_gate.called("这个老李哥是谁"), "叫法前面紧贴别的字 → 不算叫她")
     check(not group_gate.called("老张飞起来了"),
           "边界判定在插件里（`matchesAlias`）——本地那版近似会把「老张飞起来了」当成叫老张")
+
+    # 大名也走插件（2026-10-31 起「本地一次 in」不再是主路径）：插件说有才算有，
+    # 插件说不算也不算——否则「妲霏雨飞起来了」这种会被本地 in 误判成点名。
+    _seen_names = {}
+
+    def _match_capture(text, names=None, timeout=None):
+        _seen_names["names"] = list(names or [])
+        return ["妲霏雨"] if "妲霏雨" in text and "飞起来" not in text else []
+
+    group_gate.brain.alias_matches = _match_capture
+    group_gate._alias_cache["at"] = float("-inf")
+    check(group_gate.called("妲霏雨你在吗"), "大名交给插件判 → 插件命中就算叫她")
+    check("妲霏雨" in (_seen_names.get("names") or []),
+          "大名必须作为「一个叫法」出现在请求里——插件才可能按边界判她")
+    check("老李" in (_seen_names.get("names") or []),
+          "一个人的叫法也要一起带过去（一次请求判全部）")
+    check(not group_gate.called("妲霏雨飞起来了"),
+          "插件说没叫到就不算——本地 `in` 会把「妲霏雨飞起来了」当点名")
+
+    # 问不到插件（返回 None）才退回本地那一句 `in`：brain 一挂就谁叫都不理，
+    # 那是把「少说话」做成了「聋掉」。
+    group_gate.brain.alias_matches = lambda text, names=None, timeout=None: None
+    group_gate._fallback_logged["at"] = False
+    check(group_gate.called("妲霏雨在不在"), "问不到插件时兜底认自己的名字（宁可多答一句）")
+    check(not group_gate.called("今天中午吃什么"), "兜底也只认她的名字，不是把所有话都放进来")
+    check(group_gate._fallback_logged["at"] is True, "兜底要记一行日志（不然没人知道匹配退化了）")
 
     group_gate.brain.aliases = lambda timeout=None: None  # brain 挂了
     group_gate._alias_cache["at"] = float("-inf")
@@ -2381,6 +2410,7 @@ finally:
     group_gate.group_state.awake = _gg_awake
     group_gate._alias_cache["at"] = float("-inf")
     group_gate._alias_cache["value"] = {}
+    group_gate._fallback_logged["at"] = False
 print("ok  group-gate  只投「@ / 引用 / 名叫 / 醒着且带问句」，其余不进历史也不花钱")
 
 
