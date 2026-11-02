@@ -2599,7 +2599,7 @@ check("'/timing'" in _srv_src or '"/timing"' in _srv_src,
 _tsum = (Path(__file__).resolve().parent.parent / "scripts" / "timing-summary.sh").read_text(encoding="utf-8")
 check("timing.jsonl" in _tsum and "数据源" in _tsum,
       "A2：汇总先读 jsonl、日志只兜底，而且要明说这一次读的是哪个源")
-check("--vf" in _srv_src and "scale='min(1024,iw)'" in _srv_src,
+check("IMAGE_MAX_SIDE = 1024" in _srv_src and "'-vf'" in _srv_src and "execFileP('ffmpeg'" in _srv_src,
       "B1：大图先缩到 1024 宽再进 inbox（原图 base64 上传，体积再 +33%）")
 check("execFileP" in _srv_src and "SHRINK_MIN_BYTES" in _srv_src,
       "B1：走 ffmpeg 不起子进程池、小图（<400KB）不缩（缩一次比传一次慢）")
