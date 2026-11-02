@@ -1875,6 +1875,56 @@ curiosity` 是 P11 加的），2026-10-31 复核全为 `0.5`，`/persona` 读回
 调的时候记住 `validatePack` 校验整包：**任何一个键写坏，整包回落出厂值**（`proactive.perDay` 会从 6 回 10）。
 
 
+## bot 优化批：先看得见，再快一点（2026-11-02，`cc8cdbe`）
+
+用户给的顺序是「先 D 都做了，然后 A1 → A2 → B1 → A3 → C3 → C4 → B2 → B3」。全是 bot 侧，
+**一条都没碰插件与它那几条契约**（`/persona`、`/aliases`、`/alias-match`、`factsFileOf`、`ledger`、`rotate`）。
+
+### 这一批解决的问题是「坏了没人知道」
+
+| 现象 | 原来 | 现在 |
+| --- | --- | --- |
+| 延迟样本 | 只写容器日志，主机一重启容器重建就清零（真机上 7 天样本全丢，G4 判据那几天等于没测） | A1：同时追加 `memory/timing.jsonl`（超 2MB 轮转 `.1`）；A2：`scripts/timing-summary.sh` 读它、日志只兜底，输出头一行标「数据源」 |
+| 大图 | 原图 base64 上传，体积再 +33%，一张 3.7 MB 截图等于 5 MB 上行 | B1：进 inbox 前缩到 1024 宽、JPEG q4（ffmpeg 在 brain 镜像里本来就有；`<400KB` 与 gif 跳过） |
+| 语音两条腿 | `/health` 里没有 `stt`/`gsv`；STT 挂了只剩「她听不了」，千夏挂了只剩微软音色，两种都不报错 | A3：两个组件进 `/health`；C4：启动后台预热千夏（不预热＝第一条语音等 46 秒模型加载） |
+| 掉线期间的消息 | 静默丢 | C3：恢复那一刻补一句「刚才你发的我多半没收到（NapCat 不落地、QQ 也不重投），要紧的话再说一遍」 |
+| 群里能力 | 发图/语音固定关，历史轮次与私聊同档 | D1/D2：`BOT_GROUP_IMAGES` / `BOT_GROUP_VOICE` 两个开关（**默认关**：群里发图发语音是表演不是回话）；D3：群聊 `GROUP_TURNS=5` |
+| 面板看不见成本 | `/api/monitor` 只有闸门数值 | D4：`/timing?days=N` + `monitor.today`，按 `group:`/`proactive:`/私聊分档给当日 token 与 P50/P95。**费用故意不在 brain 算**：大脑直连厂商，网关账本没有这一路，硬编码单价等于把模型名搬进代码 |
+| 开场读一堆文件 | 每轮读 `voice/memory/state/facts/people` 五份，每多一个工具轮 ≈ +1 秒 | B2：`promptLine` 分两句——「先读」只留 AGENTS.md、voice.md 与人档案，「要用的时候再读」放 memory.md（写记忆时）与 state.md（想知道自己在做什么时） |
+
+### 真机读数（VPS `115.29.8.53`，`7354913`）
+
+```
+/health        status ok, 15 个组件（新加）
+  stt   {'ok': True, 'detail': '在，模型已进内存'}
+  gsv   {'ok': True, 'detail': '在，模型已加载'}
+app 日志        INFO: 千夏预热完成（第一条语音不用再等模型加载）
+timing.jsonl    {"ts":1793616808184,"chat":"private:100000000","kind":"private","spawn":2,"boot":1083,
+                 "first":2540,"total":2598,"rounds":1,"chars":13,"imgs":0,"tools":[],"in":1979,"out":98,"cache":23936}
+/timing?days=1  {"ok":true,"n":1,"by_kind":{"private":{"n":1,"in":1979,"out":98,"cache":23936,"p50_ms":2598,"p95_ms":2598}}}
+timing-summary  窗口 7d（数据源：timing.jsonl），共 1 条 → 纯文字 P50 2.60s / boot 1.08s（n=1，判据仍「样本不足」）
+缩图            2000x1500 PNG 3,734,902 B → -small.jpg 511,867 B（shrunk=true，原图保留）
+群开关          IMAGES=[] VOICE=[] TURNS=[5] CHARS=[25]（默认关、25 字上限）
+冒烟            PASS 1170 checks, 4 templates
+```
+
+### 这一批的两个坑
+
+1. **`.env` 里写着 50 会压过 compose 默认**：B3 把默认改成 25 之后，VPS `.env` 那份还是
+   `BOT_VOICE_MAX_CHARS=50`，实测容器里读到的仍是 50。改默认值时要同时改 `.env.example`
+   **和线上 `.env`**（这次备份在 `/root/env.bak-voice25-*`）。
+2. **断言别写死模板字面量的渲染结果**：我给 B1 写的冒烟断言是
+   `"scale='min(1024,iw)'" in 源码`，而源码里是 `` scale=`min(${IMAGE_MAX_SIDE},iw)`: -2 ``，
+   于是唯一一条红是我自己的断言。改成查常量与调用（`IMAGE_MAX_SIDE = 1024`、`'-vf'`、
+   `execFileP('ffmpeg'`）——**断言要查「代码声明了什么」，不是「渲染后长什么样」**。
+
+### 还没做（按用户排序里剩下的）
+
+`B2` 的第二层（给群聊换一套没有 `bash`/`write` 的 `--patch` 覆盖层）仍要看
+`scripts/group-tool-audit.sh` 一周读数再定；流式首块仍推迟；`BOT_VOICE_MAX_CHARS` 到底 25
+还是 20 要等真听过几条再定。
+
+
 | 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
 | [`target-bot-brain.md`](target-bot-brain.md) | 把 bot 的脑子搬到 DSH headless：三层记忆（`brain/memory/*` 对应我们的 handoff／AGENTS／工程日志）、像人的六条行为（人格按「朋友」）、主动说话的三条触发与纪律、独立 key 与灰度开关 `BOT_BRAIN_URL` | **已跑通五步（M3.12）**：记忆、会话、灰度、降级、每日 `/digest` 归纳、主动说话、改名妲霏雨 + 只读 MCP 五工具 + 记忆回传脚本化（`scripts/pull-brain-memory.sh`）。**运行时记忆 `memory/`、`persona/` 不入库**，靠脚本快照/恢复 |
