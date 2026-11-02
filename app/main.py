@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 import urllib.request
 from contextlib import asynccontextmanager
@@ -43,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, gsv, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -203,6 +204,25 @@ def _scheduler() -> dict:
 
 
 @asynccontextmanager
+def _warm_voice() -> None:
+    """启动后合成一句最短的话，把千夏的模型提前装进内存（C4）。
+
+    不预热的代价是**第一条语音要等 46 秒**（模型加载占大头），而那正好是用户第一次
+    试语音的时候。放后台线程、失败只记日志：预热没成功最多是第一条慢，不该拖住建站。
+    """
+    if not (gsv.ready() and bot_media.voice_enabled()):
+        return
+
+    def run() -> None:
+        try:
+            bot_media.speak("嗯")
+            log.info("千夏预热完成（第一条语音不用再等模型加载）")
+        except Exception as exc:  # noqa: BLE001
+            log.info("千夏没预热成功（不影响后面）：%s: %s", type(exc).__name__, exc)
+
+    threading.Thread(target=run, name="gsv-warm", daemon=True).start()
+
+
 async def lifespan(_: FastAPI):
     # 进程重启后 tasks.status 里可能还留着上一次的 running（worker 的「在跑」是进程内状态）。
     # 不收拾就会永远挂一个假在跑的任务，并且把预算闸门一起骗过去。
@@ -228,6 +248,7 @@ async def lifespan(_: FastAPI):
     worker.start()
     scanner.start()
     scheduler.start()
+    _warm_voice()
     yield
     scheduler.stop()
     scanner.stop()
@@ -438,6 +459,15 @@ def _spawn(coro) -> None:
     task.add_done_callback(_BG.discard)
 
 
+def _on(name: str) -> bool:
+    """开关型环境变量：留空 / 0 / false / off 都算关，只有显式写开才算开。
+
+    默认关是刻意的：`BOT_GROUP_IMAGES`、`BOT_GROUP_VOICE` 这类「在群里表演」的
+    能力，该由人来打开，不该由「配了另一个变量」顺带打开。
+    """
+    return (os.environ.get(name) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _forget(ev: dict) -> str:
     """/reset：忘掉这个会话的历史。放在这里而不是 `bot_onebot.answer`——那是个纯函数，
     不碰 Redis，才能被冒烟测试直接喂假事件。"""
@@ -491,11 +521,13 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
     # 长回复不转语音：TTS 一句要 1–2 秒，而且一长串语音没人愿意听。上限见 BOT_VOICE_MAX_CHARS。
     spoken = bot_segments.strip(text)
     is_group = ev.get("kind") == "group"
-    # 群里只打字（#8）：群里发语音是表演，而且 1.64 秒/字只会把回答拖到没人等。
-    want_voice = (not is_group) and (ev.get("spoke") or bot_segments.wants_voice(text)) and spoken
+    # 群里默认只打字（#8）：群里发语音是表演，而且 1.64 秒/字只会把回答拖到没人等。
+    # 要开就显式写 BOT_GROUP_VOICE=1——默认值不该替人决定「在群里表演」。
+    group_voice = is_group and _on("BOT_GROUP_VOICE")
+    want_voice = (not is_group or group_voice) and (ev.get("spoke") or bot_segments.wants_voice(text)) and spoken
     if want_voice and bot_media.voice_enabled():
         try:
-            limit = int(os.environ.get("BOT_VOICE_MAX_CHARS") or 120)
+            limit = int(os.environ.get("BOT_VOICE_MAX_CHARS") or 25)
         except ValueError:
             limit = 120
         line = spoken[: max(1, limit)]
@@ -522,8 +554,8 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
                 log.info("丢了 %d 个消息标记（不认识或超上限）", dropped)
         if is_group:
             # 群里先 @ 回去：308 人的群里没人知道她在跟谁说话；
-            # 图片段丢掉（群里发图是表演），语音那条路上面已经关了。
-            body = [s for s in segments if s["type"] != "image"]
+            # 图片默认丢掉（群里发图是表演），BOT_GROUP_IMAGES=1 才允许。
+            body = segments if _on("BOT_GROUP_IMAGES") else [s for s in segments if s["type"] != "image"]
             if not body:
                 continue
             segments = [{"type": "at", "data": {"qq": str(ev.get("qq") or "")}}] + body
@@ -655,6 +687,31 @@ def _napcat() -> dict:
         info.get("user_id"), info.get("nickname") or "")}
 
 
+def _stt() -> dict:
+    """语音转文字那个容器在不在（`GET /health` 的 `ready`）。
+
+    为什么不靠「收到语音才知道」：STT 挂了的表现是她回一句「我听不了」——
+    看起来像她不想听，不像故障。首条语音还要等模型加载（16.9 秒），也是这里能看出来的。
+    """
+    base = (os.environ.get("STT_URL") or "").strip().rstrip("/")
+    if not base:
+        return {"ok": True, "detail": "没配 STT_URL（收语音只回一句听不了）"}
+    try:
+        with urllib.request.urlopen(base + "/health", timeout=5) as resp:
+            data = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "连不上 STT（%s: %s）：语音会回「我听不了」" % (
+            type(exc).__name__, str(exc)[:80])}
+    if not data.get("ready"):
+        return {"ok": False, "detail": "STT 在跑但模型还没进内存（首条语音要等加载）"}
+    return {"ok": True, "detail": "在，模型已进内存"}
+
+
+def _gsv() -> dict:
+    """千夏音色的合成服务（宿主 / compose 里的 gsv）。坏了的唯一表现是「换成微软音色」。"""
+    return gsv.probe()
+
+
 def _memory() -> dict:
     """她的运行时记忆文件还在不在。
 
@@ -741,6 +798,9 @@ def health() -> dict:
         "memory": _probe(_memory),
         # 记忆整理：后台活没人等它，失败的唯一痕迹原本只有 brain 日志里一行
         "digest": _probe(_digest),
+        # 语音两条腿：STT 挂了只剩「听不了」，千夏挂了只剩微软音色——两种都不报错
+        "stt": _probe(_stt),
+        "gsv": _probe(_gsv),
         # 新鲜度也是「在不在工作」：备份没跑、上报断了，容器照样 Up
         "backup": _probe(_backup),
         "bot": _probe(_bot_report),
@@ -1501,6 +1561,9 @@ def api_monitor() -> dict:
         # M3.12：聊天是走 app 内那个单轮接口，还是转给了 DSH 那个大脑。
         # 灰度期间必须能一眼看出来——「它答得不像人」和「它压根没被接上」是两回事。
         "brain": brain.state(),
+        # 今天（北京时间）按来源分：私聊/群聊/主动开口各几条、多少 token、多慢。
+        # 数据在 brain 那边落盘（timing.jsonl），这里只转发——重启不丢才有累计可言。
+        "today": brain.timing(1),
         "limits": {
             "loop": monitor.LOOP_LIMIT,
             "fail_streak": monitor.FAIL_STREAK_LIMIT,

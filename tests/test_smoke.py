@@ -2498,8 +2498,22 @@ import asyncio  # noqa: E402
 _main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
 check('ev["kind"] == "group" and not bot_onebot.is_command' in _main_src,
       "群聊要能走到聊天线——不然 @ 她只回一句「可用命令」")
-check("is_group = ev.get(\"kind\") == \"group\"" in _main_src and "want_voice = (not is_group)" in _main_src,
-      "群里不发语音：1.64 秒/字，群里没人等")
+check("is_group = ev.get(\"kind\") == \"group\"" in _main_src and "want_voice = (not is_group or group_voice)" in _main_src,
+      "群里默认不发语音：1.64 秒/字，群里没人等；要开显式写 BOT_GROUP_VOICE=1")
+check('BOT_GROUP_VOICE' in _main_src and 'BOT_GROUP_IMAGES' in _main_src and "def _on(" in _main_src,
+      "群里的图和语音各有一个开关，而且只认显式打开（留空 = 关）")
+check(bot_chat._turns("group:42") == bot_chat.GROUP_TURNS
+      and bot_chat._turns("private:42") == bot_chat.HISTORY_TURNS,
+      "群聊留 5 轮、私聊留 8 轮（老路的历史才用得到）")
+_bt = os.environ.get("BOT_GROUP_TURNS")
+try:
+    os.environ["BOT_GROUP_TURNS"] = "3"
+    check(bot_chat._turns("group:42") == 3, "BOT_GROUP_TURNS 能改，且只影响群聊")
+finally:
+    if _bt is None:
+        os.environ.pop("BOT_GROUP_TURNS", None)
+    else:
+        os.environ["BOT_GROUP_TURNS"] = _bt
 
 check(hasattr(bot_chat, "group_msgs_left") and hasattr(bot_chat, "add_group_msg"),
       "群额度要有独立的一套（#9 的第一版）")
@@ -2523,6 +2537,20 @@ try:
           "群里回复要 @ 回去（308 人的群不 @ 没人知道在跟谁说话）")
     check(all(s["type"] != "image" for s in _segs), "群里不发图：只打字")
     check(any(s["type"] == "face" for s in _segs), "表情照发——那是语气，不是表演")
+
+    # D1/D2：群里发图、发语音各有一个开关，**默认关**，显式写 1 才开。
+    os.environ["BOT_GROUP_IMAGES"] = "1"
+    try:
+        _sent.clear()
+        asyncio.run(mainmod._chat_reply(_g_ev))
+        check(any(s["type"] == "image" for s in _sent[-1][1]),
+              "BOT_GROUP_IMAGES=1 时群里允许发图")
+    finally:
+        os.environ.pop("BOT_GROUP_IMAGES", None)
+    _sent.clear()
+    asyncio.run(mainmod._chat_reply(_g_ev))
+    check(not any(s["type"] == "image" for s in _sent[-1][1]),
+          "开关清掉就回到只打字——开关不能有粘性")
 finally:
     (bot_chat.group_msgs_left, bot_chat._client, bot_onebot.send_segments, bot_chat.reply) = _gs_orig
     # 冒烟不许在真 Redis 上留下额度计数（上一轮 group-speaker 那节走过真 reply()，
@@ -2557,6 +2585,38 @@ check("AFTER" in _audit and "BEFORE" in _audit,
       "要能按时间切开（规矩是某天 12:11 加的，切不开就分不清越界是不是规矩之前的）")
 check("sys.exit(1 if bad else 0)" in _audit, "有越界要退出码 1，否则 cron 里等于没报警")
 check("trap 'rm -f \"$TMP\"' EXIT" in _audit, "临时文件要收干净（journal 是私事，别留在 /tmp）")
+
+# --- bot 优化批（A1/A2/A3/B1/B2/B3/C3/C4，2026-11-02）-------------------------------
+# 这一批的共同点：**每一条都是「坏了没人知道」**——延迟样本随容器重建丢、缩图没做、
+# 语音两条腿没进 /health、掉线期间的消息静默丢。所以断言既查代码也查「看得见的那一面」。
+_srv_src = (Path(__file__).resolve().parent.parent / "brain" / "server.mjs").read_text(encoding="utf-8")
+check("memory', 'timing.jsonl'" in _srv_src or "timing.jsonl" in _srv_src,
+      "A1：延迟要落到 memory/timing.jsonl（只写容器日志＝重启即清零，7 天样本白攒）")
+check("appendFileSync(TIMING_FILE" in _srv_src and "TIMING_FILE + '.1'" in _srv_src,
+      "A1：追加写、超 2MB 轮转（整份重写会在进程被杀时丢掉全部历史）")
+check("'/timing'" in _srv_src or '"/timing"' in _srv_src,
+      "D4：/timing 给面板按日按档的 token 数（费用不在这里算：大脑直连厂商，网关账本没有这一路）")
+_tsum = (Path(__file__).resolve().parent.parent / "scripts" / "timing-summary.sh").read_text(encoding="utf-8")
+check("timing.jsonl" in _tsum and "数据源" in _tsum,
+      "A2：汇总先读 jsonl、日志只兜底，而且要明说这一次读的是哪个源")
+check("--vf" in _srv_src and "scale='min(1024,iw)'" in _srv_src,
+      "B1：大图先缩到 1024 宽再进 inbox（原图 base64 上传，体积再 +33%）")
+check("execFileP" in _srv_src and "SHRINK_MIN_BYTES" in _srv_src,
+      "B1：走 ffmpeg 不起子进程池、小图（<400KB）不缩（缩一次比传一次慢）")
+_main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+check('"stt": _probe(_stt)' in _main_src and '"gsv": _probe(_gsv)' in _main_src,
+      "A3：/health 要有 stt 与 gsv——这两种坏法的表现是「她听不了/换了嗓子」，不报错")
+check("_warm_voice()" in _main_src and "gsv-warm" in _main_src,
+      "C4：启动时后台预热千夏（不预热＝第一条语音等 46 秒模型加载）")
+_wire_src = (Path(__file__).resolve().parent.parent / "brain" / "persona-wiring.mjs").read_text(encoding="utf-8")
+check("要用的时候再读" in _wire_src,
+      "B2：开场指令分「先读」与「要用的时候再读」（每多一个工具轮 ≈ +1 秒）")
+check("BOT_VOICE_MAX_CHARS:-25" in (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text(encoding="utf-8"),
+      "B3：语音字数上限默认 25（千夏 1.64 秒/字，50 字要 80 秒）")
+_hc_src = (Path(__file__).resolve().parent.parent / "scripts" / "healthcheck.sh").read_text(encoding="utf-8")
+check("我多半没收到" in _hc_src,
+      "C3：掉线恢复要说清「你刚才发的我多半没收到」（NapCat 不落地、QQ 也不重投）")
+print("ok  bot-opt      A1/A2/A3/B1/B2/B3/C3/C4")
 
 
 
