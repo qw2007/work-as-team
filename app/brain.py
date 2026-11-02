@@ -117,6 +117,24 @@ def aliases(timeout: float | None = None) -> dict:
     return {str(k): [str(x) for x in (v or []) if str(x).strip()] for k, v in rows.items()}
 
 
+def timing(days: int = 1, timeout: float | None = None) -> dict:
+    """今天的延迟与 token 汇总（`GET /timing?days=1`）。读不到返回 {}。
+
+    数据由 brain 落盘（`brain/memory/timing.jsonl`）——容器日志活不过一次重启，
+    而「今天花了多少、每条多慢」要跨重启看。费用不在这里算：大脑直连厂商，
+    网关账本里没有这一路，硬编码单价等于把模型名搬进代码。
+    """
+    base = url()
+    if not base:
+        return {}
+    try:
+        with urllib.request.urlopen(base + f"/timing?days={int(days)}", timeout=timeout or 5) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001 —— 面板少一块数不是故障
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def promises(due: bool = True, timeout: float | None = None) -> list[dict]:
     """到点的承诺/追问（`GET /promises?due=1`）。读不到返回 []。
 

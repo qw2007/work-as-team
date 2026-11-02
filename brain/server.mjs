@@ -12,12 +12,15 @@
 // 不把 sessionId 回给调用方（会话编号是内部状态，泄漏出去没好处）。
 
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, statSync, appendFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileP = promisify(execFile);
 // 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
 import { expected, promptLine, required } from './persona-wiring.mjs';
 // 承诺账本（欠了谁一句话、什么时候该兑现）。写入判断归插件，到点开口归 app，这里只是账本。
@@ -472,7 +475,86 @@ async function ask(chat, text, from = '') {
   console.error(
     `[timing] ${chat} spawn=${t.spawn}ms boot=${t.boot}ms first=${t.first}ms total=${t.total}ms rounds=${t.rounds} chars=${text.length} imgs=${imgs} tools=${toolNames.join(',') || '-'}`
   );
+  // 同时落一行 JSONL（A1）：容器日志活不过一次 `up -d`，而 G4 判据要攒一周的分布。
+  // 运行时数据，不入库（.gitignore），靠记忆快照恢复到新机器。
+  recordTiming({
+    ts: Date.now(),
+    chat,
+    kind: chat.startsWith('group:') ? 'group' : chat.startsWith('proactive:') ? 'proactive' : 'private',
+    spawn: t.spawn || 0,
+    boot: t.boot || 0,
+    first: t.first || 0,
+    total: t.total || 0,
+    rounds: t.rounds || 0,
+    chars: text.length,
+    imgs,
+    tools: toolNames,
+    in: res.usage?.inputTokens || 0,
+    out: res.usage?.outputTokens || 0,
+    cache: res.usage?.cacheReadTokens || 0,
+  });
   return res;
+}
+
+// 延迟记录的落盘口。超过 2 MB 就滚一份（一天的量约 60 KB，滚一次是「很久没看」的信号）。
+const TIMING_FILE = path.join(ROOT, 'memory', 'timing.jsonl');
+function recordTiming(row) {
+  try {
+    if (existsSync(TIMING_FILE) && statSync(TIMING_FILE).size > 2 * 1024 * 1024) {
+      renameSync(TIMING_FILE, TIMING_FILE + '.1');
+    }
+    appendFileSync(TIMING_FILE, JSON.stringify(row) + '\n');
+  } catch (err) {
+    // 记不下来只影响观察，不该让这一轮回复失败。
+    console.error('[timing] 落盘失败（这一轮照常回）：', err.message);
+  }
+}
+
+// 今天（CST）到最近 N 天的汇总。分区只按「谁在说话」分：私聊 / 群聊 / 主动开口。
+// 费用不在这里算——大脑直连厂商，网关账本里没有这一路；硬编码单价在这里等于
+// 把模型名和价格搬进代码（规格只允许它们待在 config/）。
+function timingStats(days) {
+  const since = cstDayStart(Date.now()) - (days - 1) * 86400000;
+  const by = {};
+  let rows = 0;
+  try {
+    for (const line of readFileSync(TIMING_FILE, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue; // 半行（写的时候被杀）跳过就行
+      }
+      if (!row || !(row.ts >= since)) continue;
+      rows += 1;
+      const k = row.kind || 'private';
+      const b = (by[k] = by[k] || { n: 0, in: 0, out: 0, cache: 0, totals: [] });
+      b.n += 1;
+      b.in += row.in || 0;
+      b.out += row.out || 0;
+      b.cache += row.cache || 0;
+      if (row.total) b.totals.push(row.total);
+    }
+  } catch {
+    return { ok: false, detail: '还没有延迟记录（timing.jsonl 不存在）', n: 0, by_kind: {} };
+  }
+  const out = {};
+  for (const [k, b] of Object.entries(by)) {
+    out[k] = { n: b.n, in: b.in, out: b.out, cache: b.cache, p50_ms: pctOf(b.totals, 50), p95_ms: pctOf(b.totals, 95) };
+  }
+  return { ok: true, days, n: rows, by_kind: out };
+}
+
+function cstDayStart(ts) {
+  return ts - ((ts + 8 * 3600000) % 86400000);
+}
+
+function pctOf(values, p) {
+  if (!values.length) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const idx = Math.min(s.length - 1, Math.max(0, Math.round((p / 100) * s.length + 0.5) - 1));
+  return s[idx];
 }
 
 // 每天一次的记忆整理：读流水，把值得留下的追加进 facts/people，更新 state。
@@ -610,7 +692,32 @@ async function saveImage(payload) {
   const name = `${stamp}-${randomBytes(4).toString('hex')}.${ext}`;
   const target = path.join(INBOX, name);
   await writeFile(target, data);
-  return { path: target, bytes: data.length };
+  // B1：大图先缩小再交给模型。原图照留（她自己 `read_file` 要原始像素还得有），
+  // 但喂给模型的那条路径换成缩好的——一张 8 MB 的截图在模型眼里就是几千个 token。
+  const small = await shrinkImage(target, ext, data.length);
+  return { path: small.path, bytes: small.bytes, shrunk: small.shrunk, original: target };
+}
+
+// 图片缩到最长边 1024、JPEG q4（≈ q80）。为什么用 ffmpeg 而不是引一个图像库：
+// brain 镜像里本来就有 ffmpeg（动图抽帧要用），app 镜像里没有 PIL，为这十行加依赖不值。
+// 动图（gif）跳过：缩完只剩一帧，等于把动图变成静图。
+const IMAGE_MAX_SIDE = 1024;
+const SHRINK_MIN_BYTES = 400 * 1024;
+async function shrinkImage(file, ext, bytes) {
+  if (ext === 'gif' || bytes < SHRINK_MIN_BYTES) return { path: file, bytes, shrunk: false };
+  const out = file.replace(/\.[^.]+$/, '') + '-small.jpg';
+  try {
+    await execFileP('ffmpeg', [
+      '-y', '-loglevel', 'error', '-i', file,
+      '-vf', `scale='min(${IMAGE_MAX_SIDE},iw)':-2`, '-q:v', '4', out,
+    ], { timeout: 15000 });
+    const small = statSync(out).size;
+    if (small > 0 && small < bytes) return { path: out, bytes: small, shrunk: true };
+    return { path: file, bytes, shrunk: false };
+  } catch (err) {
+    console.error('[image] 缩图没成功，照原图用：', err.message);
+    return { path: file, bytes, shrunk: false };
+  }
 }
 
 async function saveFile(payload) {
@@ -698,6 +805,12 @@ const server = createServer(async (req, res) => {
       // people/ 还没建就是「一份档案都没有」，不是错误
     }
     return send(200, { ok: missing.length === 0, missing, expected_missing: expectedMissing, people });
+  }
+  // GET /timing —— 今天（北京时间）按来源汇总的延迟与 token（给面板的「今天花了多少」）。
+  // 数据源是 `memory/timing.jsonl`：容器日志活不过一次重启，攒不出判据。
+  if (req.method === 'GET' && req.url.startsWith('/timing')) {
+    const days = Number(new URL(req.url, 'http://x').searchParams.get('days') || 1) || 1;
+    return send(200, timingStats(days));
   }
   // GET /persona —— 人格包的生效数值里，app 用得到的那几项。
   // 主动开口的「一天几条、哪几个小时不说」写在 persona/pack.json（换人格就换频率与作息），
@@ -855,7 +968,7 @@ const server = createServer(async (req, res) => {
     }
     try {
       const saved = await saveImage(payload);
-      return send(200, { ok: true, path: saved.path, bytes: saved.bytes });
+      return send(200, { ok: true, path: saved.path, bytes: saved.bytes, shrunk: saved.shrunk, original: saved.original });
     } catch (exc) {
       return send(400, { ok: false, detail: String(exc.message || exc).slice(0, 200) });
     }

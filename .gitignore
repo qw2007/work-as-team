@@ -66,6 +66,11 @@ brain/memory/people/
 # 承诺账本：她欠了谁一句话，运行时数据；靠记忆快照恢复（scripts/pull-brain-memory.sh）
 brain/memory/promises.jsonl
 brain/memory/promises.jsonl.tmp
+# 延迟埋点（A1，2026-11-02）：一行一轮。为什么必须落盘——埋点只在容器日志里时，
+# 主机一重启、容器一重建，7 天样本全没了（真机上就是这么丢掉 G4 判据的）。
+# 但它仍然是运行记录不是配置：进快照、不入库。
+brain/memory/timing.jsonl
+brain/memory/timing.jsonl.1
 # brain/persona/appraisal.md 已入库（2026-10-31）：裁判规则是人格包的契约，不是她学到的东西。
 # 她学到的那部分在 memory/ 下（案例走 memory/appraisal.learned.md），不入库。
 # 别再把它加回忽略列表 —— 不入库就没有版本历史，也没有 git 回滚。

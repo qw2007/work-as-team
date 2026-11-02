@@ -36,6 +36,31 @@ def ready() -> bool:
     return bool(url())
 
 
+def probe(timeout: float = 5.0) -> dict:
+    """合成服务在不在（`GET /health`）。没配 URL 就是不查，算 ok。
+
+    为什么值得单列一条健康检查：音色坏了的**表现是「她变成微软音色」**，不报错、不掉话，
+    没有任何一处会红。合成服务 CPU 吃满、token 不匹配、宿主 /root/gsv 被挪走，全都长这样。
+    """
+    base = url()
+    if not base:
+        return {"ok": True, "detail": "没配 GSV_URL（用微软音色）"}
+    req = urllib.request.Request(base + "/health", headers=_auth())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        hint = "（GSV_TOKEN 与合成服务不一致）" if exc.code == 403 else ""
+        return {"ok": False, "detail": f"合成服务拒了：HTTP {exc.code}{hint}"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": (
+            f"连不上合成服务（{type(exc).__name__}: {str(exc)[:80]}）：语音会退回微软音色。"
+            "查 `docker compose --profile bot logs gsv` 与宿主 /root/gsv")}
+    if not data.get("ok"):
+        return {"ok": False, "detail": f"合成服务自报不正常：{str(data)[:120]}"}
+    return {"ok": True, "detail": "在，模型%s" % ("已加载" if data.get("loaded") else "未加载（第一条要等加载）")}
+
+
 def timeout() -> float:
     try:
         return max(5.0, float(os.environ.get("GSV_TIMEOUT") or DEFAULT_TIMEOUT))

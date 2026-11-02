@@ -134,7 +134,7 @@ else
         case "$count" in ''|*[!0-9]*) count=0 ;; esac
         [ "$since" -gt "$now" ] && since=$now
         down_m=$(( (now - since) / 60 ))
-        msg="NapCat 掉线恢复了：$(date -d "@$since" '+%m-%d %H:%M') → $(date -d "@$now" '+%H:%M')，约 ${down_m} 分钟、${count} 次检查失败。掉线期间那几条告警只在面板与 logs/healthcheck.log——QQ 掉的就是它，所以现在才送到。"
+        msg="NapCat 掉线恢复了：$(date -d "@$since" '+%m-%d %H:%M') → $(date -d "@$now" '+%H:%M')，约 ${down_m} 分钟、${count} 次检查失败。刚才掉线期间你发的消息我多半没收到（NapCat 不落地、QQ 那边也不重投），要紧的话再说一遍；掉线那几条告警只在面板与 logs/healthcheck.log 里——QQ 掉的就是它，所以现在才送到。"
         echo "$(date -Is) RECOVERED $msg" >>"$LOG"
         # 静默 1 分钟即可：恢复只该说一次，但下一次真掉线必须还能再说。
         notify_alert info "$msg" health/napcat-recovered 1

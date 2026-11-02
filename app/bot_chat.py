@@ -36,6 +36,7 @@ log = logging.getLogger("uvicorn.error")
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
 HISTORY_TURNS = 8                  # 留几轮（一问一答算两轮）
+GROUP_TURNS = 5                    # 群聊只留 5 轮：人多嘴杂，8 轮容易把别人说的话串进来
 HISTORY_TTL = 30 * 60              # 闲置半小时就忘
 SPLIT_CHARS = 900                  # QQ 单条别太长；实测超长 NapCat 会拒
 SPLIT_MAX = 3                      # 再长就截断，别刷屏
@@ -118,10 +119,23 @@ def remember(chat: str, role: str, text: str) -> None:
         return
     try:
         client.lpush(_hist_key(chat), json.dumps({"role": role, "text": text[:2000]}, ensure_ascii=False))
-        client.ltrim(_hist_key(chat), 0, HISTORY_TURNS - 1)
+        client.ltrim(_hist_key(chat), 0, _turns(chat) - 1)
         client.expire(_hist_key(chat), HISTORY_TTL)
     except Exception:  # noqa: BLE001
         pass  # 记不住不影响这一轮
+
+
+def _turns(chat: str) -> int:
+    """这个会话留几轮。群聊短一些（`BOT_GROUP_TURNS` 可调），私聊用 HISTORY_TURNS。
+
+    只在退回老路（app 内单轮接口）时用得到：走大脑的时候上下文在 DSH 的会话里。
+    """
+    if not chat.startswith("group:"):
+        return HISTORY_TURNS
+    try:
+        return max(2, int(os.environ.get("BOT_GROUP_TURNS") or GROUP_TURNS))
+    except ValueError:
+        return GROUP_TURNS
 
 
 def history(chat: str) -> list[dict]:
@@ -130,7 +144,7 @@ def history(chat: str) -> list[dict]:
     if client is None:
         return []
     try:
-        raw = client.lrange(_hist_key(chat), 0, HISTORY_TURNS - 1)
+        raw = client.lrange(_hist_key(chat), 0, _turns(chat) - 1)
     except Exception:  # noqa: BLE001
         return []
     rows = []
