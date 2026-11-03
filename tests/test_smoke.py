@@ -4096,8 +4096,46 @@ if _hc.exists():
 else:
     print("skip napcat    当前环境没有仓库里的 scripts/（app 镜像不带它）")
 print()
-if failures:
-    print(f"FAIL  {len(failures)} of {checks} checks failed:")
+# ---- 系统内容只在活跃态（2026-11-03）：解锁十分钟；不解锁不带路径、也不许谈 ----
+# 为什么断言这几处：这条设计的硬边界只有「开场指令里列不列文件路径」，
+# 其余（read/grep/docs/bash）都只是纪律。所以路径过滤的四处必须一起对：
+# 表里有 systemOnly、promptLine 真按它过滤、server.mjs 真把 unlocked 传下去、
+# 没解锁那句「不要说」真的在。任何一处漏掉都会让「没解锁也能查到」静默成立。
+_pw = Path(__file__).resolve().parents[1] / "brain" / "persona-wiring.mjs"
+if _pw.exists():
+    _w = _pw.read_text(encoding="utf-8")
+    check("systemOnly" in _w, "wiring 表要给系统内容标 systemOnly（state.md、facts.system.md）")
+    check("memory/facts.system.md" in _w,
+          "系统事实要单独一份文件——facts.md 的内容由插件注入，留在那里就藏不住")
+    check("f.systemOnly && !opts.unlocked" in _w,
+          "promptLine 要在未解锁时跳过 systemOnly 的条目（否则只是写了标志没用上）")
+    check("unlocked" in _w, "promptLine 的签名要收 unlocked")
+    _srv = (Path(__file__).resolve().parents[1] / "brain" / "server.mjs").read_text(encoding="utf-8")
+    check("promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked })" in _srv,
+          "ask() 要把 unlocked 交给 promptLine，别只传 group")
+    check("payload.unlocked === true" in _srv,
+          "/ask 只认真正的布尔或 \"true\"——别让字符串 \"false\" 把活跃态打开")
+    check("这个要口令解锁我才说" in _srv,
+          "没解锁要明说「不要说系统细节」，否则她会去翻 /docs（那是软边界，但至少要拦一句）")
+    _bc = (Path(__file__).resolve().parents[1] / "app" / "bot_chat.py").read_text(encoding="utf-8")
+    check("unlocked=bool(gate(chat))" in _bc,
+          "reply() 要按会话的 gate 决定 unlocked——那是「活跃态」的唯一来源")
+    check("DEFAULT_UNLOCK_MINUTES = 10" in _bc, "活跃态窗口默认 10 分钟")
+    print("ok  system     系统内容只在活跃态：路径过滤 + /ask 传 unlocked + 未解锁不许谈")
+    print()
+
+# ---- 任务推送默认关（2026-11-03）：任务号/状态/花费是系统信息，不主动说 ------------
+_pa = Path(__file__).resolve().parents[1] / "app" / "proactive.py"
+if _pa.exists():
+    _p = _pa.read_text(encoding="utf-8")
+    check("def tasks_enabled()" in _p, "任务推送要有独立开关（BOT_PROACTIVE_TASKS），别和每日条数混用")
+    check('"1", "true", "yes", "on"' in _p, "开关只认显式开启；留空=关是默认")
+    check("if tasks_enabled():" in _p, "tick() 的任务那一档要真的被开关包住")
+    check("else:" in _p and "_mark(SEEN_TASK_KEY" in _p,
+          "关着也要推进水位——不然重新打开会把积压的一串全补发")
+    print("ok  proactive  任务落地默认不推：开关显式开、关着照样推进水位")
+    print()
+
     for f in failures:
         print(f"  - {f}")
     sys.exit(1)

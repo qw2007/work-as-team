@@ -64,7 +64,9 @@ POKE_PROMPT = (
 # 一级口令**不进源码**：仓库要推两个远端，写进源码等于写进 Git 历史，而改 `.env` 与改一行
 # 源码在运维上是一回事（都要重新部署），所以放 `.env` 严格比放源码好。
 DEFAULT_TRIGGERS = ("执行",)
-DEFAULT_UNLOCK_MINUTES = 30
+# 2026-11-03 从 30 缩到 10：这个窗口现在**同时**是「能发命令」和「能谈系统/项目」的活跃态。
+# 用户定的规矩是系统内容只在活跃态里可谈，所以窗口越短越稳；代价是发命令要更勤地重新发口令。
+DEFAULT_UNLOCK_MINUTES = 10
 TRIGGERS_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-triggers.json"
 
 # 会改状态的命令：这些才需要防连发。读命令（/status、/tasks、/task、/schedules）不拦。
@@ -724,7 +726,7 @@ def reply(ev: dict) -> str:
         if brain_msgs_left() <= 0:
             return "今天跟我聊得够多了（BOT_BRAIN_DAILY_MSGS），明天再接着聊。要查系统照旧发 /help。"
         try:
-            out = brain.ask(chat, text, from_qq=from_qq)
+            out = brain.ask(chat, text, from_qq=from_qq, unlocked=bool(gate(chat)))
         except Exception as exc:  # noqa: BLE001 —— 大脑挂了也别让聊天整个消失
             log.warning("大脑没答上来，退回 app 内单轮：%s: %s", type(exc).__name__, exc)
         else:

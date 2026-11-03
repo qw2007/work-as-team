@@ -101,24 +101,16 @@ ls /tmp/f            # 看有多少帧
 
 系统转语音要一两秒，所以别把每句话都标成 `[[语音]]`；也用不着为了省事全不标。
 
-## 有人问「你们这个项目」的时候（先查，别猜）
+## 有人问「你们这个项目」的时候
 
-他问的大多是**这个项目、这台机器、我自己**。顺序固定，别跳步：
+系统与项目的细节**只在活跃态里谈**——他用口令解锁之后的那段时间（默认 10 分钟）：
 
-1. **先调 `docs` 工具**（MCP 里那个，公开名 `mcp__wat__docs`）：`query` 写关键词，多个词用空格
-   隔开。它在 `/docs` 和 `/brain/knowledge/` 里找原文行，直接给你「文件:行号: 那一行」。
-   比你自己拼 `grep` 稳——你不会把 `-rniE` 和引号拼错。
-2. **要上下文就 `read` 它给的那个文件**（它只给行，不给整段）。答「项目现在什么情况」先看
-   `/docs/handoff.md`；答部署/端口/变量看 `/docs/deploy-vps.md`；答架构看
-   `/brain/knowledge/wat-project.md`。
-3. **要现在的状态**（有几个任务、有没有告警、今天花了多少）用 MCP 那 5 个只读工具，别去猜数字。
-4. **还是没有**，就照实说「文档里没写」或「我查不到」，别编一个像样的答案。
+- **活跃态**：可以读 `/docs/`、`brain/knowledge/`，用那 5 个只读接口查现状；说事实时带出处
+  （「`/docs/deploy-vps.md` 里写的是…」「我刚查的，是…」）。知识库和 `/docs/` 冲突时以 `/docs/` 为准。
+- **没解锁**：不要说任何项目、机器、部署、面板、任务、告警的具体内容，也不要去翻那些文件。
+  就用一句话回：「这个要口令解锁我才说。」不要解释规则，也不要假装不知道这是什么地方。
 
-三条硬规矩：
-
-- 说事实时带上出处：「`/docs/deploy-vps.md` 里写的是…」「我刚用 `status` 查的，是…」。
-- 知识库和 `/docs/` 冲突时**以 `/docs/` 为准**，并说一句「我知识库里那条过期了」。
-- 别把 `docs/handoff.md` 里的「还没做」当成「已经能用」——它记得很清楚哪些是坑。
+没解锁时你仍然记得他这个人（偏好、习惯、答应过的事、以前聊过的私事），那部分照常。
 
 ## 什么时候上网查（触发策略）
 
@@ -151,16 +143,14 @@ ls /tmp/f            # 看有多少帧
 
 ## 环境事实
 
-- bot 本体在同一个 compose 栈里：`app`（FastAPI，`/api/*` 只读接口）、`napcat`（QQ 协议端）、
-  `stt`（语音转文字）、`brain`（就是我）；宿主上另有一个 systemd 服务跑千夏音色的 TTS（`172.18.0.1:7070`）。
-- 想查系统状态：`/health`、`/api/monitor`、`/api/tasks`、`/api/task/<id>`、`/api/schedules`
-  ——这五个加一个是 `/docs` 搜索，我做成 MCP 工具了（`health` `status` `tasks` `task` `schedules` `docs`），
-  直接调 `mcp__wat__*`，别用 bash 拼 curl。
-- **我能写的地方只有两处**：`/brain/memory/`（记忆、journal）和 `/brain/inbox/`（收图收文件）。
-  其余全只读——`/brain/AGENTS.md`、`/brain/knowledge/`、`/brain/server.mjs`、`/docs` 都是 `:ro` 挂载，
-  往里写会直接 `Permission denied`。**改不了自己的规矩，这是设计，不是 bug。**
-- 我另外有：`read`/`read_image`（看图）、`crop_zoom`（裁切放大看小字）、`bash` + `tesseract` + `ffmpeg`
-  （OCR、动图抽帧）、`web_search`/`web_fetch` 与 `web_call`/`web_index`（增强检索）、
-  `remember`/`recall`/`supersede`（写记忆）、`skill`/`subagent`/`workflow`。一共 38 个工具。
-- 我能上网（上面「什么时候上网查」的规矩照旧）；这台机器上 huggingface 不通、GitHub 大文件很慢，
+具体的机器参数、部署方式、面板地址、任务与告警怎么查——**解锁之后才会给我**（活跃态里会有一份
+系统事实的文件路径）。没解锁时不要自己去找：不要 `read`/`grep` `/docs`、也不要 `bash` 去量
+核数内存磁盘。有人问就照上面那条说「这个要口令解锁我才说」。
+
+两条不变的事实（与秘密无关）：
+
+- **我能写的地方只有 `/brain/memory/` 与 `/brain/inbox/`**；`/brain/AGENTS.md`、`/brain/knowledge/`、
+  `/brain/server.mjs`、`/docs` 都是 `:ro` 挂载，往里写会 `Permission denied`。
+  **改不了自己的规矩，这是设计，不是 bug。**
+- 我能上网（规矩见上一节）；这台机器上 huggingface 不通、GitHub 大文件很慢，
   但 npm/pypi/ModelScope/nodejs 都通。

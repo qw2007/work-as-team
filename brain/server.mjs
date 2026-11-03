@@ -396,7 +396,7 @@ async function settleFeel(chat, notes) {
 // 它只影响「读谁的档案」这一件事，会话仍然是 chat 那一条。
 const FROM_RE = /^\d{5,12}$/;
 
-async function ask(chat, text, from = '') {
+async function ask(chat, text, from = '', unlocked = false) {
   const who = FROM_RE.test(String(from || '')) ? String(from) : personOf(chat);
   const isGroup = String(chat || '').startsWith('group:');
   // facts 分级（2026-10-31）：开场指令里已经没有 facts.md 了，但 persona/memory.md 第 8 行
@@ -411,10 +411,18 @@ async function ask(chat, text, from = '') {
       'memory/state.md 里是项目进度与没做完的事，同样是私事：群里不要读它，也不要说项目做到哪一步。' +
       '有人问这些，就说你这边查不到。\n'
     : '';
+  // 系统内容（state.md / facts.system.md）只在活跃态——口令解锁后——才列进开场指令。
+  // 没解锁再补一句「不要谈」，否则她会用 bash/read 去翻 /docs 与 knowledge/（仍然绕得过，
+  // 见 docs/plan-system-hidden.md 的诚实边界；这一条挡的是「顺口就说」，不是信息隔离）。
+  const systemNote = unlocked
+    ? ''
+    : '系统与项目的细节（机器、部署、面板、任务、告警）这一轮没解锁：不要说，也不要去翻 /docs 或 knowledge。' +
+      '有人问就说「这个要口令解锁我才说」。\n';
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
-    promptLine(`memory/people/${who}.md`, { group: isGroup }) + '\n' +
+    promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked }) + '\n' +
     factsNote +
+    systemNote +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
@@ -1098,6 +1106,9 @@ const server = createServer(async (req, res) => {
   const rawFrom = String(payload.from || '').trim();
   const from = FROM_RE.test(rawFrom) ? rawFrom : '';
   if (from !== rawFrom) console.error(`[ask] ${chat} 的 from 不是 QQ 号，忽略：${JSON.stringify(rawFrom.slice(0, 20))}`);
+  // 活跃态：app 那边把「这个会话有没有被口令解锁」传下来（Redis 里的 gate，10 分钟过期）。
+  // 只认真正的布尔与 "1"/"true"，别让字符串 "false" 把它打开。
+  const unlocked = payload.unlocked === true || payload.unlocked === 1 || payload.unlocked === 'true';
   if (!chat) return send(400, { ok: false, detail: 'chat 必填' });
   if (!text) return send(400, { ok: false, detail: 'text 必填' });
   if (text.length > MAX_TEXT) return send(400, { ok: false, detail: '太长' });
@@ -1106,7 +1117,7 @@ const server = createServer(async (req, res) => {
   const job = prev.then(async () => {
     const t0 = Date.now();
     try {
-      const out = await ask(chat, text, from);
+      const out = await ask(chat, text, from, unlocked);
       return {
         ok: true,
         reply: out.reply,
