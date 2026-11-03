@@ -273,7 +273,10 @@ services:
       # M3.11 两级口令：一级口令只在 `.env`，二级口令在 config/bot-triggers.json。
       # 这个文件不用 env_file 兜底，少一行容器里就读不到。
       BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
-      BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-30}
+      # 2026-11-03 从 30 缩到 10：这个窗口现在同时是「能发命令」和「能谈系统/项目」的活跃态。
+      # 系统事实（memory/facts.system.md）与项目状态（memory/state.md）只在这段时间里
+      # 进开场指令；过期后她连路径都没有（Redis 里的 gate，重启即回锁）。
+      BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-10}
       # M3.12 妲霏雨 的大脑：留空 = 走老路（app 内单轮聊天）；填 `http://brain:8080`
       # = 私聊转给 DSH，记忆在仓库的 brain/memory/。灰色期间两边都在，出问题就把
       # 这一行清空再 up -d app（见 docs/target-bot-brain.md 的降级路径）。
@@ -283,6 +286,9 @@ services:
       # 人格包 persona/pack.json 里的 proactive.perDay 永远轮不到（改动顺序见
       # docs/bot-persona-memory-design.md §11.13）。这里显式设了才以 env 为准（0 = 紧急刹车）。
       BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-}
+      # 「任务跑完了」要不要主动推（2026-11-03 用户定的默认关）：任务号/状态/花费都是系统信息，
+      # 她不该主动冒出来说。想看就 /status、/tasks 或面板。留空=关，只有显式写 1 才开。
+      BOT_PROACTIVE_TASKS: ${BOT_PROACTIVE_TASKS:-}
       # M3.18 被戳：每一下都问大脑（自己说一句）；一串里超过 BOT_POKE_MAX 下就回「不理你了」
       # 并静默，BOT_POKE_WINDOW_SECONDS 后自动解除（也是「连续」的判定窗口）；正常聊过一句就全部清零。
       BOT_POKE_MAX: ${BOT_POKE_MAX:-5}

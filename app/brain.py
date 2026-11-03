@@ -34,12 +34,15 @@ def timeout() -> float:
         return DEFAULT_TIMEOUT
 
 
-def ask(chat: str, text: str, from_qq: str = "") -> dict:
+def ask(chat: str, text: str, from_qq: str = "", unlocked: bool = False) -> dict:
     """把一句话交给大脑，返回 {"reply", "ms", "usage"}。失败抛 RuntimeError。
 
     `from_qq`：群里这条消息是谁说的（QQ 号）。`chat` 仍是会话编号（一个群一段历史），
-    发言人只走 `from`——混成一个会让群聊变成「一个人一段历史」。私聊与主动开口传空，
-    不传时 body 与改造前逐字节相同。
+    发言人只走 `from`——混成一个会让群聊变成「一个人一段历史」。私聊与主动开口传空。
+
+    `unlocked`：这个会话现在是不是「活跃态」（被口令解锁、默认 10 分钟）。
+    它决定开场指令里要不要列系统事实与项目状态——`False` 时大脑那边还会补一句
+    「不要说系统细节」。不传时 body 与改造前逐字节相同（老调用方不受影响）。
     """
     base = url()
     if not base:
@@ -47,6 +50,8 @@ def ask(chat: str, text: str, from_qq: str = "") -> dict:
     payload = {"chat": str(chat), "text": text}
     if from_qq:
         payload["from"] = str(from_qq)
+    if unlocked:
+        payload["unlocked"] = True
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         base + "/ask",

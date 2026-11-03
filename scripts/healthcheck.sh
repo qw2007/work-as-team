@@ -69,13 +69,17 @@ status=$(printf '%s' "$body" | python3 -c \
     'import json,sys; print(json.load(sys.stdin).get("status") or "")' 2>/dev/null)
 
 if [ -n "$degraded" ]; then
-    msg="DEGRADED ${degraded_why:-$degraded}"
+    # 2026-11-03：(a) 脱敏。组件 detail 会带隧道命令、机器参数这类系统信息，而「系统相关内容」
+    # 已被要求不主动推送。所以发出去的正文只说「哪个组件不通、共几个、去面板看」；
+    # 完整原因仍写进日志与 /health（面板照旧一眼可读，排查能力没丢）。
+    count=$(printf '%s' "$degraded" | awk -F'; ' '{print NF}')
+    msg="有个组件不通：${degraded}（${count} 个）。详情看面板 https://panel.example.com/health"
     # NapCat 掉线时，这条告警的 QQ 渠道必然是 failed——掉的就是它。
     # 写明「这条只在面板和日志里」，比发一条看起来正常、实际没人收到的通知诚实。
     case "$degraded" in
         *napcat*) msg="$msg（QQ 掉的就是它：这条只在面板与 logs/healthcheck.log 里）" ;;
     esac
-    echo "$(date -Is) $msg" >>"$LOG"
+    echo "$(date -Is) DEGRADED ${degraded_why:-$degraded}" >>"$LOG"
     notify_alert warn "$msg"
     rc=1
 elif [ "$status" != "ok" ]; then

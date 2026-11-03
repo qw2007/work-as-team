@@ -31,7 +31,28 @@ export const FILES = [
   // state.md 也是私事（项目做到哪、什么没做完）。2026-10-31 定了群里不注入它：
   // 群聊开场指令里那份「先读 …」不含 state.md，并且 factsNote 里明说不许读它、不许说进度。
   // required 保留——文件没了私聊也要报红。
-  { rel: 'memory/state.md', level: 'required', inPrompt: true, groupHidden: true, when: '想知道自己在做什么的时候', gloss: '' },
+  // 2026-11-03 起再加 `systemOnly`：这一份是**系统内容**（项目做到哪、什么没做完），
+  // 只有本会话被口令解锁（活跃态，默认 10 分钟）时才进开场指令。没解锁连路径都看不到。
+  {
+    rel: 'memory/state.md',
+    level: 'required',
+    inPrompt: true,
+    groupHidden: true,
+    systemOnly: true,
+    when: '想知道自己在做什么的时候',
+    gloss: '',
+  },
+  // 系统事实从 facts.md 搬出来（2026-11-03）：facts.md 的**内容**由插件注入（私聊每次都注入），
+  // 所以系统行留在那里等于「藏不住」——只能把它们挪进这份插件不读的文件，
+  // 再由我们按解锁状态决定要不要列路径。
+  {
+    rel: 'memory/facts.system.md',
+    level: 'expected',
+    inPrompt: true,
+    systemOnly: true,
+    when: '只有在解锁后要谈系统/项目的时候',
+    gloss: '系统事实：机器、部署、面板、任务怎么查',
+  },
   // facts **故意不进开场指令**（2026-10-31，插件侧 facts 分级）：facts 由插件按场景注入
   // （私聊 facts.md / 群聊 facts.public.md，预算 500 字符）。再让她自己 read 一遍，
   // 是同一份信息读两次，**而且第二次绕过分级**——群里那一读就是泄露。
@@ -58,10 +79,13 @@ export const expected = () => pick('expected');
  * 理由不是省字数，是省**轮次**：实测一轮开场会把 voice/state/facts/people 全读一遍，
  * 每多一个工具轮 ≈ +1 秒；而 state.md 在「今天她只是聊两句」的那些轮里根本没被用到。
  * @param {string} peopleRel 这一轮的人物档案相对路径（memory/people/<qq>.md）
- * @param {{group?: boolean}} [opts] 群聊时跳过 `groupHidden` 的条目（现在只有 memory/state.md）
+ * @param {{group?: boolean, unlocked?: boolean}} [opts] 群聊跳过 `groupHidden`；
+ *   未解锁（`unlocked` 不为真）跳过 `systemOnly`——这是「系统内容只在活跃态可谈」的落点。
  */
 export const promptLine = (peopleRel, opts = {}) => {
-  const shown = FILES.filter((f) => f.inPrompt && !(opts.group && f.groupHidden));
+  const shown = FILES.filter(
+    (f) => f.inPrompt && !(opts.group && f.groupHidden) && !(f.systemOnly && !opts.unlocked),
+  );
   const always = shown.filter((f) => !f.when);
   const later = shown.filter((f) => f.when);
   const fmt = (f, extra) => {

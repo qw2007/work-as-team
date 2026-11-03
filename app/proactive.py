@@ -332,6 +332,17 @@ def _last(key: str) -> int:
         return -1
 
 
+def tasks_enabled() -> bool:
+    """「任务跑完了」要不要主动说。**默认关**（2026-11-03 用户定的）。
+
+    理由：任务号/状态/花了多少钱都是系统信息，而她被要求「不主动推系统相关的」。
+    想看就 `/status`、`/tasks` 或面板。留空 / 0 / false / off 都算关，只有显式写开才算开——
+    与 `_on()`（main.py）同一个方向：能力由人打开，不由「配了别的变量」顺带打开。
+    """
+    raw = (os.environ.get("BOT_PROACTIVE_TASKS") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def tick() -> dict:
     """扫一遍最近的任务，把「刚落地的、还没说过的」说出去。监控线程每轮调一次。"""
     try:
@@ -352,12 +363,19 @@ def tick() -> dict:
     )
     spoken = 0
     detail = ""
-    for task in fresh:
-        got = announce("跑完" if task.get("status") == "done" else "失败", task)
-        _mark(SEEN_TASK_KEY, int(task["id"]))
-        detail = got.get("detail", "")
-        if got.get("sent"):
-            spoken += 1
+    if tasks_enabled():
+        for task in fresh:
+            got = announce("跑完" if task.get("status") == "done" else "失败", task)
+            _mark(SEEN_TASK_KEY, int(task["id"]))
+            detail = got.get("detail", "")
+            if got.get("sent"):
+                spoken += 1
+    elif fresh:
+        # 关着的时候**也要推进水位**：否则哪天打开，会把关闭期间积压的一串任务
+        # 一口气全补发出来——那正是「她突然刷屏」的经典成因。
+        for task in fresh:
+            _mark(SEEN_TASK_KEY, int(task["id"]))
+        detail = f"任务推送关着（BOT_PROACTIVE_TASKS），只推进水位到 #{fresh[-1].get('id')}"
 
     # 第二档来源：到点的承诺与追问。共用同一套闸（条数/免打扰/静音），不另开限流。
     due_rows = brain.promises()
@@ -387,6 +405,7 @@ __all__ = [
     "muted",
     "quiet",
     "said_today",
+    "tasks_enabled",
     "set_muted",
     "speak_promise",
     "tick",
