@@ -2066,10 +2066,10 @@ _brain_ev = {"kind": "private", "qq": "900000001", "group": "", "text": "你在�
 _orig_brain_ask = bot_chat.brain.ask
 _orig_agent_ask = bot_chat.agent.ask
 try:
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "在。", "ms": 4000, "usage": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "在。", "ms": 4000, "usage": {}}
     check(bot_chat.reply(_brain_ev) == "在。", "接了大脑就用它回，不再调 app 内那个单轮接口")
 
-    def _boom(chat, text, from_qq=""):
+    def _boom(chat, text, from_qq="", unlocked=False):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
@@ -2167,8 +2167,10 @@ if bot_chat._client() is not None:
                "updated_at": "2026-10-27T12:00:00"}]
     _orig_recent, _orig_announce = proactive.db.recent_tasks, proactive.announce
     _orig_promises = proactive.brain.promises
+    _saved_tasks_on = os.environ.get("BOT_PROACTIVE_TASKS")
     _said = []
     try:
+        os.environ["BOT_PROACTIVE_TASKS"] = "1"  # 这一节测的是「任务落地怎么说」，开关得先开
         proactive.brain.promises = lambda due=True, timeout=None: []  # 别让真账本插进任务那条测试
         _client.delete(proactive.SEEN_TASK_KEY)
         proactive.db.recent_tasks = lambda limit=10: list(_tasks)
@@ -2188,6 +2190,10 @@ if bot_chat._client() is not None:
         proactive.db.recent_tasks = _orig_recent
         proactive.announce = _orig_announce
         proactive.brain.promises = _orig_promises
+        if _saved_tasks_on is None:
+            os.environ.pop("BOT_PROACTIVE_TASKS", None)
+        else:
+            os.environ["BOT_PROACTIVE_TASKS"] = _saved_tasks_on
         if _old_seen is None:
             _client.delete(proactive.SEEN_TASK_KEY)
         else:
@@ -2480,7 +2486,7 @@ finally:
 _srv = (Path(__file__).resolve().parent.parent / "brain" / "server.mjs").read_text(encoding="utf-8")
 check("BOT_FROM" in _srv and "FROM_RE" in _srv,
       "server.mjs 要把 from 转成 BOT_FROM（插件只认环境变量，不读 body）")
-check("await ask(chat, text, from)" in _srv, "/ask 必须把校验过的 from 交给 ask")
+check("await ask(chat, text, from, unlocked)" in _srv, "/ask 必须把校验过的 from 与 unlocked 交给 ask")
 check("$/" in _srv and "\\d{5,12}" in _srv, "from 只认 5–12 位数字，占位符别当人")
 check("aliases: mod.readAliases" in _srv or "aliases }" in _srv or "aliases," in _srv,
       "/aliases 的返回键按契约叫 aliases（不叫 rows）")
@@ -2779,19 +2785,19 @@ try:
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 10
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "嗯？我在。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "嗯？我在。", "ms": 1, "timing": {}}
 
     _poke_reset()
     check(bot_chat.poke(_poke_test_ev) == "嗯？我在。", "被戳时用大脑自己想出来的那句")
 
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
     check(bot_chat.poke(_poke_test_ev) == "嗯", "被戳的话里不许漏出媒体标记")
 
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "   ", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "   ", "ms": 1, "timing": {}}
     _poke_reset()
     check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "大脑回了个空白就退回固定句")
 
-    def _boom(chat, text, from_qq=""):
+    def _boom(chat, text, from_qq="", unlocked=False):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
@@ -2809,7 +2815,7 @@ try:
 
     # 连戳：第 1–5 下每下都想一句，第 6 下「不理你了」，之后静默（None）
     bot_chat.brain_msgs_left = lambda: 99
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "干嘛。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "干嘛。", "ms": 1, "timing": {}}
     _poke_reset()
     _streak = [bot_chat.poke(_poke_test_ev) for _ in range(5)]
     check(_streak == ["干嘛。"] * 5, "前五下每一下都想一句（不是只回一下）")
@@ -2819,7 +2825,7 @@ try:
 
     # 竞态（真机撞到过）：第 5 下还在「想」，第 6 下已经翻脸；第 5 下那句晚到的回复
     # 不能再发出去，否则看起来像「说完不理你之后又冒一句」。
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "晚到的一句", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "晚到的一句", "ms": 1, "timing": {}}
     _poke_reset()
     for _ in range(5):
         bot_chat.poke(_poke_test_ev)
@@ -2862,7 +2868,7 @@ bot_chat.reset_poke_streak = lambda c: (_reset_calls.append(c), _real_reset_stre
 _saved_chat_brain = (bot_chat.brain.ask, bot_chat.brain.ready,
                      bot_chat.budget_left, bot_chat.brain_msgs_left)
 try:
-    bot_chat.brain.ask = lambda chat, text, from_qq="": {"reply": "嗯。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "嗯。", "ms": 1, "timing": {}}
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 100
@@ -4031,7 +4037,7 @@ if _p6_brain.is_dir():
           "state.md 要标 groupHidden：群聊开场指令里不该出现它")
     check("opts.group && f.groupHidden" in _p6_wire,
           "promptLine 的群聊过滤要读表里的 groupHidden，不许在调用处另写清单")
-    check("promptLine(`memory/people/${who}.md`, { group: isGroup })" in _p6_srv,
+    check("promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked })" in _p6_srv,
           "ask() 要把「这是不是群聊」传进 promptLine，否则群聊过滤永远不生效")
     check("memory/state.md 里是项目进度" in _p6_srv,
           "群聊开场指令要明说 state.md 是私事、不要说进度（否则她照样 read 一次）")
