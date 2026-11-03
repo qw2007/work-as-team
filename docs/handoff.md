@@ -1924,6 +1924,51 @@ timing-summary  窗口 7d（数据源：timing.jsonl），共 1 条 → 纯文�
 `scripts/group-tool-audit.sh` 一周读数再定；流式首块仍推迟；`BOT_VOICE_MAX_CHARS` 到底 25
 还是 20 要等真听过几条再定。
 
+## 系统内容只在活跃态可谈（2026-11-03，`0482164`）
+
+用户的要求：**与她有关的系统提示做成「隐藏式」**——只有他用口令解锁之后的十分钟里能查、能谈，
+其他时候不出现、也不主动推送。拍板的取舍是 (a) 告警保留但脱敏 + 任务推送关 + 解锁 10 分钟
+（同一个窗口也把「能发命令」的时长从 30 分钟缩到 10 分钟）。
+
+### 能硬的一条，和为什么必须搬文件
+
+- **注入层能硬**：`brain/persona-wiring.mjs` 是开场指令的唯一来源，给条目加 `systemOnly: true`，
+  `promptLine` 在未解锁时把它们过滤掉 → **路径根本不出现**，她连「去读哪个文件」都不知道。
+  现在是 `memory/state.md` 与 `memory/facts.system.md` 两条。
+- **`facts.md` 的内容藏不住**：它由**插件**每轮注入（私聊，预算 500 字符），我们过滤不掉。
+  所以系统行必须**搬出** `facts.md`：`## 机器` 与 `## 项目` 两节移进 `memory/facts.system.md`
+  （4842 B），`facts.md` 只留 `## 人` 与 `## 约定`（1072 B）。这是整个需求里唯一「必须先动数据」的地方。
+- **检索层只能软**：`/docs`、`brain/knowledge/`、`bash`（`nproc`/`free`）她照样翻得到、量得出。
+  真硬边界要给群聊/未解锁换一套没有 `bash`/`read` 的 `--patch` 覆盖层（约 1 小时 + 维护），
+  这一版没做，写进 `docs/plan-system-hidden.md` 的「诚实边界」。
+
+### 四处接线
+
+| 位置 | 改了什么 |
+| --- | --- |
+| `app/bot_chat.py` | `DEFAULT_UNLOCK_MINUTES 30 → 10`；`reply()` 用 `gate(chat)` 算出 `unlocked` 传给 `brain.ask` |
+| `app/brain.py` + `brain/server.mjs` | `/ask` 收 `unlocked`（只认 `true`/`1`/`"true"`，字符串 `"false"` 不许打开）；未解锁补一句「不要说系统细节，也不要去翻 `/docs`」 |
+| `brain/AGENTS.md` | 「有人问项目」与「环境事实」两节改成「解锁后才给」，并留两条与秘密无关的常驻事实（可写范围、能上网） |
+| `scripts/healthcheck.sh` | DEGRADED 的 QQ 正文脱敏成「N 个组件不通，去面板看」，**完整原因（含隧道命令）只进日志与 `/health`** |
+| `app/proactive.py` | 任务落地推送默认关（`BOT_PROACTIVE_TASKS` 留空=关），关着也推进水位，免得重新打开时补发积压 |
+
+### 验收（真机三步）
+
+1. 未解锁私聊问「项目现在什么情况」→ 只回「这个要口令解锁我才说」，工具行里没有 `read`/`docs`；
+2. 发二级口令（默认「执行」）解锁 → 同一句能正常答，且能引用 `/docs` 的说法；
+3. `redis-cli del wat:bot:gate:private:100000000` 模拟过期 → 再问又回到「不说」。
+
+冒烟另有 9 条断言（`systemOnly` 在表里、`promptLine` 收 `unlocked`、`server.mjs` 真的把
+`unlocked` 传进 `promptLine`、`bot_chat` 真的用 `gate()`、`DEFAULT_UNLOCK_MINUTES = 10`、
+`facts.system.md` 在表里、任务推送开关的函数与水位推进）。
+
+### 两个容易忘的事实
+
+- `memory/facts.system.md` **不归插件读**：插件只认 `memory/facts.md` 与 `memory/facts.public.md`。
+  谁要是把 `facts.system.md` 并进 facts 注入，这条隐藏就白做了。
+- 装/换插件之后**必须 `restart brain`**：`getAliasModule()`/`getPackModule()` 是三态缓存
+  （`null` 没试 / `false` 失败），插件在跑之前被问过就会把 `false` 记住。
+
 
 | 文档 | 是什么 | 现在到哪 |
 | [`target-agentification.md`](target-agentification.md) | 把「一个阶段一次模型调用」升级成「阶段内最多 N 轮、模型自己看/改/跑工具」，门禁仍在外面。四个前置件、工具三级白名单、四步实施与判据、三条铁律 | **A 步已上线（`d59ccf6`）但已关闭**：只读三工具 + 循环 + 模板 `tools:` + 每轮急停 + `stage.tool` 记账都在，`MAX_TOOL_ROUNDS=0` 让 `dev` 阶段回到单轮。**这条线不归 bot**，谁接就先定做 B 还是先测 §6 判据 |
