@@ -4032,9 +4032,22 @@ if _p6_brain.is_dir():
 
     # state.md 分级（2026-10-31）：项目做到哪、什么没做完也是私事，群里不注入、也不许读。
     # 「不注入」这件事必须由那张表标记，不能又在 ask() 里手写一份黑名单。
-    _state_line = next((ln for ln in _p6_wire.splitlines() if "rel: 'memory/state.md'" in ln), "")
-    check("groupHidden: true" in _state_line,
+    # 注意：条目是多行的（rel 一行、标志另几行），所以要看 rel 之后到下一个 `},` 的整块。
+    _state_block = ""
+    _lines = _p6_wire.splitlines()
+    for _i, _ln in enumerate(_lines):
+        if "rel: 'memory/state.md'" in _ln:
+            _chunk = []
+            for _nxt in _lines[_i:]:
+                _chunk.append(_nxt)
+                if "}" in _nxt and _nxt.strip().startswith("}"):
+                    break
+            _state_block = "\n".join(_chunk)
+            break
+    check("groupHidden: true" in _state_block,
           "state.md 要标 groupHidden：群聊开场指令里不该出现它")
+    check("systemOnly: true" in _state_block,
+          "state.md 还要标 systemOnly：未解锁时连路径都不该出现")
     check("opts.group && f.groupHidden" in _p6_wire,
           "promptLine 的群聊过滤要读表里的 groupHidden，不许在调用处另写清单")
     check("promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked })" in _p6_srv,
