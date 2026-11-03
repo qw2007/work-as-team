@@ -44,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, gsv, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -1902,3 +1902,68 @@ def api_delete_schedule(schedule_id: int, actor: str, request: Request) -> dict:
     db.add_decision("schedule", actor or "human", f"删除日程「{row['name']}」",
                     schedule_id=schedule_id)
     return {"ok": True, "id": schedule_id}
+
+# ---- 讨论区（D1） ---------------------------------------------------------
+# 建任务前先谈清楚：`/api/discussions` 开会话，`/messages` 谈，`/accept` 才建任务。
+# 为什么 accept 单独一个接口而不是「聊天里说建就建」：建任务是一次**人**的决定，
+# 它要留下 `decisions` 里的一行（谁、什么时候、按哪份草稿），聊天消息留不下这个。
+
+class DiscussionIn(BaseModel):
+    kind: str = "intake"
+    tier: str = "code-cheap"
+    task_id: int | None = None
+    actor: str = ""
+
+
+class DiscussionMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    actor: str = ""
+
+
+class DiscussionAcceptIn(BaseModel):
+    actor: str = ""
+
+
+def _intake_call(fn, *args, **kwargs):
+    """把 IntakeError 翻成 400：讨论区拒绝服务不是服务器坏了。"""
+    try:
+        return fn(*args, **kwargs)
+    except intake.IntakeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/discussions")
+def api_create_discussion(body: DiscussionIn, request: Request) -> dict:
+    actor = _actor(request, body.actor)
+    return _intake_call(
+        intake.create, kind=body.kind, actor=actor, tier=body.tier, task_id=body.task_id
+    )
+
+
+@app.get("/api/discussions/{discussion_id}")
+def api_get_discussion(discussion_id: int) -> dict:
+    return _intake_call(intake.get, discussion_id)
+
+
+@app.post("/api/discussions/{discussion_id}/messages")
+def api_discussion_message(discussion_id: int, body: DiscussionMessageIn, request: Request) -> dict:
+    actor = _actor(request, body.actor)
+    return _intake_call(intake.say, discussion_id, body.text, actor=actor)
+
+
+@app.post("/api/discussions/{discussion_id}/accept")
+def api_discussion_accept(
+    discussion_id: int, request: Request, body: DiscussionAcceptIn | None = None
+) -> dict:
+    actor = _actor(request, body.actor if body else "")
+    return _intake_call(intake.accept, discussion_id, actor=actor)
+
+
+@app.get("/api/task/{task_id}/discussions")
+def api_task_discussions(task_id: int) -> dict:
+    return {"discussions": db.list_discussions(task_id)}
+
+
+@app.get("/api/intake/facts")
+def api_intake_facts() -> dict:
+    return intake.facts()

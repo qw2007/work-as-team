@@ -4136,6 +4136,64 @@ if _pa.exists():
     print("ok  proactive  任务落地默认不推：开关显式开、关着照样推进水位")
     print()
 
+
+# ---- 讨论区（D1，2026-11-03）：谈清楚才建任务；事实只从模板/比赛/账本来 -------------
+from app import intake as intake_mod  # noqa: E402
+
+_mig = Path(__file__).resolve().parents[1] / "db" / "migrations" / "002_discussions.sql"
+check(_mig.exists() and "CREATE TABLE IF NOT EXISTS discussions" in _mig.read_text(encoding="utf-8"),
+      "讨论区要有自己的迁移文件（表不能只写在 init 里——升级演练那次教训）")
+
+_saved_intake = os.environ.pop("INTAKE_ENABLED", None)
+check(intake_mod.enabled() is True, "默认开着（自用场景，关它是例外不是默认）")
+os.environ["INTAKE_ENABLED"] = "0"
+check(intake_mod.enabled() is False, "INTAKE_ENABLED=0 关得掉")
+if _saved_intake is not None:
+    os.environ["INTAKE_ENABLED"] = _saved_intake
+else:
+    os.environ.pop("INTAKE_ENABLED", None)
+
+_draft = intake_mod._clean_draft(
+    {"title": "  T  ", "brief": "b", "priority": 999, "budget_usd": "0.8", "nonsense": 1}
+)
+check(_draft == {"title": "T", "brief": "b", "priority": 100, "budget_usd": 0.8},
+      "草稿只收已知字段、priority 夹到 1–100、budget 转数字")
+
+_parsed = intake_mod._parse_reply(
+    '```json\n{"say": "好", "questions": ["a", "b", "c"], "draft": {"title": "x"}}\n```'
+)
+check(_parsed["say"] == "好" and _parsed["questions"] == ["a", "b"] and _parsed["draft"]["title"] == "x",
+      "回复解析：去代码块、最多两个问题、草稿只认已知键")
+_plain = intake_mod._parse_reply("我只说人话")
+check(_plain["say"] == "我只说人话" and _plain["draft"] == {},
+      "解析不到 JSON 时退化成纯文本：宁可少更新草稿，也别让讨论卡死")
+
+_ok_draft, _missing = intake_mod._complete(
+    {"title": "", "brief": "短", "template": "no-such", "acceptance": ""}
+)
+check(not _ok_draft and len(_missing) == 4, "草稿不齐要逐项说缺什么（标题/内容/模板/验收）")
+
+_row = db.create_discussion("intake", actor="smoke", tier="code-cheap")
+_did = int(_row["id"])
+try:
+    db.append_turn(_did, "user", "第一句")
+    db.update_discussion(_did, draft={"title": "草稿标题", "budget_usd": 0.9}, cost_usd=0.0002)
+    _got = db.get_discussion(_did)
+    check(_got["turns"] == 1 and _got["title"] == "草稿标题"
+          and abs(float(_got["cost_usd"]) - 0.0002) < 1e-9,
+          "一轮对话、草稿与花费要真的落到行上（turns/标题/金额）")
+    try:
+        intake_mod.accept(_did, actor="smoke")
+        check(False, "草稿不齐时不能建任务")
+    except intake_mod.IntakeError as exc:
+        check("草稿还没齐" in str(exc), "草稿不齐时 accept 拒绝，且把缺什么说出来")
+finally:
+    with db.get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM discussions WHERE id = %s", (_did,))
+
+print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务")
+print()
     for f in failures:
         print(f"  - {f}")
     sys.exit(1)
