@@ -4194,6 +4194,8 @@ finally:
 
 print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务")
 print()
+
+if failures:
     for f in failures:
         print(f"  - {f}")
     sys.exit(1)
