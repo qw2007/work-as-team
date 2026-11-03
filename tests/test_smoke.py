@@ -2458,8 +2458,8 @@ try:
     bot_chat.rate_limited = lambda chat, kind="group": False
     bot_chat.brain.ready = lambda: True
 
-    def _gc_ask(chat, text, from_qq=""):
-        _gc_calls.append((chat, text, from_qq))
+    def _gc_ask(chat, text, from_qq="", unlocked=False):
+        _gc_calls.append((chat, text, from_qq, unlocked))
         return {"reply": "在。", "ms": 1, "timing": {}}
 
     bot_chat.brain.ask = _gc_ask
@@ -2472,6 +2472,7 @@ try:
     bot_chat.reply({"kind": "private", "qq": "7777777", "group": "", "text": "在吗"})
     _c = _gc_calls[-1]
     check(_c[2] == "" and _c[1] == "在吗", "私聊既不署名也不传 from")
+    check(_c[3] is False, "没解锁时 unlocked 必须是 False——否则系统细节会自己漏出去")
 finally:
     (bot_chat.brain.ask, bot_chat.budget_left, bot_chat.brain_msgs_left,
      bot_chat.rate_limited, bot_chat.brain.ready) = _gc_orig
