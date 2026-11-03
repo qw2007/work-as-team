@@ -1555,3 +1555,148 @@ def gates_passed(task_id: int, gates: tuple[str, ...], *, timeout: float = 3.0) 
                 (task_id, list(gates)),
             )
             return {row[0] for row in cur.fetchall() if row[1] == "pass"}
+
+
+# ---- 讨论区（D1） ---------------------------------------------------------
+# 只有两个写入口：`append_turn`（追加一轮对话）与 `update_discussion`（改草稿/记账）。
+# 任务行不在这里建——`accept_discussion` 只记「哪条讨论生成了哪个任务」，
+# 真建任务仍走 `create_task`，否则「谁能建任务」会散成两处。
+
+DISCUSSION_DRAFT_FIELDS = ("title", "brief", "template", "priority", "budget_usd", "acceptance")
+
+
+def create_discussion(
+    kind: str,
+    *,
+    actor: str = "",
+    tier: str = "code-cheap",
+    task_id: int | None = None,
+    timeout: float = 3.0,
+) -> dict:
+    """开一个新讨论：`kind='intake'` 不挂任务，`kind='task'` 必须挂。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                INSERT INTO discussions (kind, task_id, tier, actor)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id, created_at
+                """,
+                (kind, task_id, tier, actor),
+            )
+            return cur.fetchone()
+
+
+def get_discussion(discussion_id: int, *, timeout: float = 3.0) -> dict | None:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, kind, task_id, tier, actor, transcript, title, brief,
+                       template, priority, budget_usd::float8 AS budget_usd,
+                       acceptance, turns, cost_usd::float8 AS cost_usd,
+                       accepted_at, created_task_id, created_at, updated_at
+                  FROM discussions WHERE id = %s
+                """,
+                (discussion_id,),
+            )
+            return cur.fetchone()
+
+
+def list_discussions(task_id: int, *, limit: int = 20, timeout: float = 3.0) -> list[dict]:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, kind, task_id, tier, turns, cost_usd::float8 AS cost_usd,
+                       title, template, accepted_at, created_task_id, created_at, updated_at
+                  FROM discussions
+                 WHERE task_id = %s
+                 ORDER BY id DESC LIMIT %s
+                """,
+                (task_id, max(1, int(limit))),
+            )
+            return list(cur.fetchall())
+
+
+def append_turn(discussion_id: int, role: str, content: str, *, timeout: float = 3.0) -> int:
+    """追加一轮对话，返回新的轮次计数。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE discussions
+                   SET transcript = transcript || jsonb_build_array(
+                           jsonb_build_object('role', %s::text, 'content', %s::text, 'at', now())),
+                       turns = turns + 1,
+                       updated_at = now()
+                 WHERE id = %s
+                 RETURNING turns
+                """,
+                (role, content, discussion_id),
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row else 0
+
+
+def update_discussion(
+    discussion_id: int,
+    *,
+    draft: dict | None = None,
+    cost_usd: float | None = None,
+    timeout: float = 3.0,
+) -> dict | None:
+    """改草稿 / 累加花费。草稿只认 `DISCUSSION_DRAFT_FIELDS` 里的键。"""
+    sets: list[str] = ["updated_at = now()"]
+    params: list[object] = []
+    if draft:
+        for key in DISCUSSION_DRAFT_FIELDS:
+            if key not in draft:
+                continue
+            sets.append(f"{key} = %s")
+            params.append(draft[key])
+    if cost_usd is not None:
+        sets.append("cost_usd = cost_usd + %s")
+        params.append(float(cost_usd))
+    if len(sets) == 1:
+        return None
+    params.append(discussion_id)
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"UPDATE discussions SET {', '.join(sets)} WHERE id = %s "
+                "RETURNING id, turns, accepted_at",
+                params,
+            )
+            return cur.fetchone()
+
+
+def accept_discussion(discussion_id: int, *, task_id: int, timeout: float = 3.0) -> bool:
+    """标成「已采纳」并记下生成的任务；重复采纳返回 False。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE discussions
+                   SET accepted_at = now(), created_task_id = %s, updated_at = now()
+                 WHERE id = %s AND accepted_at IS NULL
+                 RETURNING id
+                """,
+                (task_id, discussion_id),
+            )
+            return cur.fetchone() is not None
+
+
+def prune_discussions(days: int = 7, *, timeout: float = 5.0) -> int:
+    """删掉「最后更新早于 N 天」的讨论，返回删了几行。
+
+    按 `updated_at` 而不是 `created_at`：谈了三天的讨论仍该留着，
+    而挂在旧任务上的对话七天后确实没人再翻。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM discussions WHERE updated_at < now() - make_interval(days => %s::int)",
+                (max(1, int(days)),),
+            )
+            return cur.rowcount or 0
