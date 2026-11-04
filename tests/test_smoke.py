@@ -63,9 +63,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
-from app import (agent, competitions, contract, db, docs, gates, gateway, judge, keys,
-                 kill, monitor, notify, policies, prompts, registry, scheduler, sandbox,
-                 submit as submitmod, templates, worker)
+from app import (agent, bot_chat, bot_onebot, competitions, contract, db, docs, gates,
+                 gateway, judge, keys, kill, monitor, notify, policies, prompts, registry,
+                 scheduler, sandbox, submit as submitmod, tasks_entry, templates, worker)
 from app import eval as evalmod  # noqa: E402
 from app import main as mainmod  # noqa: E402 —— G/I 两节要问「配置页会显示什么」
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
@@ -4213,6 +4213,143 @@ finally:
             cur.execute("DELETE FROM discussions WHERE id = %s", (_did,))
 
 print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务")
+print()
+
+# ---- B1：在 QQ 里建任务 --------------------------------------------------
+# 这一节**不打真库**：建任务会真的进队列、真的花钱。db 那一层全部打桩，只验
+# 「闸挡住时说了什么」「确认卡走不走得通」「同一句话会不会建两个」。
+# 真机（发 /new 拿任务号、首阶段推送）留在 VPS 上手动做，不进冒烟——
+# 冒烟要能在任何一台机器上无副作用地跑。
+
+import inspect as _inspect
+
+check("new" in bot_onebot.WRITE_COMMANDS, "建任务算写操作：`new` 必须在 WRITE_COMMANDS 里")
+check("/new" in bot_onebot.HELP and "kaggle" in bot_onebot.HELP,
+      "HELP 里要有 /new 与 kaggle 示例——不然没人知道这条命令存在")
+check(bot_onebot.ALIASES.get("新建") == "new", "「新建」要能当 /new 用")
+check("created_by" in _inspect.signature(db.create_task).parameters,
+      "db.create_task 要收 created_by——推送发给谁、这人还能建几个，都靠它")
+check("created_by" in _inspect.signature(db.count_created_by).parameters,
+      "限额要按 created_by 数，不能按全库数")
+
+_root = Path(__file__).resolve().parents[1]
+_te_src = (_root / "app" / "tasks_entry.py").read_text(encoding="utf-8")
+check("wat:bot:newtask:offer:" in _te_src and "wat:bot:newtask:done:" in _te_src,
+      "确认卡与幂等键的前缀要写死：两处手写的键名一定会漂")
+check("BOT_TASK_DAILY" in _te_src and "BOT_TASK_QUEUE_MAX" in _te_src
+      and "BOT_TASK_BUDGET_CAP" in _te_src,
+      "三道闸都要能被环境变量压过（放宽不该改镜像）")
+_worker_src = (_root / "app" / "worker.py").read_text(encoding="utf-8")
+check("tasks_entry.tell(" in _worker_src and "position == 0" in _worker_src,
+      "第一阶段开始要推一条给建任务的人（只在 position == 0，别每阶段都推）")
+check("created_by" in (_root / "db" / "migrations" / "003_task_creator.sql").read_text(encoding="utf-8"),
+      "迁移里要有 tasks.created_by，否则 created_by 只活在内存里")
+_main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
+check(_main_src.index("tasks_entry.handle") < _main_src.index("bot_chat.route, ev"),
+      "任务入口必须接在 route() 之前——「确认」被当成聊天就会去问模型「确认什么」")
+
+# ---- B1 的行为：打桩的 db + 假 Redis -------------------------------------
+# 假 Redis 只要 get/set/delete 三个动作：确认卡（offer）与幂等键（done）都只用这三个。
+
+
+class _FakeRedis:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def set(self, key, value, ex=None):
+        self.data[key] = value.encode() if isinstance(value, str) else value
+        return True
+
+    def delete(self, *keys):
+        for key in keys:
+            self.data.pop(key, None)
+        return len(keys)
+
+
+_fake = _FakeRedis()
+_orig = (bot_chat._client, bot_chat.gate, db.queue_depth, db.count_created_by,
+         db.create_task, db.add_event)
+_made = []
+_refusals_out = []
+try:
+    bot_chat._client = lambda: _fake
+    bot_chat.gate = lambda chat: "cmd"
+    db.queue_depth = lambda *a, **k: {"queued": 0}
+    db.count_created_by = lambda *a, **k: 0
+    db.create_task = lambda title, **kw: (
+        _made.append((title, kw)) or
+        {"id": 77, "title": title, "created_by": kw.get("created_by", ""),
+         "budget_usd": kw.get("budget_usd", 0.0)}
+    )
+    db.add_event = lambda *a, **k: 0
+
+    def _ev(text, kind="private", qq="100000000"):
+        return {"kind": kind, "qq": qq, "group": "" if kind == "private" else "100000000",
+                "text": text, "message_id": 1, "readonly": False}
+
+    # 三道闸：先看队列，再看预算，最后数这个人最近建了几个
+    db.queue_depth = lambda *a, **k: {"queued": 30}
+    _refusals_out.append(tasks_entry._refusals("qq:1", 0.3))
+    db.queue_depth = lambda *a, **k: {"queued": 0}
+    _refusals_out.append(tasks_entry._refusals("qq:1", 99.0))
+    db.count_created_by = lambda *a, **k: 5
+    _refusals_out.append(tasks_entry._refusals("qq:1", 0.3))
+    check("排了 30 个" in _refusals_out[0], "队列满了要回「排了多少个」，而不是把任务建进去排更久")
+    check("超过我这边能批的" in _refusals_out[1], "预算超上限要在建之前挡下来")
+    check("24 小时内已经建了 5 个" in _refusals_out[2], "每日限额要按这个人算，并在回话里报数")
+    db.count_created_by = lambda *a, **k: 0
+    check(tasks_entry._refusals("qq:1", 0.3) == "", "三道闸都过得去时不该拦任何东西")
+
+    # /new 直接建 + 幂等：同一句话第二遍回原任务号，不再建
+    _reply = tasks_entry.handle(_ev("/new B1 冒烟任务"))
+    check("任务 #77 已排队" in _reply and "/task/77" in _reply,
+          "/new 要直接建、并在回话里带任务号与面板深链")
+    check(_made and _made[0][1].get("created_by") == "qq:100000000",
+          "建任务要把 created_by 写成 qq:<号>——推送与限额都读它")
+    _again = tasks_entry.handle(_ev("/new B1 冒烟任务"))
+    check("刚建过" in _again and len(_made) == 1,
+          "同一标题 30 分钟内再建一次要回原任务号，不能建出两个")
+
+    # 模板名不对：要说「有这些」，而不是抛异常
+    _bad = tasks_entry.handle(_ev("/new nope 标题"))
+    check("已排队" in _bad, "模板名不是第一个词时，那个词要算进标题（不误当模板）")
+    _made.clear()
+    _bad_tpl = tasks_entry._template_or_error("no-such-template")[1]
+    check("没有 no-such-template" in _bad_tpl and "default" in _bad_tpl,
+          "模板不存在时要回「有这些」，让人能立刻改对")
+
+    # 自然语言：先给确认卡，确认码对了才建
+    _card = tasks_entry.handle(_ev("帮我跑一下 titanic 基线对比"))
+    check("回「确认" in _card, "自然语言建任务要先回一张确认卡，不直接落库")
+    check(not _made, "确认卡阶段绝不能已经建出任务")
+    _wrong = tasks_entry.handle(_ev("确认 ffff"))
+    check("确认码不对" in _wrong, "确认码不对要当场说，而不是默默不建")
+    _code = tasks_entry._load_offer("private:100000000")["code"]
+    _done = tasks_entry.handle(_ev("确认 " + _code))
+    check("已排队" in _done and len(_made) == 1,
+          "确认码对了就落库；卡片只能兑现一次")
+    _gone = tasks_entry.handle(_ev("确认 " + _code))
+    check("没有待确认的任务" in _gone, "确认卡用完就作废，重复确认要明说没有待确认")
+
+    # 群聊 / 未解锁 / 闲聊：三种都不建
+    check("请私聊" in (tasks_entry.handle(_ev("/new 群里的任务", kind="group")) or ""),
+          "群里不许建任务（只回一句请私聊，别让模型热情地答应）")
+    bot_chat.gate = lambda chat: ""
+    check("要先解锁" in (tasks_entry.handle(_ev("/new 没解锁的任务")) or ""),
+          "没解锁时 /new 要被拦下——建任务会花钱，和批/停同一级")
+    bot_chat.gate = lambda chat: "cmd"
+    check(tasks_entry.handle(_ev("今天天气不错")) is None,
+          "普通闲聊不能被当成建任务（猜错的代价是把每句聊天都变成卡）")
+    check(tasks_entry.handle(_ev("建议改成 A/B/C 三组")) is None,
+          "「建议…」不能被当成建任务——「建」字开头不等于要建任务")
+finally:
+    (bot_chat._client, bot_chat.gate, db.queue_depth, db.count_created_by,
+     db.create_task, db.add_event) = _orig
+
+print("ok  b1         QQ 里建任务：三道闸、/new、确认卡、幂等、群聊与未解锁拦截")
 print()
 
 if failures:

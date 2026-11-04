@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, competitions, db, docs, gates, judge, keys, kill, policies, registry, sandbox, templates
+from . import agent, competitions, db, docs, gates, judge, keys, kill, policies, registry, sandbox, tasks_entry, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -361,6 +361,15 @@ class Worker:
 
         db.add_event("stage.start", task_id=task_id, box=box, stage=stage["id"], tier=tier)
         log.info("任务 %s 阶段 %s（档位 %s）开始", task_id, stage["id"], tier)
+
+        # B1 的最小推送：第一阶段开始要让建任务的人看得见——不然他只能隔一会儿
+        # 去面板刷。只在 position == 0 发一条；B2 才做每阶段限流与静默时段。
+        if position == 0 and task.get("created_by"):
+            tasks_entry.tell(
+                task["created_by"],
+                f"任务 #{task_id} 开始跑了：{stage.get('name') or stage['id']}（{tier}）\n"
+                f"{tasks_entry.panel_link(task_id)}",
+            )
 
         # 沙箱要在花模型钱之前跑（§3.10）：先把这个阶段的工作区摆好，并让容器
         # 自己证明模板里那份挂载矩阵真的生效。
