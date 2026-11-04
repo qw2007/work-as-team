@@ -44,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, tasks_entry, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -402,6 +402,19 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         note = "\n".join(x for x in (note, voice_note, quote_note) if x)
         if note:
             ev["text"] = ((ev.get("text") or "") + "\n" + note).strip()
+
+    # 任务入口（B1）：`/new`、自然语言「帮我跑一下 …」、以及「确认 <码>」都在这里接。
+    # 必须放在 route() 之前——这三句在 route() 眼里分别是命令、聊天、聊天，
+    # 而「确认」被当成聊天就会去问模型「确认什么」，白花一次钱还答不到点上。
+    # 群里也先过一遍：那边一律回「请私聊」，免得模型热情地答应「好我这就建」。
+    said = await asyncio.to_thread(tasks_entry.handle, ev)
+    if said:
+        await asyncio.to_thread(bot_onebot.send,
+                                os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
+                                os.environ.get("NAPCAT_TOKEN", ""), ev, said)
+        if ev["kind"] == "private":
+            await asyncio.to_thread(bot_chat.remember_command, ev, said)
+        return {"ok": True, "handled": True, "mode": "task"}
 
     if ev["kind"] == "private":
         # 聊天是唯一的入口（M3.11）：命令藏在口令后面，不再按「是不是 / 开头」切两条路。

@@ -133,6 +133,7 @@ def create_task(
     stage: str | None = None,
     budget_usd: float = 0.0,
     schedule_id: int | None = None,
+    created_by: str = "",
     timeout: float = 3.0,
 ) -> dict:
     """建一个任务。D3 的「发 hello 任务」按钮就是它。
@@ -153,16 +154,20 @@ def create_task(
     「还没算过」长得一样，而这两件事的处置完全不同。
 
     `brief` 是任务内容原文，与 title 分开：title 进列表、brief 进提示词。
+
+    `created_by` 是身份别名（`qq:100000000` / `web:王谦` / `cron`），B1 起必填：
+    「谁建的」决定了推送发给谁、这个人今天还能建几个。不给就是空串，旧调用方照旧能跑。
     """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO tasks (title, brief, template, stage, status, budget_usd, schedule_id)
-                VALUES (%s, %s, %s, %s, 'queued', %s, %s)
+                INSERT INTO tasks (title, brief, template, stage, status, budget_usd,
+                                   schedule_id, created_by)
+                VALUES (%s, %s, %s, %s, 'queued', %s, %s, %s)
                 RETURNING id, created_at
                 """,
-                (title, brief, template, stage, budget_usd, schedule_id),
+                (title, brief, template, stage, budget_usd, schedule_id, created_by),
             )
             row = cur.fetchone()
     return {
@@ -173,8 +178,30 @@ def create_task(
         "stage": stage,
         "status": "queued",
         "budget_usd": float(budget_usd),
+        "created_by": created_by,
         "created_at": row[1].isoformat(),
     }
+
+
+def count_created_by(created_by: str, *, hours: int = 24, timeout: float = 3.0) -> int:
+    """`created_by` 这个身份最近 N 小时建了几个任务（B1 的第一条闸）。
+
+    按**滚动 24 小时**算，不按自然日：跨零点连建 5+5 个，对按自然日计的限额
+    等于没有限额；而「24 小时内最多几个」这句话人对人也说得通。
+    """
+    if not created_by:
+        return 0
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT count(*) FROM tasks
+                 WHERE created_by = %s
+                   AND created_at > now() - make_interval(hours => %s)
+                """,
+                (created_by, int(hours)),
+            )
+            return int(cur.fetchone()[0])
 
 
 def recent_tasks(limit: int = 10, timeout: float = 3.0) -> list[dict]:
@@ -274,7 +301,7 @@ def claim_task(timeout: float = 3.0) -> dict | None:
                               ORDER BY priority, id
                               LIMIT 1
                                 FOR UPDATE SKIP LOCKED)
-                RETURNING id, title, brief, template, stage, budget_usd, spent_usd
+                RETURNING id, title, brief, template, stage, budget_usd, spent_usd, created_by
                 """
             )
             row = cur.fetchone()
@@ -288,6 +315,8 @@ def claim_task(timeout: float = 3.0) -> dict | None:
         "stage": row[4],
         "budget_usd": float(row[5]),
         "spent_usd": float(row[6]),
+        # B1 起带上：第一条推送要发给建任务的人，而 worker 只看得见这一行。
+        "created_by": row[7] or "",
     }
 
 
@@ -302,7 +331,8 @@ def get_task(task_id: int, timeout: float = 3.0) -> dict | None:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, title, template, stage, status, budget_usd, spent_usd, waiting_approval
+                SELECT id, title, template, stage, status, budget_usd, spent_usd,
+                       waiting_approval, created_by
                 FROM tasks WHERE id = %s
                 """,
                 (task_id,),
@@ -313,7 +343,7 @@ def get_task(task_id: int, timeout: float = 3.0) -> dict | None:
     return {
         "id": row[0], "title": row[1], "template": row[2], "stage": row[3],
         "status": row[4], "budget_usd": float(row[5]), "spent_usd": float(row[6]),
-        "waiting_approval": row[7],
+        "waiting_approval": row[7], "created_by": row[8] or "",
     }
 
 

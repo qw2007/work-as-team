@@ -26,6 +26,7 @@ HELP = (
     "/status 系统状态\n"
     "/tasks 最近的队列\n"
     "/task <id> 单任务详情\n"
+    "/new <标题> 建一个任务（/new kaggle <标题> 指定模板）\n"
     "/logs <id> 这个任务最后几条线\n"
     "/cost 今天花了多少\n"
     "/backup 最近的备份\n"
@@ -47,7 +48,9 @@ MEDIA_HINT = (
 
 # 会改系统状态的命令。两处都用它：群分权（M3.10）拦它们，写命令去重（M3.9）
 # 也只拦它们。放在这里而不是各写一份，是因为「哪几条算写」正是两份清单会漂移的地方。
-WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute"})
+#
+# `new` 从 B1 起在这里：建任务会花钱、会占队列，它比「批准」更需要人先解锁。
+WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute", "new"})
 
 READONLY_HINT = "这个群只能看，不能批也不能停。要动手请私聊我。"
 
@@ -72,6 +75,7 @@ ALIASES = {
     "备份": "backup", "backup": "backup",
     "批准": "approve", "approve": "approve", "同意": "approve",
     "驳回": "reject", "reject": "reject", "拒绝": "reject",
+    "新建": "new", "new": "new",
     "急停": "kill", "kill": "kill", "停": "kill",
     "恢复": "resume", "resume": "resume",
     "日程": "schedules", "schedules": "schedules", "schedule": "schedules",
