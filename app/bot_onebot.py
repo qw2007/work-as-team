@@ -53,6 +53,10 @@ MEDIA_HINT = (
 # `new` 从 B1 起在这里：建任务会花钱、会占队列，它比「批准」更需要人先解锁。
 WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute", "new"})
 
+# 「任务 411 怎么样了」这类话是在问，不是在下命令（B3）。带这些词又带后续内容时
+# 走聊天线；光发「任务」「队列」仍然是命令——两种用法都保留了。
+_ASKABLE = frozenset({"tasks"})
+
 READONLY_HINT = "这个群只能看，不能批也不能停。要动手请私聊我。"
 
 # 被戳一下时回什么（M3.17）。**不走模型**：戳一下立刻要有个反应，等两秒才有回话
@@ -364,13 +368,23 @@ def is_command(text: str) -> bool:
 
     留下的歧义：单独发「状态」是命令（老用法），说「状态如何」是聊天。宁可这样，
     也不要为了好心里舒服去猜意图——猜错的代价是把一条命令变成一次模型调用。
+
+    一个例外（B3）：`任务` / `队列` 后面**还有别的话**时算聊天——「任务 411 怎么样了」
+    是在问，不是要那张列表。光发「任务」仍然是命令。任务号随时能用 `/task 411` 查，
+    而误判成命令的代价是她没法用一句话回答「怎么样了」。
     """
     body = (text or "").strip()
     if not body:
         return False
     if body[0] in "/／":
         return True
-    return body.partition(" ")[0].lower() in ALIASES
+    head, _, tail = body.partition(" ")
+    cmd = ALIASES.get(head.lower())
+    if cmd is None:
+        return False
+    if cmd in _ASKABLE and tail.strip():
+        return False
+    return True
 
 
 def _money(value) -> str:

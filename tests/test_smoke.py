@@ -4612,6 +4612,13 @@ check("**不改**" in _src_agents_b3 and "不代发" in _src_agents_b3,
       "改简报/改预算/重跑一律告诉他怎么做，不代发")
 check("这个要口令解锁我才说" in _src_agents_b3,
       "没解锁时任务细节同样属于系统内容——要接上活跃态那条规矩")
+_askable = (_root_b2 / "app" / "bot_onebot.py").read_text(encoding="utf-8")
+check("_ASKABLE" in _askable and '"tasks"' in _askable,
+      "「任务 411 怎么样了」不能当成命令：那个词要进 _ASKABLE")
+check(bot_onebot.is_command("任务 411 怎么样了") is False,
+      "问任务进展要落到聊天线（否则她只会回一张列表）")
+check(bot_onebot.is_command("任务") is True and bot_onebot.is_command("/task 411") is True,
+      "光发「任务」与带斜杠仍然按命令走——老用法不能废")
 
 print("ok  b3        任务怎么样去查而不是去猜（教她调那三个只读接口）")
 print()
