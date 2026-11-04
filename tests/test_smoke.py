@@ -4598,6 +4598,24 @@ finally:
 print("ok  b2        任务进展只推给建任务的人，夜里攒着、终态照推")
 print()
 
+# ---- B3：任务级对话 ------------------------------------------------------
+# B3 的落地方式是「教她去查」而不是「把任务快照塞进消息」：塞进消息会变成
+# `BOT_TEXT`，而插件拿 `BOT_TEXT` 当记忆检索的 query——代码没改，检索排序会变。
+_src_agents_b3 = (_root_b2 / "brain" / "AGENTS.md").read_text(encoding="utf-8")
+check("## 有人问某个任务怎么样了（B3）" in _src_agents_b3,
+      "AGENTS.md 要有一节教她「问任务就去查」")
+for _tool in ("mcp__wat__task", "mcp__wat__tasks", "mcp__wat__status"):
+    check(_tool in _src_agents_b3, f"三个只读任务接口都要点到：{_tool}")
+check("别凭记忆" in _src_agents_b3, "「凭记忆答」是这一节要挡住的第一件事")
+check("批准 <短码>" in _src_agents_b3, "在等审批时要告诉她该发什么命令")
+check("**不改**" in _src_agents_b3 and "不代发" in _src_agents_b3,
+      "改简报/改预算/重跑一律告诉他怎么做，不代发")
+check("这个要口令解锁我才说" in _src_agents_b3,
+      "没解锁时任务细节同样属于系统内容——要接上活跃态那条规矩")
+
+print("ok  b3        任务怎么样去查而不是去猜（教她调那三个只读接口）")
+print()
+
 if failures:
     for f in failures:
         print(f"  - {f}")
