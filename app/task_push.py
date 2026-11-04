@@ -66,6 +66,22 @@ def _text(row: dict, kind: str, stage: str, note: str) -> str:
     return f"{where}失败了：{note[:150]}" if note else f"{where}失败了。"
 
 
+def _last_pass_note(task_id: int) -> str:
+    """最后一个阶段通过时记下的那条 note——交付摘取的原文来源。
+
+    从库里读而不是靠调用方传：`task.done` 这条事件本身不带 note，
+    而「这一阶段产出了什么」只在 `stage.pass` 的 payload 里。
+    """
+    try:
+        detail = db.task_detail(task_id) or {}
+    except Exception:  # noqa: BLE001 —— 读不到就没有摘要，别因此不推
+        return ""
+    for event in reversed(detail.get("events") or []):
+        if event.get("kind") == "stage.pass":
+            return str((event.get("payload") or {}).get("note") or "")
+    return ""
+
+
 def push(task_id: int, kind: str, *, stage: str = "", note: str = "") -> bool:
     """推一条。返回「这次真的发出去了吗」。"""
     if kind not in _KINDS:
@@ -81,6 +97,8 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "") -> bool:
         return False
 
     stage = stage or str(row.get("stage") or "")
+    if kind == "task.done" and not note:
+        note = _last_pass_note(task_id)
     client = _client()
     key = f"{_CLAIM}{task_id}:{stage}:{kind}"
     try:
