@@ -403,6 +403,15 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         if note:
             ev["text"] = ((ev.get("text") or "") + "\n" + note).strip()
 
+    if ev["kind"] == "private" and ev.get("quotes") and not (
+            ev.get("images") or ev.get("files") or ev.get("records")):
+        # 纯文字的引用（B4）：人「引用那条审批提醒」再回一句「批准」，
+        # 被引用的原文里才有 `#382`。不把它拼进文本，「批哪个」就只能靠人记任务号。
+        # 有媒体那支上面已经拼过了，别拼两遍。
+        note = await asyncio.to_thread(bot_media.quote_note, ev)
+        if note:
+            ev["text"] = ((ev.get("text") or "") + "\n" + note).strip()
+
     # 任务入口（B1）：`/new`、自然语言「帮我跑一下 …」、以及「确认 <码>」都在这里接。
     # 必须放在 route() 之前——这三句在 route() 眼里分别是命令、聊天、聊天，
     # 而「确认」被当成聊天就会去问模型「确认什么」，白花一次钱还答不到点上。

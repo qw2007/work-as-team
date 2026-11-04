@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -30,8 +31,8 @@ HELP = (
     "/logs <id> 这个任务最后几条线\n"
     "/cost 今天花了多少\n"
     "/backup 最近的备份\n"
-    "/approve <id> [理由] 批准\n"
-    "/reject <id> [理由] 驳回\n"
+    "/approve <id|短码> [理由] 批准（引用那条提醒直接回「批准」也行）\n"
+    "/reject <id|短码> [理由] 驳回\n"
     "/kill <id> [理由] 急停一个任务\n"
     "/resume <id> 撤销指向该任务的急停\n"
     "/schedules 日程列表\n"
@@ -395,6 +396,63 @@ def _brief(payload, limit: int = 70) -> str:
     return text[:limit]
 
 
+def _code(task_id, waiting: str) -> str:
+    """审批短码（定义在 `tasks_entry`，这里只转发，免得两处各算一遍）。"""
+    from .tasks_entry import approval_code  # 局部导入：模块级会成环
+
+    return approval_code(task_id, waiting)
+
+
+def _awaiting(api) -> list[dict]:
+    """在等人做决定的任务（`/api/approvals`）。读不到就当没有。"""
+    try:
+        rows = api.get("/api/approvals").get("tasks") or []
+    except Exception:  # noqa: BLE001
+        return []
+    return [r for r in rows if r.get("waiting_approval")]
+
+
+def _pick(api, ev: dict, args: list[str]) -> tuple[int | None, str, str]:
+    """把人的一句话变成「要批哪个任务」。
+
+    返回 `(task_id, waiting, 出错说明)`。四种给法按优先级：
+    任务号 → 短码 → **引用那条提醒**（引用文本里有 `#123`）→ 只有一个在等就默认它。
+    最后那条是刻意的：等审批的通常只有一个，逼人打任务号只会让他去面板点，
+    而这一期要的正是「在聊天里就能批」。
+    """
+    from .tasks_entry import approval_code  # 局部导入：模块级会成环
+
+    rows = _awaiting(api)
+    by_code = {approval_code(r["id"], r.get("waiting_approval") or ""): r for r in rows}
+
+    if args:
+        head = args[0].strip().lstrip("#")
+        if head.isdigit():
+            return int(head), "", ""
+        if head.lower() in by_code:
+            row = by_code[head.lower()]
+            return int(row["id"]), row.get("waiting_approval") or "", ""
+        return None, "", f"认不出 {head!r}：给任务号（如 /approve 70）或 4 位短码（如 /approve ab12）。"
+
+    text = str(ev.get("text") or "")
+    m = re.search(r"#(\d+)\b", text)
+    if m:
+        return int(m.group(1)), "", ""
+    for qid in (ev.get("quotes") or []):
+        if str(qid).strip().isdigit():
+            continue
+        m = re.search(r"#(\d+)\b", str(qid))
+        if m:
+            return int(m.group(1)), "", ""
+    if len(rows) == 1:
+        row = rows[0]
+        return int(row["id"]), row.get("waiting_approval") or "", ""
+    if not rows:
+        return None, "", "现在没有任务在等审批。"
+    codes = "、".join(f"#{r['id']}({approval_code(r['id'], r.get('waiting_approval') or '')})" for r in rows[:5])
+    return None, "", f"有好几个在等：{codes}。说「批准 <短码>」挑一个。"
+
+
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
     if not ev["text"] and ev.get("media"):
@@ -438,6 +496,10 @@ def answer(ev: dict, api, *, actor: str) -> str:
                 f"#{t.get('id')} {t.get('title')} · {t.get('status')}"
                 f" · {t.get('stage') or '—'} · 已花 {_money(t.get('spent_usd'))}"
             )
+        waiting = _awaiting(api)
+        if waiting:
+            codes = "、".join(f"#{r['id']}（{_code(r['id'], r.get('waiting_approval') or '')}）" for r in waiting[:5])
+            lines.append(f"在等审批：{codes} —— 回「批准 <短码>」")
         return "\n".join(lines)
 
     if cmd == "cost":
@@ -490,27 +552,32 @@ def answer(ev: dict, api, *, actor: str) -> str:
         lines.append(f"共 {data.get('count')} 个文件，目录 {data.get('dir')}")
         return "\n".join(lines)
 
-    if cmd in ("task", "approve", "reject"):
-        if not args or not args[0].isdigit():
+    if cmd == "task":
+        if not args or not args[0].strip().lstrip("#").isdigit():
             return "要带任务号，例如 /task 70"
-        task_id = int(args[0])
+        task_id = int(args[0].strip().lstrip("#"))
         detail = api.get(f"/api/task/{task_id}")
         task = detail.get("task") or {}
         waiting = task.get("waiting_approval")
+        lines = [
+            f"#{task_id} {task.get('title')}",
+            f"状态 {task.get('status')} · 阶段 {task.get('stage')}",
+            f"已花 {_money(task.get('spent_usd'))} / 预算 {_money(task.get('budget_usd'))}",
+        ]
+        if waiting:
+            lines.append(f"在等：{waiting}（短码 {_code(task_id, waiting)}）")
+        return "\n".join(lines)
 
-        if cmd == "task":
-            lines = [
-                f"#{task_id} {task.get('title')}",
-                f"状态 {task.get('status')} · 阶段 {task.get('stage')}",
-                f"已花 {_money(task.get('spent_usd'))} / 预算 {_money(task.get('budget_usd'))}",
-            ]
-            if waiting:
-                lines.append(f"在等：{waiting}")
-            return "\n".join(lines)
-
+    if cmd in ("approve", "reject"):
+        task_id, waiting, why = _pick(api, ev, args)
+        if task_id is None:
+            return why
+        task = (api.get(f"/api/task/{task_id}").get("task") or {})
+        waiting = waiting or task.get("waiting_approval")
         if not waiting:
             return f"任务 #{task_id} 当前不在等审批（{task.get('status')}），没东西可批。"
-        reason = " ".join(args[1:]).strip() or ("bot 批准" if cmd == "approve" else "bot 驳回")
+        tail = [a for a in args[1:] if a.strip()]
+        reason = " ".join(tail).strip() or ("bot 批准" if cmd == "approve" else "bot 驳回")
         api.post(f"/api/task/{task_id}/{'approve' if cmd == 'approve' else 'reject'}",
                  {"actor": actor, "reason": reason})
         verb = "批准" if cmd == "approve" else "驳回"

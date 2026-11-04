@@ -109,6 +109,25 @@ def _fingerprint(title: str) -> str:
     return hashlib.sha1(title.strip().lower().encode("utf-8")).hexdigest()[:12]
 
 
+def approval_code(task_id, waiting: str = "") -> str:
+    """审批短码：4 位，由「任务号 + 卡在哪个审批」派生。
+
+    刻意不存状态：短码是给人省的（在群里回一句「批 ab12」比记任务号容易），
+    不是一张要维护的表。同一个任务卡在同一个审批上，码永远一样；
+    换了审批（预算停 → 门禁停）码跟着变，正好对上「这是一次新的决定」。
+
+    **码里至少有一个字母**：`_pick()` 先认纯数字为任务号，四位数全是数字的码
+    （`9203` 就是个真实例子）会被当成任务号 9203，那种「偶尔批错任务」的 bug
+    最难查。所以全数字的哈希值要再撒一次盐。
+    """
+    for salt in range(8):
+        seed = f"{task_id}:{waiting}" if salt == 0 else f"{task_id}:{waiting}:{salt}"
+        code = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:4]
+        if not code.isdigit():
+            return code
+    return code  # 8 次全是纯数字的概率可以忽略，真到这一步也不会崩
+
+
 def _remember_created(chat: str, title: str, task_id) -> None:
     client = _redis()
     if client is None:
