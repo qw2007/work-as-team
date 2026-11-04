@@ -212,3 +212,15 @@ CREATE INDEX IF NOT EXISTS discussions_task_idx ON discussions (task_id, last_at
 2. 轮次 8 / 单讨论 $0.02——确认？
 3. 监控页讨论区挂在「最近任务」行下（建议）还是新开一块「任务问答」？
 4. 草稿 7 天：是否也需要「手动收藏使其不过期」？（建议先不做）
+
+## 16. 落地进度
+
+### D1（2026-11-03，`d79f75c`）
+
+- 表：`db/migrations/002_discussions.sql`（`kind`/`task_id`/`tier`/`transcript`/草稿六列/`turns`/`cost_usd`/`accepted_at`/`created_task_id`，两个索引）。
+- 会话内核：`app/intake.py`——`facts()` 只读事实（模板/比赛/近 7 天任务）、`say()` 一轮问答＋工具循环（`list_templates`/`show_template`/`list_competitions`/`recent_stats`）、`accept()` 才建任务。
+- 路由：`POST /api/discussions`、`GET /api/discussions/{id}`、`POST /api/discussions/{id}/messages`、`POST /api/discussions/{id}/accept`、`GET /api/task/{id}/discussions`、`GET /api/intake/facts`。拒绝服务一律 400（`IntakeError`），不写半成品。
+- 闸门：轮次 `INTAKE_MAX_TURNS`（8）、金额 `INTAKE_MAX_COST_USD`（$0.02）、开关 `INTAKE_ENABLED`（默认开）。
+- 完整度：标题、任务内容 ≥40 字、模板存在、验收标准非空；缺什么逐项返回。
+- 实测：本地 `/api/discussions` 建会话 → 两轮（$0.0006）→ 草稿齐 → `accept` 建任务 #300（已急停清理）；重复采纳 400。
+- 冒烟：`PASS 1194 checks`（本机与 VPS 均过），新增 9 条断言。
