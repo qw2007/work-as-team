@@ -245,3 +245,25 @@ pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; backg
   table.grid6 td:nth-child(1), table.grid6 th:nth-child(1) { max-width: 7rem; }
   table.grid6 td:nth-child(1) a { display: block; overflow: hidden; text-overflow: ellipsis; }
 }
+/* ---- 建任务前的讨论区（D2） --------------------------------------------- */
+.talk { margin: .6rem 0 .2rem; }
+.talk > summary { cursor: pointer; color: #c8d0dd; font-size: .88rem; }
+.talk > summary .n { color: #7b8494; margin-left: .4rem; }
+.talk-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+.talk-row label { font-size: .8rem; color: #9aa3b2; display: inline-flex; gap: .3rem; align-items: center; }
+.talk-row textarea { flex: 1 1 22rem; min-width: 0; }
+.talk-log {
+  list-style: none; margin: .4rem 0; padding: .5rem .6rem;
+  background: #13161c; border: 1px solid #20242c; border-radius: 6px;
+  max-height: 22rem; overflow-y: auto; font-size: .82rem;
+}
+.talk-log li.empty { color: #6f7787; }
+.talk-log .say { margin: .35rem 0; padding-left: .55rem; border-left: 2px solid #2b3037; white-space: pre-wrap; word-break: break-word; }
+.talk-log .say.ai { border-left-color: #3d5a80; color: #d5dbe6; }
+.talk-log .say.me { border-left-color: #6b8f5f; color: #c9d3c2; }
+.talk-draft { border: 1px solid #20242c; border-radius: 6px; padding: .5rem .7rem; background: #13161c; }
+.talk-draft dl { display: grid; grid-template-columns: 5.5rem 1fr; gap: .2rem .6rem; margin: 0 0 .5rem; font-size: .82rem; }
+.talk-draft dt { color: #8b94a3; }
+.talk-draft dd { margin: 0; color: #dfe5ee; word-break: break-word; }
+.talk-brief { margin: 0; max-height: 10rem; overflow-y: auto; white-space: pre-wrap; font-size: .8rem; color: #c6cedb; }
+.talk-bad { color: #e8998d; }
