@@ -67,6 +67,7 @@ from app import (agent, bot_chat, bot_onebot, competitions, contract, db, docs, 
                  gateway, judge, keys, kill, monitor, notify, policies, prompts, registry,
                  scheduler, sandbox, submit as submitmod, tasks_entry, templates, worker)
 from app import approval_remind  # noqa: E402 —— B4：超时提醒
+from app import task_push  # noqa: E402 —— B2：任务进展推送
 from app.tasks_entry import approval_code  # noqa: E402
 from app import eval as evalmod  # noqa: E402
 from app import main as mainmod  # noqa: E402 —— G/I 两节要问「配置页会显示什么」
@@ -4475,6 +4476,126 @@ finally:
     bot_chat._client = _old_client4
 
 print("ok  b4        审批短码、引用直接批、48 小时提醒一次（且绝不替人驳回）")
+print()
+
+# ---- B2：任务进展推给建任务的人 -------------------------------------------
+# 这一节只验「什么时候推、推给谁、推几条」，不验措辞——措辞改起来比断言快，
+# 焊死正文等于每改一句话都要改测试。
+_root_b2 = Path(__file__).resolve().parents[1]
+_src_b2 = (_root_b2 / "app" / "task_push.py").read_text(encoding="utf-8")
+_src_worker_b2 = (_root_b2 / "app" / "worker.py").read_text(encoding="utf-8")
+
+check(all(f'"{k}"' in _src_b2 for k in ("stage.pass", "stage.fail", "await.approval",
+                                       "task.done", "task.failed")),
+      "五类推送都要在：阶段过、阶段没过、等审批、做完、失败")
+check("wat:bot:taskpush:" in _src_b2 and "_TTL" in _src_b2,
+      "去重键要有前缀和期限——重启之后不该把同一条再推一遍")
+check('if kind not in _TERMINAL:' in _src_b2,
+      "终态必须绕过静默：夜里做完的事，早上才说等于白等")
+check("proactive.quiet()" in _src_b2 and "proactive.muted()" in _src_b2,
+      "夜里与 /mute 都要认，不能各写一套判据")
+check("tasks_entry.tell(created_by" in _src_b2,
+      "只推给建任务的人（created_by 形如 qq:<号>），不推群")
+check("夜里还攒了" in _src_b2,
+      "被静默压掉的条目不丢：下一次真推时一句话带过")
+check("if next_stage is not None:" in _src_worker_b2,
+      "最后一阶段不单独推「阶段过了」——紧跟着就是 task.done")
+for _site in ('task_push.push(task_id, "stage.pass"', 'task_push.push(task_id, "await.approval"',
+              'task_push.push(task_id, "stage.fail"', 'task_push.push(task_id, "task.done"',
+              'task_push.push(task_id, "task.failed"'):
+    check(_site in _src_worker_b2, f"worker 要在正确的位置调 {_site.split(', ')[1]}")
+
+
+class _FakeRedis2:
+    def __init__(self):
+        self.data = {}
+        self.ttl = {}
+
+    def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.data:
+            return None
+        self.data[key] = value
+        if ex:
+            self.ttl[key] = ex
+        return True
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def incr(self, key):
+        self.data[key] = str(int(self.data.get(key) or 0) + 1)
+        return int(self.data[key])
+
+    def expire(self, key, sec):
+        self.ttl[key] = sec
+        return True
+
+    def delete(self, *keys):
+        for k in keys:
+            self.data.pop(k, None)
+        return 1
+
+
+_redis2 = _FakeRedis2()
+_old_client2 = bot_chat._client
+_old_task2 = db.get_task
+_old_tell2 = tasks_entry.tell
+_old_quiet2 = proactive.quiet
+_old_muted2 = proactive.muted
+_sent2: list[tuple[str, str]] = []
+_row2 = {"id": 91, "title": "B2 冒烟任务", "stage": "goal",
+         "waiting_approval": "budget_stop", "created_by": "qq:100000000"}
+try:
+    bot_chat._client = lambda: _redis2
+    db.get_task = lambda tid, timeout=3.0: dict(_row2)
+    tasks_entry.tell = lambda who, text: (_sent2.append((who, text)) or True)
+    proactive.quiet = lambda now=None: False
+    proactive.muted = lambda: False
+
+    check(task_push.push(91, "stage.pass", stage="goal") is True, "白天：阶段过了就推一条")
+    check(task_push.push(91, "stage.pass", stage="goal") is False,
+          "同一阶段同一条只推一次——重复推送比不推更烦人")
+    check(task_push.push(91, "stage.pass", stage="dev") is True, "换个阶段是新的一件事")
+    check(_sent2[0][0] == "qq:100000000", "收件人是建任务的那个人")
+    check("看进度" in _sent2[0][1] or "panel.example.com/task/91" in _sent2[0][1],
+          "每条都要带深链，手机上点一下就到位")
+
+    proactive.quiet = lambda now=None: True
+    check(task_push.push(91, "stage.fail", stage="eng", note="ruff 挂了") is False,
+          "夜里（22:00–08:00）不推普通进展")
+    check(_redis2.data.get("wat:bot:taskpush:pending:qq:100000000") == "1",
+          "被静默压掉的要记账，不能丢")
+    check(task_push.push(91, "task.done", stage="eng") is True, "但终态打破静默")
+    check("夜里还攒了 1 条" in _sent2[-1][1], "下一次真推时把攒的条数带一句")
+    check("wat:bot:taskpush:pending:qq:100000000" not in _redis2.data, "带完就清账")
+
+    proactive.quiet = lambda now=None: False
+    proactive.muted = lambda: True
+    check(task_push.push(91, "task.failed", stage="eng") is True,
+          "终态也不吃 /mute——「失败」比「别烦我」优先")
+
+    _row2_no = dict(_row2, created_by="")
+    db.get_task = lambda tid, timeout=3.0: dict(_row2_no)
+    check(task_push.push(91, "stage.pass", stage="goal") is False,
+          "没有 created_by（面板直接建的）就不推——不知道该发给谁")
+
+    db.get_task = lambda tid, timeout=3.0: dict(_row2, created_by="group:100000000")
+    check(task_push.push(91, "stage.pass", stage="other") is False,
+          "群聊 id 不推：一个人的实验不该变成全群噪音")
+
+    try:
+        task_push.push(91, "unknown.kind")
+        check(False, "未知类别要抛")
+    except ValueError:
+        check(True, "未知类别要抛——静默忽略会让「我加了推送点」变成没加")
+finally:
+    bot_chat._client = _old_client2
+    db.get_task = _old_task2
+    tasks_entry.tell = _old_tell2
+    proactive.quiet = _old_quiet2
+    proactive.muted = _old_muted2
+
+print("ok  b2        任务进展只推给建任务的人，夜里攒着、终态照推")
 print()
 
 if failures:
