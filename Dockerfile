@@ -16,18 +16,10 @@ WORKDIR /srv
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
 
-COPY app ./app
-COPY templates ./templates
-COPY prompts ./prompts
-COPY config ./config
-COPY tests ./tests
-COPY web ./web
-# db/ 是给测试用的：第 13 条要确认四个监控视图真的写在 schema 里。app 自己不读这个文件
-# ——建表由 postgres 容器的 initdb.d 与手工 psql 负责，这里只是让镜像里有一份可对照的原文。
-COPY db ./db
-# evals/ 也是给评测用的：D9 的报告要读评测集清单。没有它，评测会退回「最近十个」，
-# 而那十个多半是探针造的任务——报告照样能出，只是量错了对象。
-COPY evals ./evals
+# 整个仓库（排除清单在 .dockerignore）。为什么不再逐个列目录：测试要读
+# brain/server.mjs、scripts/prune-sessions.sh 这类「不在运行路径上，但断言要看」的文件，
+# 列目录的写法注定漏——镜像里的世界和仓库不一致时，红的不是代码而是清单。
+COPY . .
 
 USER app
 EXPOSE 8010
