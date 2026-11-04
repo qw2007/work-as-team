@@ -2060,3 +2060,29 @@ B1 之后人能在 QQ 里建任务，但「批」还要求他记住 `#58`。这�
 
 **两张都是目标不是待办**：看见了不等于要动手。已拍板的三条决定（记忆进 git、人格按朋友、要能主动说话）
 写在 `target-bot-brain.md` 的开头，改决定就改那一段。
+
+## 任务化六期收口（B1–B6，2026-11-04）
+
+六期全部上线，顺序按「B1 → B4 → B2 → B3 → B5 → B6」，三处 refs 全等（origin / github / VPS）。
+冒烟从 1222 涨到 **1288**（B1 13 条、B4 18 条、B2 20 条、B3 8 条、B5/B6 4 条）。
+
+| 期 | 落地 | 真机读数 |
+| --- | --- | --- |
+| B1 `288d20d` | `app/tasks_entry.py` + `003_task_creator.sql`（`created_by`）+ `/new` 进 `WRITE_COMMANDS` | `/new ping …` → `任务 #382 已排队（ping，预算上限 $0.05）`；事件链 `task.created → stage.start → llm.call → stage.pass` |
+| B4 `582b221` / `f780f10` | 短码（码里必有字母）、引用直接批、48 小时提醒一次、绝不替人驳回 | `已批准 #397（budget_stop）。`；提醒 `[{'id': 404, 'ok': True}]` 真送到私聊 |
+| B2 `4adc615` | `app/task_push.py`：五类事件、去重 `task:stage:kind`、静默期攒着、终态照推 | 免打扰时段（22:4x）收到 `任务 #411「B2 真机推送验收」做完了。` |
+| B3 `f61950b` / `ea84607` | `AGENTS.md` 教她现查 `mcp__wat__task/tasks/status`；`任务 411 怎么样了` 走聊天线 | 她回「411 完事了——…22:42 就跑完了，花了不到一分钱，也没卡审批」，工具行含 `mcp__wat__task`（9 轮 / 24 秒） |
+| B5 `cc196ab` / `f0b5ac2` | `task.done` 带交付摘要（产物原文 ≤800 字） | `任务 #424…做完了。\n131 字符，finish_reason=stop，另带 1 个文件` |
+| B6 `cc196ab` | `brain/persona/memory.md` 写清「任务级的东西不是记忆」 | 不用真机：这条是纪律，靠 `AGENTS.md` 与 `memory.md` 同时在场 |
+
+三条只在真机上才暴露的坑：
+
+1. **`/api/approvals` 要登录**（同面板），bot 只有 `X-Bot-Token` ⇒ 401 ⇒ 短码永远「认不出」。
+   看着像码算错，其实是名单没拿到。`_awaiting()` 改成读 `db.waiting_tasks()`。
+2. **「任务 411 怎么样了」原本被当成命令**（`ALIASES["任务"] = "tasks"`），她只会回一张列表。
+   现在 `_ASKABLE = {"tasks"}`：带后续内容就走聊天线，光发「任务」仍是命令。
+3. **`task.done` 事件本身不带 note**，交付摘要要从库里最后一条 `stage.pass` 的 payload 取。
+
+还没做（写在这里，免得下次当成遗漏）：`PUT /api/task/{id}/brief` 决定不做（入队写死阶段与预算是刻意的）；
+「发文件」没接（`bot_onebot` 还没有文件段）；B2 的「攒到 08:00 发一条汇总」目前只在**下一次真推**时带一句
+「夜里还攒了 N 条」，没有独立的早间摘要。
