@@ -31,6 +31,32 @@
         <button id="create" type="button">建任务</button>
         <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。（Ctrl+Enter 提交）"></textarea>
       </div>
+      <details class="talk" id="talk-box">
+        <summary>先谈清楚再建任务<span class="n" id="talkMeta">没开始</span></summary>
+        <p class="note">
+          直接点「建任务」是抄近路：它照样能跑，只是标题和内容没被问过一遍，
+          验收标准、模板、预算都是猜的。走这条路，模型会先问你缺什么，
+          谈齐了再建任务——建出来的任务和手建的一样，只是账本上多一条「谁谈的」。
+        </p>
+        <div class="talk-row">
+          <label><input type="radio" name="talkTier" value="code-cheap" checked> 便宜档 <code>code-cheap</code></label>
+          <label><input type="radio" name="talkTier" value="planning"> 会规划 <code>planning</code></label>
+          <button id="talk-start" type="button">开始讨论</button>
+          <button id="talk-drop" type="button" hidden>放弃这条</button>
+        </div>
+        <ol class="talk-log" id="talk-log">
+          <li class="empty">还没开始。点「开始讨论」，用一句话说要做什么。</li>
+        </ol>
+        <div class="talk-row">
+          <textarea id="talk-say" rows="2" placeholder="接着说：要什么结果、验收怎么算、预算多少……（Ctrl+Enter 发送）"></textarea>
+          <button id="talk-send" type="button" disabled>发送</button>
+        </div>
+        <div class="talk-draft" id="talk-draft" hidden></div>
+        <div class="talk-row">
+          <button id="talk-accept" type="button" disabled>采纳并建任务</button>
+          <span class="note" id="talk-note"></span>
+        </div>
+      </details>
       <p class="note">
         「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
         第一个阶段与总预算写死——之后模板被改了，这个任务仍按入队时的样子跑完。调度是 worker 的事
@@ -248,6 +274,175 @@ document.querySelector("#title").addEventListener("keydown", (event) => {
 // 敲回车什么都不会发生——看起来和「点了没反应」一样，而请求根本没发出去。
 document.querySelector("#brief").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) createTask();
+});
+
+// ---- 建任务前先谈清楚（D2）--------------------------------------------
+// 讨论只写 discussions 表；**采纳**那一刻才调 /api/tasks 的等价路径（accept），
+// 所以这里永远不直接建任务——半成品不进队列。
+const talk = { id: null, complete: false, busy: false };
+
+function talkNote(text, bad) {
+  const note = document.querySelector("#talk-note");
+  note.textContent = text || "";
+  note.className = bad ? "note talk-bad" : "note";
+}
+
+function talkLog(role, text) {
+  const log = document.querySelector("#talk-log");
+  const empty = log.querySelector(".empty");
+  if (empty) empty.remove();
+  const li = document.createElement("li");
+  li.className = role === "assistant" ? "say ai" : "say me";
+  li.textContent = text;
+  log.appendChild(li);
+  log.scrollTop = log.scrollHeight;
+}
+
+function talkDraft(data) {
+  const box = document.querySelector("#talk-draft");
+  const draft = data.draft || {};
+  // 验收标准可能是数组，也可能是模型写成的一段文字（也可能为空）——
+  // 这里两种都接住：讨论阶段的草稿不是契约，别因为形状不齐就让整块 UI 炸掉。
+  const acceptance = Array.isArray(draft.acceptance)
+    ? draft.acceptance.join("；")
+    : (draft.acceptance == null ? "" : String(draft.acceptance));
+  const rows = [
+    ["标题", draft.title],
+    ["模板", draft.template],
+    ["优先级", draft.priority],
+    ["预算", draft.budget_usd == null ? "" : "$" + Number(draft.budget_usd).toFixed(2)],
+    ["验收标准", acceptance],
+  ];
+  const list = document.createElement("dl");
+  for (const [k, v] of rows) {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    const dd = document.createElement("dd");
+    dd.textContent = v == null || v === "" ? "—" : String(v);
+    list.append(dt, dd);
+  }
+  const brief = document.createElement("pre");
+  brief.className = "talk-brief";
+  brief.textContent = draft.brief || "（任务内容还没谈出来）";
+  box.replaceChildren(list, brief);
+  box.hidden = false;
+
+  const missing = data.missing || [];
+  if (missing.length) {
+    talkNote("还差：" + missing.join("、") + "。补齐后「采纳」才会亮。");
+  } else {
+    talkNote("草稿齐了，可以采纳。" + (data.cost_usd ? " 这条讨论已花 $" + Number(data.cost_usd).toFixed(4) : ""));
+  }
+  document.querySelector("#talk-accept").disabled = !data.complete || talk.busy;
+  document.querySelector("#talk-send").disabled = talk.busy || !talk.id;
+}
+
+async function talkStart() {
+  if (talk.busy) return;
+  talk.busy = true;
+  document.querySelector("#talk-start").disabled = true;
+  try {
+    const res = await fetch("api/discussions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "intake", tier: document.querySelector('input[name="talkTier"]:checked').value }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "HTTP " + res.status);
+    talk.id = data.id;
+    talk.complete = false;
+    document.querySelector("#talk-log").replaceChildren();
+    document.querySelector("#talk-draft").hidden = true;
+    document.querySelector("#talkMeta").textContent = "会话 #" + talk.id + " · " + data.tier;
+    document.querySelector("#talk-drop").hidden = false;
+    document.querySelector("#talk-start").textContent = "重开一条";
+    document.querySelector("#talk-accept").disabled = true;
+    document.querySelector("#talk-send").disabled = false;
+    document.querySelector("#talk-say").focus();
+    talkNote("说一句话开始：要做什么、给谁看、怎么算做完。");
+  } catch (err) {
+    talkNote("开不了讨论：" + err, true);
+  } finally {
+    talk.busy = false;
+    document.querySelector("#talk-start").disabled = false;
+  }
+}
+
+async function talkSay() {
+  if (talk.busy || !talk.id) return;
+  const box = document.querySelector("#talk-say");
+  const text = box.value.trim();
+  if (!text) return;
+  talk.busy = true;
+  box.value = "";
+  talkLog("user", text);
+  document.querySelector("#talk-send").disabled = true;
+  try {
+    const res = await fetch("api/discussions/" + talk.id + "/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "HTTP " + res.status);
+    talkLog("assistant", data.reply || "（模型没回话）");
+    if ((data.questions || []).length) {
+      talkLog("assistant", "想先确认：" + data.questions.join("；"));
+    }
+    talk.complete = Boolean(data.complete);
+    talkDraft(data);
+  } catch (err) {
+    talkNote("这一轮没发出去：" + err, true);
+  } finally {
+    talk.busy = false;
+    document.querySelector("#talk-send").disabled = !talk.id;
+    box.focus();
+  }
+}
+
+async function talkAccept() {
+  if (talk.busy || !talk.id) return;
+  talk.busy = true;
+  document.querySelector("#talk-accept").disabled = true;
+  try {
+    const res = await fetch("api/discussions/" + talk.id + "/accept", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "HTTP " + res.status);
+    talkNote("已建任务 #" + data.task_id + "，跳过去。");
+    location.href = "task/" + data.task_id;
+  } catch (err) {
+    talkNote("建不了任务：" + err, true);
+    document.querySelector("#talk-accept").disabled = !talk.complete;
+  } finally {
+    talk.busy = false;
+  }
+}
+
+function talkDrop() {
+  // 放弃只清前端：讨论本身留在 discussions 表里，7 天后由 monitor 清；
+  // 不删是为了「谈过什么」可回看，而不是点一下就当无事发生。
+  talk.id = null;
+  talk.complete = false;
+  document.querySelector("#talk-log").replaceChildren();
+  const li = document.createElement("li");
+  li.className = "empty";
+  li.textContent = "这条不建了。点「开始讨论」可以重开一条。";
+  document.querySelector("#talk-log").appendChild(li);
+  document.querySelector("#talk-draft").hidden = true;
+  document.querySelector("#talkMeta").textContent = "没开始";
+  document.querySelector("#talk-drop").hidden = true;
+  document.querySelector("#talk-start").textContent = "开始讨论";
+  document.querySelector("#talk-send").disabled = true;
+  document.querySelector("#talk-accept").disabled = true;
+  talkNote("");
+}
+
+document.querySelector("#talk-start").addEventListener("click", talkStart);
+document.querySelector("#talk-send").addEventListener("click", talkSay);
+document.querySelector("#talk-accept").addEventListener("click", talkAccept);
+document.querySelector("#talk-drop").addEventListener("click", talkDrop);
+document.querySelector("#talk-say").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) talkSay();
 });
 
 loadTemplates().catch((err) => {
