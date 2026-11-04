@@ -1,0 +1,38 @@
+# 构建上下文：只给「跑起来和自检需要的东西」，其余一律不进镜像层。
+#
+# 为什么改成「COPY . . + 这份白名单式排除」：镜像里曾只 COPY 了几个目录，
+# 于是 tests/ 里读 brain/server.mjs、scripts/prune-sessions.sh 的断言在镜像里
+# 永远找不到文件——测试看到的世界与仓库不是同一个。列目录的清单会继续漂，
+# 排除清单不会。
+
+# 版本库与桌面元数据
+.git
+.github
+.gitignore
+.gitattributes
+
+# 密钥与本机状态（一旦进了层，删掉文件也还在历史里）
+.env
+.env.*
+!.env.example
+.stage
+.shots
+.ssh
+_audit
+.incident-journal-staging
+
+# 运行期数据
+workspaces
+*.dump
+*.log
+napcat-qr.png
+
+# Python / Node 缓存
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+node_modules
+.venv
+venv
