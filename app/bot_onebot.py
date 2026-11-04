@@ -403,13 +403,19 @@ def _code(task_id, waiting: str) -> str:
     return approval_code(task_id, waiting)
 
 
-def _awaiting(api) -> list[dict]:
-    """在等人做决定的任务（`/api/approvals`）。读不到就当没有。"""
+def _awaiting() -> list[dict]:
+    """在等人做决定的任务。
+
+    直接读库（`db.waiting_tasks()`），**不走 `/api/approvals`**：那个端点和面板一样
+    要登录，bot 手里只有 `X-Bot-Token`，问了也是 401 —— 第一版就是这么写的，
+    真机上表现为「给短码却认不出」，看着像短码算错了，其实是列表根本没拿到。
+    """
+    from . import db  # 局部导入：`db` 已 import 到本模块，这里只是标明用途
+
     try:
-        rows = api.get("/api/approvals").get("tasks") or []
-    except Exception:  # noqa: BLE001
+        return [r for r in db.waiting_tasks() if r.get("waiting_approval")]
+    except Exception:  # noqa: BLE001 - 读不到就当没有，回复里会说清楚
         return []
-    return [r for r in rows if r.get("waiting_approval")]
 
 
 def _pick(api, ev: dict, args: list[str]) -> tuple[int | None, str, str]:
@@ -422,7 +428,7 @@ def _pick(api, ev: dict, args: list[str]) -> tuple[int | None, str, str]:
     """
     from .tasks_entry import approval_code  # 局部导入：模块级会成环
 
-    rows = _awaiting(api)
+    rows = _awaiting()
     by_code = {approval_code(r["id"], r.get("waiting_approval") or ""): r for r in rows}
 
     if args:
@@ -496,7 +502,7 @@ def answer(ev: dict, api, *, actor: str) -> str:
                 f"#{t.get('id')} {t.get('title')} · {t.get('status')}"
                 f" · {t.get('stage') or '—'} · 已花 {_money(t.get('spent_usd'))}"
             )
-        waiting = _awaiting(api)
+        waiting = _awaiting()
         if waiting:
             codes = "、".join(f"#{r['id']}（{_code(r['id'], r.get('waiting_approval') or '')}）" for r in waiting[:5])
             lines.append(f"在等审批：{codes} —— 回「批准 <短码>」")

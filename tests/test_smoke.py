@@ -1776,9 +1776,14 @@ text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve 70 看�
 check(fake.posts and fake.posts[-1][0] == "/api/task/70/approve"
       and fake.posts[-1][1]["actor"] == "wang.qian", "/approve 真的调了审批接口，actor 是配置名")
 check("已批准 #70" in text, "/approve 回复里带上任务号")
-check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve")), fake,
-                        actor="wang.qian") in ("现在没有任务在等审批。",),
-      "没带任务号、也没有在等审批的任务时，要说清楚而不是报格式错（B4 起可以引用或给短码）")
+_old_wait0 = db.waiting_tasks
+db.waiting_tasks = lambda timeout=3.0: []
+try:
+    check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve")), fake,
+                            actor="wang.qian") == "现在没有任务在等审批。",
+          "没带任务号、也没有在等审批的任务时，要说清楚而不是报格式错（B4 起可以引用或给短码）")
+finally:
+    db.waiting_tasks = _old_wait0
 
 check(bot_onebot.parse_command("急停 3") == ("kill", ["3"]), "中文别名 急停 → kill")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱太快")), fake,
@@ -4399,23 +4404,35 @@ _rows_b4 = [
     {"id": 382, "title": "等预算", "waiting_approval": "budget_stop", "updated_at": "2026-11-04T00:00:00"},
     {"id": 383, "title": "等门禁", "waiting_approval": "gate_fail", "updated_at": "2026-11-04T00:00:00"},
 ]
-_api2 = _AwaitApi(_rows_b4)
 _c382 = approval_code(382, "budget_stop")
 _c383 = approval_code(383, "gate_fail")
 
-check(bot_onebot._pick(_api2, {"text": "/approve 382"}, ["382"])[:2] == (382, ""),
-      "给任务号仍然最好使")
-check(bot_onebot._pick(_api2, {"text": ""}, [_c382])[:2] == (382, "budget_stop"),
-      "给短码要能直接定位到那个任务")
-check(bot_onebot._pick(_api2, {"text": ""}, ["zzzz"])[0] is None,
-      "认不出的短码要回一句人话，不能默默批第一个")
-check(bot_onebot._pick(_api2, {"text": "批准\n（他引用了你之前说的：「任务 #383…」）"}, [])[:2][0] == 383,
-      "引用那条提醒（原文里有 #383）就该批 383，不用再打号")
-check(bot_onebot._pick(_api2, {"text": "批准"}, [])[0] is None,
-      "有两个在等又没说哪个：不许默认挑一个，要把短码列给他")
-_one = _AwaitApi(_rows_b4[:1])
-check(bot_onebot._pick(_one, {"text": "批准"}, [])[:2] == (382, "budget_stop"),
-      "只有一个在等时可以直接批——逼人打号只会让他改去面板点")
+check('api.get("/api/approvals")' not in _src_b4,
+      "不能在 bot 里问 /api/approvals：那个端点要登录，bot 只有 X-Bot-Token ⇒ 401 ⇒ "
+      "「给短码却认不出」，看着像短码算错")
+check("db.waiting_tasks()" in _src_b4, "在等审批的名单直接读库（与 panel 同一个来源）")
+check(not _c382.isdigit() and not _c383.isdigit(),
+      "短码必须含字母——纯数字会被当成任务号（382:budget_stop 原本正好是 9203）")
+
+_fake_api = _AwaitApi(_rows_b4)
+_old_waiting_b4 = db.waiting_tasks
+db.waiting_tasks = lambda timeout=3.0: list(_rows_b4)
+try:
+    check(bot_onebot._pick(_fake_api, {"text": "/approve 382"}, ["382"])[:2] == (382, ""),
+          "给任务号仍然最好使")
+    check(bot_onebot._pick(_fake_api, {"text": ""}, [_c382])[:2] == (382, "budget_stop"),
+          "给短码要能直接定位到那个任务")
+    check(bot_onebot._pick(_fake_api, {"text": ""}, ["zzzz"])[0] is None,
+          "认不出的短码要回一句人话，不能默默批第一个")
+    check(bot_onebot._pick(_fake_api, {"text": "批准\n（他引用了你之前说的：「任务 #383…」）"}, [])[:2][0] == 383,
+          "引用那条提醒（原文里有 #383）就该批 383，不用再打号")
+    check(bot_onebot._pick(_fake_api, {"text": "批准"}, [])[0] is None,
+          "有两个在等又没说哪个：不许默认挑一个，要把短码列给他")
+    db.waiting_tasks = lambda timeout=3.0: list(_rows_b4[:1])
+    check(bot_onebot._pick(_fake_api, {"text": "批准"}, [])[:2] == (382, "budget_stop"),
+          "只有一个在等时可以直接批——逼人打号只会让他改去面板点")
+finally:
+    db.waiting_tasks = _old_waiting_b4
 
 
 class _FakeRedis4:
