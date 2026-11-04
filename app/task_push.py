@@ -22,6 +22,8 @@ import os
 from . import bot_chat, db, tasks_entry
 
 _TTL = int(os.environ.get("BOT_TASK_PUSH_TTL") or 6 * 3600)
+# 交付摘要的长度（B5）：QQ 一条消息能装多少不是重点，重点是「手机上一屏看完」。
+SUMMARY_CHARS = int(os.environ.get("BOT_TASK_SUMMARY_CHARS") or 800)
 _CLAIM = "wat:bot:taskpush:"
 _PENDING = "wat:bot:taskpush:pending:"
 
@@ -54,7 +56,13 @@ def _text(row: dict, kind: str, stage: str, note: str) -> str:
         return (f"{where}的 {stage} 阶段在等你批（短码 {code}）：回「批准 {code}」或"
                 f"「驳回 {code} 理由」。")
     if kind == "task.done":
-        return f"{where}做完了。"
+        # B5：交付这一刻说清楚「做完了什么」。摘要用**产物原文截断**，不让模型
+        # 再总结一遍——多一次模型调用就多一次可以说错的机会，而这一段本来就存在。
+        head = f"{where}做完了。"
+        body = (note or "").strip()
+        if body:
+            return f"{head}\n{body[:SUMMARY_CHARS]}"
+        return head
     return f"{where}失败了：{note[:150]}" if note else f"{where}失败了。"
 
 

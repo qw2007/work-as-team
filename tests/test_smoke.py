@@ -4496,6 +4496,8 @@ check("proactive.quiet()" in _src_b2 and "proactive.muted()" in _src_b2,
       "夜里与 /mute 都要认，不能各写一套判据")
 check("tasks_entry.tell(created_by" in _src_b2,
       "只推给建任务的人（created_by 形如 qq:<号>），不推群")
+check("SUMMARY_CHARS" in _src_b2 and "body[:SUMMARY_CHARS]" in _src_b2,
+      "B5：交付摘要用产物原文截断（别让模型再总结一遍）")
 check("夜里还攒了" in _src_b2,
       "被静默压掉的条目不丢：下一次真推时一句话带过")
 check("if next_stage is not None:" in _src_worker_b2,
@@ -4620,6 +4622,10 @@ check(bot_onebot.is_command("任务 411 怎么样了") is False,
 check(bot_onebot.is_command("任务") is True and bot_onebot.is_command("/task 411") is True,
       "光发「任务」与带斜杠仍然按命令走——老用法不能废")
 
+_src_mem_b6 = (_root_b2 / "brain" / "persona" / "memory.md").read_text(encoding="utf-8")
+check("### 任务级的记忆怎么记（B6）" in _src_mem_b6, "B6：memory.md 要说清任务级的东西不写进记忆")
+check("这些不是记忆" in _src_mem_b6, "任务进展要现查，不该抄进 facts/people")
+check("promise" in _src_mem_b6, "承诺走承诺账本，不写进 facts.md")
 print("ok  b3        任务怎么样去查而不是去猜（教她调那三个只读接口）")
 print()
 
