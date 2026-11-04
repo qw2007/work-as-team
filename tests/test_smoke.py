@@ -66,6 +66,8 @@ import jinja2  # noqa: E402
 from app import (agent, bot_chat, bot_onebot, competitions, contract, db, docs, gates,
                  gateway, judge, keys, kill, monitor, notify, policies, prompts, registry,
                  scheduler, sandbox, submit as submitmod, tasks_entry, templates, worker)
+from app import approval_remind  # noqa: E402 —— B4：超时提醒
+from app.tasks_entry import approval_code  # noqa: E402
 from app import eval as evalmod  # noqa: E402
 from app import main as mainmod  # noqa: E402 —— G/I 两节要问「配置页会显示什么」
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
@@ -1775,7 +1777,8 @@ check(fake.posts and fake.posts[-1][0] == "/api/task/70/approve"
       and fake.posts[-1][1]["actor"] == "owner", "/approve 真的调了审批接口，actor 是配置名")
 check("已批准 #70" in text, "/approve 回复里带上任务号")
 check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve")), fake,
-                        actor="owner") == "要带任务号，例如 /task 70", "没带任务号时提示格式")
+                        actor="owner") in ("现在没有任务在等审批。",),
+      "没带任务号、也没有在等审批的任务时，要说清楚而不是报格式错（B4 起可以引用或给短码）")
 
 check(bot_onebot.parse_command("急停 3") == ("kill", ["3"]), "中文别名 急停 → kill")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱太快")), fake,
@@ -4350,6 +4353,111 @@ finally:
      db.create_task, db.add_event) = _orig
 
 print("ok  b1         QQ 里建任务：三道闸、/new、确认卡、幂等、群聊与未解锁拦截")
+print()
+
+# ---- B4：审批短码与「引用那条提醒」（2026-11-04） ---------------------------
+# 这一节的取舍：短码不存状态（由任务号 + 卡在哪个审批派生），所以断言它能从
+# 同一个输入稳定算出来；「引用」走的是文本里出现 #123，故用真 ev['text'] 试，
+# 不假装 ev['quotes'] 里是原文（那里只有 message_id）。
+_src_b4 = (Path(__file__).resolve().parents[1] / "app" / "bot_onebot.py").read_text(encoding="utf-8")
+_te_src = (Path(__file__).resolve().parents[1] / "app" / "tasks_entry.py").read_text(encoding="utf-8")
+_ar = Path(__file__).resolve().parents[1] / "app" / "approval_remind.py"
+_ar_src = _ar.read_text(encoding="utf-8") if _ar.exists() else ""
+
+check("def approval_code(" in _te_src, "短码要有唯一出处（tasks_entry.approval_code）")
+check(approval_code(382, "budget_stop") == approval_code(382, "budget_stop"),
+      "同一个任务卡在同一个审批上，短码必须稳定")
+check(approval_code(382, "budget_stop") != approval_code(382, "gate_fail"),
+      "换了审批就该换码——那是一次新的决定")
+check(len(approval_code(7, "x")) == 4, "短码是 4 位，人在群里打得不累")
+check("短码" in bot_onebot.HELP and "引用" in bot_onebot.HELP,
+      "HELP 里要写清「可以给短码、也可以引用那条提醒」")
+check("def _pick(" in _src_b4, "把「批哪个」抽成一个函数，别在 approve/reject 两处各写一遍")
+check("approval_remind" in (Path(__file__).resolve().parents[1] / "scripts" / "approval-remind.sh").read_text(encoding="utf-8"),
+      "提醒要有宿主入口脚本")
+check("STALE_HOURS" in _ar_src and "or 48" in _ar_src,
+      "48 小时才提醒：人没看手机不等于不同意")
+check("不会替你批" in _ar_src or "不替你批" in _ar_src,
+      "提醒的正文里必须写明「我不替你批」——否则它看起来像自动批准")
+check("client.get(key)" in _ar_src and "只有发出去才占坑" in _ar_src,
+      "发不出去不能占坑（24 小时判据是 get，写 key 只在成功之后）")
+
+
+class _AwaitApi:
+    """只回答 `/api/approvals` 的假 api（`_pick` 只读这一个端点）。"""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def get(self, path):
+        if path == "/api/approvals":
+            return {"ok": True, "tasks": self.rows}
+        return {}
+
+
+_rows_b4 = [
+    {"id": 382, "title": "等预算", "waiting_approval": "budget_stop", "updated_at": "2026-11-04T00:00:00"},
+    {"id": 383, "title": "等门禁", "waiting_approval": "gate_fail", "updated_at": "2026-11-04T00:00:00"},
+]
+_api2 = _AwaitApi(_rows_b4)
+_c382 = approval_code(382, "budget_stop")
+_c383 = approval_code(383, "gate_fail")
+
+check(bot_onebot._pick(_api2, {"text": "/approve 382"}, ["382"])[:2] == (382, ""),
+      "给任务号仍然最好使")
+check(bot_onebot._pick(_api2, {"text": ""}, [_c382])[:2] == (382, "budget_stop"),
+      "给短码要能直接定位到那个任务")
+check(bot_onebot._pick(_api2, {"text": ""}, ["zzzz"])[0] is None,
+      "认不出的短码要回一句人话，不能默默批第一个")
+check(bot_onebot._pick(_api2, {"text": "批准\n（他引用了你之前说的：「任务 #383…」）"}, [])[:2][0] == 383,
+      "引用那条提醒（原文里有 #383）就该批 383，不用再打号")
+check(bot_onebot._pick(_api2, {"text": "批准"}, [])[0] is None,
+      "有两个在等又没说哪个：不许默认挑一个，要把短码列给他")
+_one = _AwaitApi(_rows_b4[:1])
+check(bot_onebot._pick(_one, {"text": "批准"}, [])[:2] == (382, "budget_stop"),
+      "只有一个在等时可以直接批——逼人打号只会让他改去面板点")
+
+
+class _FakeRedis4:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def set(self, key, value, ex=None):
+        self.data[key] = value
+        return True
+
+
+_sent4 = []
+_old_client4 = bot_chat._client
+bot_chat._client = lambda: _redis4
+_redis4 = _FakeRedis4()
+try:
+    old_rows = db.waiting_tasks
+    db.waiting_tasks = lambda timeout=3.0: [
+        {"id": 382, "title": "等预算", "waiting_approval": "budget_stop",
+         "updated_at": "2026-11-01T00:00:00", "created_by": "qq:100000000"},
+        {"id": 384, "title": "刚卡住", "waiting_approval": "budget_stop",
+         "updated_at": datetime.now(timezone.utc).isoformat(), "created_by": "qq:100000000"},
+    ]
+    got = approval_remind.remind(tell=lambda who, text: _sent4.append((who, text)) or True)
+    check([g["id"] for g in got] == [382], "只催超 48 小时的那条，刚卡住的不催")
+    check(_sent4 and "批准 " + approval_code(382, "budget_stop") in _sent4[0][1],
+          "提醒正文里要带可复制的短码")
+    check(_sent4[0][0] == "qq:100000000", "提醒发给建任务的那个人")
+    _sent4.clear()
+    again = approval_remind.remind(tell=lambda who, text: _sent4.append((who, text)) or True)
+    check(again == [] and not _sent4, "24 小时内不重复催（nx 占坑）")
+    _redis4.data.clear()
+    approval_remind.remind(tell=lambda who, text: False)
+    check(not _redis4.data, "发不出去就不占坑——下一次 cron 还要再试，不能静默 24 小时")
+finally:
+    db.waiting_tasks = old_rows
+    bot_chat._client = _old_client4
+
+print("ok  b4        审批短码、引用直接批、48 小时提醒一次（且绝不替人驳回）")
 print()
 
 if failures:

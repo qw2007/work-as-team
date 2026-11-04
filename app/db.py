@@ -243,7 +243,7 @@ def waiting_tasks(timeout: float = 3.0) -> list[dict]:
             cur.execute(
                 """
                 SELECT id, title, template, stage, status, waiting_approval,
-                       budget_usd, spent_usd, created_at, updated_at
+                       budget_usd, spent_usd, created_at, updated_at, created_by
                 FROM tasks
                 WHERE waiting_approval IS NOT NULL
                 ORDER BY updated_at DESC
@@ -261,6 +261,7 @@ def waiting_tasks(timeout: float = 3.0) -> list[dict]:
                     "spent_usd": float(row[7]),
                     "created_at": row[8].isoformat(),
                     "updated_at": row[9].isoformat(),
+                    "created_by": row[10] or "",
                 }
                 for row in cur.fetchall()
             ]
