@@ -440,6 +440,18 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         _spawn(_chat_reply(ev))
         return {"ok": True, "handled": True, "mode": "chat"}
 
+    if ev["kind"] == "group" and not await asyncio.to_thread(
+            bot_chat.gate, bot_chat.chat_key(ev)):
+        # 群里的只读命令曾绕过「系统内容只在活跃态可谈」：`write_guard` 只拦写命令，
+        # 而 `/状态` 这类一执行就把项目状态吐进群里。口令那层本来就只对私聊生效，
+        # 所以这里直接挡：群里要查，请私聊解锁。
+        await asyncio.to_thread(
+            bot_onebot.send,
+            os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
+            os.environ.get("NAPCAT_TOKEN", ""), ev,
+            "群里不查这些：私聊我，口令解锁后再看。")
+        return {"ok": True, "handled": True, "mode": "group-locked"}
+
     api = bot_onebot.HttpApi(os.environ.get("SELF_BASE_URL", "http://127.0.0.1:8010"),
                              os.environ.get("BOT_TOKEN", ""))
     actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
