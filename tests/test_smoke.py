@@ -4478,6 +4478,21 @@ finally:
 print("ok  b4        审批短码、引用直接批、48 小时提醒一次（且绝不替人驳回）")
 print()
 
+# ---- 群里的只读命令也要解锁（2026-11-04）：状态/任务不能吐进群里 ------------
+# 口令那层只对私聊生效，而 write_guard 只拦写命令 ⇒ `/状态` 曾在群里直接吐项目状态。
+_src_gate = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
+check('"mode": "group-locked"' in _src_gate or "'mode': 'group-locked'" in _src_gate,
+      "群里的命令若没解锁，要走 group-locked 分支，不能落到 answer()")
+check("群里不查这些" in _src_gate, "拒绝的话要说清怎么办（私聊 + 口令解锁）")
+check("bot_chat.gate, bot_chat.chat_key(ev)" in _src_gate,
+      "判据必须是这个群的口令状态，不是写命令名单")
+_pos_lock = _src_gate.find('"mode": "group-locked"')
+_pos_ans = _src_gate.find("bot_onebot.answer, ev, api, actor=actor")
+check(_pos_lock != -1 and _pos_ans != -1 and _pos_lock < _pos_ans,
+      "解锁判断必须排在 answer() 之前，否则命令已经执行完了")
+print("ok  gate       群里的 /状态、/任务 也要口令解锁，不往群里吐系统信息")
+print()
+
 # ---- B2：任务进展推给建任务的人 -------------------------------------------
 # 这一节只验「什么时候推、推给谁、推几条」，不验措辞——措辞改起来比断言快，
 # 焊死正文等于每改一句话都要改测试。
