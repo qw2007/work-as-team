@@ -237,3 +237,12 @@ CREATE INDEX IF NOT EXISTS discussions_task_idx ON discussions (task_id, last_at
   任务页可见 → 急停收尾；`decisions` 留 `intake <actor> — 讨论 #N 建任务 #M` 一行。
 - VPS（`115.29.13.73`，`582b2216`）：面板在、`/api/intake/facts` 200、`POST /api/discussions` 建会话成功。
 - 冒烟：`intake` 段 9 条仍全过；整份冒烟当前被 bot 侧 B4 三条断言拖着（见 handoff 环境坑）。
+### D3（2026-11-04，`a713437`）
+
+- 监控页新增「任务问答」块：任务下拉（`/api/tasks?limit=30`）→ 档位两选（`code-cheap`/`planning`）→ 开始问答；同一时间只开一条。
+- `kind=task`：开会话先校验任务存在（不留悬空会话）；六个只读工具全部落在 `db.task_detail` 上并按 `task_id` 限定
+  （`task_summary`/`recent_events`/`gate_history`/`run_costs`/`artifact_list`/`decisions`）；`accept` 直接拒绝——任务问答不建任务。
+- 提示词 `prompts/00-task-talk.md`（v1）：先查再答、答完注明数据来自哪个工具、不做越权建议、纯文本 3–6 句。
+- 实测两轮：任务 #360（空任务）$0.0002；任务 #76（真跑过）$0.0011，回答给出总花费 `$0.0774`、八次 `experiment` 分项与
+  Q8/Q9/Q4 的失败轮次，并注明「数据来自 run_costs 和 gate_history」。
+- 冒烟新增 6 条（任务不存在 400、accept 拒绝、工具作用域、工具遇到不存在任务返回人话），本机与 VPS 均 `PASS 1297 checks`。
