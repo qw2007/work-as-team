@@ -1971,6 +1971,17 @@ timing-summary  窗口 7d（数据源：timing.jsonl），共 1 条 → 纯文�
   谁要是把 `facts.system.md` 并进 facts 注入，这条隐藏就白做了。
 - 装/换插件之后**必须 `restart brain`**：`getAliasModule()`/`getPackModule()` 是三态缓存
   （`null` 没试 / `false` 失败），插件在跑之前被问过就会把 `false` 记住。
+- **`install-to-brain.ps1` 的 `-NoRestart` 已改名 `-DeferRestart`**（2026-11-04，插件仓库
+  `8d13d4e`）。旧名字现在直接报 `找不到与参数名称 'NoRestart' 匹配的参数`，**故意不保留别名**：
+  那个名字读起来像「不用重启」，而真相是 `server.mjs` 那半边（`pack`/`aliases`/`ledger`/`rotate`
+  四个动态 import）会一直是旧缓存。脚本输出也一并从 `RESTART_SKIPPED` 改成 `RESTART_DEFERRED`，
+  并在 defer 分支多打一行中文提醒——**有脚本 grep 旧字符串的记得跟着改**。
+
+  | 改了什么 | 要不要 `restart brain` |
+  |---|---|
+  | 插件 `src/*.js`（`install-to-brain.ps1` 装） | **要**（聊天那条路下一条消息就是新码，但宿主端点还是旧缓存） |
+  | `brain/server.mjs` | 要 |
+  | `brain/persona/*.md`、`pack.json`、`people.seed.json` | 不用，每轮现读 |
 
 
 | 文档 | 是什么 | 现在到哪 |
