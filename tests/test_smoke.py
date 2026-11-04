@@ -4496,6 +4496,7 @@ check("proactive.quiet()" in _src_b2 and "proactive.muted()" in _src_b2,
       "夜里与 /mute 都要认，不能各写一套判据")
 check("tasks_entry.tell(created_by" in _src_b2,
       "只推给建任务的人（created_by 形如 qq:<号>），不推群")
+check("_last_pass_note" in _src_b2, "B5：交付摘要从库里最后一条 stage.pass 取原文，不靠调用方传")
 check("SUMMARY_CHARS" in _src_b2 and "body[:SUMMARY_CHARS]" in _src_b2,
       "B5：交付摘要用产物原文截断（别让模型再总结一遍）")
 check("夜里还攒了" in _src_b2,
