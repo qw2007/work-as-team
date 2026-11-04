@@ -1,0 +1,116 @@
+"""任务进展推给建任务的那个人（B2）。
+
+三条纪律，写在代码里而不是靠自觉：
+
+1. **每任务每阶段每类一条**。重复推送比不推更烦人：`/task <id>` 随时能查，
+   推送的价值只在「发生变化的那一刻」，所以去重键是「任务 + 阶段 + 类别」。
+2. **夜里 22:00–08:00 不推**（复用 `proactive.quiet()`，也认 `/mute`）。但
+   **终态打破静默**：`done` / `failed` 是「你现在就该知道」的事，压到早上
+   等于让他白等一夜。被静默压掉的条目不丢，攒在 Redis 里，下一次真推的时候
+   一句话带过——「攒了多少条」比「每条都补发」有用。
+3. **只推给建任务的人**（`tasks.created_by`，形如 `qq:<号>`）。推给群会把
+   一个人的实验变成全群的噪音，而且群消息没有「他建的」这层关系。
+
+推不出去（NapCat 掉线、没配 QQ）只是少一句话，不抛异常：`tell()` 已经
+保证不抛，这里再兜一层是给「Redis 也坏了」留条路。
+"""
+
+from __future__ import annotations
+
+import os
+
+from . import bot_chat, db, tasks_entry
+
+_TTL = int(os.environ.get("BOT_TASK_PUSH_TTL") or 6 * 3600)
+_CLAIM = "wat:bot:taskpush:"
+_PENDING = "wat:bot:taskpush:pending:"
+
+_KINDS = (
+    "stage.pass",
+    "stage.fail",
+    "await.approval",
+    "task.done",
+    "task.failed",
+)
+
+_TERMINAL = frozenset({"task.done", "task.failed"})
+
+
+def _client():
+    return bot_chat._client()
+
+
+def _text(row: dict, kind: str, stage: str, note: str) -> str:
+    tid = row["id"]
+    title = (row.get("title") or "")[:40]
+    where = f"任务 #{tid}「{title}」" if title else f"任务 #{tid}"
+    if kind == "stage.pass":
+        return f"{where}的 {stage} 阶段过了。"
+    if kind == "stage.fail":
+        head = f"{where}在 {stage} 阶段没过"
+        return f"{head}：{note[:150]}" if note else head + "。"
+    if kind == "await.approval":
+        code = tasks_entry.approval_code(tid, row.get("waiting_approval") or "")
+        return (f"{where}的 {stage} 阶段在等你批（短码 {code}）：回「批准 {code}」或"
+                f"「驳回 {code} 理由」。")
+    if kind == "task.done":
+        return f"{where}做完了。"
+    return f"{where}失败了：{note[:150]}" if note else f"{where}失败了。"
+
+
+def push(task_id: int, kind: str, *, stage: str = "", note: str = "") -> bool:
+    """推一条。返回「这次真的发出去了吗」。"""
+    if kind not in _KINDS:
+        raise ValueError(f"未知的任务推送类别：{kind!r}（只认 {', '.join(_KINDS)}）")
+    try:
+        row = db.get_task(task_id)
+    except Exception:  # noqa: BLE001 —— 读不到任务只是少一句推送
+        return False
+    if not row:
+        return False
+    created_by = str(row.get("created_by") or "")
+    if not created_by.startswith("qq:"):
+        return False
+
+    stage = stage or str(row.get("stage") or "")
+    client = _client()
+    key = f"{_CLAIM}{task_id}:{stage}:{kind}"
+    try:
+        if client is not None and not client.set(key, "1", nx=True, ex=_TTL):
+            return False
+    except Exception:  # noqa: BLE001 —— 闸坏了放行，宁可多一条也别漏
+        client = None
+
+    text = _text(row, kind, stage, note) + "\n" + tasks_entry.panel_link(task_id)
+
+    if kind not in _TERMINAL:
+        from . import proactive
+
+        try:
+            sleep = proactive.quiet() or proactive.muted()
+        except Exception:  # noqa: BLE001
+            sleep = False
+        if sleep:
+            try:
+                if client is not None:
+                    pend = f"{_PENDING}{created_by}"
+                    client.incr(pend)
+                    client.expire(pend, _TTL)
+            except Exception:  # noqa: BLE001
+                pass
+            return False
+
+    if client is not None:
+        try:
+            pend = f"{_PENDING}{created_by}"
+            backlog = int(client.get(pend) or 0)
+            if backlog > 0:
+                text = f"（夜里还攒了 {backlog} 条进展，都归到这一条里）\n" + text
+                client.delete(pend)
+        except Exception:  # noqa: BLE001
+            pass
+
+    return tasks_entry.tell(created_by, text)
+
+
+__all__ = ["push", "_KINDS", "_TERMINAL"]

@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, competitions, db, docs, gates, judge, keys, kill, policies, registry, sandbox, tasks_entry, templates
+from . import agent, competitions, db, docs, gates, judge, keys, kill, policies, registry, sandbox, task_push, tasks_entry, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -198,6 +198,7 @@ class Worker:
             db.add_event("error", task_id=task_id, error=f"{type(exc).__name__}: {exc}")
             db.add_decision("route", "auto", f"任务 {task_id} 抛异常，标记为 failed", task_id=task_id)
             db.advance_task(task_id, status="failed")
+            task_push.push(task_id, "task.failed", note=f"跑挂了：{type(exc).__name__}: {exc}")
             outcome = "failed"
         finally:
             # 一个阶段一把 key：阶段结束就回收。留在库里的是 `LiteLLM_SpendLogs`
@@ -521,6 +522,11 @@ class Worker:
         next_stage = ids[position + 1] if position + 1 < len(ids) else None
         db.add_event("stage.pass", task_id=task_id, run_id=run_id, box=box,
                      stage=stage["id"], note=result.note, iterations=iteration + 1)
+        # 推送放在「记账之后、结果之前」：他手机上收到的顺序应该和库里一致。
+        # 最后一阶段不单独推一条「这个阶段过了」——紧接着就是 task.done，
+        # 两条连着发等于同一件事说两遍。
+        if next_stage is not None:
+            task_push.push(task_id, "stage.pass", stage=stage["id"])
 
         # 阶段出口的人工审批（§3.1 的 HG1/HG2/HG3/HG5）。停在这里而不是「先前进
         # 再挂标记」：`tasks.stage` 就是「人现在该看哪一份文档」，提前挪到下一阶段
@@ -542,6 +548,7 @@ class Worker:
                 spent_delta=total_cost,
             )
             log.info("任务 %s 阶段 %s 通过，等 %s 审批", task_id, stage["id"], hg)
+            task_push.push(task_id, "await.approval", stage=stage["id"])
             return "waiting_approval"
 
         db.add_decision(
@@ -558,6 +565,7 @@ class Worker:
         )
         if next_stage is None:
             db.add_event("task.done", task_id=task_id, box="DONE")
+            task_push.push(task_id, "task.done", stage=stage["id"], note=result.note)
             # 交接文档（DOC1–DOC8）在这里生成：任务刚完成的那一刻状态是最终态，
             # 渲染出来的就是「这次交付的全部」。等人来点才生成的话，文档里的
             # 监控数字与账本统计会和真正交付时不一致。
@@ -854,6 +862,7 @@ class Worker:
                             task_id=task_id, run_id=run_id, note=note)
             db.advance_task(task_id, status="waiting_approval",
                             waiting_approval="budget", spent_delta=total_cost)
+            task_push.push(task_id, "await.approval", stage=stage["id"], note=note)
             return status
 
         db.add_event("stage." + status, task_id=task_id, run_id=run_id, box=box,
@@ -871,6 +880,11 @@ class Worker:
             waiting_approval="gate" if human else None,
             spent_delta=total_cost,
         )
+        # 失败要推；「停下来等人看」也算一种该让他知道的结果，但它不是终态，
+        # 夜里会被静默压住——那是刻意的，等他早上看到一条攒起来的。
+        task_push.push(task_id, "stage.fail", stage=stage["id"], note=note)
+        if not human:
+            task_push.push(task_id, "task.failed", stage=stage["id"], note=note)
         return status
 
     def _cancel(
