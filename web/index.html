@@ -310,7 +310,8 @@ function talkDraft(data) {
     ["标题", draft.title],
     ["模板", draft.template],
     ["优先级", draft.priority],
-    ["预算", draft.budget_usd == null ? "" : "$" + Number(draft.budget_usd).toFixed(2)],
+    // 0 不是「不要钱」，是「用模板默认」——accept 那边也是这么落地的。
+    ["预算", draft.budget_usd ? "$" + Number(draft.budget_usd).toFixed(2) : "模板默认"],
     ["验收标准", acceptance],
   ];
   const list = document.createElement("dl");
@@ -333,8 +334,8 @@ function talkDraft(data) {
   } else {
     talkNote("草稿齐了，可以采纳。" + (data.cost_usd ? " 这条讨论已花 $" + Number(data.cost_usd).toFixed(4) : ""));
   }
-  document.querySelector("#talk-accept").disabled = !data.complete || talk.busy;
-  document.querySelector("#talk-send").disabled = talk.busy || !talk.id;
+  // 这里只看草稿齐不齐：按钮的可用性由 talkSay 的 finally 再对一次（那时候 busy 已经落回 false）。
+  document.querySelector("#talk-accept").disabled = !data.complete;
 }
 
 async function talkStart() {
@@ -396,6 +397,7 @@ async function talkSay() {
   } finally {
     talk.busy = false;
     document.querySelector("#talk-send").disabled = !talk.id;
+    document.querySelector("#talk-accept").disabled = !talk.complete;
     box.focus();
   }
 }
