@@ -4221,7 +4221,32 @@ finally:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM discussions WHERE id = %s", (_did,))
 
-print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务")
+_tk = db.create_task("smoke-task-talk", brief="任务问答探针")
+try:
+    _td = intake_mod.create(kind="task", actor="smoke", task_id=int(_tk["id"]))
+    check(True, "任务问答可以开会话（kind=task 带 task_id）")
+    try:
+        intake_mod.accept(int(_td["id"]), actor="smoke")
+        check(False, "任务问答不能建任务")
+    except intake_mod.IntakeError as exc:
+        check("不建任务" in str(exc), "任务问答调 accept 被拒绝（它只回答问题）")
+    _sum = intake_mod._run_tool("task_summary", {}, task_id=int(_tk["id"]))
+    check('"status"' in _sum and "smoke-task-talk" in _sum,
+          "L1 工具只读、只覆盖这一个任务（task_summary 给出任务行）")
+    _gone = intake_mod._run_tool("task_summary", {}, task_id=99999999)
+    check("不存在" in _gone, "任务不存在时工具返回人话，不抛异常")
+    try:
+        intake_mod.create(kind="task", actor="smoke", task_id=99999999)
+        check(False, "不存在的任务不能开问答")
+    except intake_mod.IntakeError as exc:
+        check("不存在" in str(exc), "开任务问答时先校验任务存在（不留悬空会话）")
+finally:
+    with db.get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM discussions WHERE task_id = %s", (int(_tk["id"]),))
+            cur.execute("DELETE FROM tasks WHERE id = %s", (int(_tk["id"]),))
+
+print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务、任务问答只读")
 print()
 
 # ---- B1：在 QQ 里建任务 --------------------------------------------------

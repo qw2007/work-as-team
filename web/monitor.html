@@ -59,7 +59,29 @@
     </table>
   </section>
 
-  <section class="block">
+    <section class="block">
+    <h2>任务问答<span class="n" id="talkState">—</span></h2>
+    <p class="note">
+      选一个最近的任务，就地问它现在卡在哪、花了多少、谁批的。**只读**：问答不会改任务，
+      也不会顺手新建任务；所有数字都由后端工具从账本里查出来。
+    </p>
+    <div class="talk-row">
+      <select id="talkTask"><option value="">选一个任务…</option></select>
+      <label ><input type="radio" name="talkTier" value="code-cheap" checked> 便宜档</label>
+      <label ><input type="radio" name="talkTier" value="planning"> 规划档</label>
+      <button id="talkStart" type="button">开始问答</button>
+      <span class="note" id="talkHint"></span>
+    </div>
+    <div id="talkPanel" hidden>
+      <div class="talk-log" id="talkLog"></div>
+      <form class="talk-say" id="talkForm">
+        <input id="talkText" autocomplete="off" placeholder="问一句：为什么卡在 dev？一共花了多少？谁批的？">
+        <button type="submit" id="talkSend">发送</button>
+      </form>
+      <p class="note" id="talkFoot"></p>
+    </div>
+  </section>
+<section class="block">
     <h2>最近的告警<span class="n" id="alertCount">—</span></h2>
     <p class="note">
       同一个 <code>dedup_key</code> 在静默窗口内再响一次不会新增行，只把
@@ -254,6 +276,110 @@ async function tick() {
   }
 }
 
+// ---- 任务问答（D3） --------------------------------------------------------
+// 只读问答：一次只开一条讨论；发一句 POST 一句，回复直接贴进日志。
+(function () {
+  const pick = $("#talkTask"), start = $("#talkStart"), panel = $("#talkPanel");
+  const log = $("#talkLog"), form = $("#talkForm"), text = $("#talkText"), send = $("#talkSend");
+  const state = $("#talkState"), hint = $("#talkHint"), foot = $("#talkFoot");
+  let current = null, busy = false;
+
+  function tier() {
+    const on = document.querySelector('input[name="talkTier"]:checked');
+    return on ? on.value : "code-cheap";
+  }
+  function bubble(role, content) {
+    const div = document.createElement("div");
+    div.className = "say " + (role === "user" ? "me" : "ai");
+    div.textContent = content;
+    log.append(div);
+    log.scrollTop = log.scrollHeight;
+  }
+  function setBusy(on) {
+    busy = on;
+    send.disabled = on || !current;
+    start.disabled = on;
+    text.disabled = on || !current;
+  }
+  async function loadTasks() {
+    try {
+      const res = await fetch("/api/tasks?limit=30");
+      const data = await res.json();
+      for (const t of data.tasks || []) {
+        const opt = document.createElement("option");
+        opt.value = t.id;
+        opt.textContent = "#" + t.id + " " + String(t.title || "").slice(0, 40)
+          + " · " + t.status + (t.stage ? " · " + t.stage : "");
+        pick.append(opt);
+      }
+      state.textContent = (data.tasks || []).length + " 个任务可选";
+    } catch (err) {
+      state.textContent = "任务列表读不到";
+    }
+  }
+  pick.addEventListener("change", function () {
+    current = null;
+    log.innerHTML = "";
+    panel.hidden = true;
+    foot.textContent = "";
+    hint.textContent = pick.value ? "点「开始问答」，它会先看账本再回答。" : "";
+    setBusy(false);
+  });
+  start.addEventListener("click", async function () {
+    if (!pick.value) { hint.textContent = "先选一个任务。"; return; }
+    setBusy(true);
+    hint.textContent = "正在开会话…";
+    try {
+      const res = await fetch("/api/discussions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "task", task_id: Number(pick.value), tier: tier(),
+          actor: localStorage.getItem("wat.actor") || "",
+        }),
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) { hint.textContent = data.detail || ("开会话失败 " + res.status); setBusy(false); return; }
+      current = data.id;
+      panel.hidden = false;
+      log.innerHTML = "";
+      bubble("ai", "就这个任务问吧。我能查它的执行、门禁、花费、交付物与决策记录。");
+      hint.textContent = "会话 #" + current + "（" + tier() + "）";
+      foot.textContent = "";
+      text.focus();
+    } catch (err) {
+      hint.textContent = "开会话失败：" + err;
+    } finally {
+      setBusy(false);
+    }
+  });
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const said = text.value.trim();
+    if (!said || !current || busy) return;
+    text.value = "";
+    bubble("user", said);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/discussions/" + current + "/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: said, actor: localStorage.getItem("wat.actor") || "" }),
+      });
+      const data = await res.json().catch(function () { return {}; });
+      if (!res.ok) { bubble("ai", "出错了：" + (data.detail || res.status)); return; }
+      bubble("ai", data.reply || "（没有回复）");
+      foot.textContent = "第 " + data.turns + " 轮 · 这条会话已花 $" + Number(data.cost_usd || 0).toFixed(4);
+    } catch (err) {
+      bubble("ai", "请求失败：" + err);
+    } finally {
+      setBusy(false);
+      text.focus();
+    }
+  });
+  setBusy(false);
+  loadTasks();
+})();
 tick();
 setInterval(tick, 2000);
 </script>

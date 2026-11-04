@@ -22,6 +22,7 @@ MIN_BUDGET = 0.5
 MAX_TOKENS = 2048
 MAX_TOOL_ROUNDS = 3
 SYSTEM_PROMPT = "prompts/00-intake.md"
+TASK_PROMPT = "prompts/00-task-talk.md"
 TIERS = ("code-cheap", "planning")
 KINDS = ("intake", "task")
 
@@ -192,9 +193,165 @@ _TOOL_SPECS: list[dict] = [
 ]
 
 
-def _run_tool(name: str, args: dict[str, Any]) -> str:
+_TASK_TOOL_SPECS: list[dict] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "task_summary",
+            "description": "这个任务的标题/内容/模板/状态/当前阶段/预算与已花/等待的人工确认。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "recent_events",
+            "description": "这个任务最近 20 条事件（类型、时间、载荷摘要）。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gate_history",
+            "description": "这个任务的门禁记录：阶段、门禁、第几轮、结果、退出码、输出尾部。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_costs",
+            "description": "按阶段列执行记录：档位、循环次数、状态、花费、人工耗时与成本。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "artifact_list",
+            "description": "这个任务的交付物清单：阶段、名字、格式、字数。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "decisions",
+            "description": "这个任务的决策账本：时间、类型、是谁、理由。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+]
+
+
+def _short(value: Any, limit: int = 300) -> str:
+    text = json.dumps(value, ensure_ascii=False, default=str) if not isinstance(value, str) else value
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _task_facts_text(task_id: int) -> str:
+    """任务问答的系统事实：一行任务摘要 + 计数。细节让模型调工具去拿。"""
+    detail = db.task_detail(task_id) or {}
+    task = detail.get("task") or {}
+    if not task:
+        return "## 任务事实\n\n- 任务不存在或已被清理"
+    runs = detail.get("runs") or []
+    gates = detail.get("gates") or []
+    artifacts = detail.get("artifacts") or []
+    return "\n".join(
+        [
+            "## 任务事实（来自账本，不要改写成别的说法）",
+            "",
+            f"- 任务 #{task['id']}：{task.get('title') or '(无标题)'}；状态 {task.get('status')}；"
+            f"当前阶段 {task.get('stage') or '—'}；模板 `{task.get('template')}`",
+            f"- 预算 ${float(task.get('budget_usd') or 0):.2f}，已花 ${float(task.get('spent_usd') or 0):.4f}；"
+            f"等待确认 {task.get('waiting_approval') or '无'}",
+            f"- 执行记录 {len(runs)} 次，门禁 {len(gates)} 条，交付物 {len(artifacts)} 份",
+            "",
+            "需要细节时调工具（task_summary / recent_events / gate_history / run_costs / artifact_list / decisions）；"
+            "这些工具都只读，且只覆盖这一个任务。",
+        ]
+    )
+
+
+def _run_tool(name: str, args: dict[str, Any], *, task_id: int | None = None) -> str:
     """工具只读、只返回文本。任何异常都变成给模型看的错误文本，不向上抛。"""
     try:
+        if task_id is not None:
+            detail = db.task_detail(task_id) or {}
+            task = detail.get("task") or {}
+            if not task:
+                return f"任务 #{task_id} 不存在或已被清理"
+            if name == "task_summary":
+                return json.dumps(
+                    {
+                        "task": {
+                            key: task.get(key)
+                            for key in ("id", "title", "brief", "template", "stage", "status",
+                                        "budget_usd", "spent_usd", "waiting_approval",
+                                        "created_at", "updated_at")
+                        },
+                        "runs": len(detail.get("runs") or []),
+                        "gates": len(detail.get("gates") or []),
+                        "artifacts": len(detail.get("artifacts") or []),
+                    },
+                    ensure_ascii=False,
+                    default=str,
+                )
+            if name == "recent_events":
+                rows = (detail.get("events") or [])[-20:]
+                return json.dumps(
+                    [{"ts": e.get("ts"), "kind": e.get("kind"), "payload": _short(e.get("payload"), 200)} for e in rows],
+                    ensure_ascii=False,
+                    default=str,
+                )
+            if name == "gate_history":
+                rows = (detail.get("gates") or [])[-40:]
+                return json.dumps(
+                    [
+                        {
+                            "ts": g.get("ts"), "stage": g.get("stage"), "gate": g.get("gate"),
+                            "iteration": g.get("iteration"), "result": g.get("result"),
+                            "exit_code": g.get("exit_code"), "output": _short(g.get("output"), 300),
+                        }
+                        for g in rows
+                    ],
+                    ensure_ascii=False,
+                    default=str,
+                )
+            if name == "run_costs":
+                return json.dumps(
+                    [
+                        {
+                            "stage": r.get("stage"), "tier": r.get("tier"), "status": r.get("status"),
+                            "loops": r.get("loops"), "cost_usd": r.get("cost_usd"),
+                            "human_minutes": r.get("human_minutes"),
+                        }
+                        for r in (detail.get("runs") or [])
+                    ],
+                    ensure_ascii=False,
+                    default=str,
+                )
+            if name == "artifact_list":
+                return json.dumps(
+                    [
+                        {"stage": a.get("stage"), "name": a.get("name"), "format": a.get("format"), "chars": a.get("chars")}
+                        for a in (detail.get("artifacts") or [])
+                    ],
+                    ensure_ascii=False,
+                    default=str,
+                )
+            if name == "decisions":
+                return json.dumps(
+                    [
+                        {"ts": d.get("ts"), "kind": d.get("kind"), "actor": d.get("actor"), "reason": _short(d.get("reason"), 200)}
+                        for d in (detail.get("decisions") or [])
+                    ],
+                    ensure_ascii=False,
+                    default=str,
+                )
+            return f"未知工具：{name}"
         if name == "list_templates":
             return json.dumps(_template_facts(), ensure_ascii=False)
         if name == "show_template":
@@ -315,6 +472,9 @@ def create(*, kind: str = "intake", actor: str = "", tier: str = "code-cheap",
         raise IntakeError(f"kind 只能是 {'/'.join(KINDS)}")
     if kind == "task" and not task_id:
         raise IntakeError("task 讨论必须带 task_id")
+    if kind == "task":
+        if not db.get_task(int(task_id)):
+            raise IntakeError(f"任务 #{task_id} 不存在")
     if tier not in TIERS:
         raise IntakeError(f"档位只能是 {'/'.join(TIERS)}")
     row = db.create_discussion(kind, actor=actor, tier=tier, task_id=task_id)
@@ -359,7 +519,15 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
         raise IntakeError(f"这条讨论的钱花完了（上限 ${max_cost():.2f}）")
 
     transcript_text = prompts.load(SYSTEM_PROMPT)[0]
-    system = transcript_text + "\n\n" + fact_text()
+    if (row.get("kind") or "intake") == "task":
+        system_prompt = prompts.load(TASK_PROMPT)[0]
+        system = system_prompt + "\n\n" + _task_facts_text(int(row.get("task_id") or 0))
+        tool_specs = _TASK_TOOL_SPECS
+        task_scope = int(row.get("task_id") or 0)
+    else:
+        system = transcript_text + "\n\n" + fact_text()
+        tool_specs = _TOOL_SPECS
+        task_scope = None
     messages = [{"role": "system", "content": system}]
     messages.extend(_history(row))
     messages.append({"role": "user", "content": user_text})
@@ -373,7 +541,7 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
         use_tools = _round < MAX_TOOL_ROUNDS and len(messages) < 40
         try:
             body, headers, _latency = agent._post(
-                tier, messages, MAX_TOKENS, tools=_TOOL_SPECS if use_tools else None
+                tier, messages, MAX_TOKENS, tools=tool_specs if use_tools else None
             )
         except Exception as exc:  # noqa: BLE001
             raise IntakeError(f"模型调用失败：{type(exc).__name__}: {exc}") from exc
@@ -400,7 +568,7 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
                 {
                     "role": "tool",
                     "tool_call_id": call.get("id") or f"call_{_round}_{index}",
-                    "content": _run_tool(str(fn.get("name") or ""), args if isinstance(args, dict) else {}),
+                    "content": _run_tool(str(fn.get("name") or ""), args if isinstance(args, dict) else {}, task_id=task_scope),
                 }
             )
     else:
@@ -410,6 +578,19 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
         content = str(((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
 
     parsed = _parse_reply(content)
+    if task_scope:
+        db.update_discussion(discussion_id, cost_usd=total)
+        db.append_turn(discussion_id, "assistant", content)
+        row = get(discussion_id)
+        return {
+            "id": discussion_id,
+            "kind": "task",
+            "task_id": task_scope,
+            "reply": parsed["say"],
+            "turns": row.get("turns"),
+            "cost_usd": row.get("cost_usd"),
+            "tier": row.get("tier"),
+        }
     merged = {
         key: row.get(key)
         for key in ("title", "brief", "template", "priority", "budget_usd", "acceptance")
@@ -438,6 +619,8 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
 def accept(discussion_id: int, *, actor: str = "") -> dict:
     """把草稿建成任务。重复采纳、草稿不齐都拒绝——队列里不写半成品。"""
     row = get(discussion_id)
+    if (row.get("kind") or "intake") == "task":
+        raise IntakeError("任务问答不建任务")
     if row.get("accepted_at"):
         raise IntakeError(f"这条讨论已经建过任务 #{row.get('created_task_id')}")
     ok, missing = _complete(row)
