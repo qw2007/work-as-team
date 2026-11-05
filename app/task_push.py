@@ -17,7 +17,9 @@
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 
 from . import bot_chat, db, tasks_entry
 
@@ -87,6 +89,53 @@ def _last_pass_note(task_id: int) -> str:
     return ""
 
 
+FILES_MAX_BYTES = int(os.environ.get("BOT_TASK_FILES_MAX") or 20 * 1024 * 1024)
+
+
+def files_enabled() -> bool:
+    """交付文件发不发。默认发；`BOT_TASK_FILES=0` 关掉（发文件是唯一会动到 QQ 上传接口的动作）。"""
+    return (os.environ.get("BOT_TASK_FILES") or "").strip().lower() not in ("0", "false", "no", "off")
+
+
+def handoff_zip(task_id: int) -> tuple[bytes, str] | None:
+    """八份交接文档打成一个 zip。没有文档就返回 None（不是错误：任务可能刚跑完还没渲染）。"""
+    try:
+        rows = db.task_docs(task_id)
+    except Exception as exc:  # noqa: BLE001 —— 发文件的附加动作不该把推送弄崩
+        log.warning("读交接文档失败：#%s %s: %s", task_id, type(exc).__name__, exc)
+        return None
+    if not rows:
+        return None
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for row in rows:
+            zf.writestr(f"{row['kind']}-{row['name']}", row.get("content") or "")
+    data = buf.getvalue()
+    if len(data) > FILES_MAX_BYTES:
+        log.warning("交接文档 zip 太大（%d 字节），不发了：#%s", len(data), task_id)
+        return None
+    return data, f"task-{task_id}-handoff.zip"
+
+
+def send_handoff(task_id: int, created_by: str) -> bool:
+    """把 zip 发到发起人的私聊。返回发没发出去（只用于日志与冒烟）。"""
+    if not files_enabled() or not created_by.startswith("qq:"):
+        return False
+    got = handoff_zip(task_id)
+    if not got:
+        return False
+    data, name = got
+    napcat = os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000")
+    token = os.environ.get("NAPCAT_TOKEN", "")
+    try:
+        bot_onebot.upload_file(napcat, token, created_by.split(":", 1)[1], data, name)
+        log.info("交接文档发出去了：#%s %s（%d 字节）", task_id, name, len(data))
+        return True
+    except Exception as exc:  # noqa: BLE001 —— 文件没发出去，文字那条已经发了
+        log.warning("交接文档没发出去：#%s %s: %s", task_id, type(exc).__name__, exc)
+        return False
+
+
 def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
          attempt: int = 0) -> bool:
     """推一条。返回「这次真的发出去了吗」。"""
@@ -144,7 +193,12 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
         except Exception:  # noqa: BLE001
             pass
 
-    return tasks_entry.tell(created_by, text)
+    sent = tasks_entry.tell(created_by, text)
+    if sent and kind == "task.done":
+        # B5：文字那条发了才发文件——文件是附加，不是替代。
+        # 顺序反过来（先文件后文字）会让「只有文件没有一句话」的情况更难查。
+        send_handoff(task_id, created_by)
+    return sent
 
 
-__all__ = ["push", "_KINDS", "_TERMINAL"]
+__all__ = ["push", "_KINDS", "_TERMINAL", "files_enabled", "handoff_zip", "send_handoff"]
