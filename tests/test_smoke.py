@@ -5051,6 +5051,42 @@ finally:
     _tp5.bot_onebot.upload_file = _orig_up5
 
 
+from app import task_push as _tp_m  # noqa: E402
+
+print("== B2 早间摘要（夜里攒的，早上一条）==")
+_pt2 = _io3.open(_R / "app/task_push.py", encoding="utf-8").read()
+_db2 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
+
+check("def morning(" in _pt2 and "def morning_rows(" in _pt2, "有早间摘要：查库 + 发一条")
+check("def tasks_since(" in _db2 and "make_interval(hours => %s)" in _db2,
+      "db.tasks_since 按小时窗口查，不写死「昨天」")
+check('if __name__ == "__main__"' in _pt2 and "--morning" in _pt2, "能用 `python -m app.task_push --morning` 跑")
+check("MORNING_MAX_LINES" in _pt2, "每人最多几行是参数，不是魔法数")
+
+_orig_since2 = _tp_m.db.tasks_since
+_orig_tell2 = _tp_m.tasks_entry.tell
+_said2 = []
+_tp_m.db.tasks_since = lambda hours=12, **kw: [
+    {"id": 11, "title": "A", "status": "done", "waiting_approval": None, "created_by": "qq:1"},
+    {"id": 12, "title": "B", "status": "failed", "waiting_approval": None, "created_by": "qq:1"},
+    {"id": 13, "title": "C", "status": "queued", "waiting_approval": "budget_stop", "created_by": "qq:2"},
+    {"id": 14, "title": "D", "status": "done", "waiting_approval": None, "created_by": "web:wang"},
+]
+_tp_m.tasks_entry.tell = lambda who, text: _said2.append((who, text)) or True
+try:
+    dry = _tp_m.morning(dry=True)
+    check(len(dry) == 2 and _said2 == [], "dry 只算不发，且 web 发起的人不在里面")
+    got = _tp_m.morning()
+    check(len(got) == 2 and all(g["sent"] for g in got), "每个发起人发一条")
+    one = [t for w, t in _said2 if w == "qq:1"][0]
+    check("#11" in one and "#12" in one and "做完了" in one and "失败了" in one, "做完/失败都写清楚")
+    two = [t for w, t in _said2 if w == "qq:2"][0]
+    check("等审批（budget_stop）" in two, "在等审批的要点名卡在哪")
+finally:
+    _tp_m.db.tasks_since = _orig_since2
+    _tp_m.tasks_entry.tell = _orig_tell2
+
+
 if failures:
     for f in failures:
         print(f"  - {f}")

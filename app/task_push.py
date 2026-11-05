@@ -204,4 +204,56 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
     return sent
 
 
-__all__ = ["push", "_KINDS", "_TERMINAL", "files_enabled", "handoff_zip", "send_handoff"]
+MORNING_HOURS = int(os.environ.get("BOT_TASK_MORNING_HOURS") or 12)
+MORNING_MAX_LINES = int(os.environ.get("BOT_TASK_MORNING_LINES") or 5)
+
+
+def morning_rows(hours: int | None = None) -> dict[str, list[dict]]:
+    """按发起人分组：最近 N 小时里有动作的任务。只查库，不发消息。"""
+    hours = hours or MORNING_HOURS
+    try:
+        rows = db.tasks_since(hours=hours)
+    except Exception as exc:  # noqa: BLE001 —— 早报失败不该吵人
+        log.warning("早间摘要查库失败：%s: %s", type(exc).__name__, exc)
+        return {}
+    out: dict[str, list[dict]] = {}
+    for row in rows:
+        who = str(row.get("created_by") or "")
+        if not who.startswith("qq:"):
+            continue
+        out.setdefault(who, []).append(row)
+    return out
+
+
+def morning(dry: bool = False, hours: int | None = None) -> list[dict]:
+    """给每个发起人发一条早报。返回每人的结果（谁、几行、发没发）。"""
+    got = morning_rows(hours)
+    results: list[dict] = []
+    for who, rows in got.items():
+        lines = []
+        for row in rows[:MORNING_MAX_LINES]:
+            status = row.get("status") or "?"
+            waiting = row.get("waiting_approval")
+            tail = f"在等审批（{waiting}）" if waiting else {"done": "做完了", "failed": "失败了"}.get(status, status)
+            lines.append(f"· #{row['id']} {row.get('title') or ''} — {tail}")
+        more = len(rows) - len(lines)
+        body = "早。夜里这些有动静：\n" + "\n".join(lines)
+        if more > 0:
+            body += f"\n（还有 {more} 条，面板上看）"
+        body += f"\n{tasks_entry.panel_link(0).rsplit('/', 1)[0]}/deliverables"
+        if dry:
+            results.append({"who": who, "n": len(rows), "sent": False, "text": body})
+            continue
+        results.append({"who": who, "n": len(rows), "sent": tasks_entry.tell(who, body)})
+    return results
+
+
+if __name__ == "__main__":  # python -m app.task_push --morning [--dry]
+    import sys
+
+    if "--morning" in sys.argv:
+        for item in morning(dry="--dry" in sys.argv):
+            print(item if "--dry" in sys.argv else {k: v for k, v in item.items() if k != "text"})
+
+
+__all__ = ["push", "_KINDS", "_TERMINAL", "morning", "morning_rows", "files_enabled", "handoff_zip", "send_handoff"]
