@@ -240,7 +240,7 @@ def morning(dry: bool = False, hours: int | None = None) -> list[dict]:
         body = "早。夜里这些有动静：\n" + "\n".join(lines)
         if more > 0:
             body += f"\n（还有 {more} 条，面板上看）"
-        body += f"\n{tasks_entry.panel_link(0).rsplit('/', 1)[0]}/deliverables"
+        body += f"\n{tasks_entry.PANEL_BASE}/deliverables"
         if dry:
             results.append({"who": who, "n": len(rows), "sent": False, "text": body})
             continue
