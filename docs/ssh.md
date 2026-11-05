@@ -91,3 +91,17 @@ Host github.com
 4. **不要换成 https**：`github.com:443` 在这台机器上连不上，换了只会从「偶发失败」变成「必然失败」。
    （`gh` 是登录着的、`gh auth setup-git` 也把 https 的 credential helper 配好了，
    但链路不通，配好也没用。）
+
+## 7. 最容易搞错的一件：`-i` 不能省
+
+`sshd` 只认 `authorized_keys` 里那一把（`vps3_ed25519`），**默认 key 不会被接受**。漏掉 `-i` 的典型症状：
+
+```
+root@203.0.113.10: Permission denied (publickey,password).
+```
+
+看起来很像是「服务器没了」或「key 作废了」，实际上只是 ssh 拿了默认身份。判断顺序：
+
+1. 加了 `-i .ssh\vps3_ed25519` 还能通 → 就是这个问题，别再怀疑机器；
+2. 加了仍不通、且 `Connection timed out` → 换的是安全组/端口/IP 变了（`docs/deploy-vps.md` §17）；
+3. 加了不通、且 `Permission denied` → 真的是另一台机器（EIP 被释放后 IP 可能落到别人头上）。

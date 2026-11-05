@@ -207,6 +207,8 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 
 待办（G）：把这条写进 `prompts/kaggle/03-experiment.md` 的验收口径，或换成训练集 >1 万行的赛题复验。
 
+| 不带 `-i` 连 VPS：`Permission denied (publickey)` | `sshd` 不接受默认 key，只有 `vps3_ed25519` 在 `authorized_keys` 里；报错看起来像「服务器挂了」 | 命令里永远显式 `-i .ssh\vps3_ed25519`（`docs/ssh.md` §2 已写，仍会漏） |
+| 并行会话的改动被 `git commit -a` 扫进别人的提交（`e847663`、`8f6f84b`） | 两边共用同一个工作区，暂存区不属于任何一方 | push 前先 `git log --oneline -3`；自己的提交用 `git add <具体文件>`，不要 `-a` |
 ## 五、没做完的事
 
 1. **journal 已落盘**（2026-10-21，`D:\DSh\offer` 提交 `8c49f94`）。17 条进了
