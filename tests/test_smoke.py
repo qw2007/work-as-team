@@ -4819,8 +4819,11 @@ finally:
 _src_main_gs = (_root_b2 / "app" / "main.py").read_text(encoding="utf-8")
 check('_GROUP_ADMIN_CMDS = frozenset({"groupimage", "groupvoice", "grant"})' in _src_main_gs,
       "改群设置要一级口令（二级不够）")
+_gs_i_group = _src_main_gs.index("_spawn(_chat_reply(ev))")
+check(_src_main_gs.index('_grant_code(ev.get("text")') < _gs_i_group,
+      "群里「授权 <码>」要排在群聊聊天线之前（真机第一版排在后面，授权被当聊天去问模型）")
 check(_src_main_gs.index('_grant_code(ev.get("text")') < _src_main_gs.index('"mode": "group-locked"'),
-      "群里「授权 <码>」要在「群里不查这些」之前接（否则授权这一步都走不到）")
+      "群里「授权 <码>」要在「群里不查这些」之前接")
 check("group_settings.images_allowed(gid)" in _src_main_gs
       and "group_settings.voice_allowed(gid)" in _src_main_gs,
       "发图/发语音要读群设置，不再只看环境变量")
