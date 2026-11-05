@@ -4973,10 +4973,40 @@ try:
     check(len(_pending) == 1, "只安排一次后台补（回两次比回得慢更糟）")
     asyncio.run(_pending[0])
     check(any("刚才那条" in s for s in _shouted), "补上之后说「刚才那条…」")
+
 finally:
     _main3.bot_onebot.send = _orig_send3
     _main3._spawn = _orig_spawn3
     _main3.bot_chat.reply = _orig_reply3
+
+# 第二版（2026-11-05）：`reply()` 不抛异常，而是回一句 `FAILED：…`。这条支路以前没人管，
+# 结果是用户直接看到 `模型那头出错了：TimeoutError: …`——把我们自己的报错贴进聊天窗口。
+check(hasattr(_main3.bot_chat, "FAILED") and callable(getattr(_main3.bot_chat, "is_failure", None)),
+      "bot_chat 有 FAILED 常量与 is_failure()，不在别处再写一遍前缀")
+check("bot_chat.is_failure(text)" in _m3_src, "main 拿到 text 之后要判它是不是失败话术")
+
+_orig_reply3b = _main3.bot_chat.reply
+
+
+def _reply3b(ev, *a, **kw):
+    return _main3.bot_chat.FAILED + "：TimeoutError: too slow"
+
+
+_main3.bot_onebot.send = _send3
+_main3._spawn = _spawn3
+_main3.bot_chat.reply = _reply3b
+_shouted[:] = []
+_pending[:] = []
+try:
+    asyncio.run(_main3._chat_reply({"kind": "private", "qq": "1", "group": "", "text": "x"}))
+    check(_shouted and "没答上来" in _shouted[0], "失败话术也要先回一句人话")
+    check(not any(_main3.bot_chat.FAILED in s for s in _shouted),
+          "别把 `模型那头出错了：…` 原样发给用户")
+    check(len(_pending) == 1, "失败话术也只补一次")
+finally:
+    _main3.bot_chat.reply = _orig_reply3b
+    _main3.bot_onebot.send = _orig_send3
+    _main3._spawn = _orig_spawn3
 
 if failures:
     for f in failures:

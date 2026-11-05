@@ -622,6 +622,12 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
                         type(exc).__name__, exc)
             await _late_reply(ev, napcat, token)
             return
+        if bot_chat.is_failure(text):
+            # `reply()` 把模型层的失败变成了一句话（不是异常），所以这里也要当成「没答上来」：
+            # 直接把 `模型那头出错了：TimeoutError: …` 发给用户，等于把我们自己的报错贴到聊天窗口。
+            log.warning("这一轮回的是失败话术，先回一句再后台补一次：%s", text[:120])
+            await _late_reply(ev, napcat, token)
+            return
     # 语音回话（M3.20）：两条触发——
     # ① 对方是用语音说的（ev["spoke"]）：跟着对方的形式，这是产品定的默认；
     # ② 模型自己写了 [[语音]]：短句、有情绪时它才会写。
