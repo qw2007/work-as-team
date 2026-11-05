@@ -4830,6 +4830,48 @@ check("group_settings.images_allowed(gid)" in _src_main_gs
 check("group_settings.note_voice_sent(gid)" in _src_main_gs, "群里发出去的语音要记账（每天 N 条上限）")
 print("ok  group-settings  开图/开语音落库、短码单次、跨群拒绝、总闸优先")
 print()
+print("-- 运行时开关（库优先、.env 兜底） --")
+from app import settings as appsettings  # noqa: E402 —— A+B′：面板可改的开关
+
+_rows = appsettings.snapshot()
+check(len(_rows) == 6, f"白名单 6 个开关都给出来了（实际 {len(_rows)}）")
+check({r["key"] for r in _rows} == set(appsettings.WHITELIST), "快照的键和 WHITELIST 一致")
+check(all(r["source"] in ("默认", ".env") or r["source"].startswith("库") for r in _rows),
+      "每个开关都标了来源（库 / .env / 默认）")
+check(all("TOKEN" not in r["key"] and "KEY" not in r["key"] for r in _rows),
+      "快照里没有密钥类键——密钥永远不进这张表")
+
+try:
+    appsettings.set_value("LITELLM_MASTER_KEY", "x", "smoke")
+    check(False, "白名单外的键必须拒绝写")
+except ValueError as exc:
+    check("白名单" in str(exc), "白名单外的键被拒绝，并且说的是白名单")
+
+# 走路由写一次，这样连「谁改的」那条 decision 一起验（settings.set_value 本身不记账）。
+mainmod.api_set_switch(mainmod.SwitchIn(key="INTAKE_ENABLED", value="0", actor="smoke"))
+try:
+    check(appsettings.flag("INTAKE_ENABLED") is False, "写成 0 之后读到的就是关")
+    check(intake_mod.enabled() is False, "讨论区读的是同一份开关（不是另读 env）")
+    _sw_row = db.get_setting("INTAKE_ENABLED")
+    check(_sw_row and _sw_row["value"] == "0" and _sw_row["updated_by"] == "smoke",
+          "落库带上了是谁改的")
+    _sw_dec = db.recent_decisions(limit=5)
+    check(any(d["kind"] == "config" and "INTAKE_ENABLED" in (d.get("reason") or "") for d in _sw_dec),
+          "改开关要在 decisions 里留痕（kind=config）")
+    appsettings.set_value("INTAKE_ENABLED", "", "smoke")
+    check(intake_mod.enabled() is True, "清空后回到 env/默认（这里是默认 1）")
+    # 用 env 里没配的键验「空串回退缺省」；DAILY_SUBMIT_MAX 在 .env 里是 1，会盖住缺省。
+    os.environ.pop("INTAKE_MAX_COST_USD", None)
+    check(appsettings.as_float("INTAKE_MAX_COST_USD", 0.02) == 0.02, "空串的数字开关回退到缺省")
+finally:
+    # 失败也要把开关清掉：留着 INTAKE_ENABLED=0 会让**下一次**冒烟从讨论区那节开始红，
+    # 且看起来跟本次改动无关（第一次跑就是这么崩的）。
+    with db.get_pool().connection() as _c:
+        with _c.cursor() as _cur:
+            _cur.execute("DELETE FROM settings WHERE key = ANY(%s)", (["INTAKE_ENABLED"],))
+        _c.commit()
+print("ok  runtime-switches  白名单/回退/留痕、密钥不进表")
+print()
 
 # ---- A1/A2/A3（2026-11-05）：掉线的第二条腿、重启不白送额度、卡住了先说一句
 print("== A1 外部 webhook（不经过 QQ 的送达路径）==")

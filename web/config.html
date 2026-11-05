@@ -87,6 +87,25 @@
   </section>
 
   <section class="block">
+    <h2>运行时开关<span class="n" id="switchn">0</span></h2>
+    <table>
+      <thead>
+        <tr><th>开关</th><th>现在的值</th><th>来源</th><th>新值</th><th>说明</th></tr>
+      </thead>
+      <tbody id="switches"></tbody>
+    </table>
+    <p class="note">
+      库优先、<code>.env</code> 兜底：改完<b>下一次读就生效</b>，不重启容器、不动 <code>.env</code>。
+      所以这里只放<b>非密钥</b>的运行开关；密钥永远不进这张表。
+    </p>
+    <p class="note">
+      <input id="switchactor" placeholder="你是谁（写进账本）" autocomplete="off">
+      <button id="switchsave">保存改动</button>
+      <span id="switchmsg"></span>
+    </p>
+  </section>
+
+  <section class="block">
     <h2>门禁集<span class="n" id="gaten">0</span></h2>
     <div id="gates"></div>
   </section>
@@ -123,6 +142,7 @@ async function load() {
   renderTemplates(cfg.templates);
   renderCompetition(cfg.competition);
   renderGates(cfg.gates);
+  renderSwitches(cfg.switches || []);
   renderBudget(cfg.budget, cfg.budget.lines);
   const pulse = $("#pulse");
   pulse.textContent = "已读取 " + new Date().toLocaleTimeString();
@@ -249,6 +269,54 @@ function renderGates(gates) {
     '<span class="pill" title="' + esc(g.detail) + '" style="margin:0 .3rem .3rem 0">' +
     esc(g.id + " " + g.name) + "</span>").join("");
 }
+
+/* 运行时开关：只列白名单里的非密钥项。改值走 PUT /api/config/switch，
+   不需要重启容器——下次读到就生效（库优先、env 兜底）。 */
+function renderSwitches(rows) {
+  $("#switchn").textContent = rows.length;
+  $("#switches").innerHTML = rows.map((s) => {
+    const inputId = "sw-" + s.key;
+    return "<tr>" +
+      "<td><code>" + esc(s.key) + "</code></td>" +
+      "<td><code>" + esc(s.value === "" ? "（空）" : s.value) + "</code></td>" +
+      "<td>" + esc(s.source) + "</td>" +
+      '<td><input id="' + inputId + '" value="' + esc(s.value) + '" autocomplete="off" style="width:8rem"></td>' +
+      "<td>" + esc(s.note) + "</td>" +
+      "</tr>";
+  }).join("");
+}
+
+$("#switchsave").addEventListener("click", async () => {
+  const msg = $("#switchmsg");
+  const actor = $("#switchactor").value.trim();
+  if (!actor) {
+    msg.className = "bad";
+    msg.textContent = "先写「你是谁」——账本要回答是谁改的。";
+    return;
+  }
+  msg.className = "";
+  msg.textContent = "保存中…";
+  const done = [], failed = [];
+  const rows = document.querySelectorAll("#switches tr");
+  for (const row of rows) {
+    const key = row.querySelector("code").textContent;
+    const input = row.querySelector("input");
+    if (!key || !input) continue;
+    const value = input.value.trim();
+    const res = await fetch("api/config/switch", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, value, actor }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) done.push(key + "=" + (value || "（空）"));
+    else failed.push(key + "：" + (data.detail || ("HTTP " + res.status)));
+  }
+  msg.className = failed.length ? "bad" : "ok";
+  msg.textContent = (done.length ? "已改 " + done.join("、") + "。" : "") +
+    (failed.length ? " 失败：" + failed.join("；") : "");
+  await load();
+});
 
 $("#keyform").addEventListener("submit", async (event) => {
   event.preventDefault();

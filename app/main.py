@@ -44,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, tasks_entry, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, settings, submit as submitmod, tasks_entry, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -1144,6 +1144,9 @@ def api_config() -> dict:
         "litellm_yaml": str(gateway.LITELLM_YAML),
         "budget": budget,
         "competition": _competition_block(),
+        # 运行时开关：白名单内的非密钥项，值 + 来源（库 / .env / 默认）。
+        # 密钥不在这张表里，面板只显示「已设置」。
+        "switches": settings.snapshot(),
     }
 
 
@@ -1171,6 +1174,37 @@ def api_set_key(body: KeyIn) -> dict:
         "masked": gateway.mask(value),
         "gateway_reload": gateway.RELOAD_HINT,
     }
+
+
+@app.put("/api/config/switch")
+def api_set_switch(body: SwitchIn) -> dict:
+    """改一个运行时开关（库优先、env 兜底）。
+
+    为什么这里**不重启容器**、也不写 `.env`：以前改一个开关要 ssh 上去编辑文件再
+    `up -d`，而重启 app 会把正在跑的任务判成「进程重启中断」。搬进库之后，改一行、
+    下一次读就生效。
+
+    `actor` 必填，并且同时记一条 `decisions(kind=config)`——「谁把自动提交关了」
+    必须能从账本里回答。密钥类永远不在白名单里。
+    """
+    actor = body.actor.strip()
+    try:
+        row = settings.set_value(body.key.strip(), body.value, actor)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"写不进账本：{type(exc).__name__}: {exc}") from exc
+    try:
+        db.add_decision(
+            "config",
+            actor,
+            f"把 {row['key']} 改成 {row['value'] or '（清空）'}",
+            payload={"key": row["key"], "value": row["value"]},
+        )
+    except Exception:  # noqa: BLE001
+        # 记账失败不回滚开关：开关已经生效，回滚反而让人以为没改。
+        pass
+    return {"ok": True, "switch": {"key": row["key"], "value": row["value"], "updated_by": actor}}
 
 
 @app.get("/api/templates")

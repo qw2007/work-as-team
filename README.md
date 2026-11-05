@@ -171,6 +171,22 @@ docker compose up -d --force-recreate litellm
 外加一处**模型侧重**调整：`default` 的 `dev` 与 `kaggle` 的 `experiment` 档位从 `code-strong`（chat）换成 `planning`（reasoner），`max_tokens: 32768`。理由是这两个阶段的驳回原因多数是「文档自己前后矛盾」，一致性是推理档的强项；评审仍留在 `judge`（chat）档，写手与判官分属两档，矛盾才容易被抓住。回归实测（任务 #65，$0.0261）：`dev` 一轮通过（`Q8 pass` + `Q9 pass`），`eng`/`deliver` 相继通过，全流程 `done`；对照的是修复前同一任务在同一处被判 `high_risk` 停住。
 
 **人工基线（D16）**：`runs.human_minutes` / `human_cost_usd` 从 D1 就建好了，一直是 NULL——这个系统不会替人干活，只有真有人做过才能填。落地是**一个任务记一次**：任务页多了「人工投入」一格（分钟、金额，只填一项也行），写进该任务最后一次调用；交付物页多一列「人工」，与机器成本并排。三个克制：①**不按阶段逐条记**——逼人猜每次调用的分摊，得到的数不会比一次总账更真；②**没有 run 的任务直接 409**，不把数字挂到不存在的执行上；③**没填就显示「—」而不是 0**，0 分钟会让人以为机器那几分钱可以直接和人对标。接口 `POST /api/task/{id}/human`（内部复用 D1 的 `db.set_human_effort`）；实测 `#70` 记了 10 分钟（人工下限估计，非秒表），交付物页显示「10 分」，其余任务仍为「—」。
+## 运行时开关（面板上能改，不必 ssh）
+
+`settings` 表（迁移 `005_settings.sql`）存六个人工开关，读取时**库优先、`.env` 兜底、白名单缺省最后**：
+
+| 键 | 类型 | 影响 |
+| --- | --- | --- |
+| `INTAKE_ENABLED` | bool | 建任务前的讨论区总开关 |
+| `INTAKE_MAX_TURNS` | int | 一条讨论最多几轮 |
+| `INTAKE_MAX_COST_USD` | float | 一条讨论最多花多少钱 |
+| `SUBMIT_ENABLED` | bool | 自动提交总开关（关着时只有 dry_run 能走） |
+| `DAILY_SUBMIT_MAX` | int | 每天最多几次真提交（空=用比赛自己的上限；0=今天一次都不许） |
+| `DAILY_BUDGET_USD` | float | 当日预算闸门（超了不再领新任务） |
+
+配置页的「运行时开关」块逐行 PUT `/api/config/switch`，写库 + 在 `decisions` 记一行 `kind=config`，**不重启、不写 `.env`**——所以发现问题时手机上关掉 `SUBMIT_ENABLED` 就够了。
+
+三条语义值得记住：**空串 = 清掉这一行（回到 env/缺省）**，`0` = 明确关，两者不能合并；白名单外的键一律 400；密钥（`BOT_TOKEN`、`LITELLM_MASTER_KEY`、`WEB_PASSWORD`）永远不进这张表，面板只显示「已设置」。
 ## 公网身份与 bot（M0/M2）
 
 原来是「本机浏览器直接打开 8010」。一旦前面挂上 Cloudflare Tunnel，`/api/kill` 就成了
