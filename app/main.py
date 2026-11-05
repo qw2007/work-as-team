@@ -647,6 +647,22 @@ def _mark_report() -> None:
         pass
 
 
+def _intake() -> dict:
+    """讨论区一行：开没开、进行中有几条、清理开关。"""
+    if not intake.enabled():
+        return {"ok": True, "detail": "关闭（INTAKE_ENABLED=0）"}
+    try:
+        with db.get_pool().connection(timeout=3) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT count(*) FROM discussions WHERE accepted_at IS NULL")
+                open_rows = int(cur.fetchone()[0])
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+    return {
+        "ok": True,
+        "detail": f"开 · 进行中 {open_rows} 条 · 上限 {intake.max_turns()} 轮/${intake.max_cost():.2f}",
+    }
+
 def _backup() -> dict:
     """备份到底跑没跑。
 
@@ -838,6 +854,8 @@ def health() -> dict:
         # 新鲜度也是「在不在工作」：备份没跑、上报断了，容器照样 Up
         "backup": _probe(_backup),
         "bot": _probe(_bot_report),
+        # 讨论区：关掉之后页面照常开、但每轮都 400；在 /health 里写清「是关着」而不是「坏了」
+        "intake": _probe(_intake),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {
@@ -2000,4 +2018,4 @@ def api_task_discussions(task_id: int) -> dict:
 
 @app.get("/api/intake/facts")
 def api_intake_facts() -> dict:
-    return intake.facts()
+    return {**intake.facts(), "enabled": intake.enabled(), "turns_max": intake.max_turns(), "cost_max": intake.max_cost()}

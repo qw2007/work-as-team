@@ -281,6 +281,16 @@ document.querySelector("#brief").addEventListener("keydown", (event) => {
 // 所以这里永远不直接建任务——半成品不进队列。
 const talk = { id: null, complete: false, busy: false };
 
+// 讨论区被关掉时（INTAKE_ENABLED=0）：按住入口，并说清是「关着」不是「坏了」。
+fetch("/api/intake/facts")
+  .then(function (r) { return r.json(); })
+  .then(function (f) {
+    if (!f || f.enabled !== false) return;
+    var start = document.querySelector("#talk-start");
+    if (start) { start.disabled = true; start.textContent = "讨论区已关闭"; }
+    talkNote("讨论区已关闭（INTAKE_ENABLED=0）", true);
+  })
+  .catch(function () {});
 function talkNote(text, bad) {
   const note = document.querySelector("#talk-note");
   note.textContent = text || "";

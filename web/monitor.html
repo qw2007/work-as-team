@@ -303,6 +303,11 @@ async function tick() {
   }
   async function loadTasks() {
     try {
+      const facts = await (await fetch("/api/intake/facts")).json().catch(function () { return { enabled: true }; });
+      if (facts && facts.enabled === false) {
+        start.disabled = true;
+        hint.textContent = "讨论区已关闭（INTAKE_ENABLED=0）";
+      }
       const res = await fetch("/api/tasks?limit=30");
       const data = await res.json();
       for (const t of data.tasks || []) {
