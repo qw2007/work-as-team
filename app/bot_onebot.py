@@ -391,6 +391,34 @@ def _money(value) -> str:
     return f"${value:.4f}" if isinstance(value, (int, float)) else "—"
 
 
+_KIND_NAMES = {"private": "私聊", "group": "群聊", "proactive": "主动开口"}
+
+
+def _tokens(n: int) -> str:
+    return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+
+
+def _by_kind_lines(today: dict) -> list[str]:
+    """把 brain 的 `/timing` 汇成一句人话：今天各档说了几句、烧了多少 token。
+
+    钱与 token 分开报：钱是网关账本（含流水线任务），token 只统计大脑这一路，
+    口径不同就不能并成一个数，否则「今天 $0.01」会看起来像这几十个 token 的价钱。
+    """
+    if not isinstance(today, dict) or not today.get("ok") or not today.get("n"):
+        return ["按档（今天）：还没有记录"]
+    parts = []
+    for kind, row in (today.get("by_kind") or {}).items():
+        if not isinstance(row, dict):
+            continue
+        ms = row.get("p50_ms")
+        slow = f"，中位 {ms / 1000:.1f} 秒" if isinstance(ms, (int, float)) and ms else ""
+        parts.append(
+            f"{_KIND_NAMES.get(kind, kind)} {int(row.get('n') or 0)} 句 "
+            f"{_tokens(int(row.get('in') or 0))} 输入 / "
+            f"{_tokens(int(row.get('out') or 0))} 输出{slow}")
+    return ["按档（今天）：" + " · ".join(parts)] if parts else ["按档（今天）：还没有记录"]
+
+
 def _when(stamp) -> str:
     """`2026-10-25T21:04:27` → `10-25 21:04`。QQ 里没有地方放完整时间戳。"""
     text = str(stamp or "")
@@ -534,8 +562,12 @@ def answer(ev: dict, api, *, actor: str) -> str:
             cap = f" / 日上限 {_money(limit)}{room}"
         else:
             cap = "（没设日上限）"
-        return (f"今天 {_money(numbers.get('cost_today_usd'))}{cap}\n"
-                f"累计 {_money(numbers.get('cost_total_usd'))}")
+        lines = [f"今天 {_money(numbers.get('cost_today_usd'))}{cap}",
+                 f"累计 {_money(numbers.get('cost_total_usd'))}"]
+        # 按档拆：钱是网关账本（含流水线任务），token 是大脑自己的 timing.jsonl。
+        # 两边口径不同，所以分开写——混在一行会让人以为「今天 $0.01 = 这些 token」。
+        lines.extend(_by_kind_lines(mon.get("today") or {}))
+        return "\n".join(lines)
 
     if cmd == "logs":
         if not args or not args[0].isdigit():

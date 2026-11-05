@@ -33,6 +33,7 @@ _KINDS = (
     "await.approval",
     "task.done",
     "task.failed",
+    "task.retry",
 )
 
 _TERMINAL = frozenset({"task.done", "task.failed"})
@@ -63,6 +64,10 @@ def _text(row: dict, kind: str, stage: str, note: str) -> str:
         if body:
             return f"{head}\n{body[:SUMMARY_CHARS]}"
         return head
+    if kind == "task.retry":
+        # 自动重试一次：说清「不是又要你批」，否则他醒来看到两条失败会以为任务废了。
+        head = f"{where}在 {stage} 阶段没过，我自动重试一次。"
+        return f"{head}\n原因：{note[:150]}" if note else head
     return f"{where}失败了：{note[:150]}" if note else f"{where}失败了。"
 
 
@@ -82,7 +87,8 @@ def _last_pass_note(task_id: int) -> str:
     return ""
 
 
-def push(task_id: int, kind: str, *, stage: str = "", note: str = "") -> bool:
+def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
+         attempt: int = 0) -> bool:
     """推一条。返回「这次真的发出去了吗」。"""
     if kind not in _KINDS:
         raise ValueError(f"未知的任务推送类别：{kind!r}（只认 {', '.join(_KINDS)}）")
@@ -100,7 +106,9 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "") -> bool:
     if kind == "task.done" and not note:
         note = _last_pass_note(task_id)
     client = _client()
-    key = f"{_CLAIM}{task_id}:{stage}:{kind}"
+    # 自动重试会让同一个 (任务, 阶段, 类别) 出现两次：不把第几次算进去，
+    # 第二次（也就是最终那次）失败会被去重键吞掉，人看到的永远是「我自动重试一次」。
+    key = f"{_CLAIM}{task_id}:{stage}:{kind}" + (f":r{attempt}" if attempt else "")
     try:
         if client is not None and not client.set(key, "1", nx=True, ex=_TTL):
             return False

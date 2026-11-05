@@ -204,6 +204,20 @@ def count_created_by(created_by: str, *, hours: int = 24, timeout: float = 3.0) 
             return int(cur.fetchone()[0])
 
 
+def count_events(task_id: int, kind: str, timeout: float = 3.0) -> int:
+    """这个任务身上某类事件有几条（自动重试靠它判「试过几次了」）。
+
+    不新加列：重试次数属于「发生了什么」，`events` 本来就是这本账。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM events WHERE task_id = %s AND kind = %s",
+                (task_id, kind),
+            )
+            return int(cur.fetchone()[0])
+
+
 def recent_tasks(limit: int = 10, timeout: float = 3.0) -> list[dict]:
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:

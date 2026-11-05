@@ -62,6 +62,10 @@ log = logging.getLogger("uvicorn.error")
 
 IDLE_SLEEP_S = 2.0
 
+# 一次任务允许自动重试几次。默认 1：第一次失败多半是偶发（网关抽风、扫描超时），
+# 第二次还失败就是这条流水线本身的问题，再自动烧钱没有意义。
+RETRY_MAX = int(os.environ.get("TASK_RETRY_MAX") or 1)
+
 # 四道线读一次网关账本，管这么久。理由见 `_budget_gate`：它是分钟级的判断，
 # 而 worker 每 2 秒扫一次队列。
 BUDGET_TTL_S = 30.0
@@ -112,6 +116,14 @@ def entry_box(position: int) -> str | None:
     """
     ids = [b.id for b in registry.BOXES if b.kind == "stage" and b.stage == position]
     return ids[0] if ids else None
+
+
+def _retry_attempts(task_id: int) -> int:
+    """这个任务已经自动重试过几次（读 `task.retry` 事件，不另加列）。"""
+    try:
+        return db.count_events(task_id, "task.retry")
+    except Exception:  # noqa: BLE001 —— 读不到就当没重试过，最坏是多试一次
+        return 0
 
 
 class Worker:
@@ -874,6 +886,27 @@ class Worker:
         db.add_decision("route", "auto", f"阶段 {stage['id']} 结果是 {status}，停在原地",
                         task_id=task_id, run_id=run_id, note=note)
         human = status in ("need_human", "error")
+        # 自动重试一次（只在「门禁/评审判定 fail」时）：`need_human` / `error` 重跑
+        # 也修不出来，那两类照旧停在原地等人。三条前提缺一不可——
+        # 没试过、还有钱、没人急停。钱按「这次花完还剩多少」算，不是看总量。
+        attempt = 0
+        if status == "fail":
+            attempt = _retry_attempts(task_id)
+        if status == "fail" and attempt < RETRY_MAX and not kill.stop_reason(
+                task_id, stage["id"]):
+            row = db.get_task(task_id) or {}
+            left = float(row.get("budget_usd") or 0.0) - float(
+                row.get("spent_usd") or 0.0) - total_cost
+            if left > 0:
+                db.add_event("task.retry", task_id=task_id, run_id=run_id, box=box,
+                             stage=stage["id"], attempt=attempt + 1, note=note)
+                db.add_decision(
+                    "route", "auto",
+                    f"阶段 {stage['id']} 没过，自动重试一次（第 {attempt + 1} 次）",
+                    task_id=task_id, run_id=run_id, note=note)
+                db.advance_task(task_id, status="queued", spent_delta=total_cost)
+                task_push.push(task_id, "task.retry", stage=stage["id"], note=note)
+                return status
         db.advance_task(
             task_id,
             status="waiting_approval" if human else "failed",
@@ -882,9 +915,11 @@ class Worker:
         )
         # 失败要推；「停下来等人看」也算一种该让他知道的结果，但它不是终态，
         # 夜里会被静默压住——那是刻意的，等他早上看到一条攒起来的。
-        task_push.push(task_id, "stage.fail", stage=stage["id"], note=note)
+        task_push.push(task_id, "stage.fail", stage=stage["id"], note=note,
+                       attempt=attempt)
         if not human:
-            task_push.push(task_id, "task.failed", stage=stage["id"], note=note)
+            task_push.push(task_id, "task.failed", stage=stage["id"], note=note,
+                           attempt=attempt)
         return status
 
     def _cancel(
