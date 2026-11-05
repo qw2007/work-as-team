@@ -14,7 +14,7 @@ import os
 import re
 from typing import Any
 
-from . import agent, competitions, db, prompts, templates
+from . import agent, competitions, db, prompts, settings, templates
 
 KEEP_DAYS = 7
 MIN_BRIEF = 40
@@ -34,7 +34,8 @@ class IntakeError(RuntimeError):
 
 
 def _flag(name: str, default: str) -> str:
-    return (os.environ.get(name) or default).strip()
+    # 库优先、env 兜底：面板上改开关不必重启容器（见 app/settings.py）。
+    return settings.get(name, default)
 
 
 def enabled() -> bool:

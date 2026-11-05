@@ -25,7 +25,7 @@ import re
 import shlex
 import subprocess
 
-from . import competitions, db, sandbox
+from . import competitions, db, sandbox, settings
 
 # 这四个门禁是「可以交」的最低要求。Q11/Q12 证明提交物本身对，Q8/Q9 证明产出被审过。
 REQUIRED_GATES = ("Q11", "Q12", "Q8", "Q9")
@@ -47,7 +47,8 @@ def _int_env(name: str, default: int) -> int:
 
 
 def enabled() -> bool:
-    return os.environ.get("SUBMIT_ENABLED", "0").strip() == "1"
+    # 库优先、env 兜底：面板能关掉它，不必 ssh 改 .env。
+    return settings.flag("SUBMIT_ENABLED")
 
 
 def competition() -> str:
@@ -149,9 +150,10 @@ def submit(
     if pre.get("notes") and not dry_run:
         raise SubmitError(409, "；".join(pre["notes"]))
 
-    # 策略优先、平台上限兜底：没配 DAILY_SUBMIT_MAX 时用比赛自己的每日上限，
-    # 而不是拍一个 1（1 次就耗光的日子，人会以为是配额坏了）。
-    limit = _int_env("DAILY_SUBMIT_MAX", competitions.daily_submits())
+    # 策略优先、平台上限兜底：`DAILY_SUBMIT_MAX` 空着才用比赛自己的每日上限；
+    # 显式写 0 是「今天一次都不许交」，不能被兜底悄悄改回 5。
+    _raw_limit = settings.get("DAILY_SUBMIT_MAX", "").strip()
+    limit = int(_raw_limit) if _raw_limit else competitions.daily_submits()
     used = db.submissions_today(comp)
     if used >= limit and not dry_run:
         raise SubmitError(

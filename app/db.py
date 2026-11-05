@@ -1745,3 +1745,38 @@ def prune_discussions(days: int = 7, *, timeout: float = 5.0) -> int:
                 (max(1, int(days)),),
             )
             return cur.rowcount or 0
+
+
+def get_setting(key: str, *, timeout: float = 3.0) -> dict | None:
+    """运行时开关的一行；没有返回 None（调用方自己退回 env）。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT key, value, updated_at, updated_by FROM settings WHERE key = %s",
+                (key,),
+            )
+            return cur.fetchone()
+
+
+def list_settings(*, timeout: float = 3.0) -> list[dict]:
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute("SELECT key, value, updated_at, updated_by FROM settings ORDER BY key")
+            return list(cur.fetchall())
+
+
+def set_setting(key: str, value: str, *, actor: str, timeout: float = 3.0) -> dict:
+    """写一个开关并返回写入后的行。actor 必填：面板上谁点的，账本里要能回答。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "INSERT INTO settings (key, value, updated_at, updated_by) "
+                "VALUES (%s, %s, now(), %s) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, "
+                "updated_at = now(), updated_by = EXCLUDED.updated_by "
+                "RETURNING key, value, updated_at, updated_by",
+                (key, value, actor),
+            )
+            row = cur.fetchone()
+        conn.commit()
+        return row
