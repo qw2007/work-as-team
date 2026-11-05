@@ -5008,6 +5008,49 @@ finally:
     _main3.bot_onebot.send = _orig_send3
     _main3._spawn = _orig_spawn3
 
+print("== B5 交付文件（任务跑完把八份交接文档打成一个 zip 发私聊）==")
+from app import task_push as _tp5  # noqa: E402
+
+_bo5 = _io3.open(_R / "app/bot_onebot.py", encoding="utf-8").read()
+_pt5 = _io3.open(_R / "app/task_push.py", encoding="utf-8").read()
+_db5 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
+
+check("def upload_file(" in _bo5 and "upload_private_file" in _bo5 and "base64://" in _bo5,
+      "bot_onebot 有 upload_file：走 upload_private_file + base64://")
+check("def task_docs(" in _db5 and "DOC[1-8]" in _db5, "db.task_docs 只读交接文档那八行")
+check("def handoff_zip(" in _pt5 and "zipfile.ZipFile" in _pt5, "交接文档打一个 zip")
+check("FILES_MAX_BYTES" in _pt5, "zip 有体积上限，别把 QQ 上传接口堵死")
+check('send_handoff(task_id, created_by)' in _pt5 and 'kind == "task.done"' in _pt5,
+      "只在 done 且文字那条发出去之后才发文件")
+check("BOT_TASK_FILES" in _pt5, "发文件能被一个开关关掉")
+
+_orig_docs5 = _tp5.db.task_docs
+_orig_up5 = _tp5.bot_onebot.upload_file
+_got5 = []
+_tp5.db.task_docs = lambda task_id, **kw: [
+    {"kind": "DOC1", "name": "project-charter.md", "content": "# 章程\n"},
+    {"kind": "DOC8", "name": "termination.md", "content": "# 终止\n"},
+]
+_tp5.bot_onebot.upload_file = lambda napcat, token, qq, data, name: _got5.append((qq, name, len(data)))
+try:
+    import zipfile as _zf5
+    _z = _tp5.handoff_zip(7)
+    check(_z is not None and _z[1] == "task-7-handoff.zip", "zip 名字带任务号")
+    _names = _zf5.ZipFile(io.BytesIO(_z[0])).namelist()
+    check(_names == ["DOC1-project-charter.md", "DOC8-termination.md"], "zip 里是「kind-文件名」")
+    check(_tp5.send_handoff(7, "qq:100000000") is True, "发起人是 qq 才发")
+    check(_got5 and _got5[0][0] == "100000000" and _got5[0][1] == "task-7-handoff.zip",
+          "发到发起人私聊，名字对")
+    check(_tp5.send_handoff(7, "web:wang") is False, "web 发起的不发文件（没有私聊可发）")
+    os.environ["BOT_TASK_FILES"] = "0"
+    check(_tp5.files_enabled() is False, "BOT_TASK_FILES=0 就是不发")
+    check(_tp5.send_handoff(7, "qq:100000000") is False, "关掉之后真的不发")
+finally:
+    os.environ.pop("BOT_TASK_FILES", None)
+    _tp5.db.task_docs = _orig_docs5
+    _tp5.bot_onebot.upload_file = _orig_up5
+
+
 if failures:
     for f in failures:
         print(f"  - {f}")

@@ -835,6 +835,33 @@ def send_segments(napcat: str, token: str, ev: dict, segments: list[dict]) -> No
         raise RuntimeError(f"{action} 被 NapCat 拒绝：{data.get('message') or data}")
 
 
+def upload_file(napcat: str, token: str, qq: str, data: bytes, name: str) -> None:
+    """把一个文件发到私聊（B5：任务跑完的交接文档 zip）。
+
+    用 `upload_private_file` + `base64://`：app 容器里没有共享目录，
+    路径式传参只能指容器内文件，base64 走请求体最稳（实测 NapCat retcode 0）。
+    失败抛异常，由调用方决定「文件没发出去」要不要影响别的。
+    """
+    import base64
+    import urllib.request
+
+    payload = {
+        "user_id": int(qq),
+        "file": "base64://" + base64.b64encode(data).decode(),
+        "name": name,
+    }
+    req = urllib.request.Request(
+        f"{napcat.rstrip('/')}/upload_private_file",
+        data=json.dumps(payload).encode(),
+        headers={"content-type": "application/json",
+                 **({"Authorization": f"Bearer {token}"} if token else {})},
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        got = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    if got.get("status") != "ok" or int(got.get("retcode") or 0) != 0:
+        raise RuntimeError(f"upload_private_file 被 NapCat 拒绝：{got.get('message') or got}")
+
+
 def send_poke(napcat: str, token: str, ev: dict, target: str | None = None) -> None:
     """戳回去（M3.17）。
 

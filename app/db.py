@@ -806,6 +806,21 @@ def replace_docs(task_id: int, docs: list[dict], timeout: float = 10.0) -> int:
     return len(docs)
 
 
+def task_docs(task_id: int, timeout: float = 3.0) -> list[dict]:
+    """一个任务的交接文档（DOC1–DOC8），给 B5 打包发文件用。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT kind, name, content FROM artifacts
+                WHERE task_id = %s AND kind ~ '^DOC[1-8]$'
+                ORDER BY kind
+                """,
+                (task_id,),
+            )
+            return list(cur.fetchall())
+
+
 def done_tasks(timeout: float = 3.0) -> list[dict]:
     """已经跑完的任务，以及它们各有几份交接文档（第 ⑥ 页用）。"""
     with get_pool().connection(timeout=timeout) as conn:
