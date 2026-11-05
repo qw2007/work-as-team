@@ -153,6 +153,36 @@ def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
     return row(gid)
 
 
+def master() -> dict:
+    """总闸现在是哪种状态：`on` / `off` / `follow`（跟随库里的逐群开关）。"""
+    def _state(name: str) -> str:
+        gate = _truthy(name)
+        return "follow" if gate is None else ("on" if gate else "off")
+
+    return {"images": _state("BOT_GROUP_IMAGES"), "voice": _state("BOT_GROUP_VOICE")}
+
+
+def all_rows() -> list[dict]:
+    """面板用：整张表 + 每个群今天用掉几条语音。读不到库就回空表（页面显示「没有」）。"""
+    try:
+        with db.get_pool().connection(timeout=3.0) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT gid, images, voice, voice_daily, updated_by, updated_at"
+                    " FROM group_settings ORDER BY updated_at DESC")
+                rows = cur.fetchall()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for gid, images, voice, daily, who, when in rows:
+        data = {"gid": int(gid), "images": bool(images), "voice": bool(voice),
+                "voice_daily": int(daily or VOICE_DAILY_DEFAULT),
+                "updated_by": who or "", "updated_at": when.isoformat() if when else ""}
+        data["used_today"] = max(0, data["voice_daily"] - voice_quota_left(gid))
+        out.append(data)
+    return out
+
+
 def describe(gid) -> str:
     data = row(gid)
     used = data["voice_daily"] - voice_quota_left(gid)
