@@ -821,6 +821,23 @@ def task_docs(task_id: int, timeout: float = 3.0) -> list[dict]:
             return list(cur.fetchall())
 
 
+def tasks_since(hours: int = 12, timeout: float = 3.0) -> list[dict]:
+    """最近 N 小时里有过动作的任务（早间摘要用）。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id, title, status, waiting_approval, created_by, updated_at
+                FROM tasks
+                WHERE updated_at > now() - make_interval(hours => %s)
+                ORDER BY updated_at DESC
+                LIMIT 50
+                """,
+                (int(hours),),
+            )
+            return list(cur.fetchall())
+
+
 def done_tasks(timeout: float = 3.0) -> list[dict]:
     """已经跑完的任务，以及它们各有几份交接文档（第 ⑥ 页用）。"""
     with get_pool().connection(timeout=timeout) as conn:
