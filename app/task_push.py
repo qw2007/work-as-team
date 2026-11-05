@@ -21,7 +21,7 @@ import io
 import os
 import zipfile
 
-from . import bot_chat, db, tasks_entry
+from . import bot_chat, bot_onebot, db, tasks_entry
 
 _TTL = int(os.environ.get("BOT_TASK_PUSH_TTL") or 6 * 3600)
 # 交付摘要的长度（B5）：QQ 一条消息能装多少不是重点，重点是「手机上一屏看完」。
