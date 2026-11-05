@@ -1099,10 +1099,10 @@ print("ok  docs          DOC1–DOC8 八份模板都能严格渲染，导出与�
 # --- 17. 通知分发 MON6（D8） ---------------------------------------------------
 # 这一节钉住三件事：系统认识哪些渠道、没配凭据时那一行是 `skipped` 而不是不写、
 # 以及页面拿到的说明里不许出现凭据。
-check(tuple(notify.CHANNELS) == ("web", "telegram", "qq"), "MON6 认识 web / telegram / qq 三个渠道")
-check(notify.channels() == ["web", "telegram", "qq"], "channels() 是「认识的」，不是「能用的」")
+check(set(notify.CHANNELS) >= {"web", "telegram", "qq"} and "webhook" in notify.CHANNELS,
+      "MON6 认识 web / telegram / qq，外加 A1 那条不经 QQ 的 webhook")
+check(notify.channels() == list(notify.CHANNELS), "channels() 是「认识的」，不是「能用的」")
 check(notify.channels() is not notify.channels(), "channels() 返回副本，调用方改不坏模块状态")
-
 saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                                         "BOT_ALLOWED_QQ", "NAPCAT_API_URL")}
 try:
@@ -1152,8 +1152,8 @@ finally:
         else:
             os.environ[key] = value
 check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
-check(notify.channels() == ["web", "telegram", "qq"], "恢复现场后渠道清单不变")
-print("ok  notify       web + telegram + qq 三个渠道，没配时是 skipped，凭据不进页面")
+check(notify.channels() == list(notify.CHANNELS), "恢复现场后渠道清单不变")
+print("ok  notify       web + telegram + qq + webhook，没配时是 skipped，凭据不进页面")
 
 # --- 17b. 告警的运维入口 `python -m app.alerts`（healthcheck cron 用） --------------
 # 真库、假投递：把 notify.dispatch 换掉，不然每次冒烟都往 QQ 发一条真消息。
