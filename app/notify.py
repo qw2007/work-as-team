@@ -27,16 +27,19 @@ from __future__ import annotations
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import bot_onebot, db
 
 TELEGRAM_TIMEOUT_S = 10.0
+# webhook 也走 10 秒：告警要的是「尽快到人手里」，卡住比发不出去更糟。
+WEBHOOK_TIMEOUT_S = 10.0
 TEXT_LIMIT = 3500
 API = "https://api.telegram.org/bot%s/sendMessage"
 
 # 系统认识的全部渠道。**不是**「能用的渠道」——能用的那个由 `enabled()` 回答。
-CHANNELS = ("web", "telegram", "qq")
+CHANNELS = ("web", "telegram", "qq", "webhook")
 
 
 def _telegram_ready() -> bool:
@@ -52,6 +55,13 @@ def _qq_target() -> str:
     """
     qqs = [x.strip() for x in os.environ.get("BOT_ALLOWED_QQ", "").split(",") if x.strip()]
     return qqs[0] if qqs else ""
+
+
+def _webhook_ready() -> bool:
+    """能投递的条件：配了 `ALERT_WEBHOOK_URL`。形状由 `ALERT_WEBHOOK_STYLE` 定，
+    `json` 之外的两种（企业微信 / Server酱）只是同一件事的三种壳。
+    """
+    return bool(_webhook_url())
 
 
 def _qq_ready() -> bool:
@@ -70,6 +80,7 @@ def enabled() -> list[str]:
         ["web"]
         + (["telegram"] if _telegram_ready() else [])
         + (["qq"] if _qq_ready() else [])
+        + (["webhook"] if _webhook_ready() else [])
     )
 
 
@@ -90,6 +101,12 @@ def state() -> dict:
         qq_detail = "缺 NAPCAT_API_URL"
     else:
         qq_detail = "没配 BOT_ALLOWED_QQ，告警不会推到 QQ"
+    hook = _webhook_url()
+    hook_host = urllib.parse.urlsplit(hook).hostname if hook else ""
+    if _webhook_ready():
+        hook_detail = f"已配置（{hook_host}，{_webhook_style()} 形状）"
+    else:
+        hook_detail = "没配 ALERT_WEBHOOK_URL，掉线时除了面板没有第二条路"
     return {
         "channels": channels(),
         "enabled": enabled(),
@@ -102,6 +119,11 @@ def state() -> dict:
             "ok": _qq_ready(),
             "detail": qq_detail,
             "target": ("…" + qq[-4:]) if qq else None,
+        },
+        "webhook": {
+            "ok": _webhook_ready(),
+            "detail": hook_detail,
+            "target": hook_host or None,
         },
     }
 
@@ -130,6 +152,47 @@ def _post(text: str) -> tuple[str, str]:
         return "failed", f"{type(exc).__name__}: {exc}"
 
 
+def _webhook_url() -> str:
+    return (os.environ.get("ALERT_WEBHOOK_URL") or "").strip()
+
+
+def _webhook_style() -> str:
+    """三种形状：`json`（默认，`{"text": …}`）、`wecom`（企业微信机器人）、`serverchan`（Server酱）。"""
+    style = (os.environ.get("ALERT_WEBHOOK_STYLE") or "json").strip().lower()
+    return style if style in ("json", "wecom", "serverchan") else "json"
+
+
+def _post_webhook(text: str) -> tuple[str, str]:
+    """发一条到外部 webhook。返回 (status, note)。
+
+    这是**唯一不经过 QQ、也不经过 NapCat** 的送达路径——掉的就是 QQ 那条腿时，
+    它还能把人叫起来。地址里通常带 token，所以 note 只写主机名，绝不复述 URL
+    （和 Telegram 那条一样：凭据不进日志、不进账本）。
+    """
+    url = _webhook_url()
+    style = _webhook_style()
+    if style == "wecom":
+        body = json.dumps({"msgtype": "text", "text": {"content": text[:TEXT_LIMIT]}}).encode()
+        ctype = "application/json"
+    elif style == "serverchan":
+        title = text.strip().splitlines()[0][:32] if text.strip() else "告警"
+        body = urllib.parse.urlencode({"title": title, "desp": text[:TEXT_LIMIT]}).encode()
+        ctype = "application/x-www-form-urlencoded"
+    else:
+        body = json.dumps({"text": text[:TEXT_LIMIT]}).encode("utf-8")
+        ctype = "application/json"
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype}, method="POST")
+    host = urllib.parse.urlsplit(url).hostname or "?"
+    try:
+        with urllib.request.urlopen(req, timeout=WEBHOOK_TIMEOUT_S) as resp:
+            ok = 200 <= resp.status < 300
+            return ("sent", f"{host} HTTP {resp.status}") if ok else ("failed", f"{host} HTTP {resp.status}")
+    except urllib.error.HTTPError as exc:
+        return "failed", f"{host} HTTP {exc.code}"
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return "failed", f"{host} {type(exc).__name__}: {str(exc)[:160]}"
+
+
 def _post_qq(text: str) -> tuple[str, str]:
     """发一条 QQ 私聊。返回 (status, note)。
 
@@ -156,7 +219,12 @@ def dispatch(alert_id: int, message: str, *, severity: str = "warn") -> list[dic
     text = f"[{severity}] {message}"
     target = (os.environ.get("TELEGRAM_CHAT_ID") or "")[-4:] or None
     qq = _qq_target()
-    targets = {"telegram": target, "qq": (qq[-4:] if qq else None)}
+    hook = _webhook_url()
+    targets = {
+        "telegram": target,
+        "qq": (qq[-4:] if qq else None),
+        "webhook": (urllib.parse.urlsplit(hook).hostname if hook else None),
+    }
     ready = _telegram_ready()
     qq_ready = _qq_ready()
     rows = []
@@ -168,11 +236,16 @@ def dispatch(alert_id: int, message: str, *, severity: str = "warn") -> list[dic
                 status, note = ("skipped", "没配 TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
             else:
                 status, note = _post(text)
-        else:  # qq
+        elif channel == "qq":
             if not qq_ready:
                 status, note = ("skipped", "没配 BOT_ALLOWED_QQ / NAPCAT_API_URL")
             else:
                 status, note = _post_qq(text)
+        else:  # webhook
+            if not _webhook_ready():
+                status, note = ("skipped", "没配 ALERT_WEBHOOK_URL")
+            else:
+                status, note = _post_webhook(text)
         db.add_notification(
             alert_id=alert_id,
             channel=channel,

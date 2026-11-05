@@ -570,6 +570,40 @@ async def _poke_reply(ev: dict) -> None:
         log.warning("戳回去没发出去：%s: %s", type(exc).__name__, exc)
 
 
+async def _late_reply(ev: dict, napcat: str, token: str) -> None:
+    """这一轮没回上来时：先发一句人话，后台再补一次。
+
+    为什么不是「重试到成功」：一条消息回两次比回得慢更糟，所以**只补一次**。
+    为什么先发而不是等：`/ask` 的超时是 100 秒，人盯着聊天窗口的那 100 秒里
+    什么都看不到，和「她挂了」没法区分；先说一句「我在弄」，再补真话，
+    两头都不骗人。补的那条开头标一句「刚才那条」，人一眼看得懂是同件事的后续。
+    """
+    try:
+        await asyncio.to_thread(
+            bot_onebot.send, napcat, token, ev,
+            "这条我一时没答上来（大概卡住了），先跟你回一句——马上再补一次。")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("先回一句也没发出去：%s: %s", type(exc).__name__, exc)
+        return
+
+    async def retry() -> None:
+        try:
+            text = await asyncio.to_thread(bot_chat.reply, ev)
+        except Exception:  # noqa: BLE001 —— 第二次也不行就算了，日志里已经有两条
+            log.warning("后台补的那次也没成，这条消息就到此为止")
+            return
+        if not text or text == "。":
+            return
+        try:
+            await asyncio.to_thread(
+                bot_onebot.send, napcat, token, ev, "刚才那条：\n" + bot_segments.strip(text))
+            log.info("后台补上了，长度 %d", len(text))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("后台补上了但没发出去：%s: %s", type(exc).__name__, exc)
+
+    _spawn(retry())
+
+
 async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
     """聊天或「一句话回复」：取话 → 按长度切块发回。失败只留日志，不重试（重试＝重复回话）。
 
@@ -583,9 +617,10 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
     else:
         try:
             text = await asyncio.to_thread(bot_chat.reply, ev)
-        except Exception:  # noqa: BLE001
-            import traceback
-            traceback.print_exc()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("这一轮没回上来（%s: %s），先回一句再后台补一次",
+                        type(exc).__name__, exc)
+            await _late_reply(ev, napcat, token)
             return
     # 语音回话（M3.20）：两条触发——
     # ① 对方是用语音说的（ev["spoke"]）：跟着对方的形式，这是产品定的默认；
