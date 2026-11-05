@@ -38,6 +38,10 @@ HELP = (
     "/schedules 日程列表\n"
     "/mute 别再主动说话（/unmute 恢复）\n"
     "/reset 忘掉之前的对话\n"
+    "/群图 [开|关] [群号] 这个群能不能收到她发的图（要管理员口令）\n"
+    "/群语音 [开|关] [群号] 同上，语音另算每天 N 条\n"
+    "/群设置 [群号] 看这个群现在怎么配的\n"
+    "/授权群 <群号> 私聊要一个短码，拿去群里发「授权 <码>」\n"
     "\n"
     "不带 / 直接说话就是聊天。"
 )
@@ -51,7 +55,10 @@ MEDIA_HINT = (
 # 也只拦它们。放在这里而不是各写一份，是因为「哪几条算写」正是两份清单会漂移的地方。
 #
 # `new` 从 B1 起在这里：建任务会花钱、会占队列，它比「批准」更需要人先解锁。
-WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute", "new"})
+# `groupimage` / `groupvoice` / `grant` 从群设置这一期起在这里：改的是「她能在哪个群
+# 说话、说成什么样」，被人乱改等于替别人换嗓子。
+WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute", "new",
+                            "groupimage", "groupvoice", "grant"})
 
 # 「任务 411 怎么样了」这类话是在问，不是在下命令（B3）。带这些词又带后续内容时
 # 走聊天线；光发「任务」「队列」仍然是命令——两种用法都保留了。
@@ -87,6 +94,10 @@ ALIASES = {
     "静音": "mute", "mute": "mute", "别说话": "mute",
     "取消静音": "unmute", "unmute": "unmute", "解除静音": "unmute",
     "reset": "reset", "清空对话": "reset", "重置对话": "reset",
+    "群图": "groupimage", "groupimage": "groupimage", "群图片": "groupimage",
+    "群语音": "groupvoice", "groupvoice": "groupvoice", "群声音": "groupvoice",
+    "群设置": "groupset", "groupset": "groupset",
+    "授权群": "grant", "grant": "grant", "群授权": "grant",
     "help": "help", "帮助": "help",
 }
 
@@ -501,6 +512,35 @@ def _pick(api, ev: dict, args: list[str]) -> tuple[int | None, str, str]:
     return None, "", f"有好几个在等：{codes}。说「批准 <短码>」挑一个。"
 
 
+_ON_WORDS = frozenset({"开", "打开", "开启", "启用", "on", "true", "1", "yes"})
+_OFF_WORDS = frozenset({"关", "关掉", "关闭", "停", "关掉它", "off", "false", "0", "no"})
+
+
+def _group_target(ev: dict, args: list[str]) -> tuple[int | None, str]:
+    """要改哪个群：显式群号优先，其次「就在这个群里说的」。
+
+    群号门槛是 5 位以上：短数字更像是打错的参数，不是群。
+    """
+    for a in args:
+        raw = a.strip().lstrip("#")
+        if raw.isdigit() and len(raw) >= 5:
+            return int(raw), ""
+    if ev.get("kind") == "group" and str(ev.get("group") or "").isdigit():
+        return int(ev["group"]), ""
+    return None, "要说清是哪个群：在群里直接发，或者带上群号（群图 100000000 开）。"
+
+
+def _toggle(args: list[str]) -> bool:
+    """`群图 关` → False；只写 `群图` → True（「我要开」是最自然的读法）。"""
+    for a in args:
+        word = a.strip().lower()
+        if word in _OFF_WORDS:
+            return False
+        if word in _ON_WORDS:
+            return True
+    return True
+
+
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
     if not ev["text"] and ev.get("media"):
@@ -519,6 +559,49 @@ def answer(ev: dict, api, *, actor: str) -> str:
 
     if cmd == "help":
         return HELP
+
+    if cmd in ("groupimage", "groupvoice"):
+        from . import group_settings  # 局部导入：模块级会成环
+
+        gid, why = _group_target(ev, args)
+        if gid is None:
+            return why
+        on = _toggle(args)
+        field = "images" if cmd == "groupimage" else "voice"
+        data = group_settings.set(gid, **{field: on}, actor=actor, via=f"bot:{ev.get('kind')}")
+        if field == "images":
+            tail = "可以发图了" if data["images"] else "不发图了"
+            return f"群 {gid} {tail}（这个开关会一直保持，直到你说关）。"
+        tail = f"可以发语音了，每天最多 {data['voice_daily']} 条" if data["voice"] else "不发语音了"
+        return f"群 {gid} {tail}（开关会一直保持，直到你说关）。"
+
+    if cmd == "groupset":
+        from . import group_settings  # 局部导入：模块级会成环
+
+        gid, why = _group_target(ev, args)
+        if gid is None:
+            return why
+        return group_settings.describe(gid)
+
+    if cmd == "grant":
+        from . import bot_chat, group_settings  # 局部导入：模块级会成环
+
+        if ev.get("kind") != "private":
+            # 群里贴短码 = 把门钥匙贴在门上：10 分钟内任何看到的人都能用它改设置。
+            return "短码要私聊找我要，群里发一次就等于把门钥匙贴出来了。"
+        gid, why = _group_target(ev, args)
+        if gid is None:
+            return "要带群号：授权群 100000000"
+        code = bot_chat.issue_grant(str(ev.get("qq") or ""), str(gid))
+        if not code:
+            return "短码没发出来（Redis 不在？）——这条不能降级，先看看 redis 容器。"
+        minutes = max(1, int(group_settings.GRANT_TTL_S // 60))
+        window = bot_chat.unlock_minutes()
+        return (
+            f"短码 {code}：{minutes} 分钟内有效、只能用一次、只在你本人名下生效。\n"
+            f"去群里发「授权 {code}」，之后 {window:g} 分钟内可以改这个群的设置：\n"
+            f"群图 开 / 群语音 开 / 群设置"
+        )
 
     if cmd == "status":
         health = api.get("/health")
