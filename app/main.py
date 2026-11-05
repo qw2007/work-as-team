@@ -433,16 +433,9 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
             _spawn(_chat_reply(ev, action, says))
             return {"ok": True, "handled": True, "mode": action}
 
-    # 群聊 B 批 #8：群里被叫到（@ / 引用 / 叫名字 / 醒着接话，都由 group_gate 判过）
-    # 就正常聊天，而不是把话扔进命令线回一句「可用命令」。
-    # 只聊命令以外的话：`/status` 这类在群里照旧走命令线，权限由 readonly 卡。
-    if ev["kind"] == "group" and not bot_onebot.is_command(ev.get("text") or ""):
-        _spawn(_chat_reply(ev))
-        return {"ok": True, "handled": True, "mode": "chat"}
-
     # 群设置的授权入口：私聊里拿短码 → 群里发「授权 <码>」→ 这个群 10 分钟归你管。
-    # 必须排在下面「群里不查这些」之前：否则同一个人连授权这一步都走不到，
-    # 群设置就只剩改 `.env` 重建容器一条路（测过，那条路没人用）。
+    # **必须排在群聊聊天线之前**：`授权 …` 不是命令、也不该被当成聊天——真机第一版放在
+    # 聊天线后面，结果她拿这句去问模型（「没解开啊 qw。这串不像口令」），授权永远走不到。
     if ev["kind"] == "group":
         code = _grant_code(ev.get("text") or "")
         if code:
@@ -457,6 +450,13 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
                 os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
                 os.environ.get("NAPCAT_TOKEN", ""), ev, said)
             return {"ok": True, "handled": True, "mode": "group-grant"}
+
+    # 群聊 B 批 #8：群里被叫到（@ / 引用 / 叫名字 / 醒着接话，都由 group_gate 判过）
+    # 就正常聊天，而不是把话扔进命令线回一句「可用命令」。
+    # 只聊命令以外的话：`/status` 这类在群里照旧走命令线，权限由 readonly 卡。
+    if ev["kind"] == "group" and not bot_onebot.is_command(ev.get("text") or ""):
+        _spawn(_chat_reply(ev))
+        return {"ok": True, "handled": True, "mode": "chat"}
 
     if ev["kind"] == "group" and not await asyncio.to_thread(
             bot_chat.gate, bot_chat.chat_key(ev)):
@@ -981,6 +981,18 @@ class KeyIn(BaseModel):
 
     name: str = Field(..., description="环境变量名，例如 DEEPSEEK_API_KEY")
     value: str = Field(..., description="Key 全文；只写不读，回显一律掩码")
+
+
+class SwitchIn(BaseModel):
+    """运行时开关的写入体。
+
+    只有 `app/settings.WHITELIST` 里的键能写；`actor` 必填（面板传 Access 邮箱），
+    因为「谁把自动提交关了」这个问题事后必须能从账本里回答。
+    """
+
+    key: str = Field(..., description="开关名，例如 INTAKE_ENABLED")
+    value: str = Field("", description="新值；布尔用 1/0，数字键传数字，空串=清空回 env")
+    actor: str = Field(..., min_length=1, description="谁改的（写进 decisions）")
 
 
 class TaskIn(BaseModel):
@@ -1619,7 +1631,7 @@ def monitor_page(request: Request):
 
 def _daily_budget() -> dict:
     """日预算闸门的两个数字。读不到库只影响展示，不影响闸门本身。"""
-    out = {"spend": None, "limit": float(os.environ.get("DAILY_BUDGET_USD") or 0)}
+    out = {"spend": None, "limit": settings.as_float("DAILY_BUDGET_USD", 0.0)}
     try:
         out["spend"] = db.today_spend()
     except Exception as exc:  # noqa: BLE001
