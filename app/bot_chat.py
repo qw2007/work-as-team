@@ -34,6 +34,17 @@ from .config import get_settings
 
 log = logging.getLogger("uvicorn.error")
 
+# 模型这条路断掉时回给用户的开头。**是一个常量而不是字面量**：
+# `main._chat_reply` 要判断「这句是不是失败」，两边各写一份字符串必然漂。
+FAILED = "模型那头出错了"
+
+
+def is_failure(text: str) -> bool:
+    """这句是不是「没答上来」。`reply()` 失败时不抛异常而是回一句话（宁可回一句人话也别 500），
+    所以调用方只能看返回值——用这个函数，别在别处再写一遍前缀。"""
+    return (text or "").startswith(FAILED)
+
+
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
 PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
 HISTORY_TURNS = 8                  # 留几轮（一问一答算两轮）
@@ -798,7 +809,7 @@ def reply(ev: dict) -> str:
     try:
         content, call = agent.ask(CHAT_TIER, persona(), render(history(chat), text))
     except Exception as exc:  # noqa: BLE001 —— 回复里报错，不要 500 让 NapCat 重试
-        return f"模型那头出错了：{type(exc).__name__}: {str(exc)[:200]}"
+        return f"{FAILED}：{type(exc).__name__}: {str(exc)[:200]}"
 
     add_spend(getattr(call, "cost_usd", 0) or 0)
     if ev.get("kind") == "group":
