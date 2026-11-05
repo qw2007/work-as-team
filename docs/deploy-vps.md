@@ -412,7 +412,7 @@ docker compose up -d --force-recreate app
 删掉测试任务与那条告警，`daily_budget` 回到 `{"spend":0.0,"limit":2.0}`。
 ## 12. E2 真提交（把 submission.csv 交到 Kaggle）
 
-默认是**关的**：`SUBMIT_ENABLED=0` 时只能 dry_run（把文件与前置条件检查完、记一行账、不碰平台）。
+默认是**关的**：`SUBMIT_ENABLED` 的缺省值是 `0`，关着时只能 dry_run（把文件与前置条件检查完、记一行账、不碰平台）。2026-11-05 起这个键优先读库里的 `settings` 表，面板上能直接改，见 §12.3。
 打开它需要三样东西同时到位，缺一样都不该开：
 
 1. **平台凭据**：kaggle CLI 2.x 用 `KAGGLE_API_TOKEN`（https://www.kaggle.com/settings/api →
@@ -426,7 +426,7 @@ docker compose up -d --force-recreate app
 - **前置门禁**：`Q11`（生成提交物）、`Q12`（校验表头/行数/ID 集合）、`Q8`（评审）、`Q9`（风险判定）
   最近一次必须全是 pass；有一项不过直接 409，不交。
 - **日配额**：`DAILY_SUBMIT_MAX`（我们的策略）与 `config/competitions.yaml` 的 `daily_submits`（平台上限，titanic/spaceship 都是 5）。策略没设时用平台上限，**不拍脑袋写 1**。只数 `ok`/`failed`，`dry_run` 不占额度，用满回 429。
-  2026-10-29 起 VPS 的 `.env` 定为 `DAILY_SUBMIT_MAX=2`（每天最多真交 2 次，留余量给重试）；注意 `.env` 里这个键出现过两行，docker compose 只认最后一行——改完要 `grep -n DAILY_SUBMIT_MAX .env` 确认没有重复。
+  2026-10-29 起 VPS 定 `DAILY_SUBMIT_MAX=2`（每天最多真交 2 次，留余量给重试）。2026-11-05 起它也能在配置页里改（写库、不重启）；`.env` 里仍可留兜底值，注意同一个键如果出现两行，docker compose 只认最后一行——改 `.env` 后 `grep -n DAILY_SUBMIT_MAX .env` 确认没有重复。
 
 每次尝试（含 dry_run 与失败）都写 `submissions`：文件、sha256、行数、状态、谁点的、为什么。
 任务页「提交到比赛」区显示最近几条。**LB 分数目前不回填**——CLI 提交成功只回执，
@@ -883,3 +883,29 @@ curl -sI https://panel.example.com | head -1   # 200（边缘可达）
 
 - **改人格** = 改 `persona/voice.md` / `persona/memory.md` + 重启 brain（必读清单是运行时拼进 prompt 的，改了立刻生效；`MEMORY_REQUIRED` 只在启动时检查，所以缺失要在重启后才被喊出来）。
 - **冒烟**里有一条（`tests/test_smoke.py` 的 persona 段）校验：AGENTS.md 里出现的 `persona/*.md` 必须真实存在、`MEMORY_REQUIRED` 里的 persona 项必须存在。它只在**仓库检出**里跑；app 镜像不带 `brain/`，容器里会打 `skip persona`。
+
+### 12.3 运行时开关：库优先，面板可改（2026-11-05）
+
+六个开关从 `.env` 搬进了 `settings` 表（迁移 `005_settings.sql`），读取顺序：
+
+```
+库里的 settings 行  →  .env  →  代码里的白名单缺省
+```
+
+| 键 | 类型 | 缺省 | 影响 |
+| --- | --- | --- | --- |
+| `INTAKE_ENABLED` | bool | 1 | 建任务前的讨论区 |
+| `INTAKE_MAX_TURNS` | int | 8 | 一条讨论最多几轮 |
+| `INTAKE_MAX_COST_USD` | float | 0.02 | 一条讨论最多花多少 |
+| `SUBMIT_ENABLED` | bool | 0 | 自动提交总开关 |
+| `DAILY_SUBMIT_MAX` | int | 空 | 每天真提交次数（空=平台上限，`0`=今天一次都不许） |
+| `DAILY_BUDGET_USD` | float | 0 | 当日预算闸门 |
+
+配置页「运行时开关」逐行 `PUT /api/config/switch`，写库 + `decisions kind=config` 留痕，**不重启、不写 `.env`**。语义三条：**空串 = 清掉这一行（回 env/缺省）**、`0` = 明确关、白名单外的键一律 400；密钥（`BOT_TOKEN`、`LITELLM_MASTER_KEY`、`WEB_PASSWORD`）永不进这张表，面板只显示「已设置」。
+
+验收：
+
+```bash
+docker compose exec -T app python -c "from app import settings; print(settings.snapshot())"
+# 应看到六个键，每行带 source：'默认' / '.env' / '库'
+```

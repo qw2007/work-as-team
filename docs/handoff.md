@@ -63,6 +63,7 @@
 | 最近一轮（B / 迁移 / M3.20） | 2026-10-29：三把密钥都轮换过并实测（`WEB_PASSWORD` 新 200/旧 401；`BOT_TOKEN` 新签名 200 `handled:true`、错误 401，代价是 NapCat 必须重扫）；`db/init` 拆成 `001`（台账）+ `002`（对象）＋启动自愈（空白库也能拉起来），升级演练四步全绿；VPS 配只读 deploy key 后可直接 `git fetch`；手机真机复核修了四个窄屏问题（导航单行、审批表只留任务/决定、急停按钮吸底）；另有并行会话的语音链路（收/发语音，TTS 35s→2s） |
 | 最近一轮（P6 人格抽包） | 2026-10-30：brain/AGENTS.md 从 207 行抽走两段真人格（「说话方式」「主动说话」→ brain/persona/voice.md；「记忆契约＋写记忆规矩＋/digest 整编」→ brain/persona/memory.md），AGENTS.md 只剩入口表与红线（164 行，其余能力说明一段没动）。加载器 brain/server.mjs 的必读清单与 MEMORY_REQUIRED 都加了这两份（缺了不崩，但要同时出现在启动日志、journal、/memory、/health 四处）。归属规矩（写进这里就是为了不用再问人）：**AGENTS.md 的入口表与红线归面板线，persona/*.md 归人格线** |
 
+| 最近一轮（②A+B′ 运行时开关） | 2026-11-05：六个开关从 `.env` 搬进 `settings` 表（`005_settings.sql` + `app/settings.py`），读取顺序**库 → env → 白名单缺省**；配置页「运行时开关」逐行 `PUT /api/config/switch`，写库 + `decisions kind=config`，**不重启、不写 `.env`**。三条语义：空串=清行回缺省、`0`=明确关、白名单外 400；密钥永不进表。冒烟本机 `1348`、VPS `1392`（后者含并行会话 A1/A2/A3、B5/B2/A4）；VPS 上 005 迁移已执行，`settings.snapshot()` 实测六行带来源（`SUBMIT_ENABLED=1[.env]`、`DAILY_SUBMIT_MAX=2[.env]`）|
 ### 提交对照
 
 ```
