@@ -246,3 +246,11 @@ CREATE INDEX IF NOT EXISTS discussions_task_idx ON discussions (task_id, last_at
 - 实测两轮：任务 #360（空任务）$0.0002；任务 #76（真跑过）$0.0011，回答给出总花费 `$0.0774`、八次 `experiment` 分项与
   Q8/Q9/Q4 的失败轮次，并注明「数据来自 run_costs 和 gate_history」。
 - 冒烟新增 6 条（任务不存在 400、accept 拒绝、工具作用域、工具遇到不存在任务返回人话），本机与 VPS 均 `PASS 1297 checks`。
+### D4（2026-11-05，`e5841e3`）
+
+- **清理**：`Monitor._prune_discussions()` 每小时跑一次 `intake.prune(7)`（按 `updated_at`），删了才记一条
+  `events(discussion.prune)`；挂在监控里而不是 cron，理由和「每分钟扫一遍」共享同一个生命周期。
+- **可观测**：`/health` 新增 `intake` 一行——开着时报「开 · 进行中 N 条 · 上限 8 轮/$0.02」，关掉时报
+  「关闭（INTAKE_ENABLED=0）」，都是 `ok`（关掉不是故障）。
+- **降级**：`INTAKE_ENABLED=0` 时，总览与监控两处入口把「开始」按住并写明「讨论区已关闭」；后端照旧 400。
+- 冒烟新增 5 条（/health 一行、关闭措辞、过期草稿真被删、删除后行不在了），**PASS 1301 → 1313**（VPS 含 bot 侧新增）。
