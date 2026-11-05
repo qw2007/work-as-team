@@ -5036,7 +5036,7 @@ try:
     import zipfile as _zf5
     _z = _tp5.handoff_zip(7)
     check(_z is not None and _z[1] == "task-7-handoff.zip", "zip 名字带任务号")
-    _names = _zf5.ZipFile(io.BytesIO(_z[0])).namelist()
+    _names = _zf5.ZipFile(_io3.BytesIO(_z[0])).namelist()
     check(_names == ["DOC1-project-charter.md", "DOC8-termination.md"], "zip 里是「kind-文件名」")
     check(_tp5.send_handoff(7, "qq:100000000") is True, "发起人是 qq 才发")
     check(_got5 and _got5[0][0] == "100000000" and _got5[0][1] == "task-7-handoff.zip",
