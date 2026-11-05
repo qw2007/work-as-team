@@ -4876,9 +4876,10 @@ print()
 # ---- A1/A2/A3（2026-11-05）：掉线的第二条腿、重启不白送额度、卡住了先说一句
 print("== A1 外部 webhook（不经过 QQ 的送达路径）==")
 from app import notify as _nt  # noqa: E402
+import io as _io3  # noqa: E402 —— 这个文件顶部没 import io（别处都是局部 as _io）
 
 _R = Path(__file__).resolve().parents[1]
-_nt_src = io.open(_R / "app/notify.py", encoding="utf-8").read()
+_nt_src = _io3.open(_R / "app/notify.py", encoding="utf-8").read()
 
 check("webhook" in _nt.CHANNELS, "webhook 是认识的渠道之一")
 check("ALERT_WEBHOOK_URL" in _nt_src and "ALERT_WEBHOOK_STYLE" in _nt_src,
@@ -4926,7 +4927,7 @@ finally:
     os.environ.pop("ALERT_WEBHOOK_STYLE", None)
 
 print("== A2 Redis 落盘（重启不白送一天额度）==")
-_cy = io.open(_R / "docker-compose.yml", encoding="utf-8").read()
+_cy = _io3.open(_R / "docker-compose.yml", encoding="utf-8").read()
 check("--appendonly" in _cy and "everysec" in _cy, "Redis 开 AOF，每秒刷一次")
 check("redis-data:/data" in _cy, "AOF 写在 named volume 上，重建容器也不丢")
 check("\n  redis-data:" in _cy, "volume 有声明（否则 compose 直接报错）")
@@ -4934,7 +4935,7 @@ check("\n  redis-data:" in _cy, "volume 有声明（否则 compose 直接报错�
 print("== A3 卡住了先说一句，后台再补一次 ==")
 from app import main as _main3  # noqa: E402
 
-_m3_src = io.open(_R / "app/main.py", encoding="utf-8").read()
+_m3_src = _io3.open(_R / "app/main.py", encoding="utf-8").read()
 check("async def _late_reply(" in _m3_src, "有「先说一句再后台补」这个函数")
 check("我刚才没答上来" in _m3_src or "没答上来" in _m3_src, "先说那一句是人话")
 check("刚才那条" in _m3_src, "补的那条标明是同一件事的后续")
