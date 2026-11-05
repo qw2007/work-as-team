@@ -2075,3 +2075,47 @@ def api_task_discussions(task_id: int) -> dict:
 @app.get("/api/intake/facts")
 def api_intake_facts() -> dict:
     return {**intake.facts(), "enabled": intake.enabled(), "turns_max": intake.max_turns(), "cost_max": intake.max_cost()}
+
+# ---------------------------------------------------------------- 群设置（面板）
+# 和 QQ 里「群图 开」「群语音 开」写的是同一张表 `group_settings`：面板不是第二份
+# 真相，也就不会出现「面板显示开着、她在群里还只打字」这种两边各记一份的事故。
+class GroupSettingIn(BaseModel):
+    gid: int = Field(..., description="群号")
+    images: bool | None = Field(None, description="能不能发图；不传 = 不改这一项")
+    voice: bool | None = Field(None, description="能不能发语音；不传 = 不改这一项")
+    voice_daily: int | None = Field(None, ge=1, le=50, description="这个群每天最多几条语音")
+    actor: str = Field(..., min_length=1, description="谁改的（写进 group.setting 事件）")
+
+
+@app.get("/groups", response_class=HTMLResponse)
+def groups_page(request: Request):
+    """第 ⑥ 页：哪些群能收到她发的图 / 语音。
+
+    只读 `group_settings` 一张表；环境变量那两个是**总闸**，页面顶部如实显示
+    （总闸一旦显式设了，这一页的开关就不生效——不显示就等于骗人）。
+    """
+    return web.TemplateResponse(request, "groups.html", {"version": get_settings().version})
+
+
+@app.get("/api/groups")
+def api_groups() -> dict:
+    return {"groups": group_settings.all_rows(), "master": group_settings.master()}
+
+
+@app.post("/api/groups")
+def api_groups_set(body: GroupSettingIn, request: Request) -> dict:
+    """开 / 关某个群的发图与语音。
+
+    没传的字段不动（`set()` 里 None 即「别碰」），所以两个按钮可以各管一格。
+    写库同时记一条 `group.setting` 事件，`via="panel"` 与 `via="bot:group"` 分得开。
+    """
+    actor = _actor(request, body.actor)
+    data = group_settings.set(
+        body.gid,
+        images=body.images,
+        voice=body.voice,
+        voice_daily=body.voice_daily,
+        actor=actor,
+        via="panel",
+    )
+    return {"ok": True, "group": data, "master": group_settings.master()}
