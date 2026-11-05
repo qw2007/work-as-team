@@ -2152,3 +2152,30 @@ token 来自大脑（`/ask` 直连厂商，网关看不到）。所以「今天 
 
 真机读数与一条顺序坑（授权必须排在群聊聊天线之前，否则 `授权 DAJ6PP` 会被当闲聊问模型）
 写在 `docs/plan-group-config.md` §6。冒烟 1337。
+
+## 掉线的第二条腿、卡住了先说一句、交付文件与早报（2026-11-05）
+
+一轮把欠账里能动手的都做完了，顺序按用户拍的 **A1 → A2 → A3 → B5 → B2 → A4**，
+**插件一行没动**（`/persona`、`/aliases`、`/alias-match`、`factsFileOf`、`ledger`、`rotate` 全没碰）。
+
+| 做了什么 | 关键位置 | 真机读数 |
+| --- | --- | --- |
+| A1 不经过 QQ 的告警送达 | `app/notify.py` 的 `webhook` 渠道 + `ALERT_WEBHOOK_URL`/`_STYLE` | 没配时那一行是 `skipped`（不是静默跳过）；配了个死端口 → `failed`，note 只有 `127.0.0.1`，**token 没进账本** |
+| A2 Redis 落盘 | `docker-compose.yml` 的 `--appendonly yes` + `redis-data` 卷 | `set` → `restart redis` → `get` 还在；重启不再白送一天额度 |
+| A3 卡住了先说一句 | `app/main.py` 的 `_late_reply()` + `bot_chat.is_failure()` | 先回「这条我一时没答上来…」，后台只补一次；**第一版接错了**：`reply()` 失败不抛异常，直接回一句话 |
+| B5 交付文件 | `bot_onebot.upload_file()` + `db.task_docs()` + `task_push.handoff_zip()/send_handoff()` | `#492` 跑完后 `task-492-handoff.zip`（3787 字节，八份 DOC）真发到了私聊，NapCat 日志 `[文件发送中]` |
+| B2 早间摘要 | `task_push.morning()` + `/etc/cron.d/wat-task-morning`（07:55） | 干跑一行；真发一次到 QQ；每人最多 5 行，等审批的点名卡在哪 |
+| A4 少绕弯 | `brain/AGENTS.md` 的 B3 段「第一步就调工具」 | 锁着问「任务 492 怎么样了」→「这个要口令解锁我才说」（1 轮，符合 11-03 的规矩）；解锁后的轮次要等下一次真问才看得到 |
+
+**这一轮踩的三个坑，都值得记**：
+
+1. **同一个文件顶部缺 `import io`，两次栽在同一处**：A1/A2/A3 那节用 `io.open`、B5 那节用
+   `io.BytesIO`，报的全是 `NameError: name 'io' is not defined`。教训不是「下次写 `_io3`」，
+   而是**先在块首放一句 import，再写正文**。
+2. **`--amend` 在共享工作树里会提交别人的暂存区**：一次 `git commit --amend` 把并行会话的
+   9 个文件卷进了我的提交。重建提交（`reset --mixed` + `hash-object`/`update-index` 只放自己的）
+   比 amend 安全。
+3. **失败分支里用到的名字，静态检查和正常路径都看不出来**：`task_push.send_handoff()` 里
+   `bot_onebot` 没 import、`log` 没定义——两条都是只有真走到失败分支才炸。冒烟里那条
+   「zip 打不出来也要能收尾」的断言就是靠这个炸出来的。
+
