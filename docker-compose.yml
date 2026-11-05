@@ -69,6 +69,10 @@ services:
     # 只做分布式锁与缓存。规格 §4 的冻结修正删掉了「Redis 承载事件流」那句
     # 自相矛盾的表述——事件与 span 留在 PostgreSQL。
     # --save "" 关掉 RDB 落盘：这里的每一个键都是可重建的。
+      # 但 bot 上线后这句话只对了一半：里面还有每日额度（wat:bot:brain:*、
+      # wat:bot:groupmsgs:*）、去重（wat:bot:seen:*、wat:bot:dup:*）、醒着态
+      # 与承诺占座。丢掉不会崩，但重启一次就白送一天额度——所以开 AOF，
+      # 每秒刷一次；数据进 named volume，`up -d --force-recreate` 也抹不掉。
     command:
       - redis-server
       - --maxmemory
@@ -77,6 +81,12 @@ services:
       - allkeys-lru
       - --save
       - ""
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    volumes:
+      - redis-data:/data
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     mem_limit: 192m
@@ -209,6 +219,10 @@ services:
       # 是两种状态，不该长得一样。
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # 外部 webhook：**唯一不经过 QQ / NapCat 的送达路径**。QQ 掉线时它是第二条腿。
+      # 形状 json（默认 {"text":…}）/ wecom（企业微信机器人）/ serverchan（Server酱）。
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_STYLE: ${ALERT_WEBHOOK_STYLE:-json}
       # D7：成本预警线（规格 §3.11 的 20/10/5/1% 由网关管，这一条是本系统的提醒）。
       COST_WARN_USD: ${COST_WARN_USD:-5}
       # D10：§3.11 的四道线读的是日额度（§6：$60–80/月 ≈ 每天 $2）。它被写成
@@ -532,6 +546,7 @@ services:
         max-file: "2"
 
 volumes:
+  redis-data:
   pgdata:
   # D10：网关迁移用的私有 Node 运行时缓存（不含凭据，删掉只会导致一次重装）。
   litellm-nodeenv:

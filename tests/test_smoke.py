@@ -4831,6 +4831,110 @@ check("group_settings.note_voice_sent(gid)" in _src_main_gs, "群里发出去的
 print("ok  group-settings  开图/开语音落库、短码单次、跨群拒绝、总闸优先")
 print()
 
+# ---- A1/A2/A3（2026-11-05）：掉线的第二条腿、重启不白送额度、卡住了先说一句
+print("== A1 外部 webhook（不经过 QQ 的送达路径）==")
+from app import notify as _nt  # noqa: E402
+
+_R = Path(__file__).resolve().parents[1]
+_nt_src = io.open(_R / "app/notify.py", encoding="utf-8").read()
+
+check("webhook" in _nt.CHANNELS, "webhook 是认识的渠道之一")
+check("ALERT_WEBHOOK_URL" in _nt_src and "ALERT_WEBHOOK_STYLE" in _nt_src,
+      "webhook 由环境变量配置（地址 + 形状）")
+check("urlsplit(url).hostname" in _nt_src,
+      "webhook 的 note 只写主机名——地址里通常就是 token，凭据不进账本")
+
+
+class _Resp:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+_seen = {}
+
+
+def _fake_urlopen(req, timeout=None):
+    _seen["url"] = getattr(req, "full_url", "")
+    _seen["body"] = getattr(req, "data", b"")
+    return _Resp()
+
+
+_orig_open = _nt.urllib.request.urlopen
+_said = []
+os.environ["ALERT_WEBHOOK_URL"] = "https://example.invalid/hook?key=SECRET123"
+os.environ["ALERT_WEBHOOK_STYLE"] = "wecom"
+_nt.urllib.request.urlopen = _fake_urlopen
+try:
+    st, note = _nt._post_webhook("[warn] 掉了")
+    check(st == "sent" and "example.invalid" in note, "webhook 发出去了，note 里有主机名")
+    check(b"msgtype" in _seen["body"], "wecom 形状带 msgtype")
+    check("SECRET123" not in note, "note 里不许出现地址里的 token")
+    check("webhook" in _nt.enabled(), "配了 URL 就算启用的渠道")
+    _st = _nt.state()["webhook"]
+    check(_st["ok"] is True and _st["target"] == "example.invalid",
+          "state 报告 webhook，且只给主机名")
+finally:
+    _nt.urllib.request.urlopen = _orig_open
+    os.environ.pop("ALERT_WEBHOOK_URL", None)
+    os.environ.pop("ALERT_WEBHOOK_STYLE", None)
+
+print("== A2 Redis 落盘（重启不白送一天额度）==")
+_cy = io.open(_R / "docker-compose.yml", encoding="utf-8").read()
+check("--appendonly" in _cy and "everysec" in _cy, "Redis 开 AOF，每秒刷一次")
+check("redis-data:/data" in _cy, "AOF 写在 named volume 上，重建容器也不丢")
+check("\n  redis-data:" in _cy, "volume 有声明（否则 compose 直接报错）")
+
+print("== A3 卡住了先说一句，后台再补一次 ==")
+from app import main as _main3  # noqa: E402
+
+_m3_src = io.open(_R / "app/main.py", encoding="utf-8").read()
+check("async def _late_reply(" in _m3_src, "有「先说一句再后台补」这个函数")
+check("我刚才没答上来" in _m3_src or "没答上来" in _m3_src, "先说那一句是人话")
+check("刚才那条" in _m3_src, "补的那条标明是同一件事的后续")
+check("await _late_reply(ev, napcat, token)" in _m3_src, "reply 抛异常时走它，而不是静默吞掉")
+
+_shouted = []
+_pending = []
+_orig_send3 = _main3.bot_onebot.send
+_orig_spawn3 = _main3._spawn
+_orig_reply3 = _main3.bot_chat.reply
+_count3 = {"n": 0}
+
+
+def _send3(napcat, token, ev, text, **kw):
+    _shouted.append(text)
+
+
+def _spawn3(coro):
+    _pending.append(coro)
+
+
+def _reply3(ev, *a, **kw):
+    _count3["n"] += 1
+    if _count3["n"] == 1:
+        raise TimeoutError("too slow")
+    return "补上的答案"
+
+
+_main3.bot_onebot.send = _send3
+_main3._spawn = _spawn3
+_main3.bot_chat.reply = _reply3
+try:
+    asyncio.run(_main3._chat_reply({"kind": "private", "qq": "1", "group": "", "text": "x"}))
+    check(_shouted and "没答上来" in _shouted[0], "失败时先回一句人话，不让人干等")
+    check(len(_pending) == 1, "只安排一次后台补（回两次比回得慢更糟）")
+    asyncio.run(_pending[0])
+    check(any("刚才那条" in s for s in _shouted), "补上之后说「刚才那条…」")
+finally:
+    _main3.bot_onebot.send = _orig_send3
+    _main3._spawn = _orig_spawn3
+    _main3.bot_chat.reply = _orig_reply3
+
 if failures:
     for f in failures:
         print(f"  - {f}")
