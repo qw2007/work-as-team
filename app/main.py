@@ -44,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, tasks_entry, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, submit as submitmod, tasks_entry, templates
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -440,6 +440,24 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         _spawn(_chat_reply(ev))
         return {"ok": True, "handled": True, "mode": "chat"}
 
+    # 群设置的授权入口：私聊里拿短码 → 群里发「授权 <码>」→ 这个群 10 分钟归你管。
+    # 必须排在下面「群里不查这些」之前：否则同一个人连授权这一步都走不到，
+    # 群设置就只剩改 `.env` 重建容器一条路（测过，那条路没人用）。
+    if ev["kind"] == "group":
+        code = _grant_code(ev.get("text") or "")
+        if code:
+            ok = await asyncio.to_thread(
+                bot_chat.redeem_grant, code,
+                str(ev.get("group") or ""), str(ev.get("qq") or ""))
+            said = (f"可以了：{bot_chat.unlock_minutes():g} 分钟内这个群的设置归你管——\n"
+                    "群图 开 / 群语音 开 / 群设置") if ok else \
+                "这个短码不对、已经用过，或者不是发给你的。私聊我重新要一个。"
+            await asyncio.to_thread(
+                bot_onebot.send,
+                os.environ.get("NAPCAT_API_URL", "http://127.0.0.1:3000"),
+                os.environ.get("NAPCAT_TOKEN", ""), ev, said)
+            return {"ok": True, "handled": True, "mode": "group-grant"}
+
     if ev["kind"] == "group" and not await asyncio.to_thread(
             bot_chat.gate, bot_chat.chat_key(ev)):
         # 群里的只读命令曾绕过「系统内容只在活跃态可谈」：`write_guard` 只拦写命令，
@@ -462,6 +480,13 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
                      if bot_onebot.is_command(ev["text"]) else ("", []))
         if cmd == "reset":
             text = await asyncio.to_thread(_forget, ev)
+        elif cmd in _GROUP_ADMIN_CMDS:
+            # 改群设置是「给她换嗓子」，二级口令不够：要一级（管理员口令）解锁。
+            level = await asyncio.to_thread(bot_chat.gate, bot_chat.chat_key(ev))
+            if level != "admin":
+                text = "改群设置要一级口令（管理员口令）解锁——二级口令不够。"
+            else:
+                text = await asyncio.to_thread(bot_onebot.answer, ev, api, actor=actor)
         else:
             # 写命令去重：手抖连发两次「急停 3」会插两根旗子、恢复两次会互相抵消。
             # 放在 answer() 前面，这样被拦下的那次连 api 都不碰。
@@ -491,6 +516,19 @@ def _spawn(coro) -> None:
     task = asyncio.create_task(coro)
     _BG.add(task)
     task.add_done_callback(_BG.discard)
+
+
+_GRANT_RE = re.compile(r"授权\s*([A-Za-z0-9]{4,10})\b")
+
+# 这三条命令改的是「她能在哪个群、以什么形式说话」，所以要一级口令，
+# 和「改二级口令」同级——不是二级的「能发命令就行」。
+_GROUP_ADMIN_CMDS = frozenset({"groupimage", "groupvoice", "grant"})
+
+
+def _grant_code(text: str) -> str:
+    """从群里那句话里抠短码：「@妲霏雨 授权 7F3K9Q」→ `7F3K9Q`；没有就空串。"""
+    hit = _GRANT_RE.search(text or "")
+    return hit.group(1).upper() if hit else ""
 
 
 def _on(name: str) -> bool:
@@ -555,9 +593,12 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
     # 长回复不转语音：TTS 一句要 1–2 秒，而且一长串语音没人愿意听。上限见 BOT_VOICE_MAX_CHARS。
     spoken = bot_segments.strip(text)
     is_group = ev.get("kind") == "group"
-    # 群里默认只打字（#8）：群里发语音是表演，而且 1.64 秒/字只会把回答拖到没人等。
-    # 要开就显式写 BOT_GROUP_VOICE=1——默认值不该替人决定「在群里表演」。
-    group_voice = is_group and _on("BOT_GROUP_VOICE")
+    # 群里默认只打字（#8），要开就在 QQ 里授权（群语音 开，落 group_settings 表），
+    # 环境变量 BOT_GROUP_VOICE 退成总闸：设 0 时群里永远不发语音。
+    gid = ev.get("group") if is_group else None
+    group_voice = is_group and group_settings.voice_allowed(gid)
+    if group_voice and group_settings.voice_quota_left(gid) <= 0:
+        group_voice = False   # 这个群的语音额度用完了，今天剩下的话都打字
     want_voice = (not is_group or group_voice) and (ev.get("spoke") or bot_segments.wants_voice(text)) and spoken
     if want_voice and bot_media.voice_enabled():
         try:
@@ -575,6 +616,8 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
                     bot_onebot.send_segments, napcat, token, ev,
                     [{"type": "record", "data": {"file": "base64://" + base64.b64encode(silk).decode()}}])
                 log.info("语音发出去了：%d 字，%d 字节 silk", len(line), len(silk))
+                if is_group:
+                    group_settings.note_voice_sent(gid)
                 return
             except Exception as exc:  # noqa: BLE001
                 log.warning("语音没发出去，退回文字：%s: %s", type(exc).__name__, exc)
@@ -587,9 +630,10 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
             if dropped:
                 log.info("丢了 %d 个消息标记（不认识或超上限）", dropped)
         if is_group:
-            # 群里先 @ 回去：308 人的群里没人知道她在跟谁说话；
-            # 图片默认丢掉（群里发图是表演），BOT_GROUP_IMAGES=1 才允许。
-            body = segments if _on("BOT_GROUP_IMAGES") else [s for s in segments if s["type"] != "image"]
+            # 群里先 @ 回去：308 人的群里没人知道她在跟谁说话。
+            # 图要不要发由群设置决定（QQ 里授权过、落库里；BOT_GROUP_IMAGES=0 是总闸）。
+            allow_images = group_settings.images_allowed(gid)
+            body = segments if allow_images else [s for s in segments if s["type"] != "image"]
             if not body:
                 continue
             segments = [{"type": "at", "data": {"qq": str(ev.get("qq") or "")}}] + body

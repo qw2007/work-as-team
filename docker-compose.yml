@@ -262,10 +262,14 @@ services:
       BOT_CHAT_DAILY_USD: ${BOT_CHAT_DAILY_USD:-0.5}
       # 只拦群聊：白名单私聊不限速（私聊那步已经按 BOT_ALLOWED_QQ 放行过）。
       BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-5}
-      # 群里发图 / 发语音：**默认关**，填 1 才开。表情不受影响（那是语气）。
-      # 图和语音在群里是表演，语音还 1.64 秒/字——默认值不该替人做这个决定。
+      # 群里发图 / 发语音：默认关，**现在这两个是总闸**，不是唯一开关。
+      # 逐群开关落库（`group_settings` 表，在 QQ 里用「群图 开 / 群语音 开」改）；
+      # 这里填 0 是应急全关——表里写开也不发，填 1 则所有群都开（不再看表）。
+      # 留空（默认）= 听库里的。表情不受影响（那是语气）。
       BOT_GROUP_IMAGES: ${BOT_GROUP_IMAGES:-}
       BOT_GROUP_VOICE: ${BOT_GROUP_VOICE:-}
+      # 群设置短码的有效期（秒）：私聊里要，拿去群里发「授权 <码>」，只能用一次。
+      BOT_GRANT_TTL: ${BOT_GRANT_TTL:-600}
       # 群聊留几轮上下文（只在退回老路时用得到，走大脑时上下文在 DSH 会话里）。
       BOT_GROUP_TURNS: ${BOT_GROUP_TURNS:-5}
       # M3.9 写命令去重窗口（秒）。0 = 关掉。

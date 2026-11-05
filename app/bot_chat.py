@@ -23,6 +23,7 @@ import hmac
 import json
 import logging
 import os
+import secrets
 import threading
 from pathlib import Path
 
@@ -205,6 +206,49 @@ def _unlock(chat: str, level: str) -> None:
         client.set(_gate_key(chat), level, ex=max(1, int(round(minutes * 60))))
     except Exception:  # noqa: BLE001
         pass
+
+
+# 跨群短码：私聊里要、群里用。Redis 里一条 `wat:bot:grant:<码>` → "群号:QQ"。
+# 为什么不让群里直接输口令：群里发口令等于把它贴在墙上，10 分钟内谁看见谁都能改设置。
+GRANT_KEY = "wat:bot:grant:"
+GRANT_TTL_S = int(os.environ.get("BOT_GRANT_TTL") or 600)
+_GRANT_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 去掉了 I/O/0/1，念错率更低
+
+
+def issue_grant(qq: str, gid: str) -> str:
+    """签一个「只能改这个群、只能本人用、只能用一次」的短码。签不出来返回空串。"""
+    client = _client()
+    if client is None or not qq or not gid:
+        return ""
+    code = "".join(secrets.choice(_GRANT_CODE_CHARS) for _ in range(6))
+    try:
+        client.set(f"{GRANT_KEY}{code}", f"{gid}:{qq}", ex=max(60, GRANT_TTL_S))
+    except Exception:  # noqa: BLE001
+        return ""
+    return code
+
+
+def redeem_grant(code: str, gid: str, qq: str) -> bool:
+    """在群里把短码换成本群的 10 分钟活跃态。跨群、换人、用过一次都不行。"""
+    client = _client()
+    if client is None:
+        return False
+    key = f"{GRANT_KEY}{(code or '').strip().upper()}"
+    try:
+        raw = client.get(key)
+    except Exception:  # noqa: BLE001
+        return False
+    if not raw:
+        return False
+    stored_gid, _, stored_qq = str(raw).partition(":")
+    if stored_gid != str(gid) or stored_qq != str(qq):
+        return False
+    try:
+        client.delete(key)   # 单次：换到的活跃态已经写进 gate，码本身没必要留着
+    except Exception:  # noqa: BLE001
+        pass
+    _unlock(f"group:{gid}", "admin")
+    return True
 
 
 def triggers_path() -> Path:

@@ -4734,6 +4734,100 @@ check("promise" in _src_mem_b6, "承诺走承诺账本，不写进 facts.md")
 print("ok  b3        任务怎么样去查而不是去猜（教她调那三个只读接口）")
 print()
 
+# ---------------------------------------------------------------- 群设置：开图 / 开语音
+print("群设置：授权在 QQ 里一次做完，开关落库、一直生效（不靠改 .env 重建）")
+from app import group_settings  # noqa: E402
+from app import bot_chat as _bc_gs  # noqa: E402
+
+_sql_gs = (_root_b2 / "db" / "migrations" / "004_group_settings.sql").read_text(encoding="utf-8")
+check("group_settings" in _sql_gs and "gid" in _sql_gs, "群设置要有表（gid 为主键）")
+check("images" in _sql_gs and "voice" in _sql_gs, "表里图与语音各一列")
+check("DEFAULT false" in _sql_gs, "没有行/没写过 = 关，默认拒绝")
+
+_src_gs = (_root_b2 / "app" / "group_settings.py").read_text(encoding="utf-8")
+check("BOT_GROUP_IMAGES" in _src_gs and "BOT_GROUP_VOICE" in _src_gs,
+      "环境变量退成总闸（设 0 时表里写开也不发）")
+check("db.add_event(\"group.setting\"" in _src_gs, "改设置要留痕：写 group.setting 事件")
+check("_CACHE.pop" in _src_gs, "写之后要删缓存，否则改完 5 分钟内不生效")
+
+# 环境变量三态：留空才听库里的，填 0 一律关（应急全关）。
+_gs_row = {"images": True, "voice": True, "voice_daily": 3, "updated_by": "t", "updated_at": None}
+_gs_orig_row = group_settings._row_sql
+_gs_orig_env = {k: os.environ.get(k) for k in ("BOT_GROUP_IMAGES", "BOT_GROUP_VOICE")}
+try:
+    group_settings._row_sql = lambda gid: dict(_gs_row)
+    group_settings._CACHE.clear()
+    os.environ.pop("BOT_GROUP_IMAGES", None)
+    os.environ.pop("BOT_GROUP_VOICE", None)
+    check(group_settings.images_allowed(42) is True, "库里开着就发图")
+    os.environ["BOT_GROUP_IMAGES"] = "0"
+    check(group_settings.images_allowed(42) is False, "总闸设 0 时，表里写开也不发")
+    os.environ["BOT_GROUP_IMAGES"] = "1"
+    group_settings._row_sql = lambda gid: {**_gs_row, "images": False}
+    group_settings._CACHE.clear()
+    check(group_settings.images_allowed(42) is True, "总闸设 1 时所有群都开（不再看表）")
+    os.environ.pop("BOT_GROUP_IMAGES", None)
+finally:
+    group_settings._row_sql = _gs_orig_row
+    group_settings._CACHE.clear()
+    for _k, _v in _gs_orig_env.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+
+_src_b1c = (_root_b2 / "app" / "bot_onebot.py").read_text(encoding="utf-8")
+check('"群图": "groupimage"' in _src_b1c and '"群语音": "groupvoice"' in _src_b1c,
+      "QQ 里能直接说「群图 / 群语音」")
+check('"groupimage", "groupvoice", "grant"' in _src_b1c, "改群设置算写命令（要解锁、要去重）")
+check("group_settings.set(gid" in _src_b1c, "开关写进库，不是写环境变量")
+check("ev.get(\"kind\") != \"private\"" in _src_b1c, "短码只能在私聊里要（群里发＝把钥匙贴墙上）")
+
+# 短码：单次、只认本群、只认本人。
+class _FakeRedisGrant:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def set(self, key, value, ex=None):
+        self.data[key] = value
+        return True
+
+    def delete(self, *keys):
+        for key in keys:
+            self.data.pop(key, None)
+        return len(keys)
+
+_gr = _FakeRedisGrant()
+_gr_orig = (_bc_gs._client, _bc_gs._unlock)
+_gr_unlocks = []
+try:
+    _bc_gs._client = lambda: _gr
+    _bc_gs._unlock = lambda chat, level: _gr_unlocks.append((chat, level))
+    _code_gs = _bc_gs.issue_grant("100000000", "100000000")
+    check(len(_code_gs) == 6 and _code_gs.isupper(), "短码 6 位大写（去掉了 I/O/0/1）")
+    check(_bc_gs.redeem_grant(_code_gs, "999888777", "100000000") is False, "换个群用不了（跨群拒绝）")
+    check(_bc_gs.redeem_grant(_code_gs, "100000000", "555000111") is False, "换个人用不了（只认本人）")
+    check(_bc_gs.redeem_grant(_code_gs, "100000000", "100000000") is True, "本人、本群、第一次能换")
+    check(_gr_unlocks == [("group:100000000", "admin")], "换到的是这个群 10 分钟活跃态")
+    check(_bc_gs.redeem_grant(_code_gs, "100000000", "100000000") is False, "同一个码只能用一次")
+finally:
+    _bc_gs._client, _bc_gs._unlock = _gr_orig
+
+_src_main_gs = (_root_b2 / "app" / "main.py").read_text(encoding="utf-8")
+check('_GROUP_ADMIN_CMDS = frozenset({"groupimage", "groupvoice", "grant"})' in _src_main_gs,
+      "改群设置要一级口令（二级不够）")
+check(_src_main_gs.index('_grant_code(ev.get("text")') < _src_main_gs.index('"mode": "group-locked"'),
+      "群里「授权 <码>」要在「群里不查这些」之前接（否则授权这一步都走不到）")
+check("group_settings.images_allowed(gid)" in _src_main_gs
+      and "group_settings.voice_allowed(gid)" in _src_main_gs,
+      "发图/发语音要读群设置，不再只看环境变量")
+check("group_settings.note_voice_sent(gid)" in _src_main_gs, "群里发出去的语音要记账（每天 N 条上限）")
+print("ok  group-settings  开图/开语音落库、短码单次、跨群拒绝、总闸优先")
+print()
+
 if failures:
     for f in failures:
         print(f"  - {f}")
