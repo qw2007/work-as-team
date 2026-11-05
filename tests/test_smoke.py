@@ -4246,7 +4246,37 @@ finally:
             cur.execute("DELETE FROM discussions WHERE task_id = %s", (int(_tk["id"]),))
             cur.execute("DELETE FROM tasks WHERE id = %s", (int(_tk["id"]),))
 
-print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务、任务问答只读")
+# D4：讨论区在 /health 里有一行；关掉时说的是「关着」而不是「坏了」；过期草稿真的会被清掉。
+_h = mainmod.health()["components"].get("intake") or {}
+check(_h.get("ok") is True and "进行中" in str(_h.get("detail")), "/health 的 intake 一行报「开 · 进行中 N 条」")
+_saved_flag = os.environ.get("INTAKE_ENABLED")
+os.environ["INTAKE_ENABLED"] = "0"
+check("关闭" in str(mainmod._intake().get("detail")), "INTAKE_ENABLED=0 时 /health 写明是关闭，不是故障")
+if _saved_flag is None:
+    os.environ.pop("INTAKE_ENABLED", None)
+else:
+    os.environ["INTAKE_ENABLED"] = _saved_flag
+
+_old = db.create_discussion("intake", actor="smoke-old", tier="code-cheap")
+try:
+    with db.get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE discussions SET created_at = now() - make_interval(days => 9), updated_at = now() - make_interval(days => 9) WHERE id = %s",
+                (int(_old["id"]),),
+            )
+    _deleted = intake_mod.prune()
+    check(_deleted >= 1, "prune_discussions 清掉了 7 天前的草稿（返回删除行数）")
+    with db.get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM discussions WHERE id = %s", (int(_old["id"]),))
+            check(int(cur.fetchone()[0]) == 0, "过期草稿真的不在表里了")
+finally:
+    with db.get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM discussions WHERE id = %s", (int(_old["id"]),))
+
+print("ok  intake     讨论区：迁移、开关、草稿收敛、解析退化、落库往返、不齐不许建任务、任务问答只读、/health 一行、过期清理")
 print()
 
 # ---- B1：在 QQ 里建任务 --------------------------------------------------
@@ -4516,6 +4546,40 @@ _pos_ans = _src_gate.find("bot_onebot.answer, ev, api, actor=actor")
 check(_pos_lock != -1 and _pos_ans != -1 and _pos_lock < _pos_ans,
       "解锁判断必须排在 answer() 之前，否则命令已经执行完了")
 print("ok  gate       群里的 /状态、/任务 也要口令解锁，不往群里吐系统信息")
+print()
+
+# ---- 按档花费与自动重试一次（2026-11-05） ---------------------------------
+_lines = bot_onebot._by_kind_lines({"ok": True, "n": 2, "by_kind": {
+    "private": {"n": 1, "in": 8200, "out": 1100, "p50_ms": 2600},
+    "proactive": {"n": 1, "in": 300, "out": 40, "p50_ms": 0}}})
+check(any("私聊" in x and "8.2k" in x for x in _lines), "/cost 要按档报 token：私聊那句要出现")
+check(any("主动开口" in x for x in _lines), "主动开口也算一档，不能漏")
+check(bot_onebot._by_kind_lines({}) == ["按档（今天）：还没有记录"],
+      "没有 timing 数据时说清楚「还没有记录」，不要报一个 0")
+
+_src_retry = (Path(__file__).resolve().parents[1] / "app" / "worker.py").read_text(encoding="utf-8")
+check("RETRY_MAX" in _src_retry and "TASK_RETRY_MAX" in _src_retry,
+      "重试次数要能配（默认 1），不能写死在代码里")
+check('db.add_event("task.retry"' in _src_retry, "重试要留痕：task.retry 事件是次数与原因的唯一来源")
+check("if left > 0" in _src_retry, "没钱就不该自动重试——重试用的是同一个预算")
+check("kill.stop_reason" in _src_retry, "急停之后不许自动重试")
+check("attempt=attempt" in _src_retry, "最终失败那条推送要带上第几次，否则会被去重键吞掉")
+check("task.retry" in task_push._KINDS, "推送类别里要有 task.retry，否则 push 直接抛 ValueError")
+_src_push = (Path(__file__).resolve().parents[1] / "app" / "task_push.py").read_text(encoding="utf-8")
+check('f":r{attempt}"' in _src_push, "去重键要含第几次，否则第二次（真正的失败）推不出去")
+
+_old_cnt = db.count_events
+db.count_events = lambda task_id, kind, timeout=3.0: 1
+try:
+    check(worker._retry_attempts(1) == 1, "_retry_attempts 读的是 task.retry 事件条数")
+finally:
+    db.count_events = _old_cnt
+db.count_events = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("库挂了"))
+try:
+    check(worker._retry_attempts(1) == 0, "读不到次数就当没重试过（最坏是多试一次，不是直接判死）")
+finally:
+    db.count_events = _old_cnt
+print("ok  cost/retry 按档报 token；失败自动重试一次（有限、有钱、没急停）")
 print()
 
 # ---- B2：任务进展推给建任务的人 -------------------------------------------
