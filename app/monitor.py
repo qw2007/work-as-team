@@ -285,6 +285,9 @@ class Monitor:
         self.last_scan: str | None = None
         self.last_error: str | None = None
         self.gateway: dict = {"ok": False, "detail": "还没扫过", "spend": None, "limit": None}
+        # 讨论区清理：每小时一次就够——7 天前的草稿不会在某一分钟突然变成垃圾。
+        self.last_prune: str | None = None
+        self.pruned_total = 0
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -328,8 +331,33 @@ class Monitor:
                 log.warning("主动说话这一轮失败：%s: %s", type(exc).__name__, exc)
             self._stop.wait(self._interval)
 
+    def _prune_discussions(self) -> None:
+        """把过期的讨论清掉（`prune_discussions(7)`）。失败只记日志，不算监控坏了。
+
+        为什么挂在监控里而不是写 cron：讨论区和「每分钟扫一遍」本来就同一个生命周期，
+        多一个 cron 就多一处「它到底跑没跑」的疑问。
+        """
+        from . import intake  # 局部导入：monitor 在 import 链的前面，模块级导入会绕回去
+
+        if self.last_prune:
+            try:
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(self.last_prune)
+                if age.total_seconds() < 3600:
+                    return
+            except ValueError:
+                pass
+        deleted = intake.prune(intake.KEEP_DAYS)
+        self.pruned_total += int(deleted or 0)
+        self.last_prune = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if deleted:
+            db.add_event("discussion.prune", box="MON1", deleted=int(deleted))
+
     def scan(self) -> dict:
         started = time.time()
+        try:
+            self._prune_discussions()
+        except Exception as exc:  # noqa: BLE001 —— 清理失败不该让扫描失败
+            log.warning("讨论区清理这一轮失败：%s: %s", type(exc).__name__, exc)
         found = findings()
         created = merged = escalated = 0
         for f in found:
