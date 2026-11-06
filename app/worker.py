@@ -448,6 +448,9 @@ class Worker:
                 )
             run_id = self._record(task_id, stage, template_id, started, result, calls)
             total_cost += result.cost_usd
+            # 子代理的花费不在这条 StageResult 里（它是工具层发起的调用），
+            # 但钱要从同一个预算池里扣；漏掉它就是「预算看起来没超、账单超了」。
+            total_cost += sum(tool_ctx.pop("cost_sink", []) or [])
             self._materialise(task_id, stage, result, run_id)
             for hit in tool_hits:
                 self._record_tool(task_id, stage, run_id, hit)

@@ -3479,8 +3479,8 @@ tool_root = Path(tempfile.mkdtemp(prefix="smoke-tools-"))
 (tool_root / "tests" / "test_main.py").write_text("from src.main import add\n", encoding="utf-8")
 (tool_root / "blob.bin").write_bytes(b"\x00\x01\x02binary")
 
-check(toolmod.names() == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check"],
-      f"工具面就是这七个；多一个都要先想清楚它的边界：{toolmod.names()}")
+check(toolmod.names() == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check", "delegate"],
+      f"工具面就是这八个；多一个都要先想清楚它的边界：{toolmod.names()}")
 check(toolmod.READ_TOOLS == ("read_file", "list_files", "grep"), "只读三件的名字不能变")
 _row = toolmod.spec(["read_file"])[0]
 check(_row["type"] == "function" and _row["function"]["name"] == "read_file",
@@ -3541,6 +3541,14 @@ _text, _bad, _ = toolmod.execute("run", {"command": "pytest"}, tool_root)
 check(_bad and "任务上下文" in _text, f"run 没有上下文必须明说：{_text[:80]}")
 _text, _bad, _ = toolmod.execute("check", {"gate": "Q2"}, tool_root)
 check(_bad and "任务上下文" in _text, f"check 没有上下文必须明说：{_text[:80]}")
+
+# delegate：入口由 agent 注入；返回值要能标出「评审说这段不行」。
+_text, _bad, _ = toolmod.execute("delegate", {"role": "review", "brief": "看这"}, tool_root)
+check(_bad and "子代理入口" in _text, f"没有注入时不能假装评完：{_text[:80]}")
+_text, _bad, _ = toolmod.execute(
+    "delegate", {"role": "review", "brief": "看这"}, tool_root,
+    {"delegate": lambda role, brief: ('{"verdict":"fail","issues":[{"what":"缺表头"}]}', 0.0003)})
+check(not _bad and "fail" in _text and "花费" in _text, f"评审结果与花费都要回给模型：{_text[:120]}")
 
 # 命令白名单：追加参数可以，换命令不行；名字写错报可用清单。
 from app import commands as cmdmod  # noqa: E402

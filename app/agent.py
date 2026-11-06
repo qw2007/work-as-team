@@ -437,6 +437,38 @@ def tool_rounds() -> int:
     return max(0, value)
 
 
+def run_subagent(io: StageIO, role: str, brief: str, *, api_key: str | None = None,
+                 max_tokens: int = 2000) -> tuple[str, float]:
+    """子代理：一次**独立上下文**的调用，只回 JSON，不带工具、不带父会话历史。
+
+    为什么是「一次调用」而不是「另一个 agent 循环」：这一件要解决的是「让一个
+    没被上一轮说服污染的眼睛看一遍交付物」，它的价值来自**上下文隔离**，不是
+    来自更大的行动力。给它工具，它就会开始改文件，然后就变成第二个写手——
+    那时候「谁负责」这件事就没了。
+    """
+    if role != "review":
+        return (f'{{"error":"未知角色 {role}，目前只有 review"}}', 0.0)
+    system = (
+        "你是独立评审。只回答 JSON，不要寒暄。"
+        '格式：{"verdict":"pass|fail","issues":[{"where":"文件或位置","what":"问题","why":"为什么算问题"}],'
+        '"evidence":["你依据的原文位置"]}'
+        "问题按严重程度排序；没有问题时 issues 为空数组。"
+    )
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": brief},
+    ]
+    call_io = replace(io, stage=f"{io.stage}/review")
+    try:
+        body, headers, latency_ms = _post(call_io.tier, messages, max_tokens, api_key=api_key)
+    except Exception as exc:  # noqa: BLE001
+        return (f'{{"error":"子代理调用失败：{type(exc).__name__}: {exc}"}}', 0.0)
+    call = _record_call(call_io, body, headers, latency_ms, "subagent-review", "")
+    choices = body.get("choices") or []
+    text = ((choices[0].get("message") if choices else {}) or {}).get("content") or ""
+    return (text, call.cost_usd)
+
+
 def run_stage_agent(
     io: StageIO,
     prompt_rel: str,
@@ -475,6 +507,16 @@ def run_stage_agent(
         {"role": "user", "content": _user_message(io)},
     ]
     specs = tools_registry.spec(list(tool_names))
+    # 子代理入口由这一层注入：工具层不认识模型，也不该认识。
+    if ctx is not None:
+        sink = ctx.setdefault("cost_sink", [])
+
+        def _delegate(role: str, brief: str) -> tuple[str, float]:
+            text, cost = run_subagent(io, role, brief, api_key=api_key)
+            sink.append(cost)
+            return text, cost
+
+        ctx.setdefault("delegate", _delegate)
     # run / check 的「能跑什么」由模板决定，不在工具描述里写死（换了模板就该跟着变）。
     # 这里把它作为一条附注塞进系统消息：模型看不到这份名单，只会拿工具名去撞。
     allowed: list[str] = []
