@@ -1,0 +1,98 @@
+# agent 化 v4：三层角色 + DSH 执行器 + 规划者，并入 P1–P4
+
+> 2026-11-06。本文把两件事合到一起：① `docs/dsh-integration.md` 的 DSH 接入；② 任务级规划者（读任务、选阶段、拆子任务、审阅、提交）。
+> 前置：`docs/target-agentification-3.md`（P1–P5 与七个拍板项）。
+
+## 0. 三层角色（先把「谁在下决定」说清）
+
+| 层 | 角色 | 在哪跑 | 能做什么 | 不能做什么 |
+| --- | --- | --- | --- | --- |
+| L1 | **规划者 planner** | DSH sidecar，profile `planner` | 读简报/契约/memory；从模板允许的阶段里**选子集、排顺序、配预算**；把工作拆成子任务；调 `ask_human`；写 `notes/plan.json` | 不能新增阶段节点、不能改模板/门禁、不能跑阶段代码、不能宣布任务完成 |
+| L2 | **阶段执行者** | 三选一：`llm`（单轮）/ `agent`（自研循环）/ `dsh`（DSH 会话） | 读、写、跑白名单命令、只读自查、调子代理 | 不能过门禁（只有 worker 的 `gates.run` 能）、不能改自己的预算/轮次 |
+| L3 | **子代理** | 同 L2 进程内（`delegate`）或 DSH 的子代理 | 评审/探针，只回结构化结论 | 没有写权限（默认只读） |
+
+一句话：**L1 决定「做哪些、各花多少」，L2 干活，L3 挑错；门禁与验收永远在 L1–L3 外面（worker）。**
+
+## 1. 规划者的边界（关键约束，来自规格）
+
+模板的图是冻结的（`docs/requirements-v1.0.md` §9 白名单：不能加阶段节点、不能加载代码、不能引入新角色）。所以规划者的权力只有四种：
+
+1. **选子集**：模板 `default` 有 6 个阶段，规划者可以决定跳过 `prototype`（例如需求明确的小改动）；
+2. **拆子任务**：把契约拆成 2–N 个子任务（每个子任务绑定同一模板的**一段连续阶段**），建设 `parent_id` / `depends_on`；
+3. **配预算**：在任务总预算内给每个子任务/阶段分额度（`plan.budget`），worker 按额度闸；
+4. **排顺序**：声明依赖（B 依赖 A），派发器只在依赖 `done` 后才取。
+
+「新增阶段」不在此列——要新阶段得先改规格与模板图，那是人的事。
+
+## 2. 工具注册表怎么改
+
+现在 `app/tools.py` 是一个平面 `TOOLS` 字典（8 件，全是阶段工具）。改成**按作用域分**，但仍是同一张表（少一处真相）：
+
+```python
+# app/tools.py
+TOOLS = {
+  "read_file":   {"scope": "stage",   "needs_ctx": False, ...},
+  ...
+  "create_subtask": {"scope": "planner", "needs_ctx": True, ...},
+}
+def names(scope="stage") -> tuple[str, ...]: ...
+```
+
+新增 `app/planner.py`（规划者的工具实现 + 一次规划会话）：
+
+| 工具 | 作用 | 实现要点 |
+| --- | --- | --- |
+| `read_brief` | 读任务简报 + 契约 | 只读 `tasks.brief` / `notes/contract.md` |
+| `read_memory` | 读任务级 memory | 只读 `notes/memory.md` |
+| `list_templates` | 列模板与阶段 | 读 `templates/*.yaml`，只回 id/阶段/门禁名 |
+| `create_subtask(title, brief, stages, budget)` | 建子任务 | 只允许 `stages` ⊆ 模板阶段且连续；`budget` 不超过父任务剩余额度；写 `tasks`（`parent_id`） |
+| `set_plan(plan)` | 落规划结果 | 写 `tasks.plan`（JSONB）+ `notes/plan.json`，一条 `decisions` 记录 |
+| `ask_human(question)` | 卡住时问人 | 复用审批通道（`need_human`），不新增表 |
+| `finish_plan(note)` | 结束规划 | 交代「为什么这么拆、哪一步最可能失败」 |
+
+**规划者没有**：shell、写任意文件、改模板、改预算上限、跑门禁。
+
+## 3. 预算分配
+
+- 任务总预算 `tasks.budget_usd`（现在就有）→ 规划者 `set_plan` 时给出分配，存 `tasks.plan.budget = {"stage": {...}, "subtask": {...}}`；
+- worker 每阶段开工前读 `plan.budget[stage]`（缺省回落到档位默认：`$0.02` / dev `$0.05` / kaggle experiment `$0.08`）；
+- **规划会话自身**额度：任务预算的 5%，上限 `$0.02`；超了直接停并 `ask_human`（防止规划烧掉干活的钱）；
+- 分配不合法（和 > 总预算、某项 < `$0.005`）在 `set_plan` 当场拒并回错误文本，让它自己改。
+
+## 4. 数据模型（迁移 `006_task_dag.sql`）
+
+```sql
+ALTER TABLE tasks ADD COLUMN parent_id BIGINT NULL;
+ALTER TABLE tasks ADD COLUMN depends_on BIGINT[] NULL;
+ALTER TABLE tasks ADD COLUMN plan JSONB NULL;
+ALTER TABLE tasks ADD COLUMN stage_scope TEXT[] NULL;  -- 子任务只跑这一段阶段
+CREATE INDEX ON tasks (parent_id);
+```
+
+父任务收口：全部子任务 `done` → 父任务 `done`；任一子任务 `failed` → 父任务 `failed` 并写明是哪一个（`tasks.note`）。
+
+## 5. 合并后的 P1–P4
+
+| 期 | 目标 | 包含 | 代码量 | 判据 |
+| --- | --- | --- | --- | --- |
+| **P1 真跑** | 证明工具真在干活 | 不加功能；跑 3 个历史任务，查 `stage.tool` | 0 | 每任务 ≥3 条 `stage.tool`，`read→write→run→check` 出现；成本 ≤1.5× |
+| **P2 DSH 执行器 + finish** | 让「阶段」可以是 agent（DSH）而不是一次性作文 | `STAGE_KEYS.agent`、`run_stage_dsh`、`sidecar/dsh-runner`、`app/mcp_gate_server.py`（run_command/check_gate/read/write）、`finish` 工具、门禁失败先修一轮 | ~470 行 + 1 个服务 | dev 阶段跑一个历史任务：`stage.tool` 里有 `executor=dsh`；门禁结论与旧路一致；成本 ≤1.5×；`finish` 能提前收尾省轮次 |
+| **P3 交接契约** | 下游拿得到上一步的结论而不是被剪断的正文 | `StageIO.handoffs`（先改规格）、`notes/handoff-<stage>.md`、`notes/contract.md`、`notes/memory.md` | ~180 行 | 撤掉 12000 字符剪枝后下游门禁通过率不降；同一任务不重复踩同一个坑 |
+| **P4 规划者 + 拆分派发** | 讨论→契约→拆分→派发全在本项目内 | `app/planner.py`（7 件工具）、`006_task_dag.sql`、`app/dispatch.py`、`tasks.plan` 预算闸、面板显示父子/依赖 | ~400 行 | 一个契约拆 2–3 子任务；依赖就绪才派发；父任务收口正确；规划花费 ≤5% 任务预算 |
+
+P5（模板 DIY 面）保持最后，可不到：先把「选子集/拆任务/配预算」跑稳，再谈让面板编辑模板。
+
+## 6. 新增的三个拍板项
+
+| # | 问题 | 建议 |
+| --- | --- | --- |
+| 8 | 规划者能不能跳过阶段 | **能跳可选阶段，不能跳门禁**（`goal`/门禁挂的阶段不可跳；`prototype` 可跳） |
+| 9 | 规划者能不能建超过 3 个子任务 | **默认上限 3**，要更多走 `ask_human` |
+| 10 | 规划者用哪个模型 | `deepseek-reasoner`（与 `planning` 档位一致），单次规划上限 `$0.02` |
+
+## 7. 风险与对策
+
+- **规划者胡说**：它的输出只是 `plan.json`，worker 校验「阶段 ⊆ 模板」「预算 ≤ 总预算」才执行；不合法就退回让它改，改两次仍不合法 → `need_human`；
+- **拆太碎**：子任务上限 3 + 每个子任务至少 1 个真阶段；
+- **DSH 越过沙箱**：sidecar 里关原生 shell，只留 MCP 三件受控工具（见 `docs/dsh-integration.md` §2）；
+- **成本翻倍**：P2/P4 各设「成本 ≤1.5× 旧路」的判据，超了就回退 `agent: llm`。
