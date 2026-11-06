@@ -956,3 +956,35 @@ df -h / /data
 - 公网 IP 是 **`203.0.113.10`**（`115.29.8.53` 不是这台，别再拿它试）；
 - sshd 只监听 **2222**，`PermitRootLogin yes`，公钥在 `/root/.ssh/authorized_keys`；
   安全组要放行「你自己的出口 IP → TCP 2222」。
+
+## 19. 构建拉不到基础镜像时（2026-11-06 实测）
+
+**症状**：`docker compose build app` 直接失败：
+
+```
+failed to solve: DeadlineExceeded: python:3.12-slim: failed to resolve source metadata
+dial tcp 199.16.158.104:443: i/o timeout
+```
+
+这台机当时**连不上 `registry-1.docker.io`**，于是任何「要拉基础镜像」的构建都失败。
+坑在于：`docker compose build app | tail -1` 会把失败藏在空行里，看起来像成功，
+接着 `up -d` 起来的还是旧镜像——`tools.names()` 仍是旧的 8 件，冒烟还是旧计数。
+
+**判断**：`docker compose exec -T app sh -c "grep -c 'def finish' app/tools.py"` 若为 0，
+就说明容器里是旧代码，不是代码没提交。
+
+**应急办法（已验证）**：本机构建好，镜像打过去。
+
+```powershell
+docker save work-as-team-app:latest -o $env:TEMP\app-image.tar
+scp -P 2222 -i <key> $env:TEMP\app-image.tar root@<ip>:/root/app-image.tar
+```
+
+```bash
+docker load -i /root/app-image.tar && rm -f /root/app-image.tar
+docker compose up -d --force-recreate app
+docker compose exec -T app python -c "from app import tools;print(len(tools.names()))"   # 期望新数量
+```
+
+**长期修法**：给 `/etc/docker/daemon.json` 配一个可达的 registry 镜像（阿里云加速器地址），
+`systemctl restart docker`；或让构建只依赖本机已有的基础镜像（先 `docker images python` 确认）。
