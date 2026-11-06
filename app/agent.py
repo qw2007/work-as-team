@@ -619,6 +619,11 @@ def run_stage_agent(
                 }
             )
 
+        # `finish` 是把剩下的轮次让给「写交付物」：模型说工具活完了，就不再
+        # 给它调工具的机会，直接走收尾那一轮。
+        if (ctx or {}).get("finished"):
+            break
+
     # 轮次用完：收尾这一轮不给工具，只要求它交东西。
     messages.append({"role": "user", "content": AGENT_LAST_ROUND})
     if before_round is not None:
