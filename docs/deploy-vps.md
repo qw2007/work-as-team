@@ -909,3 +909,50 @@ curl -sI https://panel.example.com | head -1   # 200（边缘可达）
 docker compose exec -T app python -c "from app import settings; print(settings.snapshot())"
 # 应看到六个键，每行带 source：'默认' / '.env' / '库'
 ```
+## 18. 换数据盘并把 docker 搬过去（2026-11-06 实测）
+
+**症状**：系统盘 40 GiB 用到 67%（25G），另有一块 40 GiB 数据盘 `vdb` 裸着（无 FSTYPE、无挂载点），等于白付钱。
+
+**最容易踩的坑（这次就踩了）**：`/etc/docker/daemon.json` 的 `data-root` 只搬 docker 自己的目录；
+这台机的 Docker 用的是 **containerd 镜像存储**（`docker info` 显示 `driver=overlayfs`），
+镜像与构建缓存真正落在 **`/var/lib/containerd`**（当时 17G）。只改 `data-root`，系统盘一点都不降。
+
+### 正确顺序
+
+```bash
+# 1) 格式化数据盘（先 lsblk 确认目标盘无 FSTYPE/无挂载点）
+mkfs.ext4 /dev/vdb
+mkdir -p /data && mount /dev/vdb /data
+echo "UUID=$(blkid -s UUID -o value /dev/vdb) /data ext4 defaults,nofail 0 2" >> /etc/fstab
+
+# 2) 先回收构建缓存（这次回收了 8.38 GB，最省事的一步）
+docker builder prune -af
+docker image prune -f
+
+# 3) docker 自己的目录搬走
+systemctl stop docker docker.socket
+rsync -aHAX /var/lib/docker/ /data/docker/
+printf '{"data-root":"/data/docker"}\n' > /etc/docker/daemon.json
+systemctl start docker
+
+# 4) containerd 镜像存储也搬走（关键一步，否则镜像仍在系统盘）
+systemctl stop docker docker.socket containerd
+rsync -aHAX /var/lib/containerd/ /data/containerd/
+mv /var/lib/containerd /var/lib/containerd.old
+ln -s /data/containerd /var/lib/containerd
+systemctl start containerd docker
+docker ps --format '{{.Names}} {{.Status}}' | wc -l     # 期望 8
+
+# 5) 验证都起来了再删旧目录
+rm -rf /var/lib/containerd.old /var/lib/docker
+df -h / /data
+```
+
+**实测结果（2026-11-06）**：`/` 从 25G/67% → **7.9G/22%**，`/data` 11G/28%；
+冒烟 `PASS 1408 checks`，`/health` = `degraded`（napcat/stt 未配，与磁盘无关），`schema` 5/5。
+
+### 另外两条要记住的地址
+
+- 公网 IP 是 **`203.0.113.10`**（`115.29.8.53` 不是这台，别再拿它试）；
+- sshd 只监听 **2222**，`PermitRootLogin yes`，公钥在 `/root/.ssh/authorized_keys`；
+  安全组要放行「你自己的出口 IP → TCP 2222」。
