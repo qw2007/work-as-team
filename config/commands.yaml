@@ -1,0 +1,39 @@
+# 阶段内 run 工具能跑什么：只有这里点名的命令，模板再用名字引用。
+#
+# 为什么不是「任意 shell」：阶段代码住在 agent 容器里，容器里的东西是模型写的。
+# 给它一个通用 shell，等于给「模型写的代码」一个「模型随手也能跑别的」的入口，
+# 门禁之外就没有第二道嘴了。这里只登记能复现的、参数形状固定的命令：
+# 模板写名字，模型只能给 args 追加参数，拿不到另一条命令。
+#
+# argv 是「命令本体」，模型用 run(name, args=[...]) 往后追加参数；
+# 不经过 shell，所以分号、管道、$() 都不会被解释——它们是普通参数。
+
+pytest:
+  description: 跑单元测试（quiet，失败也会给 traceback）
+  argv: ["python", "-m", "pytest", "-q"]
+  timeout: 900
+
+pytest-cov:
+  description: 跑单元测试并统计覆盖率
+  argv: ["python", "-m", "pytest", "-q", "--cov=src", "--cov-report=term-missing"]
+  timeout: 900
+
+mypy:
+  description: 类型检查 src
+  argv: ["python", "-m", "mypy", "src", "--ignore-missing-imports"]
+  timeout: 600
+
+ruff:
+  description: 静态检查 src
+  argv: ["python", "-m", "ruff", "check", "src"]
+  timeout: 300
+
+train:
+  description: 跑训练脚本（Kaggle 实验的入口，参数由模板 prompt 指定）
+  argv: ["python", "-m", "src.train"]
+  timeout: 1800
+
+run-experiments:
+  description: 跑特征对比脚本，每行一个 JSON 读数
+  argv: ["python", "-m", "src.run_experiments"]
+  timeout: 1800
