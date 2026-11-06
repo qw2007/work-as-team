@@ -3829,12 +3829,17 @@ db.add_gate_run(task_id=sid, run_id=None, stage="submit", gate="Q12",
                 kind="command", result="pass")
 
 saved = {k: os.environ.get(k) for k in ("SUBMIT_ENABLED", "DAILY_SUBMIT_MAX", "SUBMIT_CMD")}
+# ②A 之后设置是「库 → env → 缺省」：只改 os.environ 已经读不动了，
+# 这一段要改库里的值再还原（否则在真交过几次的机器上必然红）。
+from app import settings as settings_mod  # noqa: E402
+
+saved_db = {k: (settings_mod.get(k) or "") for k in ("SUBMIT_ENABLED", "DAILY_SUBMIT_MAX")}
 # 今天已经真交过几次要**先量一次**，不能假设是 0：这条链上真会出现人工提交
 # （2026-10-27 13:54 就有一条 D18-manual）。假设是 0 的冒烟会在那天开始红，
 # 而红的原因和被测代码毫无关系——这种测试最后只会被人加 skip 跳过。
 base_today = db.submissions_today(submitmod.competition())
 try:
-    os.environ.pop("SUBMIT_ENABLED", None)
+    settings_mod.set_value("SUBMIT_ENABLED", "0", actor="smoke")
     row = submitmod.submit(sid, actor="smoke", reason="开关关着也要能预演", dry_run=True)
     check(row["status"] == "dry_run", "开关没开时 dry_run 仍然可用（预演不碰平台）")
     try:
@@ -3843,11 +3848,11 @@ try:
     except submitmod.SubmitError as exc:
         check(exc.status == 503, f"开关没开 + 真交 → 503：{exc.status} {exc}")
 
-    os.environ["SUBMIT_ENABLED"] = "1"
+    settings_mod.set_value("SUBMIT_ENABLED", "1", actor="smoke")
     os.environ.pop("SUBMIT_CMD", None)
     # 配额留出「今天已有的份 + 1」：这条断言要证明的是 dry_run 不占额度，
     # 不是「今天必须一条没交过」。
-    os.environ["DAILY_SUBMIT_MAX"] = str(base_today + 1)
+    settings_mod.set_value("DAILY_SUBMIT_MAX", str(base_today + 1), actor="smoke")
     row = submitmod.submit(sid, actor="smoke", reason="冒烟预演", dry_run=True)
     check(row["status"] == "dry_run", f"dry_run 只登记：{row['status']}")
     check(db.submissions_today(submitmod.competition()) == base_today,
@@ -3856,7 +3861,7 @@ try:
     check(row["status"] in ("dry_run", "failed"),
           f"没配 SUBMIT_CMD 时不假装成功：{row['status']}")
 
-    os.environ["DAILY_SUBMIT_MAX"] = "0"
+    settings_mod.set_value("DAILY_SUBMIT_MAX", "0", actor="smoke")
     try:
         submitmod.submit(sid, actor="smoke", dry_run=False)
         check(False, "配额用尽必须拒")
@@ -3868,6 +3873,8 @@ finally:
             os.environ.pop(key, None)
         else:
             os.environ[key] = val
+    for key, val in saved_db.items():
+        settings_mod.set_value(key, val, actor="smoke")
 
 rows = db.list_submissions(sid)
 check(len(rows) >= 2, f"每次尝试都留痕（含 dry_run 与失败）：{len(rows)}")
