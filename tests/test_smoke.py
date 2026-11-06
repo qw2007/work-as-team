@@ -3479,8 +3479,8 @@ tool_root = Path(tempfile.mkdtemp(prefix="smoke-tools-"))
 (tool_root / "tests" / "test_main.py").write_text("from src.main import add\n", encoding="utf-8")
 (tool_root / "blob.bin").write_bytes(b"\x00\x01\x02binary")
 
-check(toolmod.names() == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check", "delegate"],
-      f"工具面就是这八个；多一个都要先想清楚它的边界：{toolmod.names()}")
+check(toolmod.names() == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check", "finish", "delegate"],
+      f"工具面就是这九个；多一个都要先想清楚它的边界：{toolmod.names()}")
 check(toolmod.READ_TOOLS == ("read_file", "list_files", "grep"), "只读三件的名字不能变")
 _row = toolmod.spec(["read_file"])[0]
 check(_row["type"] == "function" and _row["function"]["name"] == "read_file",
@@ -3541,6 +3541,14 @@ _text, _bad, _ = toolmod.execute("run", {"command": "pytest"}, tool_root)
 check(_bad and "任务上下文" in _text, f"run 没有上下文必须明说：{_text[:80]}")
 _text, _bad, _ = toolmod.execute("check", {"gate": "Q2"}, tool_root)
 check(_bad and "任务上下文" in _text, f"check 没有上下文必须明说：{_text[:80]}")
+
+# finish：把「工具活干完了」写进 ctx，agent 循环据此收尾；没有上下文要明说。
+_text, _bad, _ = toolmod.execute("finish", {"summary": "跑完了"}, tool_root)
+check(_bad and "任务上下文" in _text, f"finish 没有上下文必须明说：{_text[:80]}")
+_fin_ctx: dict = {}
+_text, _bad, _ = toolmod.execute("finish", {"summary": "跑完了"}, tool_root, _fin_ctx)
+check(not _bad and _fin_ctx.get("finished") is True and "跑完了" in _text,
+      f"finish 要设置 ctx.finished 并把收尾说明回给模型：{_text[:80]}")
 
 # delegate：入口由 agent 注入；返回值要能标出「评审说这段不行」。
 _text, _bad, _ = toolmod.execute("delegate", {"role": "review", "brief": "看这"}, tool_root)
@@ -3610,8 +3618,8 @@ for _bad_stage, _why in (
     except TemplateError:
         pass
 _dev = next(s for s in load_template("default")["stages"] if s["id"] == "dev")
-check(_dev.get("tools") == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check"],
-      f"default 模板的开发阶段用满七件：{_dev.get('tools')}")
+check(_dev.get("tools") == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check", "finish"],
+      f"default 模板的开发阶段用满八件：{_dev.get('tools')}")
 check(_dev.get("commands") == ["pytest", "ruff"] and _dev.get("checks") == ["Q2", "Q3"],
       f"跑什么、自查什么也要在模板里写死：{_dev.get('commands')} / {_dev.get('checks')}")
 check(all(s.get("tools") is None for s in load_template("default")["stages"] if s["id"] != "dev"),

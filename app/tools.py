@@ -278,6 +278,22 @@ def check(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -
 
 
 
+def finish(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    """声明「本阶段的工具活干完了」。
+
+    它不是「交付完成」——交付物还是模型在最后一轮里写的正文；它的作用是
+    **提前结束工具循环**，把剩下的轮次让给写文档。没有它，模型会在轮次上限
+    那里被强制收尾，而那一次收尾往往来不及把刚跑出来的数写进文档（P1 实测：
+    被截断的那几轮都是「还在读/还在跑」）。
+    """
+    if ctx is None:
+        return ("缺少任务上下文：finish 需要在 worker 里跑。", True)
+    ctx["finished"] = True
+    left = str(args.get("summary") or "").strip()
+    tail = f"（你写的收尾说明：{left}）" if left else ""
+    return f"收到：本阶段工具活到此为止{tail}。接下来只写交付物，不要再调工具。"
+
+
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required}
 
@@ -380,6 +396,21 @@ TOOLS: dict[str, dict[str, Any]] = {
         ),
         "schema": _schema({"gate": {"type": "string", "description": "门禁 id，例如 Q2"}}, ["gate"]),
         "run": check,
+        "needs_ctx": True,
+    },
+    "finish": {
+        "title": "本阶段的工具活干完了",
+        "kind": "control",
+        "description": (
+            "声明工具活到此为止：之后的轮次只用来写交付物，不再调工具。"
+            "当你已经把要跑的都跑完、要改的都改完时调它——"
+            "不调的话会在轮次上限处被强制收尾，写文档那一步可能来不及。"
+        ),
+        "schema": _schema(
+            {"summary": {"type": "string", "description": "一句话说明这阶段做了什么（可选）"}},
+            [],
+        ),
+        "run": finish,
         "needs_ctx": True,
     },
     "delegate": {
