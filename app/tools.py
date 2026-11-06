@@ -206,6 +206,25 @@ def patch(args: dict[str, Any], root: Path) -> str:
     return f"已改 {path.relative_to(root.resolve()).as_posix()}（换掉 {len(old)} 字符，写入 {len(new)} 字符）"
 
 
+def delegate(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> tuple[str, bool]:
+    """把 brief 交给一个独立上下文的评审，只回 JSON。
+
+    入口是 worker/agent 注入的 `ctx["delegate"]`：工具层不该知道怎么调模型。
+    """
+    fn = (ctx or {}).get("delegate")
+    if not callable(fn):
+        raise ValueError("delegate 需要 worker 注入子代理入口，这里没有")
+    role = str(args.get("role") or "review")
+    brief = str(args.get("brief") or "").strip()
+    if not brief:
+        raise ValueError("brief 不能为空：它看不见你的对话，写清要评什么、依据在哪")
+    text, cost = fn(role, brief)
+    body = clip(text)
+    bad = body.lstrip().startswith("{\"error\"") or '"error"' in body[:60]
+    return (f"{body}\n\n（独立评审花费 ${cost:.4f}）", bad)
+
+
+
 def _sandbox_ctx(ctx: dict[str, Any] | None, what: str) -> dict[str, Any]:
     if not ctx or not ctx.get("task_id") or not ctx.get("mounts"):
         raise ValueError(f"{what} 需要 worker 传入任务上下文（任务号与挂载），这里没有")
@@ -361,6 +380,24 @@ TOOLS: dict[str, dict[str, Any]] = {
         ),
         "schema": _schema({"gate": {"type": "string", "description": "门禁 id，例如 Q2"}}, ["gate"]),
         "run": check,
+        "needs_ctx": True,
+    },
+    "delegate": {
+        "title": "交给一个独立评审",
+        "kind": "think",
+        "description": (
+            "把一份 brief 交给一个**看不见本次对话**的独立评审，只回 JSON"
+            '（{"verdict","issues","evidence"}）。适合在交卷前让另一双眼睛挑问题。'
+            "它不会改文件，也不会继承你的上下文——写给它的 brief 必须自带全部信息。"
+        ),
+        "schema": _schema(
+            {
+                "role": {"type": "string", "description": "角色，目前只有 review"},
+                "brief": {"type": "string", "description": "要它评的东西，自带上下文"},
+            },
+            ["role", "brief"],
+        ),
+        "run": delegate,
         "needs_ctx": True,
     },
 }
