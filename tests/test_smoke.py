@@ -3602,8 +3602,10 @@ for _bad_stage, _why in (
     except TemplateError:
         pass
 _dev = next(s for s in load_template("default")["stages"] if s["id"] == "dev")
-check(_dev.get("tools") == ["read_file", "list_files", "grep"],
-      f"default 模板的开发阶段要声明只读工具：{_dev.get('tools')}")
+check(_dev.get("tools") == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check"],
+      f"default 模板的开发阶段用满七件：{_dev.get('tools')}")
+check(_dev.get("commands") == ["pytest", "ruff"] and _dev.get("checks") == ["Q2", "Q3"],
+      f"跑什么、自查什么也要在模板里写死：{_dev.get('commands')} / {_dev.get('checks')}")
 check(all(s.get("tools") is None for s in load_template("default")["stages"] if s["id"] != "dev"),
       "别顺手给别的阶段开工具——灰度要能一眼看出开在哪")
 

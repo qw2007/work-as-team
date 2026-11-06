@@ -71,11 +71,11 @@ stages:
     loop: {max_iter: 8, budget_usd: 10.0}
     prompt: prompts/04-dev.md
     workspace: {rw: [src, tests, config], ro: [docs]}
-    # A 步（docs/target-agentification.md）：开发循环先给三个**只读**工具。
-    # 选这三个的理由：这一阶段的失败大多是「照着上一版代码改，但上一版长什么样
-    # 全靠上下文里的摘要」——能自己看一眼 src/ 与 tests/ 比多给三千字历史省事。
-    # 写盘不走工具：```file: 块已经能落盘，而且落盘要过 rw 矩阵（工具绕过去就是漏洞）。
-    tools: [read_file, list_files, grep]
+    # 阶段内七件工具：读三件 + 写两件 + 跑 / 自查。写盘仍然要过 rw 矩阵，
+    # 工具只负责「任务目录内」；能跑什么写在 commands，能自查哪几条写在 checks。
+    tools: [read_file, list_files, grep, write_file, patch, run, check]
+    commands: [pytest, ruff]
+    checks: [Q2, Q3]
   - id: eng
     name: 工程化
     tier: code-cheap
