@@ -389,6 +389,16 @@ class Worker:
         self._sandbox(task_id, stage)
         mounts = sandbox.matrix(stage.get("workspace"))
         task_dir = sandbox.task_dir(task_id)
+        # run / check 两件工具要向 worker 借「任务号 + 挂载 + 这个阶段放行的名字」：
+        # 工具自己不去读模板（那是模板的事），也不自己猜挂载（猜错就是挂错目录）。
+        tool_ctx = {
+            "task_id": task_id,
+            "mounts": mounts,
+            "stage": stage["id"],
+            "allowed_commands": list(stage.get("commands") or []),
+            "allowed_checks": list(stage.get("checks") or []),
+            "timeout": 1800,
+        }
 
         total_cost = 0.0
         iteration = 0
@@ -426,6 +436,7 @@ class Worker:
                     api_key=api_key,
                     before_round=lambda: kill.stop_reason(task_id, stage["id"]),
                     on_tool=tool_hits.append,
+                    ctx=tool_ctx,
                 )
             else:
                 result, calls = agent.run_stage(

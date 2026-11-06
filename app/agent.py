@@ -448,6 +448,7 @@ def run_stage_agent(
     rounds: int | None = None,
     before_round: Callable[[], str | None] | None = None,
     on_tool: Callable[[dict], None] | None = None,
+    ctx: dict | None = None,
 ) -> tuple[StageResult, list[Call]]:
     """带只读工具的阶段循环。与 `run_stage` 并列，不替换它。
 
@@ -474,6 +475,16 @@ def run_stage_agent(
         {"role": "user", "content": _user_message(io)},
     ]
     specs = tools_registry.spec(list(tool_names))
+    # run / check 的「能跑什么」由模板决定，不在工具描述里写死（换了模板就该跟着变）。
+    # 这里把它作为一条附注塞进系统消息：模型看不到这份名单，只会拿工具名去撞。
+    allowed: list[str] = []
+    if ctx:
+        if ctx.get("allowed_commands"):
+            allowed.append("本阶段允许的命令（run）：" + "、".join(ctx["allowed_commands"]))
+        if ctx.get("allowed_checks"):
+            allowed.append("本阶段允许的自检门禁（check）：" + "、".join(ctx["allowed_checks"]))
+    if allowed:
+        messages.insert(1, {"role": "system", "content": "\n".join(allowed)})
     calls: list[Call] = []
     total_cost = 0.0
     used = 0
@@ -544,7 +555,7 @@ def run_stage_agent(
                 parsed = {}
                 text, failed, truncated = f"参数不是合法 JSON：{exc}", True, False
             else:
-                text, failed, truncated = tools_registry.execute(name, parsed, root)
+                text, failed, truncated = tools_registry.execute(name, parsed, root, ctx)
             used += 1
             if on_tool is not None:
                 on_tool(

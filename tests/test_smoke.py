@@ -3479,8 +3479,9 @@ tool_root = Path(tempfile.mkdtemp(prefix="smoke-tools-"))
 (tool_root / "tests" / "test_main.py").write_text("from src.main import add\n", encoding="utf-8")
 (tool_root / "blob.bin").write_bytes(b"\x00\x01\x02binary")
 
-check(toolmod.names() == ["read_file", "list_files", "grep"],
-      f"只读工具就三个，多了就是在扩大权限面：{toolmod.names()}")
+check(toolmod.names() == ["read_file", "list_files", "grep", "write_file", "patch", "run", "check"],
+      f"工具面就是这七个；多一个都要先想清楚它的边界：{toolmod.names()}")
+check(toolmod.READ_TOOLS == ("read_file", "list_files", "grep"), "只读三件的名字不能变")
 _row = toolmod.spec(["read_file"])[0]
 check(_row["type"] == "function" and _row["function"]["name"] == "read_file",
       "工具要翻成 OpenAI 的 function 形状，否则网关直接 400")
@@ -3506,6 +3507,54 @@ _text, _bad, _ = toolmod.execute("grep", {"pattern": "("}, tool_root)
 check(_bad and "正则" in _text, f"正则写错要把编译错误说给模型：{_text[:80]}")
 _text, _bad, _ = toolmod.execute("rm_rf", {}, tool_root)
 check(_bad and "没有这个工具" in _text, "不存在的工具也要回一句，不能让模型对着空气重试")
+
+# 写盘的三条边界：新建免读、覆盖必须先读、patch 必须唯一。
+_text, _bad, _ = toolmod.execute(
+    "write_file", {"path": "src/new.py", "content": "x = 1\n"}, tool_root)
+check(not _bad and (tool_root / "src" / "new.py").read_text(encoding="utf-8") == "x = 1\n",
+      f"新建文件不需要先读：{_text[:80]}")
+_text, _bad, _ = toolmod.execute(
+    "write_file", {"path": "tests/test_main.py", "content": "覆盖别人\n"}, tool_root)
+check(_bad and "read_file" in _text,
+      f"没读过的已有文件必须拒写，否则会把上一轮结论盖掉：{_text[:100]}")
+_text, _bad, _ = toolmod.execute("read_file", {"path": "tests/test_main.py"}, tool_root)
+check(not _bad, "先读一次")
+_text, _bad, _ = toolmod.execute(
+    "write_file", {"path": "tests/test_main.py", "content": "from src.main import add  # ok\n"}, tool_root)
+check(not _bad and "ok" in (tool_root / "tests" / "test_main.py").read_text(encoding="utf-8"),
+      f"读过之后应该允许覆盖：{_text[:80]}")
+_text, _bad, _ = toolmod.execute(
+    "patch", {"path": "src/main.py", "old": "return a + b", "new": "return b + a"}, tool_root)
+check(not _bad and "return b + a" in (tool_root / "src" / "main.py").read_text(encoding="utf-8"),
+      f"patch 应该精确替换：{_text[:80]}")
+_text, _bad, _ = toolmod.execute(
+    "patch", {"path": "src/main.py", "old": "return a + b", "new": "x"}, tool_root)
+check(_bad and "没找到" in _text, f"replace 一次之后原文就不该再命中：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("patch", {"path": "src/main.py", "old": "e", "new": "E"}, tool_root)
+check(_bad and "不唯一" in _text, f"多处命中必须要求更长原文：{_text[:80]}")
+_text, _bad, _ = toolmod.execute(
+    "write_file", {"path": "../escape.py", "content": "x"}, tool_root)
+check(_bad, "写盘同样不能被 ../ 绕过")
+
+# run / check：没有 worker 传上下文就拒，而不是悄悄降级。
+_text, _bad, _ = toolmod.execute("run", {"command": "pytest"}, tool_root)
+check(_bad and "任务上下文" in _text, f"run 没有上下文必须明说：{_text[:80]}")
+_text, _bad, _ = toolmod.execute("check", {"gate": "Q2"}, tool_root)
+check(_bad and "任务上下文" in _text, f"check 没有上下文必须明说：{_text[:80]}")
+
+# 命令白名单：追加参数可以，换命令不行；名字写错报可用清单。
+from app import commands as cmdmod  # noqa: E402
+
+check("pytest" in cmdmod.available() and "train" in cmdmod.available(),
+      f"白名单要从 config/commands.yaml 读：{cmdmod.available()}")
+_argv, _timeout = cmdmod.build("pytest", ["-k", "smoke"])
+check(_argv == ["python", "-m", "pytest", "-q", "-k", "smoke"] and _timeout == 900,
+      f"参数只能追加：{_argv}")
+try:
+    cmdmod.build("rm-rf")
+    raise AssertionError("没登记的命令必须拒")
+except cmdmod.CommandError:
+    pass
 
 # 截断：保留头尾 + 明说中间丢了。只留头部会让模型以为文件就写到那里。
 _old_limit = os.environ.get("TOOL_OUTPUT_LIMIT")
@@ -3537,6 +3586,21 @@ try:
     raise AssertionError("tools 不是列表必须拒")
 except TemplateError:
     pass
+
+# run / check 的放行名单也要在加载期对齐：名字错、或名字给了但工具没开，都当场拒。
+templates.validate({"id": "x", "name": "x", "stages": [
+    {"id": "a", "name": "a", "tools": ["run", "check"],
+     "commands": ["pytest"], "checks": ["Q2"]}]})
+for _bad_stage, _why in (
+    ({"id": "a", "name": "a", "tools": ["read_file"], "commands": ["pytest"]}, "commands 没有 run"),
+    ({"id": "a", "name": "a", "tools": ["run"], "commands": ["rm-rf"]}, "未登记的命令"),
+    ({"id": "a", "name": "a", "tools": ["check"], "checks": ["Q99"]}, "不存在的门禁"),
+):
+    try:
+        templates.validate({"id": "x", "name": "x", "stages": [_bad_stage]})
+        raise AssertionError(f"模板必须拒：{_why}")
+    except TemplateError:
+        pass
 _dev = next(s for s in load_template("default")["stages"] if s["id"] == "dev")
 check(_dev.get("tools") == ["read_file", "list_files", "grep"],
       f"default 模板的开发阶段要声明只读工具：{_dev.get('tools')}")

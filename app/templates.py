@@ -31,6 +31,8 @@ import yaml
 
 from .contract import HOOKS, TIERS
 from .hooks import HOOK_REGISTRY
+from . import commands as commands_registry
+from . import gates as gates_registry
 from . import registry
 from . import tools as tools_registry
 
@@ -66,6 +68,8 @@ STAGE_KEYS = {
     "max_tokens",
     "approve",
     "tools",
+    "commands",
+    "checks",
 }
 LOOP_KEYS = {"max_iter", "budget_usd"}
 
@@ -79,6 +83,11 @@ DIR_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 class TemplateError(ValueError):
     """模板不合法。永远在加载期抛，不在运行期。"""
+
+
+def _gate_ids() -> list[str]:
+    """gates.yaml 里登记的门禁 id。模板写 checks 时只允许点名这些。"""
+    return sorted(g["id"] for g in gates_registry.load()["gates"])
 
 
 def _check_hooks(value: Any, where: str) -> None:
@@ -236,6 +245,33 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
 
         _check_hooks(stage.get("hooks"), f"{where}.hooks")
         _check_workspace(stage.get("workspace"), f"{where}.workspace")
+
+        # run / check 两件工具「能跑什么」也由模板决定：命令名要登记在
+        # config/commands.yaml，门禁 id 要真实存在。写错在加载期就拒——运行期才发现
+        # 会变成一次白花钱的失败回合。
+        for key, lookup, allowed_hint in (
+            ("commands", commands_registry.available, "config/commands.yaml"),
+            ("checks", _gate_ids, "config/gates.yaml"),
+        ):
+            names = stage.get(key)
+            if names is None:
+                continue
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise TemplateError(f"{where}.{key}: must be a list of names")
+            known = set(lookup())
+            for name in names:
+                if name not in known:
+                    raise TemplateError(
+                        f"{where}.{key}: unknown name {name!r}, see {allowed_hint}（可用 {sorted(known)}）"
+                    )
+            if key == "commands" and names and "run" not in (stage.get("tools") or []):
+                raise TemplateError(
+                    f"{where}: commands 给了名称但 tools 里没有 run —— 两张表得一起写"
+                )
+            if key == "checks" and names and "check" not in (stage.get("tools") or []):
+                raise TemplateError(
+                    f"{where}: checks 给了名称但 tools 里没有 check —— 两张表得一起写"
+                )
 
         # 阶段出口的人工审批点（§3.1 的 HG1/HG2/HG3/HG5）。只允许挂「本阶段的
         # 那一个」人工盒子：HG1 只能挂在阶段 1 的出口，HG5 只能挂在阶段 6。

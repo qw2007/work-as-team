@@ -1,18 +1,26 @@
-"""阶段内只读工具：让模型自己看沙箱里的文件，而不是猜。
+"""阶段内工具：让模型自己看文件、改文件、跑白名单命令、跑一条门禁自检。
 
 与 `app/registry.py` 同一条纪律：**一条工具一条记录，加工具就是加一行**，
-不在阶段代码里临时长 if。这个文件只做三件事：声明工具、把参数落到文件系统、
-把输出裁到能进上下文的长度。
+不在阶段代码里临时长 if。这个文件只做四件事：声明工具、把参数落到任务目录、
+把会起容器的两件（run/check）转给 `sandbox` / `gates`、把输出裁到能进上下文的长度。
 
-**只有只读**。写盘仍然走原来那条路——模型在回复里写 ` ```file: <路径> ` 块，
-worker 按该阶段的读写矩阵决定落不落盘（`agent._split_files` + `worker._materialise`）。
-这条现成的路已经解决「写哪里合法」，工具化写盘要复制一遍同样的权限判断，
-在没有证据说明它更好之前不值得。
+工具分四类，边界各不相同：
 
-安全边界（三条，缺一条就成了任意文件读取）：
+- **读**（read_file / list_files / grep）：只读任务目录，路径必须相对、不含 `..`；
+- **写**（write_file / patch）：只写任务目录，且**必须先读过**——同名文件没读过就
+  拒写。理由不是洁癖：模型看不到的那份内容里可能正躺着上一轮的结论，覆盖掉它
+  比多一次 read_file 贵得多。写盘仍然受 worker 的读写矩阵约束（`_materialise`），
+  工具只负责「任务目录内」，不负责「这个阶段允许写」；
+- **跑**（run）：只跑 `config/commands.yaml` 登记过的命令，参数只能追加、不过 shell；
+- **自检**（check）：**只读地跑一条门禁**，把 pass/fail 与输出给模型看，好让它自己
+  发现要失败；它不写 events/gates 表，也不算「过了门禁」——那仍然是 `gates.run` 的活。
+
+安全边界（四条，少一条就成了任意文件/任意命令）：
 1. 路径必须是相对路径、不含 `..`；解析后用 `resolve()` 再确认仍在任务目录内；
 2. 单次输出截断（`TOOL_OUTPUT_LIMIT`），中段丢掉的写清楚；
-3. 二进制不读（含 NUL 就当二进制），避免把半张图片喂进上下文。
+3. 二进制不读（含 NUL 就当二进制），避免把半张图片喂进上下文；
+4. run/check 需要的上下文（任务号、挂载、允许的命令）由 worker 通过 `ctx` 传进来，
+   工具自己不猜——没有 ctx 的 run/check 直接拒绝，而不是悄悄降级成「跑不了」。
 """
 
 from __future__ import annotations
@@ -26,6 +34,16 @@ DEFAULT_OUTPUT_LIMIT = 8000
 MAX_LIST_ENTRIES = 200
 MAX_GREP_MATCHES = 50
 MAX_SCAN_BYTES = 2 * 1024 * 1024
+MAX_WRITE_BYTES = 256 * 1024
+
+# 这一次进程里「读过的文件」。写盘前拿它当闸：没读过就不许覆盖已存在的内容。
+# 进程级而不是阶段级，是刻意的——模型在上一轮读过、这一轮还想改，是正常用法。
+_SEEN: set[str] = set()
+
+
+def seen_paths() -> set[str]:
+    """给测试与排错看：当前进程记住了哪些读过/写过的路径。"""
+    return set(_SEEN)
 
 
 def output_limit() -> int:
@@ -85,6 +103,7 @@ def read_file(args: dict[str, Any], root: Path) -> str:
     if not path.is_file():
         raise ValueError(f"没有这个文件：{args.get('path')}")
     text = _read_text(path)
+    _SEEN.add(str(path))
     if args.get("offset") or args.get("limit"):
         lines = text.splitlines()
         start = max(0, int(args.get("offset") or 0))
@@ -138,6 +157,108 @@ def grep(args: dict[str, Any], root: Path) -> str:
     return clip("\n".join(hits) or "（没有匹配）")
 
 
+def _guard_overwrite(path: Path) -> None:
+    """覆盖已有内容前必须读过它。新建文件不受这条限制。"""
+    if path.exists() and path.is_file() and str(path) not in _SEEN:
+        raise ValueError(
+            f"{path.name} 已经存在，但这次会话没有读过它。先用 read_file 看一眼再改"
+            "（覆盖别人写的结论比多读一次贵）"
+        )
+
+
+def write_file(args: dict[str, Any], root: Path) -> str:
+    path = _resolve(root, str(args.get("path") or ""))
+    if "content" not in args:
+        raise ValueError("content 不能为空；要建空文件就传空字符串")
+    text = str(args["content"])
+    raw = text.encode("utf-8")
+    if len(raw) > MAX_WRITE_BYTES:
+        raise ValueError(f"单次写入上限 {MAX_WRITE_BYTES} 字节，这次是 {len(raw)}")
+    _guard_overwrite(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    _SEEN.add(str(path))
+    lines = text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+    return f"已写入 {path.relative_to(root.resolve()).as_posix()}（{len(raw)} 字节，{lines} 行）"
+
+
+def patch(args: dict[str, Any], root: Path) -> str:
+    path = _resolve(root, str(args.get("path") or ""))
+    old = str(args.get("old") or "")
+    new = str(args.get("new") or "")
+    if not old:
+        raise ValueError("old 不能为空：整文件覆盖请用 write_file")
+    if not path.is_file():
+        raise ValueError(f"没有这个文件：{args.get('path')}")
+    _guard_overwrite(path)
+    text = _read_text(path)
+    hits = text.count(old)
+    if hits == 0:
+        raise ValueError(f"没找到要替换的原文（{len(old)} 字符）。先 read_file 确认它还在")
+    if hits > 1:
+        raise ValueError(f"要替换的原文出现了 {hits} 次，不唯一；把 old 写长一点")
+    out = text.replace(old, new, 1)
+    raw = out.encode("utf-8")
+    if len(raw) > MAX_WRITE_BYTES:
+        raise ValueError(f"改完之后超过单文件上限 {MAX_WRITE_BYTES} 字节")
+    path.write_bytes(raw)
+    _SEEN.add(str(path))
+    return f"已改 {path.relative_to(root.resolve()).as_posix()}（换掉 {len(old)} 字符，写入 {len(new)} 字符）"
+
+
+def _sandbox_ctx(ctx: dict[str, Any] | None, what: str) -> dict[str, Any]:
+    if not ctx or not ctx.get("task_id") or not ctx.get("mounts"):
+        raise ValueError(f"{what} 需要 worker 传入任务上下文（任务号与挂载），这里没有")
+    return ctx
+
+
+def run(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> tuple[str, bool]:
+    """跑一条白名单命令。返回 `(文本, 是否失败)`；退出码非 0 算失败但不算异常。"""
+    from . import commands as commands_mod, sandbox
+
+    ctx = _sandbox_ctx(ctx, "run")
+    name = str(args.get("command") or "")
+    allowed = list(ctx.get("allowed_commands") or [])
+    if name not in allowed:
+        raise ValueError(
+            f"这个阶段没有允许的命令 {name!r}；本阶段允许：{allowed or '（无）'}"
+            "—— 要加命令先改模板的 commands 字段与 config/commands.yaml"
+        )
+    extra = args.get("args") or []
+    if not isinstance(extra, list):
+        raise ValueError("args 必须是字符串列表")
+    argv, spec_timeout = commands_mod.build(name, [str(a) for a in extra])
+    timeout = min(spec_timeout, int(ctx.get("timeout") or spec_timeout))
+    got = sandbox.run(ctx["task_id"], ctx["mounts"], command=argv, timeout=timeout)
+    code = got.get("exit_code")
+    body = (
+        f"命令 {name} 退出码 {code}（{got.get('seconds', 0):.1f}s，上限 {timeout}s）\n"
+        + clip(str(got.get("output") or "（没有输出）"))
+    )
+    return body, code != 0
+
+
+def check(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> tuple[str, bool]:
+    """只读地跑一条门禁，把结果给模型看。不记账、不算「过了」。"""
+    from . import gates as gates_mod
+
+    ctx = _sandbox_ctx(ctx, "check")
+    gate_id = str(args.get("gate") or "")
+    allowed = list(ctx.get("allowed_checks") or [])
+    if gate_id not in allowed:
+        raise ValueError(
+            f"这个阶段没有允许的自检 {gate_id!r}；本阶段允许：{allowed or '（无）'}"
+        )
+    spec = gates_mod.gate(gate_id)
+    got = gates_mod.run_one(spec, task_id=ctx["task_id"], mounts=ctx["mounts"])
+    return (
+        f"自检 {gate_id} → {got.get('result')}（退出码 {got.get('exit_code')}）\n"
+        + clip(str(got.get("output") or "（没有输出）")),
+        got.get("result") == "fail",
+    )
+
+
+
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required}
 
@@ -177,9 +298,76 @@ TOOLS: dict[str, dict[str, Any]] = {
         ),
         "run": grep,
     },
+    "write_file": {
+        "title": "写一个文件（新建或整份覆盖）",
+        "kind": "write",
+        "description": (
+            "在任务目录里写文件：父目录会自动建。覆盖已有文件前必须先 read_file 读过它。"
+            "path 是相对任务目录的路径，例如 src/main.py。"
+        ),
+        "schema": _schema(
+            {
+                "path": {"type": "string", "description": "相对路径"},
+                "content": {"type": "string", "description": "完整文件内容"},
+            },
+            ["path", "content"],
+        ),
+        "run": write_file,
+    },
+    "patch": {
+        "title": "改一处（精确替换）",
+        "kind": "write",
+        "description": (
+            "把文件里的 old 换成 new，old 必须唯一出现。适合改几行，不适合整份重写。"
+            "覆盖前同样必须先 read_file。"
+        ),
+        "schema": _schema(
+            {
+                "path": {"type": "string", "description": "相对路径"},
+                "old": {"type": "string", "description": "要替换的原文（必须唯一）"},
+                "new": {"type": "string", "description": "替换成什么（可为空串＝删除）"},
+            },
+            ["path", "old", "new"],
+        ),
+        "run": patch,
+    },
+    "run": {
+        "title": "跑一条白名单命令",
+        "kind": "command",
+        "description": (
+            "在沙箱容器里跑模板允许的命令（名字见阶段说明），参数只能追加。"
+            "返回退出码与输出；退出码非 0 不是异常，是结果。"
+        ),
+        "schema": _schema(
+            {
+                "command": {"type": "string", "description": "命令名，例如 pytest"},
+                "args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "追加到命令后面的参数（可选）",
+                },
+            },
+            ["command"],
+        ),
+        "run": run,
+        "needs_ctx": True,
+    },
+    "check": {
+        "title": "跑一条门禁自检",
+        "kind": "command",
+        "description": (
+            "只读地跑一条门禁（例如 Q2 静态分析），把它的 pass/fail 与输出拿回来，"
+            "好让你在结束前自己先修。它不记账，也不代表阶段已经过门禁。"
+        ),
+        "schema": _schema({"gate": {"type": "string", "description": "门禁 id，例如 Q2"}}, ["gate"]),
+        "run": check,
+        "needs_ctx": True,
+    },
 }
 
-READ_TOOLS = tuple(TOOLS)
+READ_TOOLS = ("read_file", "list_files", "grep")
+WRITE_TOOLS = ("write_file", "patch")
+COMMAND_TOOLS = ("run", "check")
 
 
 def names() -> list[str]:
@@ -210,19 +398,27 @@ def spec(names_wanted: list[str] | tuple[str, ...]) -> list[dict[str, Any]]:
     return out
 
 
-def execute(name: str, args: dict[str, Any], root: Path) -> tuple[str, bool, bool]:
+def execute(
+    name: str, args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None
+) -> tuple[str, bool, bool]:
     """跑一个工具，返回 `(给模型的文本, 是否出错, 是否被截断)`。
 
     出错**不抛**：错误原文要回到模型手上（它得知道读失败是因为路径不存在还是越界），
     所以这里把它变成一次带 `isError` 的结果。抛出去只会变成一次阶段失败，
     模型连自己错在哪都看不到。
+
+    工具自己也可以返回 `(文本, 是否失败)`：`run` 的退出码非 0、`check` 的 fail 都属于
+    「跑成功了，但结果是坏的」——那要让模型看见失败原文，而不是当成工具坏了。
     """
     entry = TOOLS.get(name)
     if entry is None:
         return (f"没有这个工具：{name}", True, False)
-    run: Callable[..., str] = entry["run"]
+    runner: Callable[..., Any] = entry["run"]
     try:
-        text = run(args or {}, root)
+        out = runner(args or {}, root, ctx) if entry.get("needs_ctx") else runner(args or {}, root)
     except (OSError, ValueError, TypeError) as exc:
         return (f"{type(exc).__name__}: {exc}", True, False)
-    return (text, False, len(text) >= output_limit() > 0)
+    if isinstance(out, tuple):
+        text, bad = out
+        return (text, bool(bad), len(text) >= output_limit() > 0)
+    return (out, False, len(out) >= output_limit() > 0)
