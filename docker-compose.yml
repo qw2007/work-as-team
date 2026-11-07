@@ -545,6 +545,23 @@ services:
         max-size: "10m"
         max-file: "2"
 
+  # DSH 执行器（P2）：`templates/*.yaml` 里写 `agent: dsh` 的阶段交给它跑。
+  # 默认不启动（profiles: dsh）——不写 `agent: dsh` 的部署完全感知不到它：
+  #   docker compose --profile dsh up -d dsh-runner
+  # 工作区必须以**与 app 相同的路径**挂进来：app 传下来的 cwd 是它自己看到的路径。
+  dsh-runner:
+    profiles: ["dsh"]
+    build: ./sidecar/dsh-runner
+    restart: unless-stopped
+    environment:
+      PORT: "8011"
+      DSH_PIPELINE_PROFILE: ${DSH_PIPELINE_PROFILE:-pipeline}
+    volumes:
+      - ./workspaces:/srv/workspaces
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
 volumes:
   redis-data:
   pgdata:

@@ -1,0 +1,121 @@
+// DSH 执行器 sidecar：`POST /run` → 起一个 DSH 会话，把它的 NDJSON 解析成
+// `{ok, text, tools, tokens_in, tokens_out, error}` 交回 app。
+//
+// 只做「把一段指令交给 dsh，再把结果收回来」这一件事。门禁、记账、审批、急停
+// 全在 app 那边——这里多一个判断，就会出现两套「这阶段算不算过」的规则。
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+
+const PORT = Number(process.env.PORT || 8011);
+const PROFILE = process.env.DSH_PIPELINE_PROFILE || "pipeline";
+const DSH_BIN = process.env.DSH_BIN || "dsh";
+const MAX_TIMEOUT_S = 1800;
+
+function send(res, code, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(code, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function runDsh({ message, cwd, timeoutS }) {
+  return new Promise((resolve) => {
+    const argv = [DSH_BIN, "--profile", PROFILE, "--json", "--cwd", cwd, message];
+    let child;
+    try {
+      child = spawn(argv[0], argv.slice(1), {
+        cwd,
+        env: { ...process.env, NO_COLOR: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      return resolve({ ok: false, error: `起不来：${err.message}` });
+    }
+    const text = [];
+    let tools = 0;
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let error = "";
+    let buf = "";
+    const timer = setTimeout(() => {
+      error = `dsh 超时（${timeoutS}s）`;
+      try { child.kill("SIGKILL"); } catch { /* 已经退了 */ }
+    }, timeoutS * 1000);
+
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line.startsWith("{")) continue;
+        let ev;
+        try { ev = JSON.parse(line); } catch { continue; }
+        const kind = ev.type || ev.kind || "";
+        if ((kind === "text" || kind === "message" || kind === "delta") && typeof ev.text === "string") {
+          text.push(ev.text);
+        } else if (kind === "tool_call") {
+          tools += 1;
+        } else if (kind === "status") {
+          const usage = ev.usage || {};
+          tokensIn = Number(usage.input_tokens ?? usage.prompt_tokens ?? tokensIn) || tokensIn;
+          tokensOut = Number(usage.output_tokens ?? usage.completion_tokens ?? tokensOut) || tokensOut;
+        } else if (kind === "error" || kind === "failure") {
+          error = String(ev.message || ev.error || "");
+        }
+      }
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8").slice(0, 4000); });
+    child.on("error", (err) => { error = error || `跑不起来：${err.message}`; });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      const body = text.join("").trim();
+      const ok = code === 0 && body.length > 0 && !error;
+      resolve({
+        ok,
+        text: body,
+        tools,
+        tokens_in: tokensIn,
+        tokens_out: tokensOut,
+        error: ok ? "" : (error || (body ? "" : `dsh 退出码 ${code}`)),
+        stderr: stderr.slice(-800),
+      });
+    });
+  });
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/health") {
+    return send(res, 200, { ok: true, dsh: DSH_BIN, profile: PROFILE });
+  }
+  if (req.method !== "POST" || req.url !== "/run") {
+    return send(res, 404, { ok: false, error: "not found" });
+  }
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", async () => {
+    let body;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    } catch (err) {
+      return send(res, 400, { ok: false, error: `bad json: ${err.message}` });
+    }
+    const prompt = String(body.prompt || "");
+    const system = String(body.system || "");
+    const cwd = String(body.cwd || "/tmp");
+    const timeoutS = Math.min(MAX_TIMEOUT_S, Math.max(30, Number(body.timeout_s) || 900));
+    if (!prompt.trim()) return send(res, 400, { ok: false, error: "prompt is empty" });
+    if (!existsSync(cwd)) return send(res, 400, { ok: false, error: `cwd not found: ${cwd}` });
+    const out = await runDsh({ message: `${system}\n\n${prompt}`.trim(), cwd, timeoutS });
+    // 契约上跑失败也是 200：失败是结果，不是传输错误（与 app 的 stage 语义一致）。
+    send(res, 200, out);
+  });
+});
+
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`dsh-runner listening on ${PORT}, profile=${PROFILE}, bin=${DSH_BIN}`);
+});

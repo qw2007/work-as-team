@@ -354,6 +354,108 @@ def run_stage(
 def _record_call(io: StageIO, body: dict, headers, latency_ms: int,
                  version: str, sha256: str) -> Call:
     """把一次网关响应的账记成 `Call`（token、成本、模型名）。"""
+    usage = _usage(body)
+    return Call(
+        tier=io.tier,
+        provider="litellm",
+        model=_model_name(headers, body, io.tier),
+        prompt_version=version,
+        prompt_sha256=sha256,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+        reasoning_tokens=usage["reasoning_tokens"],
+        cost_usd=_cost(body, headers),
+        latency_ms=latency_ms,
+        status="ok",
+    )
+
+
+def run_stage_dsh(
+    io: StageIO,
+    prompt_rel: str,
+    *,
+    task_dir: str,
+    timeout_s: int = 1200,
+) -> tuple[StageResult, list[Call]]:
+    """第三条路：把整个阶段交给 DSH 会话执行（`templates` 里写 `agent: dsh`）。
+
+    与另外两条路的边界：**只换「谁来干活」，不换契约**。输入还是 `StageIO`，
+    输出还是 `StageResult`（正文 + ```file 块拆出来的产物），门禁、记账、审批、
+    急停全在 worker 里，跟 `agent: llm` 完全一样。
+
+    DSH 跑在独立 sidecar（`sidecar/dsh-runner`）里，因为它的 shell 不能落在带挂载
+    矩阵的 app 容器里——那样「只读挂载」就只是一句注释。
+
+    `dsh-runner` 没起、或者它回了错，都变成一次失败的 `Call`（status="error"），
+    而不是抛异常：阶段失败是流水线的正常结局，让上面的路由表去处理。
+    """
+    system, version, sha256 = prompts.load(prompt_rel)
+    user = _user_message(io)
+    endpoint = (os.environ.get("DSH_RUNNER_URL") or "http://dsh-runner:8011").rstrip("/")
+    payload = json.dumps(
+        {
+            "prompt": user,
+            "system": system,
+            "cwd": task_dir,
+            "task_id": io.task_id,
+            "stage": io.stage,
+            "timeout_s": max(30, int(timeout_s)),
+        }
+    ).encode("utf-8")
+
+    started = time.monotonic()
+    try:
+        req = urllib.request.Request(
+            endpoint + "/run",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=max(30, int(timeout_s)) + 30) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 —— 没起、超时、协议不符都归一次失败调用
+        call = Call(
+            tier=io.tier, provider="dsh", model="dsh",
+            prompt_version=version, prompt_sha256=sha256,
+            tokens_in=0, tokens_out=0, reasoning_tokens=0, cost_usd=0.0,
+            latency_ms=int((time.monotonic() - started) * 1000), status="error",
+            error=f"{type(exc).__name__}: {exc}",
+        )
+        return (
+            StageResult(status="fail", cost_usd=0.0, note=f"dsh-runner 调不通：{call.error}"),
+            [call],
+        )
+
+    latency_ms = int((time.monotonic() - started) * 1000)
+    text = str(body.get("text") or "")
+    tools_used = int(body.get("tools") or 0)
+    cost = float(body.get("cost_usd") or 0.0)
+    call = Call(
+        tier=io.tier, provider="dsh", model=str(body.get("model") or "dsh"),
+        prompt_version=version, prompt_sha256=sha256,
+        tokens_in=int(body.get("tokens_in") or 0), tokens_out=int(body.get("tokens_out") or 0),
+        reasoning_tokens=0, cost_usd=cost, latency_ms=latency_ms,
+        status="ok" if body.get("ok") else "error",
+        error=None if body.get("ok") else str(body.get("error") or "dsh 返回失败")[:400],
+    )
+    if not body.get("ok"):
+        return StageResult(status="fail", cost_usd=cost, note=f"dsh 失败：{call.error}"), [call]
+
+    # 产物解析复用同一条路：DSH 也只被要求按 ```file: 交付（提示词里已写明）。
+    prose, artifacts = _split_files(text)
+    return (
+        StageResult(
+            status="pass",
+            artifacts=artifacts,
+            cost_usd=cost,
+            note=f"dsh 跑了 {tools_used} 次工具；正文 {len(prose)} 字符",
+        ),
+        [call],
+    )
+
+
+
+    """把一次网关响应的账记成 `Call`（token、成本、模型名）。"""
     return Call(
         tier=io.tier, provider="litellm", model=_model_name(headers, body, io.tier),
         prompt_version=version, prompt_sha256=sha256,

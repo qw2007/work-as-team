@@ -3638,6 +3638,76 @@ finally:
     if _old_rounds is not None:
         os.environ["MAX_TOOL_ROUNDS"] = _old_rounds
 
+# ---- DSH 执行器（P2）----
+# 模板层：`agent` 只认 llm/agent/dsh，写错的名字在加载期就拒。
+templates.validate({"id": "x", "name": "x", "stages": [
+    {"id": "a", "name": "a", "prompt": "prompts/04-dev.md", "agent": "dsh"}]})
+for _bad_agent in ("bot", "", 3):
+    try:
+        templates.validate({"id": "x", "name": "x", "stages": [
+            {"id": "a", "name": "a", "prompt": "prompts/04-dev.md", "agent": _bad_agent}]})
+        raise AssertionError(f"agent={_bad_agent!r} 必须被拒")
+    except TemplateError:
+        pass
+check(all(s.get("agent") is None for s in load_template("default")["stages"]),
+      "默认模板不写 agent 就还是单轮：老任务行为不变")
+
+# 执行层：用一台假 runner 验「DSH 回的正文按 file 块拆成产物」，不发真调用。
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+import threading  # noqa: E402
+
+
+class _FakeRunner(BaseHTTPRequestHandler):
+    def do_POST(self):  # noqa: N802 —— 标准库要求的名字
+        _n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(_n)
+        _payload = {
+            "ok": True,
+            "text": "第一段正文\n\n```file: a.txt\nhello\n```\n",
+            "tools": 3, "tokens_in": 11, "tokens_out": 7, "error": "",
+        }
+        _body = json.dumps(_payload).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(_body)))
+        self.end_headers()
+        self.wfile.write(_body)
+
+    def log_message(self, *_a):  # 冒烟里不要打访问日志
+        pass
+
+
+_runner = ThreadingHTTPServer(("127.0.0.1", 0), _FakeRunner)
+threading.Thread(target=_runner.serve_forever, daemon=True).start()
+_old_runner_url = os.environ.get("DSH_RUNNER_URL")
+os.environ["DSH_RUNNER_URL"] = f"http://127.0.0.1:{_runner.server_address[1]}"
+try:
+    _dsh_io = contract.StageIO(task_id=0, stage="dev", inputs={"title": "dsh", "brief": "冒烟"})
+    _dsh_res, _dsh_calls = agent.run_stage_dsh(
+        _dsh_io, "prompts/04-dev.md", task_dir=str(tool_root), timeout_s=30)
+    check(_dsh_res.status == "pass" and any(a.name == "a.txt" for a in _dsh_res.artifacts),
+          f"dsh 正文要按 file 块拆成产物：{_dsh_res.status} / {_dsh_res.artifacts}")
+    check(_dsh_calls and _dsh_calls[0].provider == "dsh" and "3 次工具" in _dsh_res.note,
+          f"dsh 的账要记 provider=dsh、工具次数进 note：{_dsh_res.note}")
+finally:
+    _runner.shutdown()
+    if _old_runner_url is None:
+        os.environ.pop("DSH_RUNNER_URL", None)
+    else:
+        os.environ["DSH_RUNNER_URL"] = _old_runner_url
+
+# runner 没起时是一次失败调用，不是异常。
+os.environ["DSH_RUNNER_URL"] = "http://127.0.0.1:9"
+try:
+    _down_res, _down_calls = agent.run_stage_dsh(
+        contract.StageIO(task_id=0, stage="dev", inputs={"title": "x"}), "prompts/04-dev.md",
+        task_dir=str(tool_root), timeout_s=5)
+    check(_down_res.status == "fail" and "dsh-runner" in _down_res.note
+          and _down_calls and _down_calls[0].status == "error",
+          f"runner 没起要变成一次失败调用：{_down_res.status} / {_down_res.note[:80]}")
+finally:
+    os.environ.pop("DSH_RUNNER_URL", None)
+
 # 循环本体：假 _post 演一遍「要工具 → 拿结果 → 交付」。
 _tool_io = contract.StageIO(task_id=0, stage="dev", inputs={"title": "工具", "brief": "冒烟"})
 _seen: list[dict] = []

@@ -426,7 +426,16 @@ class Worker:
             )
             started = datetime.now(timezone.utc)
             tool_hits: list[dict] = []
-            if stage.get("tools") and agent.tool_rounds() > 0:
+            if stage.get("agent") == "dsh":
+                # 第三条路：整个阶段交给 DSH 会话。契约不变——产物、门禁、记账、
+                # 审批、急停都在下面原样发生，变的只是「谁来干活」。
+                result, calls = agent.run_stage_dsh(
+                    io,
+                    stage["prompt"],
+                    task_dir=task_dir,
+                    timeout_s=int(os.environ.get("DSH_STAGE_TIMEOUT_S") or 1200),
+                )
+            elif stage.get("tools") and agent.tool_rounds() > 0:
                 result, calls = agent.run_stage_agent(
                     io,
                     stage["prompt"],
