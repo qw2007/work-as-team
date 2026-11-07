@@ -5,7 +5,7 @@
 // 全在 app 那边——这里多一个判断，就会出现两套「这阶段算不算过」的规则。
 import http from "node:http";
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, chmodSync, statSync } from "node:fs";
 
 const PORT = Number(process.env.PORT || 8011);
 const PROFILE = process.env.DSH_PIPELINE_PROFILE || "headless";
@@ -15,8 +15,22 @@ const patchArgs = PATCH ? ["--patch", PATCH] : [];
 const DSH_BIN = process.env.DSH_BIN || "dsh";
 const MAX_TIMEOUT_S = 1800;
 
-function send(res, code, payload) {
-  const body = JSON.stringify(payload);
+// dsh 写出来的文件常是 root:0600，而 app 以另一个 uid 去读（门禁 Q1、阶段签名）。
+// 会话结束后把 cwd 下的文件放宽成 0644、目录 0755——只动这一次任务的目录。
+function relax(dir) {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.name === ".git" || e.name === "node_modules") continue;
+    const p = `${dir}/${e.name}`;
+    try {
+      if (e.isDirectory()) { chmodSync(p, 0o755); relax(p); }
+      else if (e.isFile()) chmodSync(p, 0o644);
+    } catch { /* 尽力而为，失败不影响结果 */ }
+  }
+}
+
+function send(res, code, payload) {  const body = JSON.stringify(payload);
   res.writeHead(code, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
@@ -77,6 +91,7 @@ function runDsh({ message, cwd, timeoutS }) {
     child.on("error", (err) => { error = error || `跑不起来：${err.message}`; });
     child.on("close", (code) => {
       clearTimeout(timer);
+      relax(cwd);
       const body = text.join("").trim();
       const ok = code === 0 && body.length > 0 && !error;
       resolve({
