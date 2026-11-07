@@ -19,7 +19,8 @@ from pathlib import Path
 days = int(sys.argv[1])
 since = date.today() - timedelta(days=days)
 jd = Path("brain/memory/journal")
-pat = re.compile(r"^- (\d{4})/(\d{2})/(\d{2}) ")
+# 日志头是「- 2026/11/7 19:32:」——月日不补零，别按两位数字收
+pat = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
 mark = re.compile(r"\[\[图[:：]\s*([^\]]+?)\]\]")
 lines = 0
 replies = 0
