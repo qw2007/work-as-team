@@ -415,7 +415,7 @@ def run_stage_dsh(
         {
             "prompt": user,
             "system": system,
-            "cwd": task_dir,
+            "cwd": str(task_dir),
             "task_id": io.task_id,
             "stage": io.stage,
             "timeout_s": max(30, int(timeout_s)),
