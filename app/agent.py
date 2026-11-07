@@ -21,6 +21,7 @@ D4 的阶段内部只有一步——读 prompt、调一次模型、把答复变�
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import re
@@ -34,6 +35,23 @@ from typing import Callable
 from . import prompts, tools as tools_registry
 from .config import get_settings
 from .contract import Artifact, StageIO, StageResult
+
+# 每个请求带上任务坐标，LiteLLM 会把它写进 spend logs（按阶段对账就靠它）。
+_SPEND_META: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "spend_meta", default=None
+)
+
+
+def set_spend_meta(meta: dict | None) -> None:
+    """设定本次调用要带上的账本坐标；None 表示清空（冒烟用）。"""
+    _SPEND_META.set(meta)
+
+
+def _spend_headers() -> dict:
+    meta = _SPEND_META.get()
+    if not meta:
+        return {}
+    return {"x-litellm-spend-logs-metadata": json.dumps(meta, ensure_ascii=False)}
 
 # 单次调用的**默认**上限。这个数字是被实测逼出来的，不是猜的：
 # deepseek-reasoner 的**推理 token 也算在 max_tokens 里**。给 16 时它把预算
@@ -217,6 +235,7 @@ def _post(
         headers={
             "Authorization": f"Bearer {api_key or settings.litellm_master_key}",
             "Content-Type": "application/json",
+            **_spend_headers(),
         },
         method="POST",
     )
@@ -408,7 +427,7 @@ def run_stage_dsh(
         req = urllib.request.Request(
             endpoint + "/run",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **_spend_headers()},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=max(30, int(timeout_s)) + 30) as resp:
