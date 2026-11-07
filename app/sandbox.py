@@ -134,8 +134,16 @@ def prepare(task_id: int, mounts: dict[str, str]) -> None:
     在 Linux 上那等于给后面某个阶段的写权限埋一颗雷。由 app 建，主人就对。
     """
     root = task_dir(task_id)
+    root.mkdir(parents=True, exist_ok=True)
     for name in mounts:
         (root / name).mkdir(parents=True, exist_ok=True)
+    # 沙箱容器以 10001 跑，app 进程不是那个 uid。两边都要能落盘（app 写 ```file
+    # 产物、沙箱写工具结果），所以目录放宽到 0777——只在任务工作区，不外溢。
+    for path in (root, *(root / name for name in mounts)):
+        try:
+            os.chmod(path, 0o777)
+        except OSError:  # 已经是宽的、或不归我们管，都不影响主流程
+            pass
 
 
 def mounts_for(task_id: int, mounts: dict[str, str]) -> dict[str, dict]:

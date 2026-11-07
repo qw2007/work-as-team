@@ -700,7 +700,14 @@ class Worker:
                 )
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(a.content or "", encoding="utf-8")
+            try:
+                target.write_text(a.content or "", encoding="utf-8")
+            except PermissionError as err:
+                # 目录属主可能是沙箱 uid（10001），app 进程写不进去：报事件而不是把任务打挂。
+                db.add_event(
+                    "error", task_id=task_id, run_id=run_id, stage=stage["id"],
+                    error=f"落盘 {rel} 失败：{err}",
+                )
 
     @staticmethod
     def _record_gate(task_id: int, run_id: int, stage_id: str, g: dict, iteration: int) -> None:
