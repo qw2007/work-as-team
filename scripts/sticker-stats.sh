@@ -49,12 +49,11 @@ else:
 PY
 
 echo "--- 真的发出去 / 丢掉了 ---"
-LOGS=$(docker compose --profile bot logs --since "${DAYS}d" app 2>/dev/null || true)
+LOGS=$(docker compose logs --since "${DAYS}d" app 2>/dev/null || true)
 if [ -z "$LOGS" ]; then
   echo "读不到 app 日志（不在 VPS 上，或者容器没起）"
   exit 1
 fi
-SENT=$(printf '%s\n' "$LOGS" | grep -c "发送 -> " || true)
 DROP=$(printf '%s\n' "$LOGS" | grep -c "丢了 .* 个消息标记" || true)
 BAD=$(printf '%s\n' "$LOGS" | grep -c "表情 .* 读不出来" || true)
 echo "丢了标记的回复：$DROP 条（认不出名字或超过每轮上限）"

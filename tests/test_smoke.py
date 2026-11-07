@@ -5254,7 +5254,9 @@ from app import bot_segments as _bs2  # noqa: E402
 
 _cat = _st.load()
 check(len(_cat) == 13, f"清单里十三张卡片（实际 {len(_cat)}）")
-_tpl = [r for r in _cat if r.get("template")]
+# template 是清单里的画法标记，load() 只保留检索用得到的字段，所以这条直接读 JSON
+_cat_json = json.loads((_R / "config/stickers.json").read_text(encoding="utf-8"))["items"]
+_tpl = [r for r in _cat_json if r.get("template")]
 check(len(_tpl) == 3 and {r["template"] for r in _tpl} == {"think", "sign", "fish"},
       f"第二批三张模板版各是各的画法（实际 {[r.get('template') for r in _tpl]}）")
 check(_st.resolve("想")["id"] == "xiang" and _st.resolve("举牌")["id"] == "jupai"
