@@ -559,7 +559,8 @@ services:
       PORT: "8011"
       DSH_PIPELINE_PROFILE: ${DSH_PIPELINE_PROFILE:-pipeline}
       # DSH 自己读这把 key（与 app 用同一把，但不经 LiteLLM）。
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # 部署里通常只有 BRAIN_DEEPSEEK_API_KEY 这一份，所以两级兜底。
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-${BRAIN_DEEPSEEK_API_KEY:-}}
     volumes:
       - ./workspaces:/srv/workspaces
       # profile 装在 ~/.dsh 里，必须持久化，否则每次重建都要重装一遍。
