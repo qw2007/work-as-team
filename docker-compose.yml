@@ -551,6 +551,8 @@ services:
   # 工作区必须以**与 app 相同的路径**挂进来：app 传下来的 cwd 是它自己看到的路径。
   dsh-runner:
     profiles: ["dsh"]
+    # 离线部署：镜像在本机构建、docker save/load 过来，用 `up -d --no-build` 直接起。
+    image: work-as-team-dsh-runner:latest
     build: ./sidecar/dsh-runner
     restart: unless-stopped
     environment:
