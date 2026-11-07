@@ -8,7 +8,10 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
 const PORT = Number(process.env.PORT || 8011);
-const PROFILE = process.env.DSH_PIPELINE_PROFILE || "pipeline";
+const PROFILE = process.env.DSH_PIPELINE_PROFILE || "headless";
+// 额外 patch 层：provider/工具接线的声明式入口，路径缺失时不加参数
+const PATCH = process.env.DSH_PATCH || "";
+const patchArgs = PATCH ? ["--patch", PATCH] : [];
 const DSH_BIN = process.env.DSH_BIN || "dsh";
 const MAX_TIMEOUT_S = 1800;
 
@@ -23,7 +26,7 @@ function send(res, code, payload) {
 
 function runDsh({ message, cwd, timeoutS }) {
   return new Promise((resolve) => {
-    const argv = [DSH_BIN, "--profile", PROFILE, "--json", "--cwd", cwd, message];
+    const argv = [DSH_BIN, "--profile", PROFILE, ...patchArgs, "--json", "--cwd", cwd, message];
     let child;
     try {
       child = spawn(argv[0], argv.slice(1), {
