@@ -559,12 +559,17 @@ services:
     restart: unless-stopped
     environment:
       PORT: "8011"
-      DSH_PIPELINE_PROFILE: ${DSH_PIPELINE_PROFILE:-pipeline}
+      DSH_PIPELINE_PROFILE: ${DSH_PIPELINE_PROFILE:-headless}
+      DSH_PATCH: ${DSH_PATCH:-/srv/dsh-patch.yml}
+      # dsh 经 LiteLLM 说话：provider 声明在 patch 里，key 与 app 同源（LITELLM_MASTER_KEY）。
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-}
       # DSH 自己读这把 key（与 app 用同一把，但不经 LiteLLM）。
       # 部署里通常只有 BRAIN_DEEPSEEK_API_KEY 这一份，所以两级兜底。
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-${BRAIN_DEEPSEEK_API_KEY:-}}
     volumes:
       - ./workspaces:/srv/workspaces
+      # provider 声明（llm-pi-ai + agent-default-model），只读挂载。
+      - ./config/dsh-pipeline-patch.yml:/srv/dsh-patch.yml:ro
       # profile 装在 ~/.dsh 里，必须持久化，否则每次重建都要重装一遍。
       - dsh-home:/root/.dsh
       - dsh-home:/root/.dsh-pipeline
