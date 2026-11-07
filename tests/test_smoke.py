@@ -5248,12 +5248,18 @@ finally:
     _tp_m.tasks_entry.tell = _orig_tell2
 
 
-print("== 表情卡片（第一批十张）==")
+print("== 表情卡片（第一批十张纯字 + 第二批三张模板）==")
 from app import stickers as _st  # noqa: E402
 from app import bot_segments as _bs2  # noqa: E402
 
 _cat = _st.load()
-check(len(_cat) == 10, f"清单里十张卡片（实际 {len(_cat)}）")
+check(len(_cat) == 13, f"清单里十三张卡片（实际 {len(_cat)}）")
+_tpl = [r for r in _cat if r.get("template")]
+check(len(_tpl) == 3 and {r["template"] for r in _tpl} == {"think", "sign", "fish"},
+      f"第二批三张模板版各是各的画法（实际 {[r.get('template') for r in _tpl]}）")
+check(_st.resolve("想")["id"] == "xiang" and _st.resolve("举牌")["id"] == "jupai"
+      and _st.resolve("摸鱼中")["id"] == "moyu-fish",
+      "模板版也能按名字解析——名字是「想/举牌/摸鱼中」，不是 id")
 _missing = [r["id"] for r in _cat if not r["path"].exists()]
 check(not _missing, f"每张的图都在磁盘上（缺：{_missing}）")
 check(all(r.get("use") and r.get("emotion") and r.get("tags") for r in _cat),
