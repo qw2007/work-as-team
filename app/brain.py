@@ -34,7 +34,8 @@ def timeout() -> float:
         return DEFAULT_TIMEOUT
 
 
-def ask(chat: str, text: str, from_qq: str = "", unlocked: bool = False) -> dict:
+def ask(chat: str, text: str, from_qq: str = "", unlocked: bool = False,
+        stickers: list[str] | None = None) -> dict:
     """把一句话交给大脑，返回 {"reply", "ms", "usage"}。失败抛 RuntimeError。
 
     `from_qq`：群里这条消息是谁说的（QQ 号）。`chat` 仍是会话编号（一个群一段历史），
@@ -43,6 +44,9 @@ def ask(chat: str, text: str, from_qq: str = "", unlocked: bool = False) -> dict
     `unlocked`：这个会话现在是不是「活跃态」（被口令解锁、默认 10 分钟）。
     它决定开场指令里要不要列系统事实与项目状态——`False` 时大脑那边还会补一句
     「不要说系统细节」。不传时 body 与改造前逐字节相同（老调用方不受影响）。
+
+    `stickers`：她能发的表情卡片索引（`名字｜情绪｜什么时候用`）。清单在 app 这边的
+    `config/stickers.json`，brain 读不到 config，所以由这里带过去；空列表等于「这一轮没图」。
     """
     base = url()
     if not base:
@@ -52,6 +56,8 @@ def ask(chat: str, text: str, from_qq: str = "", unlocked: bool = False) -> dict
         payload["from"] = str(from_qq)
     if unlocked:
         payload["unlocked"] = True
+    if stickers:
+        payload["stickers"] = list(stickers)
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         base + "/ask",

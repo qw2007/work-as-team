@@ -29,7 +29,7 @@ from pathlib import Path
 
 import redis
 
-from . import agent, bot_onebot, bot_segments, brain
+from . import agent, bot_onebot, bot_segments, brain, stickers as sticker_lib
 from .config import get_settings
 
 log = logging.getLogger("uvicorn.error")
@@ -749,6 +749,15 @@ def poke(ev: dict) -> str | None:
         return said or bot_onebot.poke_reply()
 
 
+def _sticker_index() -> list[str]:
+    """她能发的表情卡片清单（名字｜情绪｜什么时候用）。读不到就当没有，不影响聊天。"""
+    try:
+        return sticker_lib.index_lines()
+    except Exception as exc:  # noqa: BLE001 —— 清单坏了只是没图发，不能拖垮回复
+        log.warning("表情清单读不出来：%s: %s", type(exc).__name__, exc)
+        return []
+
+
 def reply(ev: dict) -> str:
     """一条聊天消息 → 一段要发回去的话。失败也返回人话，不抛。"""
     text = (ev.get("text") or "").strip()
@@ -781,7 +790,8 @@ def reply(ev: dict) -> str:
         if brain_msgs_left() <= 0:
             return "今天跟我聊得够多了（BOT_BRAIN_DAILY_MSGS），明天再接着聊。要查系统照旧发 /help。"
         try:
-            out = brain.ask(chat, text, from_qq=from_qq, unlocked=bool(gate(chat)))
+            out = brain.ask(chat, text, from_qq=from_qq, unlocked=bool(gate(chat)),
+                            stickers=_sticker_index())
         except Exception as exc:  # noqa: BLE001 —— 大脑挂了也别让聊天整个消失
             log.warning("大脑没答上来，退回 app 内单轮：%s: %s", type(exc).__name__, exc)
         else:
