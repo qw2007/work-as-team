@@ -70,11 +70,14 @@ STAGE_KEYS = {
     "tools",
     "commands",
     "checks",
+    "agent",
 }
 LOOP_KEYS = {"max_iter", "budget_usd"}
 
 # 阶段能用哪些工具：名字的唯一来源是 app/tools.py 的注册表。
 TOOL_NAMES = set(tools_registry.TOOLS)
+# 阶段执行器：单轮 / 自研工具循环 / DSH 会话。缺省是 `llm`（老行为）。
+AGENT_KINDS = {"llm", "agent", "dsh"}
 WORKSPACE_KEYS = {"rw", "ro"}
 
 # 工作区目录名的合法形状：一级目录名，没有分隔符、没有 `..`。
@@ -242,6 +245,14 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
                     raise TemplateError(
                         f"{where}.tools: unknown tool {name!r}, allowed {sorted(TOOL_NAMES)}"
                     )
+
+        # 谁来干活：`llm`（单轮，缺省）/ `agent`（自研工具循环）/ `dsh`（DSH 会话）。
+        # 写错在这里拒：`dsh-runner` 没起来时，运行期只会得到一次「调不通」的失败。
+        executor = stage.get("agent")
+        if executor is not None and executor not in AGENT_KINDS:
+            raise TemplateError(
+                f"{where}.agent: unknown executor {executor!r}, allowed {sorted(AGENT_KINDS)}"
+            )
 
         _check_hooks(stage.get("hooks"), f"{where}.hooks")
         _check_workspace(stage.get("workspace"), f"{where}.workspace")
