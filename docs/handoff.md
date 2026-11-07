@@ -2192,6 +2192,39 @@ token 来自大脑（`/ask` 直连厂商，网关看不到）。所以「今天 
    `bot_onebot` 没 import、`log` 没定义——两条都是只有真走到失败分支才炸。冒烟里那条
    「zip 打不出来也要能收尾」的断言就是靠这个炸出来的。
 
+## 飞书群机器人接上了（2026-11-07，`80b52e8`）
+
+A1 那条「不经过 QQ 的送达路径」原来只有 `json`/`wecom`/`serverchan` 三种形状，飞书群机器人
+的自定义机器人要求 `msg_type` + `content.text` 两层壳，于是加了一种 `feishu`：
+
+| 点 | 做法 | 为什么 |
+| --- | --- | --- |
+| 消息体 | `{"msg_type":"text","content":{"text": text[:TEXT_LIMIT]}}` | 飞书不接受裸 `{"text": …}` |
+| 加签 | `ALERT_WEBHOOK_SECRET` 非空时补 `timestamp`+`sign`，`sign = base64(hmac_sha256(key="{ts}\n{secret}", msg=""))` | 勾了「签名校验」的机器人不带这个直接被拒（`code=19021`） |
+| 判成功 | **读响应体**，`code`（或 `StatusCode`）不在 `(0, None)` 就记 `failed`，note 写 `code=… 半句 msg` | 飞书**失败也回 HTTP 200**；只看状态码会把「没送到」记成 `sent`——和 NapCat 的 `retcode` 是同一个坑 |
+| 不泄露 | note 只写 `urlsplit(url).hostname` | URL 里带 token，账本与日志都不许出现整条 |
+
+真机三段读数（`notifications` 表，同一个自检告警打三次）：
+
+```
+id 131  skipped  没配 ALERT_WEBHOOK_URL
+id 135  failed   open.feishu.cn HTTP 404
+id 139  sent     open.feishu.cn HTTP 200
+```
+
+**两个只有真机才现形的坑**：
+
+1. **把整条 URL 填进了模板的尖括号里**：`…/hook/<https://open.feishu.cn/…>` → 路径多了一层，
+   飞书回 404。而 `notify.state()['webhook']` 这时仍然显示 `ok: True`，因为 `hostname` 还是
+   `open.feishu.cn`——**`ok` 只说明「配了」，不说明「配对了」**；配错和配对的区别只出现在
+   `notifications.note` 里。
+2. **env 改了，容器不一定重建**：在终端敲 `ALERT_WEBHOOK_STYLE=feishu` 只是 shell 变量（没
+   `export`、也没进 `.env`）；而 `docker compose up -d app` 在 compose 认为配置没变时只打印
+   `Running`，**不会**把新 env 送进去。要看到 `Recreated` 才算换了环境，不行就加 `--force-recreate`。
+
+现在 `enabled = ['web', 'qq', 'webhook']`：QQ 掉线时面板亮、QQ 在恢复那一刻补发、飞书群当场收到。
+飞书这条是「即时那条」，QQ 那条是「恢复后的解释」。
+
 ## 她自己的表情卡片（第一批十张，2026-11-07，`44d7bf3`）
 
 QQ 原生那 50 条表情是平台的语气，不是她的。这一批是我们自己的卡片，语料只有十张：
