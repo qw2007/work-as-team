@@ -558,14 +558,20 @@ services:
     environment:
       PORT: "8011"
       DSH_PIPELINE_PROFILE: ${DSH_PIPELINE_PROFILE:-pipeline}
+      # DSH 自己读这把 key（与 app 用同一把，但不经 LiteLLM）。
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     volumes:
       - ./workspaces:/srv/workspaces
+      # profile 装在 ~/.dsh 里，必须持久化，否则每次重建都要重装一遍。
+      - dsh-home:/root/.dsh
     mem_limit: 1g
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 volumes:
   redis-data:
+  # dsh-runner 的 profile 目录（~/.dsh），重建容器不丢安装。
+  dsh-home:
   pgdata:
   # D10：网关迁移用的私有 Node 运行时缓存（不含凭据，删掉只会导致一次重装）。
   litellm-nodeenv:
@@ -574,3 +580,4 @@ volumes:
   brain-home:
   # M3.20：SenseVoice 的 onnx 权重（两百多兆，删了就下次重启重下）。
   stt-models:
+
