@@ -8,7 +8,8 @@ FROM node:22-bookworm-slim
 # 能省掉大半的安装时间；不换就是官方源，行为与以前一致。
 ARG NPM_REGISTRY=https://registry.npmjs.org
 
-RUN npm config set registry "$NPM_REGISTRY" \
+RUN npm install -g pnpm@9 \
+ && npm config set registry "$NPM_REGISTRY" \
  && npm install -g @deepseek-ai/dsh@latest \
  && dsh --version
 
@@ -20,3 +21,4 @@ ENV PORT=8011 \
 
 EXPOSE 8011
 CMD ["node", "/opt/dsh-runner/server.mjs"]
+
