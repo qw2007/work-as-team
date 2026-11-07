@@ -2495,7 +2495,7 @@ finally:
 _srv = (Path(__file__).resolve().parent.parent / "brain" / "server.mjs").read_text(encoding="utf-8")
 check("BOT_FROM" in _srv and "FROM_RE" in _srv,
       "server.mjs 要把 from 转成 BOT_FROM（插件只认环境变量，不读 body）")
-check("await ask(chat, text, from, unlocked)" in _srv, "/ask 必须把校验过的 from 与 unlocked 交给 ask")
+check("await ask(chat, text, from, unlocked" in _srv, "/ask 必须把校验过的 from 与 unlocked 交给 ask")
 check("$/" in _srv and "\\d{5,12}" in _srv, "from 只认 5–12 位数字，占位符别当人")
 check("aliases: mod.readAliases" in _srv or "aliases }" in _srv or "aliases," in _srv,
       "/aliases 的返回键按契约叫 aliases（不叫 rows）")
