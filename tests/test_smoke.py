@@ -5252,7 +5252,7 @@ from app import bot_segments as _bs2  # noqa: E402
 
 _cat = _st.load()
 check(len(_cat) == 10, f"清单里十张卡片（实际 {len(_cat)}）")
-_missing = [r["id"] for r in _cat if not (_st.CATALOG.parent / r["file"]).exists()]
+_missing = [r["id"] for r in _cat if not r["path"].exists()]
 check(not _missing, f"每张的图都在磁盘上（缺：{_missing}）")
 check(all(r.get("use") and r.get("emotion") and r.get("tags") for r in _cat),
       "每条都有 use/emotion/tags——检索就靠这三样")
@@ -5264,7 +5264,7 @@ check(_st.resolve("无语")["id"] == "wuyu", "第二个名字也能解析")
 check(_st.resolve("瞎编一个名字") is None, "认不出就是 None，不猜")
 check(_st.resolve("今天上班好累") is None, "低于阈值不认——宁可不发也别发错")
 
-_seg = _st.segment({"id": "moyu", "file": "stickers/moyu.png"})
+_seg = _st.segment(_st.resolve("摸鱼"))
 check(_seg["type"] == "image" and _seg["data"]["file"].startswith("base64://"),
       "段是 image + base64，不写容器路径")
 _png_src = _io3.open(_R / "app/stickers.py", encoding="utf-8").read()
