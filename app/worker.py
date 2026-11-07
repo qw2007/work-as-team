@@ -424,6 +424,10 @@ class Worker:
                 spent_usd=spent + total_cost,
                 inputs=dict(base_inputs, feedback=feedback, iteration=iteration + 1),
             )
+            # 账本坐标：这两行决定了 LiteLLM spend logs 里能不能按阶段对账。
+            agent.set_spend_meta({
+                "task_id": io.task_id, "stage": io.stage, "template": io.template,
+            })
             started = datetime.now(timezone.utc)
             tool_hits: list[dict] = []
             if stage.get("agent") == "dsh":

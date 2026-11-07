@@ -3794,6 +3794,15 @@ check("轮次用完后收尾" in _last.note, f"轮次用完要收尾而不是继
 check(len(_last_calls) == 2, f"1 轮工具 + 1 轮收尾 = 2 次调用：{len(_last_calls)}")
 
 shutil.rmtree(tool_root, ignore_errors=True)
+
+# 账本坐标：每个请求都要带上 task/stage，LiteLLM 的 spend logs 才能按阶段对账。
+agent.set_spend_meta(None)
+check(agent._spend_headers() == {}, "没设坐标就不发那个头（老部署不会多一个字段）")
+agent.set_spend_meta({"task_id": "9", "stage": "dev", "template": "default"})
+_hdr = agent._spend_headers()["x-litellm-spend-logs-metadata"]
+_meta = json.loads(_hdr)
+check(_meta["task_id"] == "9" and _meta["stage"] == "dev", f"坐标系要带任务与阶段：{_hdr}")
+agent.set_spend_meta(None)
 print("ok  tools       只读工具、越界与二进制拒读、截断、模板白名单、循环与急停（不联网、不花钱）")
 
 

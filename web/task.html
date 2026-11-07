@@ -35,7 +35,13 @@
     <div class="grid" id="stages"></div>
   </section>
 
-  <section class="block" id="human">
+  <section class="block" id="cost-stage">
+<h2>各阶段花费<span class="n" id="cost-note">按 runs 汇总</span></h2>
+<p class="note">这是本系统自己记的账（<code>runs.cost_usd</code>）；网关的 spend logs 是实际扣费，两者对不上时以网关为准——差额说明有些调用没记账。</p>
+<table class="rows" id="cost-table"></table>
+</section>
+
+<section class="block" id="human">
     <h2>人工投入<span class="n" id="human-note">还没有记过</span></h2>
     <p class="note">人做同样的活要花多久、多少钱（规格决策 C）。系统不会替你估这一列——不记就是「缺」，不是 0。记在该任务最后一次调用上，只填一项也行。</p>
     <div class="newtask">
@@ -292,6 +298,52 @@ async function rerunStage(stage) {
   if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
   clearError();
   tick();
+}
+
+function renderCostByStage(data) {
+  const rows = data.cost_by_stage || [];
+  const box = $("#cost-table");
+  clear(box);
+  const thead = document.createElement("thead");
+  const trh = document.createElement("tr");
+  ["阶段", "执行", "轮次", "花费"].forEach((h, i) => {
+    const th = document.createElement("th");
+    th.textContent = h;
+    if (i > 0) th.className = "num";
+    trh.append(th);
+  });
+  thead.append(trh);
+  box.append(thead);
+  const tbody = document.createElement("tbody");
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "note";
+    td.textContent = "还没有执行记录。";
+    tr.append(td);
+    tbody.append(tr);
+  }
+  let total = 0;
+  rows.forEach((r) => {
+    total += r.cost_usd || 0;
+    const tr = document.createElement("tr");
+    const tdStage = document.createElement("td");
+    tdStage.textContent = r.stage;
+    const tdRuns = document.createElement("td");
+    tdRuns.className = "num";
+    tdRuns.textContent = String(r.runs);
+    const tdLoops = document.createElement("td");
+    tdLoops.className = "num";
+    tdLoops.textContent = r.loops ? String(r.loops) : "—";
+    const tdCost = document.createElement("td");
+    tdCost.className = "num";
+    tdCost.textContent = "$" + (r.cost_usd || 0).toFixed(4);
+    tr.append(tdStage, tdRuns, tdLoops, tdCost);
+    tbody.append(tr);
+  });
+  box.append(tbody);
+  $("#cost-note").textContent = "合计 $" + total.toFixed(4);
 }
 
 function renderSpans(data) {
@@ -627,7 +679,8 @@ async function tick() {
     clearError();
     renderHead(data);
     renderStages(data);
-    renderSpans(data);
+    renderCostByStage(data);
+  renderSpans(data);
     renderArtifacts(data);
     renderHuman(data);
   renderSubmissions(data);

@@ -751,9 +751,19 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
                 for g in cur.fetchall()
             ]
 
+    # 每个阶段花了多少：runs 里已有 stage + cost_usd，按阶段求和就是答案。
+    # 页面用它回答「这一阶段贵不贵」，不需要再看 spans 明细。
+    by_stage: dict[str, dict] = {}
+    for _r in runs:
+        agg = by_stage.setdefault(_r["stage"], {"stage": _r["stage"], "runs": 0, "cost_usd": 0.0, "loops": 0})
+        agg["runs"] += 1
+        agg["cost_usd"] = round(agg["cost_usd"] + _r["cost_usd"], 6)
+        agg["loops"] += _r["loops"] or 0
+
     return {
         "task": task,
         "runs": runs,
+        "cost_by_stage": list(by_stage.values()),
         "spans": spans,
         "artifacts": artifacts,
         "events": events,
