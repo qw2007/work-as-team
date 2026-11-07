@@ -5246,6 +5246,51 @@ finally:
     _tp_m.tasks_entry.tell = _orig_tell2
 
 
+print("== 表情卡片（第一批十张）==")
+from app import stickers as _st  # noqa: E402
+from app import bot_segments as _bs2  # noqa: E402
+
+_cat = _st.load()
+check(len(_cat) == 10, f"清单里十张卡片（实际 {len(_cat)}）")
+_missing = [r["id"] for r in _cat if not (_st.CATALOG.parent / r["file"]).exists()]
+check(not _missing, f"每张的图都在磁盘上（缺：{_missing}）")
+check(all(r.get("use") and r.get("emotion") and r.get("tags") for r in _cat),
+      "每条都有 use/emotion/tags——检索就靠这三样")
+
+_top = _st.search("摸鱼")
+check(bool(_top) and _top[0]["id"] == "moyu", "搜「摸鱼」第一张是 moyu")
+check(_st.resolve("摸鱼")["id"] == "moyu", "名字能精确解析")
+check(_st.resolve("无语")["id"] == "wuyu", "第二个名字也能解析")
+check(_st.resolve("瞎编一个名字") is None, "认不出就是 None，不猜")
+check(_st.resolve("今天上班好累") is None, "低于阈值不认——宁可不发也别发错")
+
+_seg = _st.segment({"id": "moyu", "file": "stickers/moyu.png"})
+check(_seg["type"] == "image" and _seg["data"]["file"].startswith("base64://"),
+      "段是 image + base64，不写容器路径")
+_png_src = _io3.open(_R / "app/stickers.py", encoding="utf-8").read()
+check("sub_type" in _png_src and "gif" in _png_src.lower(), "gif 要带 sub_type: 1（QQ 那边才当动图）")
+
+_built, _rest, _drop = _bs2.build({"kind": "private", "qq": "1"}, "行吧[[图:摸鱼]]", "http://x")
+check(any(s["type"] == "image" for s in _built) and "摸鱼" not in _rest and _drop == 0,
+      "回复里写 [[图:摸鱼]] 就真出一张，标记本身不进正文")
+_built2, _rest2, _drop2 = _bs2.build({"kind": "private", "qq": "1"}, "嗯[[图:瞎编]]", "http://x")
+check(not any(s["type"] == "image" for s in _built2) and _drop2 == 1,
+      "认不出的名字不计段，但算一次丢弃（好数得出来）")
+check(_bs2.MAX_STICKERS == 1, "一条回复最多一张卡片：它是语气，不是内容")
+
+_brain_src = _io3.open(_R / "app/brain.py", encoding="utf-8").read()
+_chat_src = _io3.open(_R / "app/bot_chat.py", encoding="utf-8").read()
+_srv_src = _io3.open(_R / "brain/server.mjs", encoding="utf-8").read()
+check("stickers: list[str] | None = None" in _brain_src and 'payload["stickers"]' in _brain_src,
+      "app 把清单带进 body（brain 读不到 config）")
+check("_sticker_index()" in _chat_src and "stickers=_sticker_index()" in _chat_src,
+      "每次回话都把清单递过去")
+check("stickerNote" in _srv_src and "[[图:名字]]" in _srv_src and "认不出就别写" in _srv_src,
+      "开场指令里教她怎么用，并且明说认不出别写")
+_idx = _st.index_lines()
+check(len(_idx) == 10 and "摸鱼" in _idx[0] + "".join(_idx), "索引是给人看的名字＋情绪＋什么时候用")
+
+
 if failures:
     for f in failures:
         print(f"  - {f}")

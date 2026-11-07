@@ -4,6 +4,7 @@
 约定三小段语法，写在 `brain/AGENTS.md` 里让她自己知道能用：
 
     [[表情:14]]             QQ 表情（id 见 docs 里的表）
+    [[图:摸鱼]]             她自己的一张表情卡片（名字见 config/stickers.json，由 app 读成 base64）
     [[图片:/brain/inbox/x.png]]   发一张图（只允许 inbox 里的，由 brain 的 /file 端点兜底）
     [[引用]]                这条回复引用对方刚才那条消息
 
@@ -18,13 +19,17 @@ reply / poke 与 `send_forward_msg` 全部 retcode 0。
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import urllib.parse
 from pathlib import Path, PurePosixPath
 
+log = logging.getLogger("uvicorn.error")
+
 MAX_SEGMENTS = 4          # 一条消息最多几段（表情+图一起堆会像刷屏）
 MAX_FACES = 2             # 表情最多两个：一个够，两个是上限
+MAX_STICKERS = 1          # 自己的表情卡片最多一张：它是语气，不是内容
 FACE_MAX = 9999           # QQ 表情 id 是两位数、三位数为常见，四位留余量
 IMAGE_ROOT = "/brain/inbox"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -32,7 +37,10 @@ IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 # 表情名 -> id 的表放在 config/（bind-mount），改完立刻生效、连重启都不用。
 FACES_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-faces.json"
 
-_MARK = re.compile(r"\[\[\s*(表情|face|图片|img|引用|reply|语音|voice)\s*(?::([^\]]*))?\]\]", re.IGNORECASE)
+_MARK = re.compile(
+    r"\[\[\s*(表情|face|图片|img|图|sticker|引用|reply|语音|voice)\s*(?::([^\]]*))?\]\]",
+    re.IGNORECASE,
+)
 # 语音不是消息段，它是「这段回复换成语音发」的开关，所以单独认一次。
 _VOICE = re.compile(r"\[\[\s*(语音|voice)\s*\]\]", re.IGNORECASE)
 
@@ -101,15 +109,30 @@ def _image(raw: str, brain_base: str) -> dict | None:
     return {"type": "image", "data": {"file": url}}
 
 
+def _sticker(raw: str) -> dict | None:
+    """`[[图:摸鱼]]` → 我们自己那张卡片。名字认不出就当没写（不猜、不错发）。"""
+    from . import stickers as stickers_mod
+
+    row = stickers_mod.resolve(raw)
+    if not row:
+        return None
+    try:
+        return stickers_mod.segment(row)
+    except OSError as exc:  # 图被删了/权限不对：记一笔，当没这张
+        log.warning("表情 %s 读不出来：%s", row.get("id"), exc)
+        return None
+
+
 def build(ev: dict, text: str, brain_base: str) -> tuple[list[dict], str, int]:
     """返回 (消息段, 剩下的人话, 被丢掉的标记数)。
 
-    顺序按「引用 → 文字 → 表情 → 图片」：先挂引用（QQ 显示在上方），
-    再是话，表情贴在话后面，图片最后。文本为空且没有任何段时返回空列表，
+    顺序按「引用 → 文字 → 表情 → 图 → 图片」：先挂引用（QQ 显示在上方），
+    再是话，表情贴在话后面，她自己那张卡片紧随其后，临时图片最后。文本为空且没有任何段时返回空列表，
     调用方据此决定「没内容就别发」。
     """
     raw = text or ""
     faces: list[dict] = []
+    own: list[dict] = []
     images: list[dict] = []
     want_reply = False
     dropped = 0
@@ -121,6 +144,12 @@ def build(ev: dict, text: str, brain_base: str) -> tuple[list[dict], str, int]:
             seg = _face(arg)
             if seg and len(faces) < MAX_FACES:
                 faces.append(seg)
+            else:
+                dropped += 1
+        elif kind in ("图", "sticker"):
+            seg = _sticker(arg)
+            if seg and len(own) < MAX_STICKERS:
+                own.append(seg)
             else:
                 dropped += 1
         elif kind in ("图片", "img"):
@@ -145,6 +174,7 @@ def build(ev: dict, text: str, brain_base: str) -> tuple[list[dict], str, int]:
     if said:
         segments.append({"type": "text", "data": {"text": said}})
     segments.extend(faces[:MAX_FACES])
+    segments.extend(own[:MAX_STICKERS])
     segments.extend(images)
     if len(segments) > MAX_SEGMENTS:
         # 超了就只留引用+文字（宁可少发一段，也别把一条消息刷成五段）
@@ -153,5 +183,5 @@ def build(ev: dict, text: str, brain_base: str) -> tuple[list[dict], str, int]:
     return segments, said, dropped
 
 
-__all__ = ["IMAGE_EXTS", "IMAGE_ROOT", "MAX_FACES", "MAX_SEGMENTS", "build", "faces",
-           "faces_path", "strip", "wants_voice"]
+__all__ = ["IMAGE_EXTS", "IMAGE_ROOT", "MAX_FACES", "MAX_SEGMENTS", "MAX_STICKERS", "build",
+           "faces", "faces_path", "strip", "wants_voice"]

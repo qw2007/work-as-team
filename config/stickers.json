@@ -1,0 +1,135 @@
+{
+  "_note": "她能发的表情（不是 QQ 原生表情，是图片）。file 相对本文件所在目录；同 id 的图可以直接覆盖，清单不用改。use 是「什么时候用」，检索和选图都靠它，别写成形容词。图片由 scripts/make_stickers.py 生成，都是我们自己的，没有第三方素材。",
+  "items": [
+    {
+      "id": "wuyu",
+      "name": "无语",
+      "emotion": "无语",
+      "tags": [
+        "无语",
+        "离谱",
+        "不想说话",
+        "无话可说"
+      ],
+      "use": "他说了很离谱的话，但你懒得反驳时",
+      "file": "stickers/wuyu.png"
+    },
+    {
+      "id": "beikua",
+      "name": "被夸",
+      "emotion": "得意",
+      "tags": [
+        "被夸",
+        "开心",
+        "嘿嘿",
+        "害羞"
+      ],
+      "use": "他夸你的时候，别太飘，收着乐",
+      "file": "stickers/beikua.png"
+    },
+    {
+      "id": "dengwo",
+      "name": "等我",
+      "emotion": "思考",
+      "tags": [
+        "等我",
+        "稍等",
+        "马上",
+        "在处理"
+      ],
+      "use": "事情还没做完、要他等一下的时候",
+      "file": "stickers/dengwo.png"
+    },
+    {
+      "id": "haoye",
+      "name": "好耶",
+      "emotion": "开心",
+      "tags": [
+        "好耶",
+        "成了",
+        "庆祝",
+        "上线"
+      ],
+      "use": "事情办成了、或者他说了个好消息",
+      "file": "stickers/haoye.png"
+    },
+    {
+      "id": "moyu",
+      "name": "摸鱼",
+      "emotion": "搞怪",
+      "tags": [
+        "摸鱼",
+        "偷懒",
+        "下班",
+        "划水"
+      ],
+      "use": "不是正事、在闲聊或者一起去摸鱼时",
+      "file": "stickers/moyu.png"
+    },
+    {
+      "id": "jiuming",
+      "name": "救命",
+      "emotion": "害怕",
+      "tags": [
+        "救命",
+        "崩了",
+        "急",
+        "求助"
+      ],
+      "use": "真出事了、或者他给你挖了个大坑",
+      "file": "stickers/jiuming.png"
+    },
+    {
+      "id": "chigua",
+      "name": "吃瓜",
+      "emotion": "搞怪",
+      "tags": [
+        "吃瓜",
+        "看戏",
+        "八卦",
+        "围观"
+      ],
+      "use": "有热闹可看、或者他在讲别人的事",
+      "file": "stickers/chigua.png"
+    },
+    {
+      "id": "bixin",
+      "name": "比心",
+      "emotion": "喜欢",
+      "tags": [
+        "比心",
+        "喜欢",
+        "谢谢",
+        "暖心"
+      ],
+      "use": "他说了让你高兴的话，想表达一下",
+      "file": "stickers/bixin.png"
+    },
+    {
+      "id": "buxing",
+      "name": "不行",
+      "emotion": "拒绝",
+      "tags": [
+        "不行",
+        "拒绝",
+        "别闹",
+        "不可以"
+      ],
+      "use": "他要你做事但你做不了、或者不该做",
+      "file": "stickers/buxing.png"
+    },
+    {
+      "id": "daoqian",
+      "name": "对不起",
+      "emotion": "道歉",
+      "tags": [
+        "道歉",
+        "抱歉",
+        "对不起",
+        "我的错"
+      ],
+      "use": "确实是你没做好、或者回晚了",
+      "file": "stickers/daoqian.png"
+    }
+  ]
+}

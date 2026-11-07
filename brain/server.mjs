@@ -396,7 +396,7 @@ async function settleFeel(chat, notes) {
 // 它只影响「读谁的档案」这一件事，会话仍然是 chat 那一条。
 const FROM_RE = /^\d{5,12}$/;
 
-async function ask(chat, text, from = '', unlocked = false) {
+async function ask(chat, text, from = '', unlocked = false, stickers = []) {
   const who = FROM_RE.test(String(from || '')) ? String(from) : personOf(chat);
   const isGroup = String(chat || '').startsWith('group:');
   // facts 分级（2026-10-31）：开场指令里已经没有 facts.md 了，但 persona/memory.md 第 8 行
@@ -418,11 +418,19 @@ async function ask(chat, text, from = '', unlocked = false) {
     ? ''
     : '系统与项目的细节（机器、部署、面板、任务、告警）这一轮没解锁：不要说，也不要去翻 /docs 或 knowledge。' +
       '有人问就说「这个要口令解锁我才说」。\n';
+  // 她能发的图（表情卡片）由 app 带过来：清单在 config/stickers.json，brain 看不到 config。
+  // 名字必须原样写，认不出就不发——比乱发一张更糟（发错图比不发更像 bug）。
+  const stickerNote = Array.isArray(stickers) && stickers.length
+    ? '你能发的图（想要就单独写一行 `[[图:名字]]`，一条回复最多一张；图是语气、不是内容，' +
+      '正经回答别配图，名字必须从这份清单里原样抄，认不出就别写）：\n' +
+      stickers.map((s) => `- ${s}`).join('\n') + '\n'
+    : '';
   const task =
     `（现在是 ${cst()}，北京时间）\n` +
     promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked }) + '\n' +
     factsNote +
     systemNote +
+    stickerNote +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
@@ -1109,6 +1117,11 @@ const server = createServer(async (req, res) => {
   // 活跃态：app 那边把「这个会话有没有被口令解锁」传下来（Redis 里的 gate，10 分钟过期）。
   // 只认真正的布尔与 "1"/"true"，别让字符串 "false" 把它打开。
   const unlocked = payload.unlocked === true || payload.unlocked === 1 || payload.unlocked === 'true';
+  // 表情卡片索引（app 从 config/stickers.json 读出来带过来）：只收字符串、最多 40 条，
+  // 免得一条超长 body 把开场指令顶爆。
+  const stickers = Array.isArray(payload.stickers)
+    ? payload.stickers.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 40)
+    : [];
   if (!chat) return send(400, { ok: false, detail: 'chat 必填' });
   if (!text) return send(400, { ok: false, detail: 'text 必填' });
   if (text.length > MAX_TEXT) return send(400, { ok: false, detail: '太长' });
@@ -1117,7 +1130,7 @@ const server = createServer(async (req, res) => {
   const job = prev.then(async () => {
     const t0 = Date.now();
     try {
-      const out = await ask(chat, text, from, unlocked);
+      const out = await ask(chat, text, from, unlocked, stickers);
       return {
         ok: true,
         reply: out.reply,
