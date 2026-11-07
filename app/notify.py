@@ -24,8 +24,12 @@ Telegram 用 `urllib` 而不是 `python-telegram-bot`：一次 POST 一个 JSON�
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -157,9 +161,39 @@ def _webhook_url() -> str:
 
 
 def _webhook_style() -> str:
-    """三种形状：`json`（默认，`{"text": …}`）、`wecom`（企业微信机器人）、`serverchan`（Server酱）。"""
+    """四种形状：`json`（默认，`{"text": …}`）、`wecom`（企业微信机器人）、`serverchan`（Server酱）、
+    `feishu`（飞书群自定义机器人）。"""
     style = (os.environ.get("ALERT_WEBHOOK_STYLE") or "json").strip().lower()
-    return style if style in ("json", "wecom", "serverchan") else "json"
+    return style if style in ("json", "wecom", "serverchan", "feishu") else "json"
+
+
+def _feishu_sign(secret: str, ts: int) -> str:
+    """飞书「加签」：`HMAC-SHA256(key=f"{ts}\\n{secret}", msg="")` 再 base64。
+
+    机器人若勾了「签名校验」，不带 timestamp/sign 会直接被拒（code=19021）；
+    这条分支就是为那个开关写的——不填 secret 就按「关键词校验/无校验」发。
+    """
+    key = f"{ts}\n{secret}".encode("utf-8")
+    return base64.b64encode(hmac.new(key, b"", hashlib.sha256).digest()).decode("utf-8")
+
+
+def _feishu_code(body: bytes) -> tuple[object, str]:
+    """飞书的「HTTP 200 也可能失败」：正文里 `code`/`StatusCode` 才是结论。
+
+    和 NapCat 的 retcode 是同一个坑——只看 HTTP 状态码会把「没送到」记成 `sent`，
+    而那正是这张表最没用的一种谎。
+    """
+    try:
+        data = json.loads(body or b"{}")
+    except ValueError:
+        return None, ""
+    if not isinstance(data, dict):
+        return None, ""
+    code = data.get("code")
+    if code is None:
+        code = data.get("StatusCode")
+    msg = str(data.get("msg") or data.get("StatusMessage") or "")
+    return code, msg
 
 
 def _post_webhook(text: str) -> tuple[str, str]:
@@ -178,6 +212,15 @@ def _post_webhook(text: str) -> tuple[str, str]:
         title = text.strip().splitlines()[0][:32] if text.strip() else "告警"
         body = urllib.parse.urlencode({"title": title, "desp": text[:TEXT_LIMIT]}).encode()
         ctype = "application/x-www-form-urlencoded"
+    elif style == "feishu":
+        payload = {"msg_type": "text", "content": {"text": text[:TEXT_LIMIT]}}
+        secret = (os.environ.get("ALERT_WEBHOOK_SECRET") or "").strip()
+        if secret:
+            ts = int(time.time())
+            payload["timestamp"] = str(ts)
+            payload["sign"] = _feishu_sign(secret, ts)
+        body = json.dumps(payload).encode("utf-8")
+        ctype = "application/json"
     else:
         body = json.dumps({"text": text[:TEXT_LIMIT]}).encode("utf-8")
         ctype = "application/json"
@@ -185,12 +228,19 @@ def _post_webhook(text: str) -> tuple[str, str]:
     host = urllib.parse.urlsplit(url).hostname or "?"
     try:
         with urllib.request.urlopen(req, timeout=WEBHOOK_TIMEOUT_S) as resp:
-            ok = 200 <= resp.status < 300
-            return ("sent", f"{host} HTTP {resp.status}") if ok else ("failed", f"{host} HTTP {resp.status}")
+            status = resp.status
+            raw = resp.read() if style == "feishu" and hasattr(resp, "read") else b""
     except urllib.error.HTTPError as exc:
         return "failed", f"{host} HTTP {exc.code}"
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return "failed", f"{host} {type(exc).__name__}: {str(exc)[:160]}"
+    if not 200 <= status < 300:
+        return "failed", f"{host} HTTP {status}"
+    if style == "feishu":
+        code, msg = _feishu_code(raw)
+        if code not in (0, None):
+            return "failed", f"{host} code={code} {msg[:80]}"
+    return "sent", f"{host} HTTP {status}"
 
 
 def _post_qq(text: str) -> tuple[str, str]:
