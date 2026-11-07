@@ -362,6 +362,14 @@ class Worker:
         loop_cfg = stage.get("loop") or {}
         max_iter = max(1, int(loop_cfg.get("max_iter") or 1))
         loop_budget = float(loop_cfg.get("budget_usd") or 0.0)
+        # §3 的阶段预算：一个阶段烧穿它就该停，而不是等到 max_iter 或任务总预算。
+        # 默认值来自 2026-11 的实测（dev 一次 dsh 尝试 $0.01–0.05），模板可用
+        # `loop: {max_cost_usd: …}` 覆盖。
+        stage_cap = float(loop_cfg.get("max_cost_usd") or 0.20)
+        stage_cost = 0.0
+        # 同一个门禁、同一句原话连续出现几次就停：换汤不换药的重试是纯烧钱。
+        last_gate_sig = ""
+        same_gate_repeat = 0
         base_inputs = {
             "title": task["title"],
             "brief": task.get("brief") or "",
@@ -437,6 +445,8 @@ class Worker:
                     io,
                     stage["prompt"],
                     task_dir=task_dir,
+                    # DSH 直接写盘，产物得从它被允许写的目录里收（见 _collect_artifacts）
+                    dirs=[d for d, mode in mounts.items() if mode == "rw"],
                     timeout_s=int(os.environ.get("DSH_STAGE_TIMEOUT_S") or 1200),
                 )
             elif stage.get("tools") and agent.tool_rounds() > 0:
@@ -461,6 +471,7 @@ class Worker:
                 )
             run_id = self._record(task_id, stage, template_id, started, result, calls)
             total_cost += result.cost_usd
+            stage_cost += result.cost_usd
             # 子代理的花费不在这条 StageResult 里（它是工具层发起的调用），
             # 但钱要从同一个预算池里扣；漏掉它就是「预算看起来没超、账单超了」。
             total_cost += sum(tool_ctx.pop("cost_sink", []) or [])
@@ -531,6 +542,31 @@ class Worker:
                     return self._failed(task_id, stage, run_id, box, verdict, note, total_cost)
                 # 评审失败时被修的是**文档**，所以文档要算进指纹。
                 documents = tuple(result.artifacts)
+
+            # ---- §3 阶段预算与「同一句原话」止损
+            # 这里比 max_iter 更早生效：一次 dsh 尝试可能就花掉 $0.05，
+            # 等到第 8 次才停是 8 倍的冤枉钱。
+            failed_gate = next((g for g in got if g["result"] == "fail"), None)
+            reason_sig = (
+                f'{failed_gate["gate"]}:{str(failed_gate.get("output") or "")[:120]}'
+                if failed_gate else f"Q8:{str(note)[:120]}"
+            )
+            if reason_sig == last_gate_sig:
+                same_gate_repeat += 1
+            else:
+                last_gate_sig, same_gate_repeat = reason_sig, 1
+            if same_gate_repeat >= 3:
+                return self._failed(
+                    task_id, stage, run_id, box, "need_human",
+                    f"同一门禁同一原因连续 {same_gate_repeat} 次，停止循环：{reason_sig}",
+                    total_cost,
+                )
+            if stage_cost >= stage_cap:
+                return self._failed(
+                    task_id, stage, run_id, box, "need_human",
+                    f"阶段预算 ${stage_cap:.2f} 已用完（本阶段已花 ${stage_cost:.4f}）：{note}",
+                    total_cost,
+                )
 
             # ---- 还没通过：先看还有没有资格再来一次
             if iteration + 1 >= max_iter:
