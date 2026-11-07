@@ -565,6 +565,7 @@ services:
       - ./workspaces:/srv/workspaces
       # profile 装在 ~/.dsh 里，必须持久化，否则每次重建都要重装一遍。
       - dsh-home:/root/.dsh
+      - dsh-home:/root/.dsh-pipeline
     mem_limit: 1g
     logging:
       driver: json-file
@@ -581,4 +582,5 @@ volumes:
   brain-home:
   # M3.20：SenseVoice 的 onnx 权重（两百多兆，删了就下次重启重下）。
   stt-models:
+
 
