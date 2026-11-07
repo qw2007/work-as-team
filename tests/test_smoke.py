@@ -5298,7 +5298,7 @@ check("_sticker_index()" in _chat_src and "stickers=_sticker_index()" in _chat_s
 check("stickerNote" in _srv_src and "[[图:名字]]" in _srv_src and "认不出就别写" in _srv_src,
       "开场指令里教她怎么用，并且明说认不出别写")
 _idx = _st.index_lines()
-check(len(_idx) == 10 and "摸鱼" in _idx[0] + "".join(_idx), "索引是给人看的名字＋情绪＋什么时候用")
+check(len(_idx) == len(_cat) and "摸鱼" in "".join(_idx), "索引是给人看的名字＋情绪＋什么时候用")
 
 
 if failures:
