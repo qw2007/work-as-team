@@ -220,9 +220,11 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       # 外部 webhook：**唯一不经过 QQ / NapCat 的送达路径**。QQ 掉线时它是第二条腿。
-      # 形状 json（默认 {"text":…}）/ wecom（企业微信机器人）/ serverchan（Server酱）。
+      # 形状 json（默认 {"text":…}）/ wecom（企业微信）/ serverchan（Server酱）/ feishu（飞书群机器人）。
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_WEBHOOK_STYLE: ${ALERT_WEBHOOK_STYLE:-json}
+      # 只有飞书勾了「加签」才需要；关键词校验或无校验留空。
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
       # D7：成本预警线（规格 §3.11 的 20/10/5/1% 由网关管，这一条是本系统的提醒）。
       COST_WARN_USD: ${COST_WARN_USD:-5}
       # D10：§3.11 的四道线读的是日额度（§6：$60–80/月 ≈ 每天 $2）。它被写成

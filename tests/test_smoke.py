@@ -5087,6 +5087,55 @@ finally:
     os.environ.pop("ALERT_WEBHOOK_URL", None)
     os.environ.pop("ALERT_WEBHOOK_STYLE", None)
 
+# 飞书群机器人：形状与别的三种不一样，而且**HTTP 200 也可能没送到**（正文里 code≠0）。
+class _RespF(_Resp):
+    def __init__(self, body=b'{"code":0,"msg":"success"}'):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+
+_fe = {}
+
+
+def _fake_feishu(body=b'{"code":0,"msg":"success"}'):
+    def _open(req, timeout=None):
+        _fe["body"] = getattr(req, "data", b"")
+        return _RespF(body)
+
+    return _open
+
+
+_nt.urllib.request.urlopen = _fake_feishu()
+os.environ["ALERT_WEBHOOK_URL"] = "https://open.feishu.cn/open-apis/bot/v2/hook/UUID123"
+os.environ["ALERT_WEBHOOK_STYLE"] = "feishu"
+try:
+    st, note = _nt._post_webhook("[warn] 掉了")
+    _payload = json.loads(_fe["body"])
+    check(st == "sent" and note.endswith("HTTP 200"), "飞书形状发得出去")
+    check(_payload.get("msg_type") == "text" and _payload["content"]["text"].startswith("[warn]"),
+          "飞书要 msg_type=text + content.text 两层壳")
+    check("sign" not in _payload and "timestamp" not in _payload, "没填 secret 就不带签名（关键词/无校验模式）")
+
+    os.environ["ALERT_WEBHOOK_SECRET"] = "s3cret"
+    _nt.urllib.request.urlopen = _fake_feishu()
+    _nt._post_webhook("[warn] 掉了")
+    _payload = json.loads(_fe["body"])
+    check("sign" in _payload and "timestamp" in _payload and len(_payload["sign"]) == 44,
+          "填了 secret 就带 timestamp+sign（飞书「加签」校验）")
+    check(_payload["sign"] == _nt._feishu_sign("s3cret", int(_payload["timestamp"])),
+          "签名算法是 hmac-sha256(key=ts\\nsecret, 空消息) 再 base64")
+
+    _nt.urllib.request.urlopen = _fake_feishu(b'{"code":19021,"msg":"sign match fail"}')
+    st, note = _nt._post_webhook("[warn] 掉了")
+    check(st == "failed" and "code=19021" in note,
+          "飞书 HTTP 200 + code≠0 也算失败——只看状态码会把没送到记成 sent")
+finally:
+    _nt.urllib.request.urlopen = _orig_open
+    for _k in ("ALERT_WEBHOOK_URL", "ALERT_WEBHOOK_STYLE", "ALERT_WEBHOOK_SECRET"):
+        os.environ.pop(_k, None)
+
 print("== A2 Redis 落盘（重启不白送一天额度）==")
 _cy = _io3.open(_R / "docker-compose.yml", encoding="utf-8").read()
 check("--appendonly" in _cy and "everysec" in _cy, "Redis 开 AOF，每秒刷一次")
