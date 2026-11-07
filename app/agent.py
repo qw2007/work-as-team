@@ -407,11 +407,59 @@ def _dsh_cost(tokens_in: int, tokens_out: int, cached_in: int = 0) -> float:
     )
 
 
+def _collect_artifacts(
+    task_dir: str, dirs, *, limit_files: int = 40, limit_bytes: int = 200_000
+) -> list[Artifact]:
+    """把 DSH 直接写进盘的文件收成产物。
+
+    为什么需要这一步：`agent: llm` 只能把文件写进回复的 ```file 块里，所以
+    `_split_files` 就够了；DSH 有 write 工具，**文件已经在盘上**，正文里通常只剩
+    「我写了哪些文件」的说明。2026-11-07 的 #575 就是这么烧掉 $0.49 的——评审 Q8
+    看到正文里没有产物，判「文档正文为空」，然后循环重试。
+
+    只收这一阶段 rw 的目录（`dirs`），跳过缓存与版本库；每个文件截断到 `limit_bytes`，
+    总量按 `limit_files` 收口，超出不再追加（宁少不错）。
+    """
+    base = Path(task_dir)
+    wanted = [str(d).strip("/") for d in (dirs or []) if str(d).strip("/")]
+    if not wanted:
+        return []
+    picks: list[Artifact] = []
+    for name in wanted:
+        top = base / name
+        if not top.is_dir():
+            continue
+        for path in sorted(top.rglob("*")):
+            if len(picks) >= limit_files:
+                return picks
+            if not path.is_file():
+                continue
+            rel = path.relative_to(base).as_posix()
+            if any(part in {".git", "__pycache__", "node_modules", ".pytest_cache"} for part in path.parts):
+                continue
+            try:
+                raw = path.read_bytes()[:limit_bytes]
+                content = raw.decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            picks.append(
+                Artifact(
+                    kind="file",
+                    name=rel,
+                    format=path.suffix.lstrip(".") or "txt",
+                    path=rel,
+                    content=content,
+                )
+            )
+    return picks
+
+
 def run_stage_dsh(
     io: StageIO,
     prompt_rel: str,
     *,
     task_dir: str,
+    dirs: list[str] | None = None,
     timeout_s: int = 1200,
 ) -> tuple[StageResult, list[Call]]:
     """第三条路：把整个阶段交给 DSH 会话执行（`templates` 里写 `agent: dsh`）。
@@ -481,26 +529,21 @@ def run_stage_dsh(
     if not body.get("ok"):
         return StageResult(status="fail", cost_usd=cost, note=f"dsh 失败：{call.error}"), [call]
 
-    # 产物解析复用同一条路：DSH 也只被要求按 ```file: 交付（提示词里已写明）。
+    # 产物两条来路都收：正文里的 ```file 块（llm 路的老规矩）＋ 盘上真实文件
+    # （DSH 用 write 工具直接落盘的，正文里通常只有说明）。
     prose, artifacts = _split_files(text)
+    seen = {a.name for a in artifacts}
+    for extra in _collect_artifacts(task_dir, dirs):
+        if extra.name not in seen:
+            artifacts.append(extra)
     return (
         StageResult(
             status="pass",
             artifacts=artifacts,
             cost_usd=cost,
-            note=f"dsh 跑了 {tools_used} 次工具；正文 {len(prose)} 字符",
+            note=f"dsh 跑了 {tools_used} 次工具；正文 {len(prose)} 字符；盘上产物 {len(artifacts)} 份",
         ),
         [call],
-    )
-
-
-
-    """把一次网关响应的账记成 `Call`（token、成本、模型名）。"""
-    return Call(
-        tier=io.tier, provider="litellm", model=_model_name(headers, body, io.tier),
-        prompt_version=version, prompt_sha256=sha256,
-        cost_usd=_cost(body, headers), latency_ms=latency_ms,
-        status="ok", **_usage(body),
     )
 
 
