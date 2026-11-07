@@ -2075,10 +2075,10 @@ _brain_ev = {"kind": "private", "qq": "900000001", "group": "", "text": "你在�
 _orig_brain_ask = bot_chat.brain.ask
 _orig_agent_ask = bot_chat.agent.ask
 try:
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "在。", "ms": 4000, "usage": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "在。", "ms": 4000, "usage": {}}
     check(bot_chat.reply(_brain_ev) == "在。", "接了大脑就用它回，不再调 app 内那个单轮接口")
 
-    def _boom(chat, text, from_qq="", unlocked=False):
+    def _boom(chat, text, from_qq="", unlocked=False, stickers=None):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
@@ -2473,7 +2473,7 @@ try:
     bot_chat.rate_limited = lambda chat, kind="group": False
     bot_chat.brain.ready = lambda: True
 
-    def _gc_ask(chat, text, from_qq="", unlocked=False):
+    def _gc_ask(chat, text, from_qq="", unlocked=False, stickers=None):
         _gc_calls.append((chat, text, from_qq, unlocked))
         return {"reply": "在。", "ms": 1, "timing": {}}
 
@@ -2794,19 +2794,19 @@ try:
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 10
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "嗯？我在。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "嗯？我在。", "ms": 1, "timing": {}}
 
     _poke_reset()
     check(bot_chat.poke(_poke_test_ev) == "嗯？我在。", "被戳时用大脑自己想出来的那句")
 
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "嗯[[表情:微笑]]", "ms": 1, "timing": {}}
     check(bot_chat.poke(_poke_test_ev) == "嗯", "被戳的话里不许漏出媒体标记")
 
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "   ", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "   ", "ms": 1, "timing": {}}
     _poke_reset()
     check(bot_chat.poke(_poke_test_ev) == bot_onebot.poke_reply(), "大脑回了个空白就退回固定句")
 
-    def _boom(chat, text, from_qq="", unlocked=False):
+    def _boom(chat, text, from_qq="", unlocked=False, stickers=None):
         raise RuntimeError("Connection refused")
 
     bot_chat.brain.ask = _boom
@@ -2824,7 +2824,7 @@ try:
 
     # 连戳：第 1–5 下每下都想一句，第 6 下「不理你了」，之后静默（None）
     bot_chat.brain_msgs_left = lambda: 99
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "干嘛。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "干嘛。", "ms": 1, "timing": {}}
     _poke_reset()
     _streak = [bot_chat.poke(_poke_test_ev) for _ in range(5)]
     check(_streak == ["干嘛。"] * 5, "前五下每一下都想一句（不是只回一下）")
@@ -2834,7 +2834,7 @@ try:
 
     # 竞态（真机撞到过）：第 5 下还在「想」，第 6 下已经翻脸；第 5 下那句晚到的回复
     # 不能再发出去，否则看起来像「说完不理你之后又冒一句」。
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "晚到的一句", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "晚到的一句", "ms": 1, "timing": {}}
     _poke_reset()
     for _ in range(5):
         bot_chat.poke(_poke_test_ev)
@@ -2877,7 +2877,7 @@ bot_chat.reset_poke_streak = lambda c: (_reset_calls.append(c), _real_reset_stre
 _saved_chat_brain = (bot_chat.brain.ask, bot_chat.brain.ready,
                      bot_chat.budget_left, bot_chat.brain_msgs_left)
 try:
-    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False: {"reply": "嗯。", "ms": 1, "timing": {}}
+    bot_chat.brain.ask = lambda chat, text, from_qq="", unlocked=False, stickers=None: {"reply": "嗯。", "ms": 1, "timing": {}}
     bot_chat.brain.ready = lambda: True
     bot_chat.budget_left = lambda: 1.0
     bot_chat.brain_msgs_left = lambda: 100
