@@ -49,10 +49,11 @@ else:
 PY
 
 echo "--- 真的发出去 / 丢掉了 ---"
-LOGS=$(docker compose logs --since "${DAYS}d" app 2>/dev/null || true)
+# --since 只认 168h 这种写法，7d 会被 docker 拒（"failed to parse value as time or duration"）
+LOGS=$(docker logs --since "$((DAYS * 24))h" work-as-team-app-1 2>/dev/null || true)
 if [ -z "$LOGS" ]; then
-  echo "读不到 app 日志（不在 VPS 上，或者容器没起）"
-  exit 1
+  echo "窗口里没有 app 日志（容器刚重建过？这一项跳过，journal 的数字仍然算数）"
+  exit 0
 fi
 DROP=$(printf '%s\n' "$LOGS" | grep -c "丢了 .* 个消息标记" || true)
 BAD=$(printf '%s\n' "$LOGS" | grep -c "表情 .* 读不出来" || true)
