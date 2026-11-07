@@ -56,6 +56,8 @@ function runDsh({ message, cwd, timeoutS }) {
     let tools = 0;
     let tokensIn = 0;
     let tokensOut = 0;
+    let cachedIn = 0;
+    let finalText = "";
     let error = "";
     let buf = "";
     const timer = setTimeout(() => {
@@ -78,9 +80,17 @@ function runDsh({ message, cwd, timeoutS }) {
         } else if (kind === "tool_call") {
           tools += 1;
         } else if (kind === "status") {
+          // 真实形状：usage 挂在 phase=="step_end" 上，一次 LLM 调用一条，字段是
+          // {inputTokens, outputTokens, totalTokens, cacheReadTokens}。逐条累加。
           const usage = ev.usage || {};
-          tokensIn = Number(usage.input_tokens ?? usage.prompt_tokens ?? tokensIn) || tokensIn;
-          tokensOut = Number(usage.output_tokens ?? usage.completion_tokens ?? tokensOut) || tokensOut;
+          if (ev.phase === "step_end" || usage.inputTokens != null || usage.prompt_tokens != null) {
+            tokensIn += Number(usage.inputTokens ?? usage.input_tokens ?? usage.prompt_tokens ?? 0) || 0;
+            tokensOut += Number(usage.outputTokens ?? usage.output_tokens ?? usage.completion_tokens ?? 0) || 0;
+            cachedIn += Number(usage.cacheReadTokens ?? usage.cache_read_tokens ?? 0) || 0;
+          }
+        } else if (kind === "final") {
+          // final.text 是完整正文；text 事件是流式增量，两者同时存在时只用 final。
+          if (typeof ev.text === "string") finalText = ev.text;
         } else if (kind === "error" || kind === "failure") {
           error = String(ev.message || ev.error || "");
         }
@@ -92,7 +102,7 @@ function runDsh({ message, cwd, timeoutS }) {
     child.on("close", (code) => {
       clearTimeout(timer);
       relax(cwd);
-      const body = text.join("").trim();
+      const body = (finalText || text.join("")).trim();
       const ok = code === 0 && body.length > 0 && !error;
       resolve({
         ok,
@@ -100,6 +110,7 @@ function runDsh({ message, cwd, timeoutS }) {
         tools,
         tokens_in: tokensIn,
         tokens_out: tokensOut,
+        cached_in: cachedIn,
         error: ok ? "" : (error || (body ? "" : `dsh 退出码 ${code}`)),
         stderr: stderr.slice(-800),
       });

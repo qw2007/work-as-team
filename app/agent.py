@@ -389,6 +389,24 @@ def _record_call(io: StageIO, body: dict, headers, latency_ms: int,
     )
 
 
+# DSH 走它自己的 provider（`llm-pi-ai` → LiteLLM），app 拿不到 LiteLLM 的
+# `x-litellm-response-cost` 头，所以按 token 估一个价：deepseek-chat 的公开价，
+# 只在 runner 没回 cost 时兜底。单位是美元 / 百万 token。
+_DSH_PRICE_IN = 0.27
+_DSH_PRICE_OUT = 1.10
+_DSH_PRICE_CACHE = 0.07
+
+
+def _dsh_cost(tokens_in: int, tokens_out: int, cached_in: int = 0) -> float:
+    fresh = max(0, int(tokens_in) - int(cached_in))
+    return round(
+        fresh * _DSH_PRICE_IN / 1e6
+        + int(cached_in) * _DSH_PRICE_CACHE / 1e6
+        + int(tokens_out) * _DSH_PRICE_OUT / 1e6,
+        6,
+    )
+
+
 def run_stage_dsh(
     io: StageIO,
     prompt_rel: str,
@@ -448,11 +466,14 @@ def run_stage_dsh(
     latency_ms = int((time.monotonic() - started) * 1000)
     text = str(body.get("text") or "")
     tools_used = int(body.get("tools") or 0)
-    cost = float(body.get("cost_usd") or 0.0)
+    tokens_in = int(body.get("tokens_in") or 0)
+    tokens_out = int(body.get("tokens_out") or 0)
+    cached_in = int(body.get("cached_in") or 0)
+    cost = float(body.get("cost_usd") or 0.0) or _dsh_cost(tokens_in, tokens_out, cached_in)
     call = Call(
         tier=io.tier, provider="dsh", model=str(body.get("model") or "dsh"),
         prompt_version=version, prompt_sha256=sha256,
-        tokens_in=int(body.get("tokens_in") or 0), tokens_out=int(body.get("tokens_out") or 0),
+        tokens_in=tokens_in, tokens_out=tokens_out,
         reasoning_tokens=0, cost_usd=cost, latency_ms=latency_ms,
         status="ok" if body.get("ok") else "error",
         error=None if body.get("ok") else str(body.get("error") or "dsh 返回失败")[:400],
