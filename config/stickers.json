@@ -130,6 +130,51 @@
       ],
       "use": "确实是你没做好、或者回晚了",
       "file": "stickers/daoqian.png"
+    },
+    {
+      "id": "xiang",
+      "name": "想",
+      "emotion": "思考",
+      "tags": [
+        "想",
+        "想想",
+        "琢磨",
+        "等一下",
+        "我得想想"
+      ],
+      "use": "他在问你怎么看、而你确实要先想一想的时候",
+      "file": "stickers/xiang.png",
+      "template": "think"
+    },
+    {
+      "id": "jupai",
+      "name": "举牌",
+      "emotion": "回应",
+      "tags": [
+        "举牌",
+        "我在",
+        "收到",
+        "报到",
+        "在的"
+      ],
+      "use": "他叫你、或者问你在不在，你想表示「人在」的时候",
+      "file": "stickers/jupai.png",
+      "template": "sign"
+    },
+    {
+      "id": "moyu-fish",
+      "name": "摸鱼中",
+      "emotion": "搞怪",
+      "tags": [
+        "摸鱼",
+        "偷懒",
+        "划水",
+        "下班",
+        "歇会儿"
+      ],
+      "use": "他也在摸鱼、或者你想拉他一起去偷懒的时候",
+      "file": "stickers/moyu-fish.png",
+      "template": "fish"
     }
   ]
 }
