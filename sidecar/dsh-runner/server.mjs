@@ -26,7 +26,8 @@ function send(res, code, payload) {
 
 function runDsh({ message, cwd, timeoutS }) {
   return new Promise((resolve) => {
-    const argv = [DSH_BIN, "--profile", PROFILE, ...patchArgs, "--json", "--cwd", cwd, message];
+    // cwd 走 spawn 的 cwd 选项：headless 应用不认 --cwd。
+    const argv = [DSH_BIN, "--profile", PROFILE, ...patchArgs, "--json", message];
     let child;
     try {
       child = spawn(argv[0], argv.slice(1), {
