@@ -4244,6 +4244,8 @@ if _p6_brain.is_dir():
           "改账本要走「临时文件 + rename」：写一半断掉也不能留下半个账本")
     check("used >= cap" in _pj_src and "FOLLOWUP_CAP" in _pj_src,
           "上限要按 kind 分开卡（承诺 3 条 / 追问 5 条），且都在写入处生效")
+    check("const similar = (a, b)" in _pj_src and ">= 0.6" in _pj_src and "_norm" not in _pj_src,
+          "「同一件事」要比措辞而不是比字符串：换个说法也算同一条（真机问过两遍）")
     for _route in ("'/promises'", "'/promise-add'", "'/promise-done'"):
         check(_route in _p6_srv, f"server.mjs 要接 {_route}")
     check("from './promises.mjs'" in _p6_srv, "server.mjs 的账本要用 promises.mjs，不许就地写 JSON")

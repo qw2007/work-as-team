@@ -75,6 +75,29 @@ export const pending = (rows, now = Date.now()) => rows.filter((r) => !r.done &&
 export const due = (rows, now = Date.now()) =>
   pending(rows, now).filter((r) => !(ms(r.due_at) > now));
 
+// 「同一件事只记一条」不能靠字符串相等：她换个说法就是另一条，然后同一件事问两遍
+// （2026-11-07 真机：19:38 和 19:39 连着发了两句几乎一样的追问，因为原话被改写了两次）。
+// 归一到「去掉标点与空白」再比 bigram 重合率；短句（<6 字）不做模糊匹配，免得「谢谢」吞掉「谢了」。
+const norm = (s) => String(s || '').replace(/[\s\p{P}\p{S}]/gu, '');
+const grams = (s) => {
+  const out = new Set();
+  for (let i = 0; i < s.length - 1; i += 1) out.add(s.slice(i, i + 2));
+  return out;
+};
+const similar = (a, b) => {
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (Math.min(x.length, y.length) < 6) return false;
+  const A = grams(x);
+  const B = grams(y);
+  if (!A.size || !B.size) return false;
+  let hit = 0;
+  for (const g of A) if (B.has(g)) hit += 1;
+  return hit / Math.max(A.size, B.size) >= 0.6;
+};
+
 export function add(root, { chat, kind = 'promise', matter, dueAt = '', ttlH, now = Date.now() } = {}) {
   const text = String(matter || '').trim().replace(/\s+/g, ' ');
   if (!text) throw new Error('matter 不能为空');
@@ -86,7 +109,7 @@ export function add(root, { chat, kind = 'promise', matter, dueAt = '', ttlH, no
   if (!Number.isFinite(dueMs)) throw new Error(`due_at 解析不了：${dueAt}`);
 
   const { rows, file } = load(root);
-  const dup = pending(rows, now).find((r) => r.chat === who && r.matter === text);
+  const dup = pending(rows, now).find((r) => r.chat === who && similar(r.matter, text));
   if (dup) return { row: dup, dup: true, file }; // 同一件事只记一条
   const todayRows = rows.filter((r) => r.chat === who && (ms(r.created_at) || 0) >= cstDayStart(now));
   const cap = kind === 'followup' ? FOLLOWUP_CAP : DAILY_CAP;
@@ -142,12 +165,23 @@ if (isMain) {
   assert.equal(due(load(root).rows, now).length, 0, '两小时后才到期');
   assert.equal(due(load(root).rows, now + 3 * HOUR).length, 1);
   assert.equal(add(root, { chat: 'u1', matter: '那个报错最后修好了吗', now }).dup, true, '同一件事只记一条');
+  // 换个说法也是同一件事：真机那次两句追问就是这么连发两遍的。
+  assert.equal(
+    add(root, { chat: 'u1', matter: '那个报错最后修好了没有？', now }).dup,
+    true,
+    '改了标点与措辞仍算同一件事',
+  );
   assert.equal(add(root, { chat: 'u1', matter: '另一件事', now }).dup, false);
   add(root, { chat: 'u1', matter: '第三件事', now });
   assert.throws(() => add(root, { chat: 'u1', matter: '第四件事', now }), /上限 3/, '一天最多 3 条');
   assert.throws(() => add(root, { chat: 'u1', kind: 'nonsense', matter: 'x' }), /kind/);
   assert.equal(markDone(root, row.id).ok, true);
   assert.equal(pending(load(root).rows, now).length, 2, 'done 的不再算待办');
+  assert.equal(
+    add(root, { chat: 'u2', matter: '周末去不去仙林湖，回来问他感觉怎么样', now }).dup,
+    false,
+    '不同的人不互相吞',
+  );
   const ask = add(root, { chat: 'u3', kind: 'followup', matter: '问一下他那个方案定没定', now });
   assert.equal(ask.row.kind, 'followup');
   markDone(root, ask.row.id);
