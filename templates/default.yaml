@@ -74,6 +74,8 @@ stages:
     # 阶段内七件工具：读三件 + 写两件 + 跑 / 自查。写盘仍然要过 rw 矩阵，
     # 工具只负责「任务目录内」；能跑什么写在 commands，能自查哪几条写在 checks。
     tools: [read_file, list_files, grep, write_file, patch, run, check, finish]
+    # P2 验收：dev 阶段交给 DSH 执行器跑（agent: dsh）；去掉这一行即回到自研工具循环。
+    agent: dsh
     commands: [pytest, ruff]
     checks: [Q2, Q3]
   - id: eng
