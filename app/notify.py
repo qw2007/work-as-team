@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import bot_onebot, db
+from . import bot_onebot, db, whitelist
 
 TELEGRAM_TIMEOUT_S = 10.0
 # webhook 也走 10 秒：告警要的是「尽快到人手里」，卡住比发不出去更糟。
@@ -57,7 +57,7 @@ def _qq_target() -> str:
     告警不该反过来打破那条纪律（一次告警在群里 @ 你，和广告没区别）。
     `ponytail:` 不按人轮换也不看在线状态，多号需求出现时再说。
     """
-    qqs = [x.strip() for x in os.environ.get("BOT_ALLOWED_QQ", "").split(",") if x.strip()]
+    qqs = whitelist.qqs()
     return qqs[0] if qqs else ""
 
 

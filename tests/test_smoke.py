@@ -5359,6 +5359,129 @@ _idx = _st.index_lines()
 check(len(_idx) == len(_cat) and "摸鱼" in "".join(_idx), "索引是给人看的名字＋情绪＋什么时候用")
 
 
+# --- 白名单可编辑：库优先、env 兜底，改它要私聊 + 一级口令 --------------------
+# 这一节全部用打桩：真库不该因为跑一次冒烟就多两行白名单。
+from app import settings as settingsmod  # noqa: E402
+from app import whitelist as wl  # noqa: E402 —— 白名单的唯一读写口
+
+check(wl._split(" 1, 2 2 ,,3 ") == ["1", "2", "3"], "白名单拆分去重（逗号或空白都认）")
+for _bad_value in ("12", "1a23", "1234567890123", ""):
+    try:
+        wl._norm(_bad_value)
+        _rejected = False
+    except ValueError:
+        _rejected = True
+    check(_rejected, f"{_bad_value!r} 不是一个号（要 5–12 位数字）")
+
+_wl_store: dict[str, str] = {}
+_wl_writes: list[tuple[str, str, str]] = []
+_wl_events: list[dict] = []
+_wl_orig = (settingsmod.get, db.get_setting, db.set_setting, db.add_event)
+
+
+def _wl_get(key, default=None):
+    """库这一层：有行返回行，没行返回空（真实实现此时退 env，冒烟里 env 也当空）。"""
+    return _wl_store.get(key, "")
+
+
+def _wl_get_setting(key, *, timeout=3.0):
+    value = _wl_store.get(key, "")
+    return {"key": key, "value": value, "updated_by": "bot:111"} if value else None
+
+
+def _wl_set_setting(key, value, *, actor, timeout=3.0):
+    _wl_store[key] = value
+    _wl_writes.append((key, value, actor))
+    return {"key": key, "value": value, "updated_by": actor}
+
+
+def _wl_add_event(kind, **kw):
+    _wl_events.append({"kind": kind, **kw})
+    return 1
+
+
+settingsmod.get = _wl_get
+db.get_setting = _wl_get_setting
+db.set_setting = _wl_set_setting
+db.add_event = _wl_add_event
+
+try:
+    check(wl.qqs() == [] and wl.qq_text() == "", "两张名单都空时就是空（不是「全放行」）")
+
+    _wl_store[wl.KEY_QQ] = "111,222"
+    check(wl.qqs() == ["111", "222"] and wl.qq_text() == "111,222",
+          "库里有行就用库（不用重建容器）")
+
+    _wl_store[wl.KEY_QQ] = "111"
+    _wl_writes.clear()
+    _wl_events.clear()
+    _msg = wl.add("qq", "222", actor="bot:111")
+    check("加好了" in _msg and _wl_store[wl.KEY_QQ] == "111,222", "加号写进库，回复里说清楚")
+    check(_wl_writes == [(wl.KEY_QQ, "111,222", "bot:111")], "写库带上是谁改的")
+    check(bool(_wl_events) and _wl_events[-1]["kind"] == "whitelist.change"
+          and _wl_events[-1]["list"] == "qq" and _wl_events[-1]["action"] == "added"
+          and _wl_events[-1]["before"] == "111" and _wl_events[-1]["after"] == "111,222",
+          "每次改动都落 events：谁、从什么改成什么")
+
+    _wl_writes.clear()
+    _msg = wl.add("qq", "222", actor="bot:111")
+    check("已经在名单里" in _msg and _wl_writes == [], "已经在了就不写库（不刷 updated_by）")
+
+    _msg = wl.remove("qq", "111", actor="bot:111", caller="111")
+    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "111",
+          "不能删自己——删完这条命令就再也进不来")
+
+    _msg = wl.remove("qq", "111", actor="bot:222", caller="222")
+    check("不能清空" in _msg and _wl_store[wl.KEY_QQ] == "111", "私聊名单不能删空")
+
+    _wl_store[wl.KEY_QQ] = "111,222"
+    _wl_writes.clear()
+    _wl_events.clear()
+    _msg = wl.remove("qq", "222", actor="bot:111", caller="111")
+    check("删掉了" in _msg and _wl_store[wl.KEY_QQ] == "111", "正常删号")
+    check(bool(_wl_events) and _wl_events[-1]["action"] == "removed"
+          and _wl_events[-1]["before"] == "111,222" and _wl_events[-1]["after"] == "111",
+          "删也留痕")
+
+    _wl_store[wl.KEY_GROUPS] = "100000000"
+    _msg = wl.add("群", "100000001", actor="bot:111")
+    check(_wl_store[wl.KEY_GROUPS] == "100000000,100000001" and "100000001" in _msg,
+          "群名单一样可加（短名「群」也认）")
+    try:
+        wl.add("朋友圈", "100000001", actor="bot:111")
+        _kind_ok = False
+    except ValueError:
+        _kind_ok = True
+    check(_kind_ok, "说错名单名就拒（不接受猜）")
+
+    _desc = wl.describe()
+    check("私聊" in _desc and "群" in _desc and "库（" in _desc, "看名单时连来源一起说")
+finally:
+    settingsmod.get, db.get_setting, db.set_setting, db.add_event = _wl_orig
+
+_cmd, _cmd_args = bot_onebot.parse_command("/白名单 加 qq 100000000")
+check(_cmd == "whitelist" and _cmd_args == ["加", "qq", "100000000"],
+      "「白名单」这个中文别名解析得出来")
+check(_cmd in bot_onebot.WRITE_COMMANDS and _cmd in mainmod._GROUP_ADMIN_CMDS,
+      "白名单是写命令，而且要一级口令（二级不够）")
+check("白名单只能私聊改" in bot_onebot.answer(
+    {"kind": "group", "group": "100000000", "qq": "100000000", "text": "/白名单"},
+    None, actor="bot:100000000"),
+    "群里发白名单：拒，且不碰 api")
+check("白名单" in bot_onebot.HELP, "帮助里要能看到这条命令")
+
+# 反向漂移：白名单只许 `app/whitelist.py` 读环境变量。别处再读一次，就会出现
+# 「库里改了、某条路径还在看 env」的一半生效。
+_env_readers = []
+for _p in sorted((_R / "app").glob("*.py")):
+    if _p.name == "whitelist.py":
+        continue
+    _src = _p.read_text(encoding="utf-8")
+    if re.search(r'os\.environ(?:\.get)?[\(\[]\s*["\']BOT_ALLOWED_(?:QQ|GROUPS)', _src):
+        _env_readers.append(_p.name)
+check(_env_readers == [], f"白名单只有 whitelist.py 读 env（又有人在读：{_env_readers}）")
+
+
 if failures:
     for f in failures:
         print(f"  - {f}")

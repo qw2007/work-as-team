@@ -25,7 +25,7 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import bot_chat, bot_onebot, bot_segments, brain, db
+from . import bot_chat, bot_onebot, bot_segments, brain, db, whitelist
 
 log = logging.getLogger("wat.proactive")
 
@@ -159,8 +159,9 @@ def blocked(now: datetime | None = None) -> str:
 
 
 def owner() -> str:
-    raw = os.environ.get("BOT_ALLOWED_QQ", "")
-    return (raw.split(",")[0] or "").strip() if raw else ""
+    """主动开口找的第一个人：白名单里**第一个**号（库优先、env 兜底）。"""
+    qqs = whitelist.qqs()
+    return qqs[0] if qqs else ""
 
 
 def _fallback(kind: str, task: dict) -> str:
