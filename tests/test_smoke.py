@@ -1105,6 +1105,11 @@ check(notify.channels() == list(notify.CHANNELS), "channels() 是「认识的」
 check(notify.channels() is not notify.channels(), "channels() 返回副本，调用方改不坏模块状态")
 saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                                         "BOT_ALLOWED_QQ", "NAPCAT_API_URL")}
+# QQ 白名单可能在库里（B5 之后落库），只清环境变量不足以复现「什么都没配」。
+# 这里把白名单临时置空，跑完还原——测的是 notify 的判断，不是库里的数据。
+import app.whitelist as _wl
+_saved_qqs = _wl.qqs
+_wl.qqs = lambda: []
 try:
     for key in saved:
         os.environ.pop(key, None)
@@ -1115,6 +1120,7 @@ try:
     check(empty["qq"]["ok"] is False and "BOT_ALLOWED_QQ" in empty["qq"]["detail"],
           "没配白名单时 qq 渠道必须说清缺哪一项")
 
+    _wl.qqs = _saved_qqs       # 后面几条要真白名单，恢复
     os.environ["TELEGRAM_BOT_TOKEN"] = "123456:AAH-secret-token"
     os.environ["TELEGRAM_CHAT_ID"] = "9988776655"
     full = notify.state()
@@ -3649,8 +3655,10 @@ for _bad_agent in ("bot", "", 3):
         raise AssertionError(f"agent={_bad_agent!r} 必须被拒")
     except TemplateError:
         pass
-check(all(s.get("agent") is None for s in load_template("default")["stages"]),
-      "默认模板不写 agent 就还是单轮：老任务行为不变")
+_agents = {s["id"]: s.get("agent") for s in load_template("default")["stages"]}
+check(_agents.get("goal") is None and _agents.get("design") is None,
+      "默认模板里 goal/design 不写 agent：单轮，老任务行为不变")
+check(_agents.get("dev") == "dsh", "默认模板的 dev 明确写 agent: dsh（P2 试点，不是默认全开）")
 
 # 执行层：用一台假 runner 验「DSH 回的正文按 file 块拆成产物」，不发真调用。
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
@@ -5386,7 +5394,7 @@ def _wl_get(key, default=None):
 
 def _wl_get_setting(key, *, timeout=3.0):
     value = _wl_store.get(key, "")
-    return {"key": key, "value": value, "updated_by": "bot:111"} if value else None
+    return {"key": key, "value": value, "updated_by": "bot:1000000001"} if value else None
 
 
 def _wl_set_setting(key, value, *, actor, timeout=3.0):
@@ -5408,47 +5416,47 @@ db.add_event = _wl_add_event
 try:
     check(wl.qqs() == [] and wl.qq_text() == "", "两张名单都空时就是空（不是「全放行」）")
 
-    _wl_store[wl.KEY_QQ] = "111,222"
-    check(wl.qqs() == ["111", "222"] and wl.qq_text() == "111,222",
+    _wl_store[wl.KEY_QQ] = "1000000001,1000000002"
+    check(wl.qqs() == ["1000000001", "1000000002"] and wl.qq_text() == "1000000001,1000000002",
           "库里有行就用库（不用重建容器）")
 
-    _wl_store[wl.KEY_QQ] = "111"
+    _wl_store[wl.KEY_QQ] = "1000000001"
     _wl_writes.clear()
     _wl_events.clear()
-    _msg = wl.add("qq", "222", actor="bot:111")
-    check("加好了" in _msg and _wl_store[wl.KEY_QQ] == "111,222", "加号写进库，回复里说清楚")
-    check(_wl_writes == [(wl.KEY_QQ, "111,222", "bot:111")], "写库带上是谁改的")
+    _msg = wl.add("qq", "1000000002", actor="bot:1000000001")
+    check("加好了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001,1000000002", "加号写进库，回复里说清楚")
+    check(_wl_writes == [(wl.KEY_QQ, "1000000001,1000000002", "bot:1000000001")], "写库带上是谁改的")
     check(bool(_wl_events) and _wl_events[-1]["kind"] == "whitelist.change"
           and _wl_events[-1]["list"] == "qq" and _wl_events[-1]["action"] == "added"
-          and _wl_events[-1]["before"] == "111" and _wl_events[-1]["after"] == "111,222",
+          and _wl_events[-1]["before"] == "1000000001" and _wl_events[-1]["after"] == "1000000001,1000000002",
           "每次改动都落 events：谁、从什么改成什么")
 
     _wl_writes.clear()
-    _msg = wl.add("qq", "222", actor="bot:111")
+    _msg = wl.add("qq", "1000000002", actor="bot:1000000001")
     check("已经在名单里" in _msg and _wl_writes == [], "已经在了就不写库（不刷 updated_by）")
 
-    _msg = wl.remove("qq", "111", actor="bot:111", caller="111")
-    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "111",
+    _msg = wl.remove("qq", "1000000001", actor="bot:1000000001", caller="1000000001")
+    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "1000000001",
           "不能删自己——删完这条命令就再也进不来")
 
-    _msg = wl.remove("qq", "111", actor="bot:222", caller="222")
-    check("不能清空" in _msg and _wl_store[wl.KEY_QQ] == "111", "私聊名单不能删空")
+    _msg = wl.remove("qq", "1000000001", actor="bot:1000000002", caller="1000000002")
+    check("不能清空" in _msg and _wl_store[wl.KEY_QQ] == "1000000001", "私聊名单不能删空")
 
-    _wl_store[wl.KEY_QQ] = "111,222"
+    _wl_store[wl.KEY_QQ] = "1000000001,1000000002"
     _wl_writes.clear()
     _wl_events.clear()
-    _msg = wl.remove("qq", "222", actor="bot:111", caller="111")
-    check("删掉了" in _msg and _wl_store[wl.KEY_QQ] == "111", "正常删号")
+    _msg = wl.remove("qq", "1000000002", actor="bot:1000000001", caller="1000000001")
+    check("删掉了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001", "正常删号")
     check(bool(_wl_events) and _wl_events[-1]["action"] == "removed"
-          and _wl_events[-1]["before"] == "111,222" and _wl_events[-1]["after"] == "111",
+          and _wl_events[-1]["before"] == "1000000001,1000000002" and _wl_events[-1]["after"] == "1000000001",
           "删也留痕")
 
     _wl_store[wl.KEY_GROUPS] = "100000000"
-    _msg = wl.add("群", "100000001", actor="bot:111")
+    _msg = wl.add("群", "100000001", actor="bot:1000000001")
     check(_wl_store[wl.KEY_GROUPS] == "100000000,100000001" and "100000001" in _msg,
           "群名单一样可加（短名「群」也认）")
     try:
-        wl.add("朋友圈", "100000001", actor="bot:111")
+        wl.add("朋友圈", "100000001", actor="bot:1000000001")
         _kind_ok = False
     except ValueError:
         _kind_ok = True
@@ -5487,3 +5495,4 @@ if failures:
         print(f"  - {f}")
     sys.exit(1)
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
+
