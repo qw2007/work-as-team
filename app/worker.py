@@ -365,7 +365,7 @@ class Worker:
         # §3 的阶段预算：一个阶段烧穿它就该停，而不是等到 max_iter 或任务总预算。
         # 默认值来自 2026-11 的实测（dev 一次 dsh 尝试 $0.01–0.05），模板可用
         # `loop: {max_cost_usd: …}` 覆盖。
-        stage_cap = float(loop_cfg.get("max_cost_usd") or 0.20)
+        stage_cap = float(loop_cfg.get("max_cost_usd") or 0.30)
         stage_cost = 0.0
         # 同一个门禁、同一句原话连续出现几次就停：换汤不换药的重试是纯烧钱。
         last_gate_sig = ""
@@ -474,7 +474,18 @@ class Worker:
             stage_cost += result.cost_usd
             # 子代理的花费不在这条 StageResult 里（它是工具层发起的调用），
             # 但钱要从同一个预算池里扣；漏掉它就是「预算看起来没超、账单超了」。
-            total_cost += sum(tool_ctx.pop("cost_sink", []) or [])
+            sub_cost = sum(tool_ctx.pop("cost_sink", []) or [])
+            total_cost += sub_cost
+            stage_cost += sub_cost
+            # 止损就查在**这一次调用回来之后**：一次 dsh 会话可能自己就花掉 $1.24
+            # （2026-11-08 #577 的实测），等到下一次重试边界才查，等于多花一倍。
+            if stage_cost >= stage_cap:
+                return self._failed(
+                    task_id, stage, run_id, box, "need_human",
+                    f"阶段预算 ${stage_cap:.2f} 已用完（本阶段已花 ${stage_cost:.4f}，"
+                    f"这一次 ${result.cost_usd:.4f}），停止循环",
+                    total_cost,
+                )
             self._materialise(task_id, stage, result, run_id)
             for hit in tool_hits:
                 self._record_tool(task_id, stage, run_id, hit)

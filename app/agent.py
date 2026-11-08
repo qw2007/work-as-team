@@ -517,7 +517,11 @@ def run_stage_dsh(
     tokens_in = int(body.get("tokens_in") or 0)
     tokens_out = int(body.get("tokens_out") or 0)
     cached_in = int(body.get("cached_in") or 0)
-    cost = float(body.get("cost_usd") or 0.0) or _dsh_cost(tokens_in, tokens_out, cached_in)
+    # 成本只有一个来源：按 token 估。runner 不回 cost（DSH 自己握着 provider 的账），
+    # LiteLLM 的 cost 头也到不了这里。**不要**再读 body 的 cost_usd：2026-11-08 的
+    # #577 里 span 304 记成 $1.24，按同一条公式只有 $0.09，差 13.7 倍且比例不固定，
+    # 说明那个值来路不明。宁可用可复算的估算，并在 note 里写清用了哪几个数。
+    cost = _dsh_cost(tokens_in, tokens_out, cached_in)
     call = Call(
         tier=io.tier, provider="dsh", model=str(body.get("model") or "dsh"),
         prompt_version=version, prompt_sha256=sha256,
@@ -541,7 +545,8 @@ def run_stage_dsh(
             status="pass",
             artifacts=artifacts,
             cost_usd=cost,
-            note=f"dsh 跑了 {tools_used} 次工具；正文 {len(prose)} 字符；盘上产物 {len(artifacts)} 份",
+            note=f"dsh 跑了 {tools_used} 次工具；tokens {tokens_in}/{tokens_out}"
+                 f"（cache {cached_in}）；正文 {len(prose)} 字符；盘上产物 {len(artifacts)} 份",
         ),
         [call],
     )
