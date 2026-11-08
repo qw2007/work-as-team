@@ -1104,7 +1104,11 @@ check(set(notify.CHANNELS) >= {"web", "telegram", "qq"} and "webhook" in notify.
 check(notify.channels() == list(notify.CHANNELS), "channels() 是「认识的」，不是「能用的」")
 check(notify.channels() is not notify.channels(), "channels() 返回副本，调用方改不坏模块状态")
 saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-                                        "BOT_ALLOWED_QQ", "NAPCAT_API_URL")}
+                                        "BOT_ALLOWED_QQ", "NAPCAT_API_URL",
+                                        # A1 之后：这条也进 enabled。不清掉它，「什么都没配」
+                                        # 这个场景就是假的（真机上 feishu 一直配着）。
+                                        "ALERT_WEBHOOK_URL", "ALERT_WEBHOOK_STYLE",
+                                        "ALERT_WEBHOOK_SECRET")}
 # QQ 白名单可能在库里（B5 之后落库），只清环境变量不足以复现「什么都没配」。
 # 这里把白名单临时置空，跑完还原——测的是 notify 的判断，不是库里的数据。
 import app.whitelist as _wl
@@ -4995,7 +4999,10 @@ finally:
     _bc_gs._client, _bc_gs._unlock = _gr_orig
 
 _src_main_gs = (_root_b2 / "app" / "main.py").read_text(encoding="utf-8")
-check('_GROUP_ADMIN_CMDS = frozenset({"groupimage", "groupvoice", "grant"})' in _src_main_gs,
+# 别写死整行：这张集合会继续长（白名单就加进去了），钉住「这三条必须在里面」即可。
+_admin_line = next(line for line in _src_main_gs.splitlines()
+                   if line.startswith("_GROUP_ADMIN_CMDS"))
+check(all(name in _admin_line for name in ("groupimage", "groupvoice", "grant")),
       "改群设置要一级口令（二级不够）")
 _gs_i_group = _src_main_gs.index("_spawn(_chat_reply(ev))")
 check(_src_main_gs.index('_grant_code(ev.get("text")') < _gs_i_group,
@@ -5436,9 +5443,10 @@ try:
     check("已经在名单里" in _msg and _wl_writes == [], "已经在了就不写库（不刷 updated_by）")
 
     _msg = wl.remove("qq", "1000000001", actor="bot:1000000001", caller="1000000001")
-    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "1000000001",
-          "不能删自己——删完这条命令就再也进不来")
+    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "1000000001,1000000002",
+          "不能删自己——删完这条命令就再也进不来，而且库里一个字都不许动")
 
+    _wl_store[wl.KEY_QQ] = "1000000001"
     _msg = wl.remove("qq", "1000000001", actor="bot:1000000002", caller="1000000002")
     check("不能清空" in _msg and _wl_store[wl.KEY_QQ] == "1000000001", "私聊名单不能删空")
 
