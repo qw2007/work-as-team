@@ -44,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, settings, submit as submitmod, tasks_entry, templates
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -350,8 +350,9 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     ev = bot_onebot.parse_event(event)
     if ev is None:
         return {"ok": True, "handled": False}
-    if not bot_onebot.allowed(ev, os.environ.get("BOT_ALLOWED_QQ", ""),
-                              os.environ.get("BOT_ALLOWED_GROUPS", "")):
+    # 白名单：库优先、env 兜底（`app/whitelist.py` 是唯一读口）。以前这里直接读
+    # `os.environ`，于是「谁能跟她说话」这件事改一次要重建容器。
+    if not bot_onebot.allowed(ev, whitelist.qq_text(), whitelist.group_text()):
         return {"ok": True, "handled": False}
     # 群分权（M3.10）：白名单只回答「要不要理这个群」，这里回答「能不能动手」。
     # 判据读环境变量（`BOT_OPERATOR_GROUPS`），结果挂在事件上——answer() 是纯函数，
@@ -522,7 +523,9 @@ _GRANT_RE = re.compile(r"授权\s*([A-Za-z0-9]{4,10})\b")
 
 # 这三条命令改的是「她能在哪个群、以什么形式说话」，所以要一级口令，
 # 和「改二级口令」同级——不是二级的「能发命令就行」。
-_GROUP_ADMIN_CMDS = frozenset({"groupimage", "groupvoice", "grant"})
+# `whitelist` 从白名单可编辑起在这里：它改的是「谁可以跟她说话」这道最外层的闸，
+# 拿二级口令能改它，就等于留了一条自我扩权的路。
+_GROUP_ADMIN_CMDS = frozenset({"groupimage", "groupvoice", "grant", "whitelist"})
 
 
 def _grant_code(text: str) -> str:

@@ -42,6 +42,7 @@ HELP = (
     "/群语音 [开|关] [群号] 同上，语音另算每天 N 条\n"
     "/群设置 [群号] 看这个群现在怎么配的\n"
     "/授权群 <群号> 私聊要一个短码，拿去群里发「授权 <码>」\n"
+    "/白名单 看谁能跟她说话（/白名单 加 qq <号>｜加 群 <群号>｜删 ...）\n"
     "\n"
     "不带 / 直接说话就是聊天。"
 )
@@ -57,8 +58,9 @@ MEDIA_HINT = (
 # `new` 从 B1 起在这里：建任务会花钱、会占队列，它比「批准」更需要人先解锁。
 # `groupimage` / `groupvoice` / `grant` 从群设置这一期起在这里：改的是「她能在哪个群
 # 说话、说成什么样」，被人乱改等于替别人换嗓子。
+# `whitelist` 从白名单可编辑起在这里：它改的是「谁可以跟她说话」这道最外层的闸。
 WRITE_COMMANDS = frozenset({"approve", "reject", "kill", "resume", "mute", "unmute", "new",
-                            "groupimage", "groupvoice", "grant"})
+                            "groupimage", "groupvoice", "grant", "whitelist"})
 
 # 「任务 411 怎么样了」这类话是在问，不是在下命令（B3）。带这些词又带后续内容时
 # 走聊天线；光发「任务」「队列」仍然是命令——两种用法都保留了。
@@ -98,6 +100,7 @@ ALIASES = {
     "群语音": "groupvoice", "groupvoice": "groupvoice", "群声音": "groupvoice",
     "群设置": "groupset", "groupset": "groupset",
     "授权群": "grant", "grant": "grant", "群授权": "grant",
+    "白名单": "whitelist", "whitelist": "whitelist",
     "help": "help", "帮助": "help",
 }
 
@@ -602,6 +605,30 @@ def answer(ev: dict, api, *, actor: str) -> str:
             f"去群里发「授权 {code}」，之后 {window:g} 分钟内可以改这个群的设置：\n"
             f"群图 开 / 群语音 开 / 群设置"
         )
+
+    if cmd == "whitelist":
+        from . import whitelist  # 局部导入：模块级会成环
+
+        if ev.get("kind") != "private":
+            # 群里贴白名单等于把门的位置告诉所有人；改它必须私聊、且要一级口令
+            # （一级那层在 `main.py` 的 `_GROUP_ADMIN_CMDS` 里判，这里只管「私聊」）。
+            return "白名单只能私聊改。群里发一次，等于把谁能进来这件事念给所有人听。"
+        if not args:
+            return whitelist.describe()
+        op = args[0].strip().lower()
+        if op not in ("加", "添加", "add", "删", "删除", "去掉", "remove", "rm"):
+            return ("看不懂这个动作。用法：白名单（看）｜白名单 加 qq <号>｜"
+                    "白名单 加 群 <群号>｜白名单 删 qq <号>｜白名单 删 群 <群号>")
+        kind = args[1] if len(args) > 1 else "qq"
+        if len(args) < 3:
+            return f"要带号码：白名单 {args[0]} {kind} <号>"
+        try:
+            if op in ("加", "添加", "add"):
+                return whitelist.add(kind, args[2], actor=actor)
+            return whitelist.remove(kind, args[2], actor=actor,
+                                    caller=str(ev.get("qq") or ""))
+        except ValueError as exc:
+            return str(exc)
 
     if cmd == "status":
         health = api.get("/health")
