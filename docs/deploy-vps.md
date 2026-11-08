@@ -988,3 +988,92 @@ docker compose exec -T app python -c "from app import tools;print(len(tools.name
 
 **长期修法**：给 `/etc/docker/daemon.json` 配一个可达的 registry 镜像（阿里云加速器地址），
 `systemctl restart docker`；或让构建只依赖本机已有的基础镜像（先 `docker images python` 确认）。
+
+## 20. 阶段 agent 化（`agent: dsh`）上线三件必需件（2026-11-07/08 实测）
+
+`templates/*.yaml` 里写 `agent: dsh` 之后，`worker` 会把这一阶段交给 `dsh-runner`
+（HTTP `POST /run`）跑，而不是自研工具循环。要让这条路过，机器上必须同时有下面三件，
+缺哪件报哪种错都列在 §20.3。
+
+### 20.1 三件必需件
+
+| 件 | 位置 | 缺了会怎样 |
+| --- | --- | --- |
+| `dsh-runner` 镜像 | `sidecar/dsh-runner/Dockerfile`（内含 `@deepseek-ai/dsh` 与 `pnpm`） | `dsh-runner 调不通：…Name or service not known` |
+| profile patch 文件 | `config/dsh-pipeline-patch.yml` → 容器内 `/srv/dsh-patch.yml`（只读挂载） | 模型走默认 DeepSeek 官方，不经过 LiteLLM |
+| `DSH_HOME` 卷 | `dsh-home:/root/.dsh`，`DSH_HOME=/root/.dsh-pipeline` | `--force-recreate` 后 profile 丢失，报 §20.3 第 1 条 |
+
+```bash
+# 镜像（国内拉不到 docker.io 时的离线路线，388 MB，§19 同款）
+docker save work-as-team-dsh-runner:latest -o /root/dsh-runner.tar
+# 注意：不要再 tar -czf 包一层；docker load 只认 docker save 的原始 tar
+docker load -i /root/dsh-runner.tar
+
+# profile 与补丁
+docker compose --profile dsh up -d dsh-runner
+docker compose exec -T dsh-runner dsh plugin --profile pipeline add -w @deepseek-ai/dsh-base@0.2.2-rc.1
+docker compose exec -T dsh-runner dsh --profile headless --patch /srv/dsh-patch.yml --json "只回一个词 PONG"
+```
+
+最后一条回 `{"type":"final","reason":{"kind":"completed"},"text":"PONG"}` 就算通。
+
+### 20.2 环境变量（`docker-compose.yml` 的 `dsh-runner` 段）
+
+```yaml
+DSH_PIPELINE_PROFILE: ${DSH_PIPELINE_PROFILE:-headless}
+DSH_PATCH: ${DSH_PATCH:-/srv/dsh-patch.yml}
+LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-}
+```
+
+`headless` 不读 `.credentials.yaml` 的 `refs`，必须用环境变量注入；key 里混进空格会报
+`the API key resolved from LITELLM_API_KEY contains characters no HTTP header can carry`。
+
+### 20.3 报错对照表（都在这台机上真出现过）
+
+| 报错 | 原因 | 修法 |
+| --- | --- | --- |
+| `profile "pipeline" does not exist` | 容器里没装 profile，或 `DSH_HOME` 没挂卷 | §20.1 第 3 条 + 把 `dsh-home` 卷挂上 |
+| `MISSING_CREDENTIAL: llm-pi-ai: no credential for provider route "litellm"` | 只写了 patch、没给环境变量 | 加 `LITELLM_API_KEY` |
+| `plugin … requires dsh@0.2.2-rc.1, found 0.0.1-rc.1` | 版本没对齐 | `add -w @deepseek-ai/dsh-base@<与 dsh 同版本>` |
+| `-F runtime not found` / `option '--cwd' not supported` | `headless` 不认这两个参数 | runner 用 `spawn` 的 `cwd`，argv 只留 `--profile/--patch/--json` |
+| `TypeError: Object of type PosixPath is not JSON serializable` | 请求体塞了 `Path` | `str(task_dir)` |
+| `PermissionError: [Errno 13] … '/srv/workspaces/task-N/src/x.py'` | 沙箱 uid 10001 建目录，app 不是该 uid | `sandbox.prepare()` 里 `chmod 0777`；`_materialise` 包 `PermissionError` 记事件 |
+| `Q1 读不了 src/x.py: Permission denied` | runner 落盘 0644 但目录不可写 | runner 结束时 `relax(dir)`：文件 0644、目录 0755 |
+
+### 20.4 一次真实通过的样子（#632 `done`，2026-11-08）
+
+```
+goal      litellm  526/1906    $0.0012
+design    litellm 1716/14471   $0.0089
+prototype litellm 7843/4131    $0.0036
+dev       dsh   6756/6910  $0.0175   ┐
+dev       litellm 1884/462 $0.0005   │ 5 轮 dsh + 每轮一次评审
+dev       dsh  10026/12710 $0.0511   │ dev 合计 $0.2599
+dev       litellm 2399/493 $0.0006   │ 任务合计 $0.2727
+dev       dsh   9007/4590  $0.0210   │
+dev       litellm 3635/685 $0.0008   │
+dev       dsh  24382/18674 $0.1323   │
+dev       litellm 4859/625 $0.0010   │
+dev       dsh  13013/8237  $0.0334   │
+dev       litellm 3423/315 $0.0006   ┘
+eng       litellm  447/2713    $0.0017
+deliver   litellm 3172/2539    $0.0020
+```
+
+- tokens 来自 NDJSON 的 `status` + `phase=="step_end"`（字段是 `inputTokens/outputTokens`，不是
+  `prompt_tokens`）；`text` 事件与 `final.text` 重复，解析只认 `final.text`。
+- 成本**不读** runner 回的字段，按 `_dsh_cost(tokens_in, tokens_out, cached_in)` 用 deepseek-chat
+  公开价（in $0.27/M、out $1.10/M、cache $0.07/M）算——#577 曾因信 runner 的 $1.2421 而烧到 $1.34。
+- 产物：`_collect_artifacts()` 扫 RW 目录，dev 阶段这一趟收进 **34 份**（正文里往往只有说明）。
+- 止损：`loop.max_cost_usd`（缺省 **$0.30**/阶段，每次模型调用回来立即判），加「同一门禁同一原因连续 3 次」。
+
+### 20.5 冒烟现状
+
+本机 `PASS 1442`。VPS 上只剩两条 **bot 侧**的断言红（`换个目标不受影响`、`群额度用完 → 明说一句`），
+与 `agent: dsh` 无关；部署后先跑
+
+```bash
+docker compose exec -T -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 app python tests/test_smoke.py 2>&1 | tail -6
+```
+
+`app` 镜像里的 `tests/` 是**打进去的副本**：改了测试必须 `docker compose build app`，否则永远跑旧断言。
