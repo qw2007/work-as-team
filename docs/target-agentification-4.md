@@ -121,3 +121,25 @@ P5（模板 DIY 面）保持最后，可不到：先把「选子集/拆任务/�
 
 - 提示词加硬约束：文档里出现的每个数字/退出码必须来自 `run`/`check` 的真实输出，写之前先跑；
 - Q9 的检查清单加一条：凡「声称跑过」必须能在同阶段 `stage.tool` 里找到对应命令。
+
+## 9. P3 落地结果（2026-11-09，VPS 203.0.113.10）
+
+**改动**（`34949a1` + `fa72152`）：
+
+| 件 | 位置 | 说明 |
+| --- | --- | --- |
+| 规格先行 | `docs/requirements-v1.0.md` 的 `StageIO` | 加 `handoffs: dict`；`app/contract.py` 同步——契约文件不再「悄悄改」 |
+| 交接页 | `app/notes.py`（新） | `notes/handoff-<阶段>.md` / `contract.md` / `memory.md`；`read(limit=)` 截断时明说 |
+| 谁来写 | `app/worker.py::_write_handoff` | 阶段通过后由 worker 从**已发生的事实**拼：产物清单、字节数、本阶段花费、第几次过、门禁自述 |
+| 谁来读 | `app/agent.py::_user_message` | `io.handoffs` 拼成「上游交接页」段，整体 8000 字符、单页 3000 |
+| 谁填 | `app/worker.py` 的 `StageIO(...)` 构造 | 每阶段开头 `notes.read_all(task_dir, ids[:position])` |
+
+**验收（#633）**：
+
+- `workspaces/task-633/notes/` 有 `contract.md`（4394 字节，goal 产物原文）与 `handoff-goal.md` / `handoff-design.md` / `handoff-prototype.md`；
+- 交接页写的是真事实：`阶段名 / 第 1 次尝试通过 / 本阶段花费 $0.0012 / 产物 goal.md（document，2164 字符）`；
+- `dev` 阶段开跑时三页都在，`StageIO.handoffs` 有内容，说明「下游拿上游结论」这条通了（冒烟 `PASS 1474`）。
+
+**顺手修掉的真 bug**：`sandbox.prepare()` 只放宽顶层目录，而 `src/`、`tests/` 是沙箱（uid 10001）建的子目录——下一轮 app 往里写就 `EACCES`，#633 因此连续三轮失败。改成 `_open_up()` 递归 4 层；`_materialise` 遇 `PermissionError` 先放宽父目录再写一次。
+
+**没解决**：`dev` 仍会循环（#633 跑到 12 次 dsh 调用、$0.61 被我急停），根因是 Q4/Q9 反复不过 + 每轮重写。P4 的预算闸（父预算 = 子预算之和）要一并管住。
