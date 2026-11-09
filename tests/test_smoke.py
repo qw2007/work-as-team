@@ -63,9 +63,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
-from app import (agent, bot_chat, bot_onebot, competitions, contract, db, docs, gates,
-                 gateway, judge, keys, kill, monitor, notify, policies, prompts, registry,
-                 scheduler, sandbox, submit as submitmod, tasks_entry, templates, worker)
+from app import (agent, bot_chat, bot_onebot, competitions, contract, db, dispatch, docs,
+                 gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
+                 planner, policies, prompts, registry, scheduler, sandbox,
+                 submit as submitmod, tasks_entry, templates, tools, worker)
 from app import approval_remind  # noqa: E402 —— B4：超时提醒
 from app import task_push  # noqa: E402 —— B2：任务进展推送
 from app.tasks_entry import approval_code  # noqa: E402
@@ -5545,6 +5546,85 @@ for _p in sorted((_R / "app").glob("*.py")):
     if re.search(r'os\.environ(?:\.get)?[\(\[]\s*["\']BOT_ALLOWED_(?:QQ|GROUPS)', _src):
         _env_readers.append(_p.name)
 check(_env_readers == [], f"白名单只有 whitelist.py 读 env（又有人在读：{_env_readers}）")
+
+
+# --- P4：规划校验（父预算 = 子预算之和 ≤ 任务预算）---------------------------
+from app import plan as plan_mod  # noqa: E402  —— 放在末尾才 import，方便前面先跑老断言
+
+_plan_tpl = load_template("default")
+_good = {
+    "subtasks": [
+        {"title": "先做契约", "brief": "写清楚目标", "stages": ["goal", "design"], "budget": 0.02},
+        {"title": "再实现", "brief": "", "stages": ["dev"], "budget": 0.03},
+    ],
+    "notes": "两块：先定契约、再实现",
+}
+_p = plan_mod.validate(_good, template=_plan_tpl, budget_usd=1.0, spent_usd=0.01, planner_cost=0.002)
+check(round(sum(s["budget"] for s in _p["subtasks"]), 6) == 0.05, "规划：两块预算之和 0.05")
+check(_p["budget"]["left_after"] == round(1.0 - 0.012 - 0.05, 6),
+      f'规划：剩余应是 预算-已花-规划-分配（实际 {_p["budget"]["left_after"]}）')
+check(_p["subtasks"][0]["stages"] == ["goal", "design"], "规划：阶段按模板顺序保留")
+
+
+def _rejects_plan(plan, what, **kw):
+    global checks
+    checks += 1
+    try:
+        plan_mod.validate(plan, template=_plan_tpl, budget_usd=kw.pop("budget_usd", 1.0), **kw)
+    except plan_mod.PlanError:
+        return
+    failures.append(f"{what} — but it was accepted")
+
+
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": 5}]}, "规划：超预算必须拒")
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": 0.001}]},
+              "规划：单块低于 $0.005 必须拒")
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["nope"], "budget": 0.02}]},
+              "规划：模板里没有的阶段必须拒")
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["dev", "goal"], "budget": 0.02}]},
+              "规划：阶段顺序颠倒必须拒")
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": "很多"}]},
+              "规划：预算不是数字必须拒")
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": 0.02}] * 4},
+              "规划：超过 3 块必须拒")
+_rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": 0.02}]},
+              "规划：已分出去的钱要算进去（剩下的不够就必须拒）", allocated_usd=0.99)
+check("预算超了" in str(plan_mod.PlanError("预算超了")), "规划：超预算的报错要能被识别")
+
+# 规划者的 set_plan：草稿 → 校验 → 落库；不合法要把数字回给模型
+_state = {
+    "task": {"id": 1, "title": "T", "brief": "b", "created_by": "t", "task_dir": "/tmp"},
+    "template": _plan_tpl,
+    "task_dir": Path(tempfile.mkdtemp(prefix="wat-plan-")),
+    "budget_usd": 0.10,
+    "spent_usd": 0.0,
+    "planner_cost": 0.0,
+    "allocated_usd": 0.0,
+    "drafts": [],
+    "saved": False,
+}
+_saved = {}
+_state["persist"] = lambda plan: _saved.setdefault("plan", plan) or [11, 12]
+_ctx = {"plan": _state}
+check("预算超了" not in tools.execute(
+    "create_subtask",
+    {"title": "甲", "stages": ["dev"], "budget": 0.03}, _R, _ctx)[0],
+    "规划：记草稿不报错")
+_text, _bad, _ = tools.execute(
+    "set_plan", {"plan": {"subtasks": [{"title": "x", "stages": ["dev"], "budget": 9}]}}, _R, _ctx)
+check(_bad and "预算超了" in _text, f"规划：set_plan 超预算要拒并回数字（实际：{_text[:60]}）")
+_text, _bad, _ = tools.execute("set_plan", {}, _R, _ctx)
+check(not _bad and "规划已落库" in _text, f"规划：空的 plan 参数会用草稿（实际：{_text[:80]}）")
+check(_state["saved"] and len(_saved["plan"]["subtasks"]) == 1, "规划：落库一次、草稿被清空")
+
+
+# --- P4：子任务只跑 stage_scope 里的阶段 -------------------------------------
+check(dispatch.is_parent({"plan": {"subtasks": []}, "stage_scope": None}),
+      "派发：有 plan 且无 stage_scope 就是容器任务")
+check(not dispatch.is_parent({"plan": None, "stage_scope": None}), "派发：没 plan 不是容器任务")
+check(not dispatch.is_parent({"plan": {"subtasks": []}, "stage_scope": ["dev"]}),
+      "派发：子任务（有 stage_scope）不是容器任务")
+check(dispatch.planner_enabled() is False, "派发：PLANNER_ENABLED 缺省是关的")
 
 
 if failures:

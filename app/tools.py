@@ -30,6 +30,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from . import notes, plan as plan_mod
+
 DEFAULT_OUTPUT_LIMIT = 8000
 MAX_LIST_ENTRIES = 200
 MAX_GREP_MATCHES = 50
@@ -294,6 +296,130 @@ def finish(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) 
     return f"收到：本阶段工具活到此为止{tail}。接下来只写交付物，不要再调工具。"
 
 
+def _planner(args: dict[str, Any], ctx: dict[str, Any] | None):
+    """规划者工具的公共前置：拿不到规划上下文就明确报错，而不是静默返回空。"""
+    if ctx is None or not isinstance(ctx.get("plan"), dict):
+        return None, "缺少规划上下文：这些工具只在规划会话里可用。"
+    return ctx["plan"], None
+
+
+def read_brief(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    task = st["task"]
+    out = [f'# 任务 #{task["id"]}：{task["title"]}', "", "## 简报", task.get("brief") or "（空）"]
+    contract = notes.read(notes.contract_path(st["task_dir"])) if st.get("task_dir") else ""
+    if contract:
+        out += ["", "## 契约（notes/contract.md）", contract]
+    return "\n".join(out)
+
+
+def read_memory(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    text = notes.read(notes.memory_path(st["task_dir"])) if st.get("task_dir") else ""
+    return text or "（memory 还是空的：这一单没有踩过的坑被记下来）"
+
+
+def list_templates(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    # 延迟导入：`app/templates.py` 反过来要读 `tools.TOOLS` 做白名单，
+    # 模块级互相导入会在 `python -c "import app.tools"` 时就死锁。
+    from . import templates as templates_mod
+
+    rows = []
+    for tid in templates_mod.list_templates():
+        doc = templates_mod.load_template(tid)
+        stages = " → ".join(
+            f'{s["id"]}（{s.get("name") or s["id"]}，门禁 {",".join(s.get("gates") or []) or "无"}）'
+            for s in doc.get("stages") or []
+        )
+        rows.append(f"- {tid}：{stages}")
+    return "\n".join(rows)
+
+
+def create_subtask(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    drafts = st.setdefault("drafts", [])
+    drafts.append({
+        "title": str(args.get("title") or "").strip(),
+        "brief": str(args.get("brief") or "").strip(),
+        "stages": list(args.get("stages") or []),
+        "budget": args.get("budget"),
+    })
+    return (
+        f'记下第 {len(drafts)} 个子任务草稿：{drafts[-1]["title"] or "（还没标题）"}。'
+        "草稿不会立刻建任务——set_plan 一次性校验并落库，所以现在还来得及改。"
+    )
+
+
+def set_plan(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    raw = args.get("plan")
+    if raw is None and st.get("drafts"):
+        raw = {"subtasks": st["drafts"], "notes": args.get("notes") or ""}
+    if isinstance(raw, str):
+        import json as _json
+
+        try:
+            raw = _json.loads(raw)
+        except ValueError as exc:
+            return (f"plan 不是合法 JSON：{exc}", True)
+    try:
+        plan = plan_mod.validate(
+            raw,
+            template=st["template"],
+            budget_usd=st["budget_usd"],
+            spent_usd=st.get("spent_usd") or 0.0,
+            planner_cost=st.get("planner_cost") or 0.0,
+            allocated_usd=st.get("allocated_usd") or 0.0,
+        )
+    except plan_mod.PlanError as exc:
+        return (f"plan 不合法：{exc}", True)
+    persist = st.get("persist")
+    if persist is None:
+        return ("缺少落库入口：set_plan 需要在规划会话里跑。", True)
+    created = persist(plan) or []
+    st["plan"] = plan
+    st["saved"] = True
+    st["drafts"] = []
+    ids = "、".join(f"#{i}" for i in created)
+    return f"规划已落库：{plan_mod.summarize(plan)}；建好的子任务 {ids or '（无）'}。"
+
+
+def ask_human(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    question = str(args.get("question") or "").strip()
+    if not question:
+        return ("question 不能为空", True)
+    st["asked"] = question
+    return (
+        f"问题已记下：{question}\n"
+        "任务会停在等人回答这一步；人回答之前不要再调工具。"
+    )
+
+
+def finish_plan(args: dict[str, Any], root: Path, ctx: dict[str, Any] | None = None) -> str:
+    st, err = _planner(args, ctx)
+    if err:
+        return (err, True)
+    st["note"] = str(args.get("note") or "").strip()
+    st["finished"] = True
+    if not st.get("saved"):
+        return ("记下了收尾说明。但还没有 set_plan——规划不落库等于没规划。", True)
+    return "规划到此结束。"
+
+
 def _schema(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": required}
 
@@ -414,8 +540,7 @@ TOOLS: dict[str, dict[str, Any]] = {
         "needs_ctx": True,
     },
     "delegate": {
-        "title": "交给一个独立评审",
-        "kind": "think",
+        "title": "交给一个独立评审",        "kind": "think",
         "description": (
             "把一份 brief 交给一个**看不见本次对话**的独立评审，只回 JSON"
             '（{"verdict","issues","evidence"}）。适合在交卷前让另一双眼睛挑问题。'
@@ -431,15 +556,119 @@ TOOLS: dict[str, dict[str, Any]] = {
         "run": delegate,
         "needs_ctx": True,
     },
+    # ---------------------------------------------------------------- 规划者（P4）
+    # 这七件的 `scope` 是 `planner`：它们不出现在模板的 `tools:` 白名单里
+    # （`app/templates.py` 的 TOOL_NAMES 只收 scope=stage），因为阶段执行器
+    # 不该能给自己改计划、也不该能凭空建子任务。
+    "read_brief": {
+        "title": "读任务简报与契约",
+        "kind": "read",
+        "scope": "planner",
+        "description": "读这个任务的标题、简报，以及 notes/contract.md（如果已经写了）。",
+        "schema": _schema({}, []),
+        "run": read_brief,
+        "needs_ctx": True,
+    },
+    "read_memory": {
+        "title": "读任务级 memory",
+        "kind": "read",
+        "scope": "planner",
+        "description": "读 notes/memory.md：这一单踩过的坑、被推翻的判断。没有就是空的。",
+        "schema": _schema({}, []),
+        "run": read_memory,
+        "needs_ctx": True,
+    },
+    "list_templates": {
+        "title": "看模板与阶段",
+        "kind": "read",
+        "scope": "planner",
+        "description": "列出可用模板、每个模板的阶段与门禁，用来判断这次任务该跑哪几段。",
+        "schema": _schema({}, []),
+        "run": list_templates,
+        "needs_ctx": True,
+    },
+    "create_subtask": {
+        "title": "记一个子任务草稿",
+        "kind": "write",
+        "scope": "planner",
+        "description": (
+            "把一块活记成草稿（title/brief/stages/budget）。草稿不立刻建任务："
+            "set_plan 会一次性校验预算与阶段，落库时才真正建子任务。最多 3 块。"
+        ),
+        "schema": _schema(
+            {
+                "title": {"type": "string", "description": "一句话标题"},
+                "brief": {"type": "string", "description": "这一块的验收要求，写清做什么、怎么算完成"},
+                "stages": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "这一段要跑模板里的哪些阶段（按模板顺序）",
+                },
+                "budget": {"type": "number", "description": "这一块的预算（美元）"},
+            },
+            ["title", "stages", "budget"],
+        ),
+        "run": create_subtask,
+        "needs_ctx": True,
+    },
+    "set_plan": {
+        "title": "落规划结果",
+        "kind": "write",
+        "scope": "planner",
+        "description": (
+            "把规划结果一次校验并落库：写 tasks.plan、notes/plan.json，并建出子任务。"
+            "不合法（阶段不在模板里、子任务超过 3 个、预算总和超过任务剩余）会被拒，"
+            "按错误里给的数字改完再调一次。"
+        ),
+        "schema": _schema(
+            {
+                "plan": {
+                    "type": "object",
+                    "description": '{"subtasks": [{title, brief, stages, budget}], "notes": "为什么这么拆"}',
+                },
+            },
+            [],
+        ),
+        "run": set_plan,
+        "needs_ctx": True,
+    },
+    "ask_human": {
+        "title": "问人一个问题",
+        "kind": "control",
+        "scope": "planner",
+        "description": "卡在需要人拍板的地方（范围太大、要求互相矛盾）时问一句，任务会停在这里等人。",
+        "schema": _schema({"question": {"type": "string"}}, ["question"]),
+        "run": ask_human,
+        "needs_ctx": True,
+    },
+    "finish_plan": {
+        "title": "规划结束",
+        "kind": "control",
+        "scope": "planner",
+        "description": "交代「为什么这么拆、哪一步最可能失败」。没 set_plan 就调它会被提醒。",
+        "schema": _schema({"note": {"type": "string"}}, []),
+        "run": finish_plan,
+        "needs_ctx": True,
+    },
 }
 
 READ_TOOLS = ("read_file", "list_files", "grep")
 WRITE_TOOLS = ("write_file", "patch")
 COMMAND_TOOLS = ("run", "check")
+PLANNER_TOOLS = (
+    "read_brief", "read_memory", "list_templates",
+    "create_subtask", "set_plan", "ask_human", "finish_plan",
+)
 
 
-def names() -> list[str]:
-    return list(TOOLS)
+def names(scope: str = "stage") -> list[str]:
+    """某一类工具的名字。缺省 `stage`——阶段模板能引用的那一套。
+
+    `planner` 这一类（`PLANNER_TOOLS`）只给规划者会话用，阶段模板写进去会被
+    `templates` 的校验拒掉：两套工具面不能混着数，否则「工具面就是这九个」
+    这个断言迟早消失。
+    """
+    return [name for name, spec in TOOLS.items() if spec.get("scope", "stage") == scope]
 
 
 def spec(names_wanted: list[str] | tuple[str, ...]) -> list[dict[str, Any]]:
