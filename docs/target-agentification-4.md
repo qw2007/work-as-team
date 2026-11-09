@@ -157,3 +157,48 @@ P5（模板 DIY 面）保持最后，可不到：先把「选子集/拆任务/�
 `max_cost_usd` 现在是模板 `loop` 的合法键（`app/templates.py` 的 `LOOP_KEYS`），越界（0 或 >100 或非数字）在加载期就拒，不等跑到一半才发现。
 
 **验收（#646，VPS，同一套 `agent: dsh` 模板）**：`done`，**$0.0235**，各阶段 `goal $0.0007 / design $0.0061 / prototype $0.0034 / dev $0.0086（12 次内部调用）/ eng $0.0022 / deliver $0.0026`——dev 这次没进循环，成本离 0.08 的闸还有 10 倍余量，闸不是靠触发才生效的「限速器」。冒烟本机 `PASS 1478`（VPS 卡在一条 bot 侧的既有断言，与本改动无关）。
+
+## 11. P4 落地与首次真跑（2026-11-09，`eb99234` → `5b292eb`）
+
+### 落地了什么
+
+| 文件 | 作用 |
+| --- | --- |
+| `db/migrations/006_task_dag.sql` | `parent_id` / `depends_on` / `plan` / `stage_scope` 四列 + `tasks_parent_idx`、`tasks_depends_idx`（GIN） |
+| `app/plan.py` | `validate()`：阶段必须 ∈ 模板且按模板序、≤3 块、单块 ≥ `$0.005`、**Σ 子预算 ≤ 预算 − 已花 − 规划费 − 已分配** |
+| `app/tools.py` | 规划者 7 件工具（`scope: planner`）；`names(scope="stage")` 缺省只返回阶段工具，模板里写规划工具会被校验拒 |
+| `app/planner.py` | 规划会话，预算上限 `min($0.02, 任务预算 × 5%)`，`ROUNDS=4` |
+| `app/dispatch.py` | `should_plan()` / `is_parent()` / `settle()` |
+| `app/worker.py` | `_plan_then_run()` 三出口；`run_task()` 支持 `stage_scope`；`finally` 里收口父任务 |
+
+### 规划者什么时候会被叫到（这条最容易记错）
+
+`should_plan()` 要求**四条同时成立**：
+
+1. `PLANNER_ENABLED` 打开（`docker-compose.yml` 里显式接到 app 容器，缺省 `0`）；
+2. `planner.allowed(task)`：`parent_id is None`、**`plan` 字段为空**、`budget_usd > 0`；
+3. `planner.budget_for(task) > 0`；
+4. 这个任务还没有子任务（`db.children(id)` 为空）。
+
+第 2 条里的「`plan` 为空」是唯一的「试过了吗」记录。所以规划**失败也要落一份 plan**（`{"skipped": true, "note": …}`），否则 worker 每领到一个阶段就会重试一次规划——#648 实测每个阶段各试一次（`planner.fallback × 5`）。
+
+### 两个必须记住的口径
+
+- `is_parent()` 判的是 **`plan.subtasks` 非空**，不是「`plan` 非空」：`{"skipped": true}` 的任务仍然是普通任务，要自己跑阶段。
+- 规划成功后**不推** bot 消息：`task_push.push()` 只认它自己的类别枚举，硬塞 `planner.plan` 会抛 `ValueError`，被 `run_once` 的兜底记成「任务跑挂了」——#649 的父任务就是这么被误标 `failed` 的。规划只落 `events` + `decisions`。
+
+### 三次真跑的证据
+
+| 任务 | 规划 | 结局 | 学到什么 |
+| --- | --- | --- | --- |
+| #648 | 每次都 `fallback`（提示词缺版本头） | `done` $0.0601 | 规划失败要落 `skipped`，否则每阶段重试一次 |
+| #649 | 拆 3 块、分配 $0.30、$0.0047 | 父任务**被误标 failed** | 规划成功不能推 bot 未注册的类别 |
+| #653 | 拆 3 块、父任务保持 `running`、子任务按依赖排队 | 手动取消 | ①子任务 `dev` 花 $0.1045（预算 $0.03）②止损停 `waiting_approval` 与自动批准形成循环 |
+
+### 随后补的两刀（本文写下时未跑验收）
+
+1. `stage_cap = min(模板闸, 任务剩余)`；剩余 < `MIN_ATTEMPT_USD`（$0.005）直接 `failed: need_human`，不再开一轮必然被网关拒的尝试。
+2. 止损（阶段预算花穿、同一门禁同一原话连续 2 次）的出口从 `waiting_approval` 改成 **`failed`**：`_failed(..., terminal=True)`。等人按批准会被自动化脚本一按就再跑一轮，等于给了循环一个合法的继续。
+
+
+
