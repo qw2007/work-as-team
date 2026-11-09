@@ -47,6 +47,8 @@ class StageIO:
     spent_usd: float = 0.0
     inputs: dict = field(default_factory=dict)
     hooks: dict = field(default_factory=dict)
+    # P3 交接契约：{上阶段名: notes/handoff-<阶段>.md 全文}，worker 在阶段开始时填。
+    handoffs: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
