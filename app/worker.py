@@ -345,8 +345,10 @@ class Worker:
             created = list(out.get("created") or [])
             db.add_event("planner.dispatched", task_id=task_id, box="PL",
                          children=created, cost_usd=cost)
-            task_push.push(task_id, "planner.plan", stage="planner",
-                           note=f"拆成 {len(created)} 个子任务：{out.get('note') or ''}")
+            # 推送类别是 bot 侧的枚举（`task_push.KINDS`），规划这件事还没有类别；
+            # 硬塞一个未知值会让 `push()` 抛 ValueError，然后被 `run_once` 的兜底
+            # 记成「任务跑挂了」——#649 就是这么把规划成功的父任务标成 failed 的。
+            # 所以这里只落账本，等 bot 侧加了类别再接。
             return "dispatched"
         log.warning("任务 %s 规划没拆出结果（%s），按不拆继续", task_id, out.get("note"))
         db.add_event("planner.fallback", task_id=task_id, box="PL",
