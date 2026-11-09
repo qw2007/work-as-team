@@ -1488,7 +1488,20 @@ def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str
     if kind == "approve" and waiting.startswith("human:"):
         try:
             doc = templates.load_template(task.get("template") or "default")
+            # P4：子任务只跑 `stage_scope` 里那几段，「下一阶段」必须在这个范围内找。
+            # 越界推进不会报错，而是**重跑当前阶段**：worker 里
+            # `ids.index(task["stage"]) if in ids else 0` 会把越界阶段归零，于是
+            # design 批一次、跑一次、再批一次……#661 就这么把 4 × $0.006 花在同一个
+            # design 上，最后撞上 `run_id` 未赋值的崩溃。
             next_id = templates.next_stage_id(doc, task["stage"])
+            scope = [s for s in (task.get("stage_scope") or []) if s]
+            if scope:
+                ids = [sid for sid in templates.stage_ids(doc) if sid in scope]
+                if task["stage"] not in ids:
+                    raise templates.TemplateError(
+                        f"阶段 {task['stage']} 不在本任务的 stage_scope {scope} 里")
+                i = ids.index(task["stage"])
+                next_id = ids[i + 1] if i + 1 < len(ids) else None
         except templates.TemplateError as exc:
             raise HTTPException(409, f"模板读不出来，没法算下一阶段：{exc}") from exc
         stage = next_id

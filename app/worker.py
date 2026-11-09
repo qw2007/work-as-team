@@ -441,6 +441,11 @@ class Worker:
         # 照样会被 0.08 的闸放过（#654 实测花了 $0.1045，是预算的 3.5 倍）。
         # 阶段闸管「一轮别太贵」，任务余额管「这条任务总共别超」，两者都要生效。
         raw_cap = float(loop_cfg.get("max_cost_usd") or 0.08)
+        # run_id 在这一阶段真正记账之后才有值（见下面 `_record`）。但「余额不够
+        # 任何一次尝试」这一条要在开跑之前判、也会走 `_failed`，所以先占位：
+        # 否则就是 #661 那个 `UnboundLocalError: cannot access local variable
+        # 'run_id'`——它在最该省钱的检查点上把任务炸掉了。
+        run_id: int | None = None
         row_now = db.get_task(task_id) or {}
         task_left = round(
             float(row_now.get("budget_usd") or 0.0) - float(row_now.get("spent_usd") or 0.0), 6
