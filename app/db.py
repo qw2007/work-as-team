@@ -463,6 +463,38 @@ def children_budget(parent_id: int, *, timeout: float = 3.0) -> float:
             return float(cur.fetchone()[0] or 0.0)
 
 
+def abandon_unreachable(*, timeout: float = 3.0, rounds: int = 4) -> list[dict]:
+    """把「上游已经 failed/cancelled」的排队子任务标成 cancelled。
+
+    #657 的教训：`claim_task` 只认「依赖全部 done」才算就绪，所以上游 failed 之后
+    下游会永远 queued，父任务永远收不齐、也收不了口。这里顺着依赖链往下清，
+    最多 `rounds` 轮（子任务层级上限是 3，多留一轮余量），返回被清掉的行。
+    """
+    killed: list[dict] = []
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            for _ in range(max(1, rounds)):
+                cur.execute(
+                    """
+                    UPDATE tasks t
+                       SET status = 'cancelled', updated_at = now()
+                     WHERE t.status = 'queued'
+                       AND EXISTS (
+                           SELECT 1 FROM unnest(t.depends_on) AS dep_id
+                             JOIN tasks d ON d.id = dep_id
+                            WHERE d.status IN ('failed', 'cancelled'))
+                    RETURNING t.id, t.parent_id, t.title
+                    """,
+                )
+                rows = cur.fetchall()
+                if not rows:
+                    break
+                killed.extend(
+                    {"id": int(r[0]), "parent_id": r[1], "title": r[2]} for r in rows
+                )
+    return killed
+
+
 def settle_parent(parent_id: int, *, timeout: float = 3.0) -> dict | None:
     """子任务全部有结论后收口父任务。
 
