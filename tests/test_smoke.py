@@ -5619,10 +5619,12 @@ check(_state["saved"] and len(_saved["plan"]["subtasks"]) == 1, "规划：落库
 
 
 # --- P4：子任务只跑 stage_scope 里的阶段 -------------------------------------
-check(dispatch.is_parent({"plan": {"subtasks": []}, "stage_scope": None}),
-      "派发：有 plan 且无 stage_scope 就是容器任务")
+check(dispatch.is_parent({"plan": {"subtasks": [{"title": "x"}]}, "stage_scope": None}),
+      "派发：有子任务计划、无 stage_scope 才是容器任务")
+check(not dispatch.is_parent({"plan": {"skipped": True}, "stage_scope": None}),
+      "派发：规划没拆（skipped）不算容器任务，它还要自己跑阶段")
 check(not dispatch.is_parent({"plan": None, "stage_scope": None}), "派发：没 plan 不是容器任务")
-check(not dispatch.is_parent({"plan": {"subtasks": []}, "stage_scope": ["dev"]}),
+check(not dispatch.is_parent({"plan": {"subtasks": [{"title": "x"}]}, "stage_scope": ["dev"]}),
       "派发：子任务（有 stage_scope）不是容器任务")
 check(dispatch.planner_enabled() is False, "派发：PLANNER_ENABLED 缺省是关的")
 

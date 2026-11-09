@@ -28,8 +28,13 @@ def planner_enabled() -> bool:
 
 
 def is_parent(task: dict) -> bool:
-    """「容器任务」：有 plan、且没有 stage_scope（子任务才有 stage_scope）。"""
-    return bool(task.get("plan")) and not task.get("stage_scope")
+    """「容器任务」：有计划（至少一个子任务）、且没有 stage_scope（子任务才有）。
+
+    注意 `plan` 也可能是 `{"skipped": true}`——规划失败时落的那一份，它表示
+    「这一单试过规划、没拆」，那种任务**仍然是普通任务**，要自己去跑阶段。
+    """
+    plan = task.get("plan") or {}
+    return bool(plan.get("subtasks")) and not task.get("stage_scope")
 
 
 def should_plan(task: dict) -> bool:
