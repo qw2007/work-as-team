@@ -65,6 +65,9 @@ IDLE_SLEEP_S = 2.0
 # 一次任务允许自动重试几次。默认 1：第一次失败多半是偶发（网关抽风、扫描超时），
 # 第二次还失败就是这条流水线本身的问题，再自动烧钱没有意义。
 RETRY_MAX = int(os.environ.get("TASK_RETRY_MAX") or 1)
+# 一次模型尝试的最低成本（P4 的 #654 实测：dev 一轮 $0.02–0.05）。任务余额低于
+# 这个数就别再开新一轮了——开了也是半途因为网关拒绝而停在原地，还不如直接交给人。
+MIN_ATTEMPT_USD = float(os.environ.get("MIN_ATTEMPT_USD") or 0.005)
 
 # 四道线读一次网关账本，管这么久。理由见 `_budget_gate`：它是分钟级的判断，
 # 而 worker 每 2 秒扫一次队列。
@@ -433,7 +436,23 @@ class Worker:
         # 默认 0.08 来自 #633 的教训：dev 一次 dsh 尝试 $0.01–0.05，原来 0.30 的闸
         # 要等到第四次尝试才拦，一个没收敛的 dev 就烧到 $0.61。模板可用
         # `loop: {max_cost_usd: …}` 覆盖（实验类阶段需要更大就给更大的数）。
-        stage_cap = float(loop_cfg.get("max_cost_usd") or 0.08)
+        #
+        # **还要和「这个任务还剩多少」取小**：拆分子任务之后，一个 $0.03 的子任务
+        # 照样会被 0.08 的闸放过（#654 实测花了 $0.1045，是预算的 3.5 倍）。
+        # 阶段闸管「一轮别太贵」，任务余额管「这条任务总共别超」，两者都要生效。
+        raw_cap = float(loop_cfg.get("max_cost_usd") or 0.08)
+        row_now = db.get_task(task_id) or {}
+        task_left = round(
+            float(row_now.get("budget_usd") or 0.0) - float(row_now.get("spent_usd") or 0.0), 6
+        )
+        if 0 < task_left < MIN_ATTEMPT_USD:
+            return self._failed(
+                task_id, stage, run_id, box, "need_human",
+                f"任务剩余预算 ${task_left:.4f} 已不够任何一次尝试（<$ {MIN_ATTEMPT_USD}），"
+                f"停在这里而不是把闸花穿",
+                total_cost, terminal=True,
+            )
+        stage_cap = min(raw_cap, task_left) if task_left > 0 else raw_cap
         stage_cost = 0.0
         # 同一个门禁、同一句原话连续出现两次就停：换汤不换药的重试是纯烧钱。
         # （#633 的教训：第三次还一样的时候，第四次不会自动变好；让它交给人。）
@@ -554,7 +573,7 @@ class Worker:
                     task_id, stage, run_id, box, "need_human",
                     f"阶段预算 ${stage_cap:.2f} 已用完（本阶段已花 ${stage_cost:.4f}，"
                     f"这一次 ${result.cost_usd:.4f}），停止循环",
-                    total_cost,
+                    total_cost, terminal=True,
                 )
             self._materialise(task_id, stage, result, run_id)
             for hit in tool_hits:
@@ -640,13 +659,13 @@ class Worker:
                 return self._failed(
                     task_id, stage, run_id, box, "need_human",
                     f"同一门禁同一原因连续 {same_gate_repeat} 次，不会再试第二次：{reason_sig}",
-                    total_cost,
+                    total_cost, terminal=True,
                 )
             if stage_cost >= stage_cap:
                 return self._failed(
                     task_id, stage, run_id, box, "need_human",
                     f"阶段预算 ${stage_cap:.2f} 已用完（本阶段已花 ${stage_cost:.4f}）：{note}",
-                    total_cost,
+                    total_cost, terminal=True,
                 )
 
             # ---- 还没通过：先看还有没有资格再来一次
@@ -1060,7 +1079,8 @@ class Worker:
         return h.hexdigest()
 
     def _failed(self, task_id: int, stage: dict, run_id: int, box: str | None,
-                status: str, note: str, total_cost: float) -> str:
+                status: str, note: str, total_cost: float, *,
+                terminal: bool = False) -> str:
         """所有「这一阶段停在这里」的出口共用的收尾。
 
         有一个例外必须分开：**网关说钱不够**不是缺陷。那说明四道线里的 `pause`
@@ -1088,7 +1108,11 @@ class Worker:
                      stage=stage["id"], note=note)
         db.add_decision("route", "auto", f"阶段 {stage['id']} 结果是 {status}，停在原地",
                         task_id=task_id, run_id=run_id, note=note)
-        human = status in ("need_human", "error")
+        human = status in ("need_human", "error") and not terminal
+        # `terminal=True` 是给「止损」用的：钱花穿、或同一句原话重复两次，这类停法
+        # **不该再等人按批准**。等批准会被自动化脚本一按就再跑一轮，于是变成
+        # 「批准 → 再烧一次 → 再停」的循环（#654 实测）。它们该直接落 failed，
+        # 人要看从失败卡片进；`need_human` 留给评审/策略那种「人看错了才知道」的。
         # 自动重试一次（只在「门禁/评审判定 fail」时）：`need_human` / `error` 重跑
         # 也修不出来，那两类照旧停在原地等人。三条前提缺一不可——
         # 没试过、还有钱、没人急停。钱按「这次花完还剩多少」算，不是看总量。
