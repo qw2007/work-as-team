@@ -75,7 +75,11 @@ STAGE_KEYS = {
 LOOP_KEYS = {"max_iter", "budget_usd", "max_cost_usd"}
 
 # 阶段能用哪些工具：名字的唯一来源是 app/tools.py 的注册表。
-TOOL_NAMES = set(tools_registry.TOOLS)
+# 阶段模板只能引用 scope=stage 的工具：规划者那七件（scope=planner）给了阶段执行器，
+# 等于让干活的人自己改计划、自己建子任务。
+TOOL_NAMES = {
+    name for name, spec in tools_registry.TOOLS.items() if spec.get("scope", "stage") == "stage"
+}
 # 阶段执行器：单轮 / 自研工具循环 / DSH 会话。缺省是 `llm`（老行为）。
 AGENT_KINDS = {"llm", "agent", "dsh"}
 WORKSPACE_KEYS = {"rw", "ro"}

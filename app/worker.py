@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, competitions, db, docs, gates, judge, keys, kill, notes, policies, registry, sandbox, task_push, tasks_entry, templates
+from . import agent, competitions, db, dispatch, docs, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, tasks_entry, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -203,7 +203,10 @@ class Worker:
         # 「这个任务还剩多少」，所以超预算由网关在发请求那一刻拒绝。
         api_key = self._issue_key(task)
         try:
-            outcome = self.run_task(task, api_key=api_key)
+            if dispatch.should_plan(task):
+                outcome = self._plan_then_run(task, api_key=api_key)
+            else:
+                outcome = self.run_task(task, api_key=api_key)
         except Exception as exc:  # noqa: BLE001
             self.last_error = f"{type(exc).__name__}: {exc}"
             log.exception("任务 %s 跑挂了", task_id)
@@ -217,6 +220,12 @@ class Worker:
             # 里逐次调用的账，不是 key 本身。
             if api_key:
                 keys.revoke(api_key)
+            # P4：这一条如果是子任务，它刚落到终态（done/failed/cancelled 之一），
+            # 这时才谈得上「父任务的子任务是不是都齐了」。
+            try:
+                dispatch.settle(task.get("parent_id"))
+            except Exception as exc:  # noqa: BLE001 —— 收口失败不回头改子任务的结论
+                log.warning("任务 %s 的父任务收口失败：%s", task_id, exc)
         self.last_activity = f"task {task_id} → {outcome}"
         log.info("任务 %s 本次结果：%s", task_id, outcome)
         return True
@@ -302,6 +311,48 @@ class Worker:
                          max_budget=issued.get("max_budget"), rpm=issued.get("rpm"))
         return issued.get("key")
 
+    def _plan_then_run(self, task: dict, *, api_key: str | None = None) -> str:
+        """先让规划者拆一次，拆成就把任务变成「容器」，拆不成就按老路跑。
+
+        三条出口，都写进账本：
+        - `dispatched`：规划落库、子任务已建；父任务自己不跑阶段；
+        - `waiting_approval`：规划者用 `ask_human` 问了人；
+        - 其余：规划失败或没拆出东西——**回退**到 `run_task`，不因为规划挂了而
+          让一个本来能跑的任务失败（规划是优化项，不是前置条件）。
+        """
+        task_id = int(task["id"])
+        row = db.get_task(task_id) or {}
+        enriched = {
+            **task,
+            "spent_usd": float(row.get("spent_usd") or task.get("spent_usd") or 0.0),
+            "task_dir": str(sandbox.task_dir(task_id)),
+        }
+        try:
+            out = planner.run(enriched, api_key=api_key)
+        except Exception as exc:  # noqa: BLE001 —— 见方法注释：规划是优化项
+            log.exception("任务 %s 规划抛异常，回退到不拆", task_id)
+            out = {"ok": False, "cost": 0.0, "note": f"{type(exc).__name__}: {exc}"}
+        cost = float(out.get("cost") or 0.0)
+        if cost:
+            db.advance_task(task_id, spent_delta=cost)
+        if out.get("asked") and not out.get("ok"):
+            db.advance_task(task_id, status="waiting_approval", waiting_approval="planner")
+            db.add_event("human.waiting", task_id=task_id, box="PL", stage="planner",
+                         question=out["asked"][:500])
+            task_push.push(task_id, "await.approval", stage="planner")
+            return "waiting_approval"
+        if out.get("ok"):
+            created = list(out.get("created") or [])
+            db.add_event("planner.dispatched", task_id=task_id, box="PL",
+                         children=created, cost_usd=cost)
+            task_push.push(task_id, "planner.plan", stage="planner",
+                           note=f"拆成 {len(created)} 个子任务：{out.get('note') or ''}")
+            return "dispatched"
+        log.warning("任务 %s 规划没拆出结果（%s），按不拆继续", task_id, out.get("note"))
+        db.add_event("planner.fallback", task_id=task_id, box="PL",
+                     note=str(out.get("note") or "")[:500], cost_usd=cost)
+        return self.run_task(enriched, api_key=api_key)
+
     def run_task(self, task: dict, *, api_key: str | None = None) -> str:
         """跑**一个**阶段。这就是「一个 task = 一个大阶段」的物理形态。"""
         task_id = task["id"]
@@ -313,8 +364,19 @@ class Worker:
             return "failed"
 
         ids = [s["id"] for s in stages]
+        # P4：子任务只跑 `stage_scope` 里那几段。过滤后 `ids` 就是它自己的顺序表，
+        # 末尾自然收口（`next_stage is None` → done），不需要另外记「跳过几段」。
+        scope = task.get("stage_scope") or None
+        if scope:
+            ids = [sid for sid in ids if sid in scope]
+            if not ids:
+                db.add_event("error", task_id=task_id,
+                             error=f"stage_scope {scope} 与模板阶段没有交集")
+                db.advance_task(task_id, status="failed")
+                return "failed"
+        by_id = {s["id"]: s for s in stages}
         position = ids.index(task["stage"]) if task["stage"] in ids else 0
-        stage = stages[position]
+        stage = by_id[ids[position]]
 
         # ---- 阶段边界：运行期唯一允许改变决定的地方（§13 缝 6）
         row = db.get_task(task_id) or {}

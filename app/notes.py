@@ -41,6 +41,28 @@ def memory_path(task_dir) -> Path:
     return notes_dir(task_dir) / "memory.md"
 
 
+def plan_path(task_dir) -> Path:
+    return notes_dir(task_dir) / "plan.json"
+
+
+def write_plan(task_dir, plan: dict) -> Path:
+    """把规划结果也落一份到盘上（P4）。
+
+    数据库里的 `tasks.plan` 是权威版本；盘上这份是给**下一轮的 agent 读的**——
+    它只看得见任务目录，看不见数据库。两份内容一样，写一个是成本、写两个是可达性。
+    """
+    import json
+
+    path = plan_path(task_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    try:
+        path.chmod(0o666)
+    except OSError:
+        pass
+    return path
+
+
 def write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.strip() + "\n", encoding="utf-8")

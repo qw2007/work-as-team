@@ -134,6 +134,9 @@ def create_task(
     budget_usd: float = 0.0,
     schedule_id: int | None = None,
     created_by: str = "",
+    parent_id: int | None = None,
+    depends_on: list[int] | None = None,
+    stage_scope: list[str] | None = None,
     timeout: float = 3.0,
 ) -> dict:
     """建一个任务。D3 的「发 hello 任务」按钮就是它。
@@ -157,17 +160,22 @@ def create_task(
 
     `created_by` 是身份别名（`qq:100000000` / `web:王谦` / `cron`），B1 起必填：
     「谁建的」决定了推送发给谁、这个人今天还能建几个。不给就是空串，旧调用方照旧能跑。
+
+    `parent_id` / `depends_on` / `stage_scope` 是 P4 的拆分派发（006 迁移）：子任务
+    挂在父任务下、等前置子任务 `done` 才被 worker 捞走、只跑 `stage_scope` 里那几段。
+    三个都不给时行为与 P4 之前完全一致。
     """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO tasks (title, brief, template, stage, status, budget_usd,
-                                   schedule_id, created_by)
-                VALUES (%s, %s, %s, %s, 'queued', %s, %s, %s)
+                                   schedule_id, created_by, parent_id, depends_on, stage_scope)
+                VALUES (%s, %s, %s, %s, 'queued', %s, %s, %s, %s, %s, %s)
                 RETURNING id, created_at
                 """,
-                (title, brief, template, stage, budget_usd, schedule_id, created_by),
+                (title, brief, template, stage, budget_usd, schedule_id, created_by,
+                 parent_id, depends_on or [], stage_scope),
             )
             row = cur.fetchone()
     return {
@@ -179,6 +187,7 @@ def create_task(
         "status": "queued",
         "budget_usd": float(budget_usd),
         "created_by": created_by,
+        "parent_id": parent_id,
         "created_at": row[1].isoformat(),
     }
 
@@ -310,13 +319,21 @@ def claim_task(timeout: float = 3.0) -> dict | None:
                 """
                 UPDATE tasks
                    SET status = 'running', updated_at = now()
-                 WHERE id = (SELECT id
-                               FROM tasks
-                              WHERE status = 'queued'
-                              ORDER BY priority, id
+                 WHERE id = (SELECT t.id
+                               FROM tasks t
+                              WHERE t.status = 'queued'
+                                -- P4：依赖没就绪的子任务不派发。依赖是任务 id 数组，
+                                -- 「全部 done」才算就绪；failed 的依赖会永远等下去，
+                                -- 由父任务收口时一并判失败（dispatch.settle_parent）。
+                                AND NOT EXISTS (
+                                    SELECT 1 FROM unnest(t.depends_on) AS dep_id
+                                     JOIN tasks d ON d.id = dep_id
+                                     WHERE d.status <> 'done')
+                              ORDER BY t.priority, t.id
                               LIMIT 1
                                 FOR UPDATE SKIP LOCKED)
-                RETURNING id, title, brief, template, stage, budget_usd, spent_usd, created_by
+                RETURNING id, title, brief, template, stage, budget_usd, spent_usd,
+                          created_by, parent_id, depends_on, stage_scope, plan
                 """
             )
             row = cur.fetchone()
@@ -332,6 +349,10 @@ def claim_task(timeout: float = 3.0) -> dict | None:
         "spent_usd": float(row[6]),
         # B1 起带上：第一条推送要发给建任务的人，而 worker 只看得见这一行。
         "created_by": row[7] or "",
+        "parent_id": row[8],
+        "depends_on": list(row[9] or []),
+        "stage_scope": list(row[10] or []) or None,
+        "plan": row[11],
     }
 
 
@@ -347,7 +368,7 @@ def get_task(task_id: int, timeout: float = 3.0) -> dict | None:
             cur.execute(
                 """
                 SELECT id, title, template, stage, status, budget_usd, spent_usd,
-                       waiting_approval, created_by
+                       waiting_approval, created_by, parent_id, depends_on, stage_scope, plan
                 FROM tasks WHERE id = %s
                 """,
                 (task_id,),
@@ -359,6 +380,9 @@ def get_task(task_id: int, timeout: float = 3.0) -> dict | None:
         "id": row[0], "title": row[1], "template": row[2], "stage": row[3],
         "status": row[4], "budget_usd": float(row[5]), "spent_usd": float(row[6]),
         "waiting_approval": row[7], "created_by": row[8] or "",
+        "parent_id": row[9], "depends_on": list(row[10] or []),
+        "stage_scope": list(row[11] or []) or None,
+        "plan": row[12],
     }
 
 
@@ -390,6 +414,85 @@ def advance_task(
                 """,
                 (status, stage, spent_delta, waiting_approval, task_id),
             )
+
+
+def set_plan(task_id: int, plan: dict, *, timeout: float = 3.0) -> None:
+    """把规划结果落到 `tasks.plan`（P4）。
+
+    单独一个函数而不是塞 `advance_task`：`plan` 是 JSONB，`advance_task` 的签名
+    是「一个阶段推进一格」，把结构化文档塞进去会让它变成万能函数。
+    """
+    import json as _json
+
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE tasks SET plan = %s::jsonb, updated_at = now() WHERE id = %s",
+                (_json.dumps(plan, ensure_ascii=False), task_id),
+            )
+
+
+def children(parent_id: int, *, timeout: float = 3.0) -> list[dict]:
+    """父任务下的子任务（含状态与花费），按建的时间排。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, title, status, stage, budget_usd, spent_usd, depends_on, stage_scope
+                  FROM tasks WHERE parent_id = %s ORDER BY id
+                """,
+                (parent_id,),
+            )
+            rows = cur.fetchall()
+    return [
+        {"id": r[0], "title": r[1], "status": r[2], "stage": r[3],
+         "budget_usd": float(r[4]), "spent_usd": float(r[5]),
+         "depends_on": list(r[6] or []), "stage_scope": list(r[7] or [])}
+        for r in rows
+    ]
+
+
+def children_budget(parent_id: int, *, timeout: float = 3.0) -> float:
+    """已经分出去的预算之和。父任务再加子任务前要用它做校验。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COALESCE(sum(budget_usd), 0) FROM tasks WHERE parent_id = %s",
+                (parent_id,),
+            )
+            return float(cur.fetchone()[0] or 0.0)
+
+
+def settle_parent(parent_id: int, *, timeout: float = 3.0) -> dict | None:
+    """子任务全部有结论后收口父任务。
+
+    规则（`docs/target-agentification-4.md` §4）：全部 `done` → 父任务 `done`；
+    任一 `failed`/`cancelled` → 父任务 `failed` 并写明是哪一个。还有在跑的 → 不动。
+    父任务的 `spent_usd` 取「自己的 + 子任务之和」，因为预算本来就是按父任务批的。
+    """
+    kids = children(parent_id, timeout=timeout)
+    if not kids:
+        return None
+    bad = [k for k in kids if k["status"] in ("failed", "cancelled")]
+    pending = [k for k in kids if k["status"] not in ("done", "failed", "cancelled")]
+    total = round(sum(k["spent_usd"] for k in kids), 6)
+    if pending:
+        return {"status": "pending", "pending": len(pending), "total": total}
+    status = "failed" if bad else "done"
+    note = ""
+    if bad:
+        note = "子任务失败：" + "、".join(f'#{k["id"]} {k["title"]}' for k in bad)
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks
+                   SET status = %s, spent_usd = greatest(spent_usd, %s), updated_at = now()
+                 WHERE id = %s
+                """,
+                (status, total, parent_id),
+            )
+    return {"status": status, "total": total, "note": note, "children": len(kids)}
 
 
 def rerun_stage(task_id: int, stage: str, *, timeout: float = 3.0) -> bool:
