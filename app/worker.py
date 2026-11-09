@@ -752,11 +752,17 @@ class Worker:
             try:
                 target.write_text(a.content or "", encoding="utf-8")
             except PermissionError as err:
-                # 目录属主可能是沙箱 uid（10001），app 进程写不进去：报事件而不是把任务打挂。
-                db.add_event(
-                    "error", task_id=task_id, run_id=run_id, stage=stage["id"],
-                    error=f"落盘 {rel} 失败：{err}",
-                )
+                # 目录属主可能是沙箱 uid（10001），app 进程写不进去。先试着把父目录
+                # 放宽再写一次——`sandbox.prepare()` 每阶段开头也会放宽，但它在沙箱
+                # 建出 src/、tests/ 之前就跑完了（#633 的真因）。
+                try:
+                    os.chmod(target.parent, 0o777)
+                    target.write_text(a.content or "", encoding="utf-8")
+                except OSError:
+                    db.add_event(
+                        "error", task_id=task_id, run_id=run_id, stage=stage["id"],
+                        error=f"落盘 {rel} 失败：{err}",
+                    )
 
     @staticmethod
     def _record_gate(task_id: int, run_id: int, stage_id: str, g: dict, iteration: int) -> None:

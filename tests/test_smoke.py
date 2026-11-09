@@ -362,6 +362,17 @@ for stage_id in ("prototype", "dev"):
           f"{stage_id}（开发）必须能写 src、只能读 docs")
 check(roles["eng"].get("deploy") == "rw" and roles["eng"].get("src") == "ro",
       "eng（部署/文档）必须能写 deploy、只能读 src")
+
+# 目录放宽要递归到子目录：src/、tests/ 往往是沙箱（uid 10001）建的，下一轮 app 写不进去
+# （#633 连续三轮 PermissionError 的真因）。这里只验「不抛、能下钻、跳过 .git」。
+_up = Path(tempfile.mkdtemp(prefix="wat-up-"))
+(_up / "src" / "deep").mkdir(parents=True)
+(_up / ".git").mkdir()
+try:
+    sandbox._open_up(_up)
+    check(True, "sandbox._open_up 对已存在的子目录不抛异常")
+except OSError as exc:  # pragma: no cover
+    check(False, f"sandbox._open_up 不该抛：{exc}")
 check(roles["deliver"].get("reports") == "rw" and roles["deliver"].get("src") == "ro",
       "deliver（交付）必须能写 reports、只能读 src")
 print(f"ok  roles          六个阶段的读写范围与 §3.10 一致："

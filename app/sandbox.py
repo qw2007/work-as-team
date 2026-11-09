@@ -140,10 +140,25 @@ def prepare(task_id: int, mounts: dict[str, str]) -> None:
     # 沙箱容器以 10001 跑，app 进程不是那个 uid。两边都要能落盘（app 写 ```file
     # 产物、沙箱写工具结果），所以目录放宽到 0777——只在任务工作区，不外溢。
     for path in (root, *(root / name for name in mounts)):
-        try:
-            os.chmod(path, 0o777)
-        except OSError:  # 已经是宽的、或不归我们管，都不影响主流程
-            pass
+        _open_up(path)
+
+
+def _open_up(path: Path, depth: int = 4) -> None:
+    """把 `path` 及其下已存在的目录放宽到 0777。
+
+    只放宽目录、不动文件权限。深一点是必要的：`src/`、`tests/` 这些子目录是沙箱
+    （uid 10001）建的，下一轮 app（别的 uid）往里 `write_text` 就 EACCES——#633 就是
+    这么连续失败三轮的。
+    """
+    try:
+        os.chmod(path, 0o777)
+    except OSError:
+        return
+    if depth <= 0 or not path.is_dir():
+        return
+    for child in path.iterdir():
+        if child.is_dir() and child.name not in (".git", "__pycache__", "node_modules"):
+            _open_up(child, depth - 1)
 
 
 def mounts_for(task_id: int, mounts: dict[str, str]) -> dict[str, dict]:
