@@ -7,7 +7,7 @@
 
     id / name / description
     stages[{id, name, replaces|extends, prompt, tier, gates, gates_extra, accept,
-            loop{max_iter, budget_usd}, workspace{rw[], ro[]}}]
+            loop{max_iter, budget_usd, max_cost_usd}, workspace{rw[], ro[]}}]
     gates_extra / approvals_extra / budget
 
 两处**超出白名单的补充**（都需要你确认）：
@@ -72,7 +72,7 @@ STAGE_KEYS = {
     "checks",
     "agent",
 }
-LOOP_KEYS = {"max_iter", "budget_usd"}
+LOOP_KEYS = {"max_iter", "budget_usd", "max_cost_usd"}
 
 # 阶段能用哪些工具：名字的唯一来源是 app/tools.py 的注册表。
 TOOL_NAMES = set(tools_registry.TOOLS)
@@ -221,6 +221,16 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
             unknown = set(loop) - LOOP_KEYS
             if unknown:
                 raise TemplateError(f"{where}.loop: unknown key(s) {sorted(unknown)}")
+            cap = loop.get("max_cost_usd")
+            if cap is not None:
+                try:
+                    cap = float(cap)
+                except (TypeError, ValueError):
+                    raise TemplateError(f"{where}.loop.max_cost_usd: must be a number")
+                if not (0.001 <= cap <= 100):
+                    raise TemplateError(
+                        f"{where}.loop.max_cost_usd: must be within 0.001..100 (got {cap})"
+                    )
 
         # 单次调用的输出上限。默认值在 app/agent.py，这里是「这个阶段胃口多大」的
         # 覆盖项：推理档的思考与产出共用同一个预算，它的天花板比对话档高，所以

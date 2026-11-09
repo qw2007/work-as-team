@@ -53,7 +53,7 @@ stages:
     # 的话评审与阈值判定会先跑完，浪费一次模型调用。
     gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q10, no-lb-read, Q8, Q9]
     accept: 门禁全过（含 no-lb-read），每条假设都有实验、读数与结论，结论不成立的部分也写出来
-    loop: {max_iter: 8, budget_usd: 8.0}
+    loop: {max_iter: 8, budget_usd: 8.0, max_cost_usd: 0.20}
     prompt: prompts/kaggle/03-experiment.md
     review: prompts/kaggle/07-review-kaggle.md
     # 这个阶段同时产文档和代码；默认 8192 的出力上限一封文档就截断

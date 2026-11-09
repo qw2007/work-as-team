@@ -363,11 +363,13 @@ class Worker:
         max_iter = max(1, int(loop_cfg.get("max_iter") or 1))
         loop_budget = float(loop_cfg.get("budget_usd") or 0.0)
         # §3 的阶段预算：一个阶段烧穿它就该停，而不是等到 max_iter 或任务总预算。
-        # 默认值来自 2026-11 的实测（dev 一次 dsh 尝试 $0.01–0.05），模板可用
-        # `loop: {max_cost_usd: …}` 覆盖。
-        stage_cap = float(loop_cfg.get("max_cost_usd") or 0.30)
+        # 默认 0.08 来自 #633 的教训：dev 一次 dsh 尝试 $0.01–0.05，原来 0.30 的闸
+        # 要等到第四次尝试才拦，一个没收敛的 dev 就烧到 $0.61。模板可用
+        # `loop: {max_cost_usd: …}` 覆盖（实验类阶段需要更大就给更大的数）。
+        stage_cap = float(loop_cfg.get("max_cost_usd") or 0.08)
         stage_cost = 0.0
-        # 同一个门禁、同一句原话连续出现几次就停：换汤不换药的重试是纯烧钱。
+        # 同一个门禁、同一句原话连续出现两次就停：换汤不换药的重试是纯烧钱。
+        # （#633 的教训：第三次还一样的时候，第四次不会自动变好；让它交给人。）
         last_gate_sig = ""
         same_gate_repeat = 0
         base_inputs = {
@@ -567,10 +569,10 @@ class Worker:
                 same_gate_repeat += 1
             else:
                 last_gate_sig, same_gate_repeat = reason_sig, 1
-            if same_gate_repeat >= 3:
+            if same_gate_repeat >= 2:
                 return self._failed(
                     task_id, stage, run_id, box, "need_human",
-                    f"同一门禁同一原因连续 {same_gate_repeat} 次，停止循环：{reason_sig}",
+                    f"同一门禁同一原因连续 {same_gate_repeat} 次，不会再试第二次：{reason_sig}",
                     total_cost,
                 )
             if stage_cost >= stage_cap:
