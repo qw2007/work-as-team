@@ -3568,6 +3568,29 @@ _text, _bad, _ = toolmod.execute(
     {"delegate": lambda role, brief: ('{"verdict":"fail","issues":[{"what":"缺表头"}]}', 0.0003)})
 check(not _bad and "fail" in _text and "花费" in _text, f"评审结果与花费都要回给模型：{_text[:120]}")
 
+# ---- P3 交接契约：每阶段一页 notes/handoff-<阶段>.md，StageIO.handoffs 带上下文 ----
+from app import notes as notes_mod  # noqa: E402
+
+_nt = Path(tempfile.mkdtemp(prefix="wat-notes-"))
+notes_mod.write_handoff(_nt, "goal", "# 阶段 goal 交接\n\n- 结论：只要一个 hello")
+check(notes_mod.read(notes_mod.handoff_path(_nt, "goal")).startswith("# 阶段 goal 交接"),
+      "交接页要写到 notes/handoff-<阶段>.md 并能原样读回")
+check(notes_mod.read_all(_nt, ["goal", "design"]) == {"goal": notes_mod.read(notes_mod.handoff_path(_nt, "goal"))},
+      "read_all 只回已存在的阶段，不给下游编空页")
+check("被截断" in notes_mod.read(notes_mod.handoff_path(_nt, "goal"), limit=5),
+      "截断必须说出来，不能让下游以为自己看全了")
+notes_mod.write_contract(_nt, "# 契约\n\n- 验收：退出码 0")
+check(notes_mod.read(notes_mod.contract_path(_nt)).startswith("# 契约"), "contract.md 单独一页，goal 阶段写")
+notes_mod.append_memory(_nt, "第一次：不要读 leaderboard")
+notes_mod.append_memory(_nt, "第二次：pytest 要真跑")
+check(notes_mod.read(notes_mod.memory_path(_nt)).count("第一次") == 1
+      and "第二次" in notes_mod.read(notes_mod.memory_path(_nt)), "memory 是追加，不是覆盖")
+
+_io_h = contract.StageIO(task_id="1", stage="dev", handoffs={"goal": "# 阶段 goal 交接\n\n- 结论：只要一个 hello"})
+check("上游交接页" in agent._user_message(_io_h), "有 handoffs 时用户消息里要带上游交接")
+check("上游交接页" not in agent._user_message(contract.StageIO(task_id="1", stage="goal")),
+      "第一个阶段没有交接页，不要凭空塞一段")
+
 # 命令白名单：追加参数可以，换命令不行；名字写错报可用清单。
 from app import commands as cmdmod  # noqa: E402
 

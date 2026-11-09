@@ -483,6 +483,9 @@ class StageIO:
     task_id: str; stage: str; template: str = "default"; tier: str = "code-cheap"
     budget_usd: float = 0.0; spent_usd: float = 0.0
     inputs: dict = field(default_factory=dict); hooks: dict = field(default_factory=dict)
+    # P3 交接契约（2026-11-09 增补）：`{阶段名: notes/handoff-<阶段>.md 全文}`。
+    # 只读、由 worker 在阶段开始时填；阶段之间靠它传「结论与证据」，而不是靠被剪断的正文。
+    handoffs: dict = field(default_factory=dict)
 
 @dataclass(frozen=True)
 class StageResult:

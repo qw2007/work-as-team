@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, competitions, db, docs, gates, judge, keys, kill, policies, registry, sandbox, task_push, tasks_entry, templates
+from . import agent, competitions, db, docs, gates, judge, keys, kill, notes, policies, registry, sandbox, task_push, tasks_entry, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -431,6 +431,7 @@ class Worker:
                 budget_usd=loop_budget,
                 spent_usd=spent + total_cost,
                 inputs=dict(base_inputs, feedback=feedback, iteration=iteration + 1),
+                handoffs=notes.read_all(task_dir, ids[:position]),
             )
             # 账本坐标：这两行决定了 LiteLLM spend logs 里能不能按阶段对账。
             agent.set_spend_meta({
@@ -608,6 +609,7 @@ class Worker:
         next_stage = ids[position + 1] if position + 1 < len(ids) else None
         db.add_event("stage.pass", task_id=task_id, run_id=run_id, box=box,
                      stage=stage["id"], note=result.note, iterations=iteration + 1)
+        self._write_handoff(task_dir, stage, result, iteration + 1, total_cost)
         # 推送放在「记账之后、结果之前」：他手机上收到的顺序应该和库里一致。
         # 最后一阶段不单独推一条「这个阶段过了」——紧接着就是 task.done，
         # 两条连着发等于同一件事说两遍。
@@ -865,6 +867,44 @@ class Worker:
         return "pass", reason
 
     @staticmethod
+    def _write_handoff(task_dir, stage: dict, result, iterations: int, cost: float) -> None:
+        """阶段通过后落一页 `notes/handoff-<阶段>.md`（P3）。
+
+        为什么不问模型「写个交接」：它会写「已完成、质量良好」这种话，下游用不上。
+        这里从**已经发生的事实**里拼——产物清单、各自字节数、本轮花多少、第几次过，
+        再加一句模型自己写的 note（那已经是它对本阶段最凝练的自述）。
+        """
+        try:
+            lines = [
+                f"# 阶段 {stage['id']} 交接",
+                "",
+                f"- 阶段名：{stage.get('name') or stage['id']}",
+                f"- 轮次：第 {iterations} 次尝试通过",
+                f"- 本阶段花费：${cost:.4f}",
+                f"- 门禁自述：{result.note or '(无)'}",
+                "",
+                "## 产物",
+                "",
+            ]
+            for a in result.artifacts or []:
+                size = len(a.content or "")
+                where = f" `{a.path}`" if a.path else ""
+                lines.append(f"- `{a.name}`（{a.kind}，{size} 字符）{where}")
+            if not result.artifacts:
+                lines.append("- （本阶段没有产出文档：这是设计如此，还是漏了？下游要能判断）")
+            lines += ["", "## 下游怎么用这一页", "",
+                      "- 把它当既定前提，不要重新论证；要改先去改上游，不要在这里覆盖。",
+                      "- 细节去任务目录读产物原文；这一页只负责「结论 + 证据在哪」。"]
+            notes.write_handoff(task_dir, stage["id"], "\n".join(lines))
+            if stage["id"] == "goal":
+                for a in result.artifacts or []:
+                    if (a.content or "").strip():
+                        notes.write_contract(task_dir, a.content)
+                        break
+        except OSError as exc:  # 交接页写不动不该打挂任务，但要留痕
+            log.warning("阶段 %s 的交接页没写成：%s", stage.get("id"), exc)
+
+    @staticmethod
     def _previous_text(artifacts, limit: int = 12000) -> str:
         """把上一轮的产物原文附进反馈，让重跑是「改」，不是「重写」。
 
@@ -1081,3 +1121,4 @@ class Worker:
 
 # 进程里只有一个。main.py 在 lifespan 里 start / stop 它。
 worker = Worker()
+

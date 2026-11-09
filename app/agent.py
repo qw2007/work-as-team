@@ -132,6 +132,19 @@ def _user_message(io: StageIO) -> str:
         )
     else:
         parts.append("这是第一个阶段，没有上游产物。")
+    handoffs = io.handoffs or {}
+    if handoffs:
+        # P3：交接页是「结论 + 证据位置」，比上一阶段正文短得多、也稳得多。
+        # 每页都带，但整体设一个上限——真超了说明该让上游写薄一点，不是往这里堆。
+        room, block = 8000, ["上游交接页（`notes/handoff-*.md`，把它们当既定前提）："]
+        for stage, text in handoffs.items():
+            if room <= 0:
+                block.append("（还有交接页因字数预算未附上：去任务目录 notes/ 下读）")
+                break
+            chunk = text[: min(room, 3000)]
+            room -= len(chunk)
+            block.append(f"### {stage}\n\n{chunk.strip()}")
+        parts.append("\n\n".join(block))
     feedback = io.inputs.get("feedback") or None
     if feedback:
         # 修复循环（规格 §3.3 的 Q10）走的就是这一条：上一版没过门禁，把门禁的
