@@ -351,6 +351,9 @@ class Worker:
         log.warning("任务 %s 规划没拆出结果（%s），按不拆继续", task_id, out.get("note"))
         db.add_event("planner.fallback", task_id=task_id, box="PL",
                      note=str(out.get("note") or "")[:500], cost_usd=cost)
+        # 落一份「试过规划、没拆」的空计划：`planner.allowed()` 见到 plan 就不再进
+        # 规划，否则每个阶段被 worker 领一次就会重花一次规划钱（#648 实测每阶段一次）。
+        db.set_plan(task_id, {"skipped": True, "note": str(out.get("note") or "")[:500]})
         return self.run_task(enriched, api_key=api_key)
 
     def run_task(self, task: dict, *, api_key: str | None = None) -> str:
@@ -816,11 +819,18 @@ class Worker:
             try:
                 target.write_text(a.content or "", encoding="utf-8")
             except PermissionError as err:
-                # 目录属主可能是沙箱 uid（10001），app 进程写不进去。先试着把父目录
-                # 放宽再写一次——`sandbox.prepare()` 每阶段开头也会放宽，但它在沙箱
-                # 建出 src/、tests/ 之前就跑完了（#633 的真因）。
+                # 两种来源都会走到这里：
+                # ① 目录属主是沙箱 uid（10001），app 不是它的属主，改不了目录位；
+                # ② 目标文件是沙箱写的 0600，app 连截断都做不到。
+                # 顺序是「先删文件、再放宽目录、最后重试」——只放宽目录对 ② 无效，
+                # 而删除不需要文件写权限，只需要目录写权限（目录是 0777）。
                 try:
-                    os.chmod(target.parent, 0o777)
+                    if target.exists():
+                        target.unlink()
+                    try:
+                        os.chmod(target.parent, 0o777)
+                    except OSError:
+                        pass  # 目录已经 0777 或属主不是我们：写一次再看
                     target.write_text(a.content or "", encoding="utf-8")
                 except OSError:
                     db.add_event(
