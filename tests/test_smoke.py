@@ -139,6 +139,7 @@ print(f"ok  noop.yaml      stages={len(noop['stages'])}")
 # --- 2. default：主干能读满所有字段 ----------------------------------------
 default = load_template("default")
 check(len(default["stages"]) == 6, f"default.yaml must declare 6 stages, got {len(default['stages'])}")
+kaggle_tpl = load_template("kaggle")
 check(
     [s["id"] for s in default["stages"]]
     == ["goal", "design", "prototype", "dev", "eng", "deliver"],
@@ -151,6 +152,16 @@ for stage in default["stages"]:
     check(stage["loop"]["max_iter"] >= 1, f"{stage['id']}: loop.max_iter must be >= 1")
     check(stage["loop"]["budget_usd"] > 0, f"{stage['id']}: loop.budget_usd must be > 0")
     check(stage["prompt"].endswith(".md"), f"{stage['id']}: prompt must be a .md path")
+_dev = next(s for s in default["stages"] if s["id"] == "dev")
+# #633 的教训：dev 一次 dsh 尝试 $0.01–0.05，阶段闸给到 0.30 就等于不设闸
+# （实测一个没收敛的 dev 烧到 $0.61）。这里把「闸是否显式写上」钉在冒烟里，
+# 免得哪天有人把 loop 那行改回去、又回到「跑八轮才知道不对」。
+check(_dev["loop"].get("max_cost_usd") == 0.08,
+      f"dev 阶段的 max_cost_usd 必须是 0.08（当前 {_dev['loop'].get('max_cost_usd')!r}）")
+_kg = kaggle_tpl["stages"]
+_exp = next(s for s in _kg if s["id"] == "experiment")
+check(_exp["loop"].get("max_cost_usd") == 0.20,
+      f"kaggle experiment 的 max_cost_usd 必须是 0.20（当前 {_exp['loop'].get('max_cost_usd')!r}）")
 check(default["budget"]["usd"] > 0, "default.yaml must declare a positive budget")
 print(f"ok  default.yaml   stages={len(default['stages'])} tiers={sorted({s['tier'] for s in default['stages']})}")
 
@@ -161,6 +172,10 @@ rejects({"id": "x", "name": "x", "stages": [{"id": "a"}, {"id": "a"}]}, "duplica
 rejects({"id": "x", "name": "x", "stages": [{"id": "a", "prompt": "../etc/passwd.md"}]}, "escaping prompt path")
 rejects({"id": "x", "name": "x", "stages": [{"id": "a", "prompt": "notes.txt"}]}, "non-markdown prompt")
 rejects({"id": "x", "name": "x", "stages": [{"id": "a", "loop": {"max_iter": 1, "wat": 2}}]}, "unknown loop key")
+rejects({"id": "x", "name": "x", "stages": [{"id": "a", "loop": {"max_iter": 1, "max_cost_usd": 0}}]},
+        "loop.max_cost_usd too small")
+rejects({"id": "x", "name": "x", "stages": [{"id": "a", "loop": {"max_iter": 1, "max_cost_usd": "a lot"}}]},
+        "loop.max_cost_usd not a number")
 rejects({"id": "x", "name": "x", "stages": [{"id": "a", "gates": "Q1"}]}, "gates must be a list")
 rejects({"name": "x", "stages": []}, "missing id")
 rejects({"id": "x", "name": "x"}, "missing stages")

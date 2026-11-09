@@ -68,7 +68,7 @@ stages:
     max_tokens: 32768
     gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9]
     accept: 门禁全过，或有明确的例外记录
-    loop: {max_iter: 8, budget_usd: 10.0}
+    loop: {max_iter: 8, budget_usd: 10.0, max_cost_usd: 0.08}
     prompt: prompts/04-dev.md
     workspace: {rw: [src, tests, config], ro: [docs]}
     # 阶段内七件工具：读三件 + 写两件 + 跑 / 自查。写盘仍然要过 rw 矩阵，
