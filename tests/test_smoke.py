@@ -5578,7 +5578,8 @@ def _rejects_plan(plan, what, **kw):
 
 _rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": 5}]}, "规划：超预算必须拒")
 _rejects_plan({"subtasks": [{"title": "x", "stages": ["dev"], "budget": 0.001}]},
-              "规划：单块低于 $0.005 必须拒")
+              "规划：单块低于下限（$0.02，够跑一轮）必须拒")
+check(plan_mod.MIN_SUBTASK_USD == 0.02, "规划：单块下限是 0.02（#657 design 分到 0.01 开局即超支）")
 _rejects_plan({"subtasks": [{"title": "x", "stages": ["nope"], "budget": 0.02}]},
               "规划：模板里没有的阶段必须拒")
 _rejects_plan({"subtasks": [{"title": "x", "stages": ["dev", "goal"], "budget": 0.02}]},

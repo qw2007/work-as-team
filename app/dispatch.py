@@ -52,6 +52,30 @@ def should_plan(task: dict) -> bool:
     return not db.children(int(task["id"]))
 
 
+def _propagate() -> None:
+    """上游失败 → 下游别等：把不可达的排队子任务标 cancelled，并顺手收口它们的父任务。
+
+    `db.abandon_unreachable()` 只改状态，收口还得再走一次 `settle_parent`，
+    否则「子任务全 cancelled」的父任务会停在 running（#656 就是这么卡住的）。
+    """
+    for _ in range(3):
+        killed = db.abandon_unreachable()
+        if not killed:
+            return
+        parents: set[int] = set()
+        for row in killed:
+            db.add_event("task.depends.abandoned", task_id=row["id"],
+                         title=row["title"], parent_id=row["parent_id"])
+            if row["parent_id"]:
+                parents.add(int(row["parent_id"]))
+        for pid in parents:
+            out = db.settle_parent(pid)
+            if out and out["status"] in ("done", "failed"):
+                db.add_event("task.children.settled", task_id=pid,
+                             status=out["status"], children=out.get("children"),
+                             total=out.get("total"))
+
+
 def settle(task_id: int | None) -> dict | None:
     """某个任务收尾后，尝试收口它的父任务。
 
@@ -64,6 +88,7 @@ def settle(task_id: int | None) -> dict | None:
     row = db.get_task(int(task_id))
     if not row:
         return None
+    _propagate()
     out = db.settle_parent(int(task_id))
     if not out:
         return None

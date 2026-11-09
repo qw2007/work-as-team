@@ -17,7 +17,10 @@
 from __future__ import annotations
 
 MAX_SUBTASKS = 3
-MIN_SUBTASK_USD = 0.005
+# 单块下限不是「不是零」的意思，是「够跑一轮」的意思。#657 的教训：design 分到
+# $0.01，一次 reasoner 调用就 $0.0108，子任务开局即超支。按实测：goal $0.002、
+# design $0.008、dev $0.02、eng $0.003、deliver $0.003 —— 单阶段最少也要 0.02。
+MIN_SUBTASK_USD = 0.02
 MAX_TITLE = 120
 MAX_BRIEF = 4000
 
