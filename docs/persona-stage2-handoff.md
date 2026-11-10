@@ -1,5 +1,11 @@
 # 阶段 2 交接：把插件搬进 `packages/persona/`（给插件线）
 
+> **状态：已完成（2026-11-10）。** 回执见 `docs/handoff.md`「阶段 1」节与 `docs/persona-boundary.md` §5：
+> 提交 `ec385f6`（搬包）+ `1c61f01`（测试入口认 TAP），测试 **158 条**（不是 111——对方仓库实际条数），
+> 加载方式选了**软链** `profiles/node_modules/dsh-memory-persona -> /packages/persona`（原目录留
+> `.bak-20261110`），`docker-compose.yml` 的 brain 加 `- ./packages:/packages:ro`。
+> 这份文档保留作记录，**不要再照着做一遍**；要动包的加载方式，先看下面第 5 节的两条路。
+
 > 写于 2026-11-10。发起：brain 线。执行：插件线。**先读 `docs/persona-boundary.md`**，
 > 那份是方向的来源，这份只讲「这一次要你做什么、做到什么算完、什么不许做」。
 

@@ -134,6 +134,27 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 `app/bot_*` 收进 `bot/` 子包，主系统只留一行 `include_router`；compose 用 profile 开关。
 这一步只让"装了 bot 才有 bot"，与人格包无关。
 
+## 5.1 注入的分工（2026-11-10 读源码 + 实测确认）
+
+两处注入，走的是**两层**，不是竞争关系：
+
+| 谁 | 注入什么 | 挂在哪 | 预算 | 每轮？ |
+|---|---|---|---|---|
+| 插件 `apply(ctx)`（`packages/persona/src/index.js:672`） | 人物档案条目（`memory/people/<qq>.md`）+ 长期事实（私聊 `facts.md`／群里 `facts.public.md`） | `ctx.systemPrompt.section({ name: 'memory:person', order: 9100 })`——**system prompt 的末尾**（注释写明：放前面会被 AGENTS.md 里「读 people 文件」的旧习惯盖掉） | `pack.json`：`budgets.inject 1500`、`budgets.facts 500`、人物条目另有一档 | 是（`text: () => buildInjection(...)` 惰性求值） |
+| 我们 `context()`（`packages/persona/src/context.js`） | 纪律（`AGENTS.md`）+ 人格（`voice/memory`）+ 这一轮人物档案**全文** | brain 组装的**任务文本**（`runDsh` 的 stdin） | `INLINE_MAX 24000`，只在第一轮 | 否（后续轮只留一句「跟上一轮一样」） |
+
+三条由此确定的事实：
+
+1. **`BOT_CHAT` 是插件的开关**：`buildInjection` 读 `process.env.BOT_CHAT`，没有就直接返回空串（不注入）。
+   brain 在 `runDsh` 的 env 里传 `BOT_CHAT`/`BOT_FROM`（`brain/server.mjs:154`），所以这条链是活的。
+2. **排序 query 现在是空的**：`buildInjection` 用 `process.env.BOT_TEXT` 排序，而 brain **没有**设置 `BOT_TEXT`
+   → `query = ''` → 只按重要度与新近度挑条目。这也意味着「把贴进来的长文本塞进 `BOT_TEXT` 会污染排序」
+   这个担心**当前不成立**；但将来谁要加它，只能传**用户原话**，不能传整段任务文本（那会把 8 KB 纪律当 query）。
+3. **人物档案现在被注入两遍**：插件那份是按预算裁剪的条目（`systemPrompt` 末尾），我们那份是全文（任务文本里）。
+   后果是多花一份 `in`，且两份的「选哪些条目」不一定一致。**待裁决**：要么让 `context()` 不再贴 people
+   （交给插件，省 token、但长档案会被裁到预算内），要么把插件的 facts 段与本仓的贴入分工重画。
+   在裁决前不改——这是行为改动，不是清理。
+
 ## 6. 红线
 
 1. **单一定义**：哪些文件、什么顺序、超长怎么办、注入多少——只在 `packages/persona/src/context.js`；
@@ -147,10 +168,14 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 
 ## 7. 未验证（写清，免得当成事实）
 
-- 插件现在**在哪一步注入** `facts.md`（hook 名与时机）没有在本仓读过源码确认；阶段 1 动注入前要先读。
-- `npm i ./packages/persona` 能否让 DSH 正常加载本地包（是否要求发布名/版本匹配），未实测。
-- `inlineEachTurn: true` 的每轮成本（预估每轮 +20 K `in`）未测；默认保持 `false`。
-- 插件 111 条测试里有多少依赖它自己仓库的 fixture 路径，未清点。
+- ~~插件在哪一步注入 `facts.md`~~ —— **已确认（2026-11-10）**：`apply(ctx)` 注册 `systemPrompt` 段
+  `name: 'memory:person'`、`order: 9100`，`text` 每轮惰性调 `buildInjection`；私聊读 `facts.md`，
+  群里只读 `facts.public.md`（没有就不注入，绝不回落私聊那份）。详见 §5.1。
+- `npm i ./packages/persona` 能否让 DSH 正常加载本地包（是否要求发布名/版本匹配），**仍未实测**——
+  我们走的是软链，所以文档里「两条路」只有一条真走过。
+- `inlineEachTurn: true` 的每轮成本（预估每轮 +20 K `in`）未测；默认保持 `false`（只在第一轮贴）。
+- 测试对插件自己仓库 fixture 路径的依赖：本仓 `node --test` 158 条全绿，算间接回答，
+  但没有逐条清点（有临时目录用例，暂未发现外部依赖）。
 
 ## 8. 与其它文档的关系
 
