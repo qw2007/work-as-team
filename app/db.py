@@ -13,6 +13,8 @@ D4 加了 worker 要用的那一组：`claim_task` 捞活，`add_run` / `add_spa
 
 from __future__ import annotations
 
+import json
+
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -1957,3 +1959,128 @@ def set_setting(key: str, value: str, *, actor: str, timeout: float = 3.0) -> di
             row = cur.fetchone()
         conn.commit()
         return row
+
+# ---------------------------------------------------------------------------
+# 升级信号（007_signals.sql）
+#
+# 为什么这几个函数放在 db.py：它们是「取数/写一行」，不是判据。哪类信号进哪一层
+# 是 `config/escalation.yaml` 的事，别混进来。
+# ---------------------------------------------------------------------------
+
+def add_signal(
+    *,
+    kind: str,
+    source: str = "monitor",
+    severity: str = "warn",
+    task_id: int | None = None,
+    stage: str | None = None,
+    dedup_key: str | None = None,
+    payload: dict | None = None,
+    timeout: float = 3.0,
+) -> int | None:
+    """写一条升级信号；同一 dedup_key 同一分钟只留一条，重复时返回 None。
+
+    去重是**表上的唯一索引**在做（`signals_dedup_idx`），这里只负责 `ON CONFLICT
+    DO NOTHING`：巡检每分钟都看到同一个停滞任务，不去重就会把升级链刷成噪音。
+    """
+    key = dedup_key or f"{source}:{kind}:{task_id or 0}:{stage or '-'}"
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO signals (task_id, stage, source, kind, severity, dedup_key, payload)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                ON CONFLICT DO NOTHING
+                RETURNING id
+                """,
+                (task_id, stage, source, kind, severity, key,
+                 json.dumps(payload or {}, ensure_ascii=False)),
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row else None
+
+
+def open_signals(limit: int = 20, timeout: float = 3.0) -> list[dict]:
+    """还没人处理的信号，老的在前（先来的问题先解决）。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, ts, task_id, stage, source, kind, severity, payload
+                FROM signals
+                WHERE handled_at IS NULL
+                ORDER BY ts
+                LIMIT %s
+                """,
+                (max(1, min(int(limit), 200)),),
+            )
+            rows = cur.fetchall()
+    return [
+        {"id": r[0], "ts": r[1].isoformat(), "task_id": r[2], "stage": r[3],
+         "source": r[4], "kind": r[5], "severity": r[6], "payload": r[7]}
+        for r in rows
+    ]
+
+
+def mark_signal(signal_id: int, *, layer: str | None = None, action: str | None = None,
+                note: str = "", timeout: float = 3.0) -> bool:
+    """标记一条信号已被处理。写 `handled_at` 是它退出队列的唯一方式。"""
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE signals
+                SET layer = %s, action = %s, note = %s, handled_at = now()
+                WHERE id = %s AND handled_at IS NULL
+                """,
+                (layer, action, note[:500], signal_id),
+            )
+            return cur.rowcount > 0
+
+
+def signal_attempts(*, kind: str, task_id: int | None, timeout: float = 3.0) -> int:
+    """同一任务同一种信号已经被自动处理过几次——升级链用它决定「还能不能再试」。"""
+    if not task_id:
+        return 0
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM signals WHERE task_id = %s AND kind = %s AND handled_at IS NOT NULL",
+                (task_id, kind),
+            )
+            return int(cur.fetchone()[0])
+
+
+def requeue_failed(task_id: int, timeout: float = 3.0) -> bool:
+    """把 failed 的任务原样放回队列（升级链的 `retry`）。
+
+    只动 `failed`：`cancelled` 是人的决定（`requeue_cancelled` 管那条路），
+    `done` 不该因为一次升级重跑。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE tasks SET status = 'queued', waiting_approval = NULL WHERE id = %s AND status = 'failed'",
+                (task_id,),
+            )
+            return cur.rowcount > 0
+
+
+def grant_budget(task_id: int, ratio: float, timeout: float = 3.0) -> float | None:
+    """给任务加预算（升级链的 `grant`）。返回新预算；没加成返回 None。
+
+    `ratio` 由调用方按层配置决定，这里只做乘法——上限由 `config/escalation.yaml`
+    的 `max_grant_ratio` 保证，不在这里再编一个上限（两个上限早晚对不上）。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks SET budget_usd = round((budget_usd * (1 + %s))::numeric, 4)
+                WHERE id = %s AND status IN ('failed', 'queued', 'running')
+                RETURNING budget_usd
+                """,
+                (float(ratio), task_id),
+            )
+            row = cur.fetchone()
+            return float(row[0]) if row else None
