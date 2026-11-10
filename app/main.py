@@ -27,6 +27,7 @@ import base64
 import json
 import logging
 import os
+import random
 import re
 import sys
 import threading
@@ -694,7 +695,11 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
                 return
             except Exception as exc:  # noqa: BLE001
                 log.warning("语音没发出去，退回文字：%s: %s", type(exc).__name__, exc)
-    for piece in bot_chat.split(text):
+    pieces = bot_chat.split(text)
+    for idx, piece in enumerate(pieces):
+        # 她自己写了 [[分条]] 就按句发：条与条之间停半秒多，连成一串会像机器人在刷屏。
+        if idx:
+            await asyncio.sleep(0.6 + random.random() * 0.6)
         # 标记（表情/图片/引用）只在第一块里翻译：切块是为了长回复，媒体不该被复制成好几份。
         segments: list[dict] = []
         if piece is not None:

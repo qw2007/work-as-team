@@ -52,6 +52,7 @@ GROUP_TURNS = 5                    # 群聊只留 5 轮：人多嘴杂，8 轮�
 HISTORY_TTL = 30 * 60              # 闲置半小时就忘
 SPLIT_CHARS = 900                  # QQ 单条别太长；实测超长 NapCat 会拒
 SPLIT_MAX = 3                      # 再长就截断，别刷屏
+SPLIT_MARK = "[[分条]]"            # 她自己断句：一条回复拆成两三句发（规矩在 brain/AGENTS.md）
 DEFAULT_DAILY_USD = 0.5
 DEFAULT_RATE_SECONDS = 5           # 群聊限速：白名单私聊不限速，只拦群
 DEFAULT_DUP_SECONDS = 5            # 写命令（急停/恢复/批准/驳回）连发的去重窗口
@@ -587,10 +588,31 @@ def render(turns: list[dict], text: str) -> str:
 
 
 def split(text: str) -> list[str]:
-    """按 `SPLIT_CHARS` 切块，最多 `SPLIT_MAX` 段；最后一段带截断提示。"""
+    """按 `SPLIT_CHARS` 切块，最多 `SPLIT_MAX` 段；最后一段带截断提示。
+
+    先看她自己断的条（`[[分条]]`）：那是「一句一条」，跟长度无关，别再按字数切碎。
+    """
     body = (text or "").strip()
     if not body:
         return []
+    if SPLIT_MARK in body:
+        parts = [p.strip() for p in body.split(SPLIT_MARK)]
+        parts = [p for p in parts if p]
+        if len(parts) > SPLIT_MAX:
+            # 多出来的并回最后一条，别悄悄丢她说的话
+            parts = parts[: SPLIT_MAX - 1] + ["\n".join(parts[SPLIT_MAX - 1:])]
+        chunks: list[str] = []
+        for part in parts:
+            if len(part) <= SPLIT_CHARS:
+                chunks.append(part)
+            else:
+                chunks.extend(_by_length(part))
+        return chunks[:SPLIT_MAX]
+    return _by_length(body)
+
+
+def _by_length(body: str) -> list[str]:
+    """纯长度切：一条超过 `SPLIT_CHARS` 才切，最多 `SPLIT_MAX` 段。"""
     if len(body) <= SPLIT_CHARS:
         return [body]
     chunks = [body[i:i + SPLIT_CHARS] for i in range(0, len(body), SPLIT_CHARS)]

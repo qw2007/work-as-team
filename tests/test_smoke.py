@@ -5524,6 +5524,27 @@ finally:
 print("ok  debounce    连发合并：窗口数值、两句并成一段、群里分人、媒体与固定话术不参与")
 
 
+print("== 分条（她自己断句，2026-11-10）==")
+from app import bot_chat as _bc2  # noqa: E402
+
+check(_bc2.split("先说结论[[分条]]再说理由") == ["先说结论", "再说理由"],
+      "写了 [[分条]] 就按句切，切完的每一段都不带标记")
+check(len(_bc2.split("一[[分条]]二[[分条]]三[[分条]]四")) == 3,
+      "最多三条：多出来的并回最后一条，不悄悄丢掉她说的话")
+check(_bc2.split("一[[分条]]二[[分条]]三[[分条]]四")[-1] == "三\n四",
+      "并回去的用换行接，读起来还是两句")
+check(_bc2.split("[[分条]][[分条]]") == [], "只有标记没有内容时不发空消息")
+check(_bc2.split("没有标记的一句话") == ["没有标记的一句话"], "没标记就还是原来那条路")
+_long = "字" * (_bc2.SPLIT_CHARS + 50)
+check(len(_bc2.split(_long)) == 2, "纯长度切的老规矩还在（超长才切）")
+_agents = (_R / "brain/AGENTS.md").read_text(encoding="utf-8")
+check("[[分条]]" in _agents, "规矩必须写进 AGENTS.md——她不看代码，只读这份")
+_main_src2 = (_R / "app/main.py").read_text(encoding="utf-8")
+check("0.6 + random.random() * 0.6" in _main_src2,
+      "条与条之间要停一下（0.6–1.2 秒），连着发像刷屏")
+print("ok  split       她自己断条：最多三条、多的并回去、间隔停一下")
+
+
 print("== 表情卡片（第一批十张纯字 + 第二批三张模板）==")
 from app import stickers as _st  # noqa: E402
 from app import bot_segments as _bs2  # noqa: E402
