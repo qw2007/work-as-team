@@ -44,7 +44,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, settings, submit as submitmod, tasks_entry, templates, whitelist
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
@@ -431,6 +431,8 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
         # 只私聊这样：群里高频回话是拿小号换封号，那条线不开。
         action, says = await asyncio.to_thread(bot_chat.route, ev)
         if action != "command":
+            if _buffered(ev, action, says):
+                return {"ok": True, "handled": True, "mode": action, "buffered": True}
             _spawn(_chat_reply(ev, action, says))
             return {"ok": True, "handled": True, "mode": action}
 
@@ -456,6 +458,8 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 就正常聊天，而不是把话扔进命令线回一句「可用命令」。
     # 只聊命令以外的话：`/status` 这类在群里照旧走命令线，权限由 readonly 卡。
     if ev["kind"] == "group" and not bot_onebot.is_command(ev.get("text") or ""):
+        if _buffered(ev):
+            return {"ok": True, "handled": True, "mode": "chat", "buffered": True}
         _spawn(_chat_reply(ev))
         return {"ok": True, "handled": True, "mode": "chat"}
 
@@ -517,6 +521,31 @@ def _spawn(coro) -> None:
     task = asyncio.create_task(coro)
     _BG.add(task)
     task.add_done_callback(_BG.discard)
+
+
+def _buffered(ev: dict, action: str = "chat", says: str = "") -> bool:
+    """把连发的几句合成一段再答（防抖）。返回 True = 已收进窗口，别在调用方再回一遍。
+
+    真机上连发三条「在吗 / 那个报错 / 修好了没」，她会答三遍，每一遍只看自己那句——
+    看起来就像记不住上一句。合并窗口见 `app/debounce.py`：私聊静默 5 秒、群里 3 秒、
+    总等待 20 秒封顶，都能用 `BOT_BATCH_SILENCE` / `BOT_BATCH_MAX` 调（设 0 = 关掉）。
+
+    三种不进窗口：
+    · 固定话术（`action == "reply"`）：解锁提示这类必须确定、必须不花钱，等 5 秒只是让它更晚；
+    · 带图/文件/语音的那条：它本来就要先下载再单独看，并进窗口只会让它更慢；
+    · 命令：早就在 route() 那一步分走了。
+    """
+    if action != "chat":
+        return False
+    if ev.get("images") or ev.get("files") or ev.get("records"):
+        return False
+    is_group = ev.get("kind") == "group"
+    chat = bot_chat.chat_key(ev)
+    # 群聊按人分开：两个人的话并成一段，回复就 @ 错人了。
+    key = f"{chat}:{ev.get('qq')}" if is_group else chat
+    return debounce.push(
+        key, ev, group=is_group,
+        deliver=lambda merged: _spawn(_chat_reply(merged, action, says)))
 
 
 _GRANT_RE = re.compile(r"授权\s*([A-Za-z0-9]{4,10})\b")

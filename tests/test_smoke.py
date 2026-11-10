@@ -5452,6 +5452,74 @@ finally:
     _tp_m.tasks_entry.tell = _orig_tell2
 
 
+print("== 连发合并（防抖，2026-11-10）==")
+# 对方一句话没说完就发下一条时，别一句答一遍——真机上「答三遍、每遍只看自己那句」
+# 就是被当成「记不住上一句」的那次。这里验数值、验能并、验该排除的排除。
+import asyncio as _aio2  # noqa: E402
+import app.debounce as _db  # noqa: E402
+
+_saved_batch = {k: os.environ.get(k) for k in ("BOT_BATCH_SILENCE", "BOT_BATCH_MAX")}
+try:
+    for _k in _saved_batch:
+        os.environ.pop(_k, None)
+    check(_db.windows(False) == (5.0, 20.0), "私聊默认：静默 5 秒、总等待 20 秒")
+    check(_db.windows(True)[0] == 3.0, "群聊静默最多 3 秒（群回复有 5 秒限速）")
+    os.environ["BOT_BATCH_SILENCE"] = "0"
+    check(_db.windows(False)[0] == 0.0 and _db.push("k", {"text": "x"}, group=False,
+                                                    deliver=lambda _e: None) is False,
+          "静默填 0 = 关掉窗口，立刻自己回")
+
+    os.environ["BOT_BATCH_SILENCE"] = "0.2"
+    os.environ["BOT_BATCH_MAX"] = "5"
+
+    async def _merge_case():
+        _db.reset()
+        got = []
+        ev1 = {"kind": "private", "qq": "100000000", "text": "在吗"}
+        ev2 = {"kind": "private", "qq": "100000000", "text": "那个报错呢"}
+        _db.push("private:100000000", ev1, group=False, deliver=got.append)
+        await _aio2.sleep(0.05)
+        _db.push("private:100000000", ev2, group=False, deliver=got.append)
+        await _aio2.sleep(0.6)
+        return got
+
+    _got = _aio2.run(_merge_case())
+    check(len(_got) == 1, "窗口内两句只交出去一次（不是一句一回）")
+    check("在吗" in _got[0]["text"] and "那个报错呢" in _got[0]["text"],
+          "交出去的是一整段：两句都在里面")
+    check(_got[0]["text"].count("\n") == 1, "两句之间换行拼接，模型读得出这是两句话")
+
+    async def _split_case():
+        _db.reset()
+        got = []
+        _db.push("group:1:111", {"kind": "group", "qq": "111", "text": "甲"},
+                 group=True, deliver=got.append)
+        _db.push("group:1:222", {"kind": "group", "qq": "222", "text": "乙"},
+                 group=True, deliver=got.append)
+        await _aio2.sleep(3.4)
+        return got
+
+    _groups = _aio2.run(_split_case())
+    check(len(_groups) == 2, "群里两个人各说一句不合并（合并会 @ 错人）")
+
+    from app import main as _m2  # noqa: E402
+    check(_m2._buffered({"kind": "private", "qq": "1", "text": "x", "images": ["a://b"]}) is False,
+          "带图的那条不进窗口：它要先把图取下来看")
+    check(_m2._buffered({"kind": "private", "qq": "1", "text": "x"}, "reply", "先解锁") is False,
+          "固定话术（解锁提示）不进窗口：必须立刻、必须不花钱")
+    check(_m2._buffered({"kind": "private", "qq": "1", "text": "x"}) is True,
+          "普通聊天进窗口，等静默到点再答")
+    _db.reset()
+finally:
+    for _k, _v in _saved_batch.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+    _db.reset()
+print("ok  debounce    连发合并：窗口数值、两句并成一段、群里分人、媒体与固定话术不参与")
+
+
 print("== 表情卡片（第一批十张纯字 + 第二批三张模板）==")
 from app import stickers as _st  # noqa: E402
 from app import bot_segments as _bs2  # noqa: E402
