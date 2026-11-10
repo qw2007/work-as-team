@@ -67,6 +67,8 @@ stages:
     tier: planning
     max_tokens: 32768
     gates: [Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9]
+    # 出口黑盒验收：有测试就必须全过；一个测试都没收集到不算失败（见 commands.yaml）。
+    verify: {name: pytest-or-empty, expect_exit: 0}
     accept: 门禁全过，或有明确的例外记录
     loop: {max_iter: 8, budget_usd: 10.0, max_cost_usd: 0.08}
     prompt: prompts/04-dev.md

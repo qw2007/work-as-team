@@ -2084,3 +2084,26 @@ def grant_budget(task_id: int, ratio: float, timeout: float = 3.0) -> float | No
             )
             row = cur.fetchone()
             return float(row[0]) if row else None
+
+def ask_human(task_id: int, reason: str, timeout: float = 3.0) -> bool:
+    """升级链 L3：把任务停在「等人看」的地方（`waiting_approval`）。
+
+    为什么不是一个新状态：`waiting_approval` 已经是面板、推送、审批 API 都认的那个
+    「等你决定」——再造一个并列状态，页面和 bot 都得跟着改两处，而升级链的 L3 本来
+    就是「人来做原来那个人做的事」。
+
+    只动还没结束的任务：`done`/`cancelled` 是终态，把终态改回待审批等于凭空复活。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks
+                SET status = 'waiting_approval',
+                    waiting_approval = %s,
+                    updated_at = now()
+                WHERE id = %s AND status NOT IN ('done', 'cancelled')
+                """,
+                (reason[:300], task_id),
+            )
+            return cur.rowcount > 0

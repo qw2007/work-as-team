@@ -43,3 +43,12 @@ ping-check:
   description: notes/ping.md 存在且非空（verify 真跑用）
   argv: ["python", "-c", "import pathlib,sys; p=pathlib.Path('notes/ping.md'); sys.exit(0 if p.is_file() and p.read_text(encoding='utf-8').strip() else 1)"]
   timeout: 60
+
+# 阶段出口验收：跑测试，但「一个测试都没收集到」不算失败（pytest 退出码 5 → 0）。
+# 为什么容忍空：dev 阶段的任务有的只产出脚本、没有测试；用它当硬闸会把「没写测试」
+# 判成「测试挂了」，而这两件事的处置完全不同（前者是缺东西，后者是坏了）。
+# 有测试就必须全过——这是这条命令唯一保证的事。
+pytest-or-empty:
+  description: 跑单元测试；没收集到测试视为通过（5 → 0）
+  argv: ["python", "-c", "import subprocess,sys; r=subprocess.run([sys.executable,'-m','pytest','-q'], capture_output=True, text=True); sys.stdout.write(((r.stdout or '') + (r.stderr or ''))[-2000:]); sys.exit(0 if r.returncode in (0, 5) else r.returncode)"]
+  timeout: 900
