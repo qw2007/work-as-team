@@ -4349,7 +4349,7 @@ if _p6_brain.is_dir():
 
     # 换窗（插件侧 patch，2026-10-31）：标记的格式只在插件 src/rotate.js 里定义，server 只调它的函数。
     # 这四处掉了都会「静默失效」：删 key 被同一轮的写回覆盖、或标记格式两边各写一份。
-    check("getRotateModule(" in _p6_srv, "server.mjs 要在写回 session 之前消费换窗标记")
+    check("persona.rotate()" in _p6_srv, "server.mjs 要在写回 session 之前消费换窗标记（模块经 persona-api 取）")
     check("readMarker(" in _p6_srv and "clearMarker(" in _p6_srv,
           "标记的读写要走插件 rotate.js 的 readMarker/clearMarker，server 不自己解析 JSON")
     check("delete sessions[chat]" in _p6_srv,
