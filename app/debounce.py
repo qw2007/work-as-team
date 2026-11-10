@@ -19,7 +19,8 @@ import logging
 import os
 import time
 
-log = logging.getLogger(__name__)
+# 跟 monitor/worker 一路：root 没有 handler，info 会被吞（app/main.py:56 同一个坑）。
+log = logging.getLogger("uvicorn.error")
 
 # 每个窗口一个等待任务；留着引用，免得 CPython 在它跑完前回收掉（与 main._spawn 同理）。
 _TASKS: set[asyncio.Task] = set()
