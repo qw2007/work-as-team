@@ -22,7 +22,7 @@ import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
 // 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
-import { expected, promptLine, required } from './persona-wiring.mjs';
+import { expected, inlineList, promptLine, required } from './persona-wiring.mjs';
 // 承诺账本（欠了谁一句话、什么时候该兑现）。写入判断归插件，到点开口归 app，这里只是账本。
 import { add as addPromise, due as duePromises, load as loadPromises, markDone as markPromiseDone, pending as pendingPromises } from './promises.mjs';
 
@@ -126,6 +126,37 @@ async function saveSessions(map) {
       await saveSessions(map);
     }
   }
+}
+
+// 开场指令里最多贴多少字（第一轮才贴）。AGENTS.md 约 10 KB，加上 voice/state/facts/人物档案
+// 通常 20 KB 上下；超了就只留标题并留一句「需要时自己 read」，绝不截半句。
+const INLINE_MAX = 24000;
+
+function readBrain(rel) {
+  try {
+    const body = readFileSync(path.join(ROOT, rel), 'utf8').trim();
+    return body || null;
+  } catch {
+    return null;
+  }
+}
+
+// 把「她每轮都要先读一遍」的那几份直接拼进任务：省掉 2–4 个工具轮（实测每轮 ≈ +1 秒）。
+// 只在会话的第一轮贴（后续轮的内容已经在上文里），所以长对话不会每轮重复灌 20 KB。
+function inlineBodies(peopleRel, opts = {}) {
+  const parts = [];
+  let used = 0;
+  for (const rel of inlineList(peopleRel, opts)) {
+    const body = readBrain(rel);
+    if (!body) continue;
+    if (used + body.length > INLINE_MAX) {
+      parts.push(`===== brain/${rel} =====\n（太长，这一轮没贴，需要时自己 read）`);
+      continue;
+    }
+    used += body.length;
+    parts.push(`===== brain/${rel} =====\n${body}`);
+  }
+  return parts.join('\n\n');
 }
 
 // 一次 dsh 调用。返回 { reply, usage, sessionId, timing } 或抛错。
@@ -456,25 +487,30 @@ async function ask(chat, text, from = '', unlocked = false, stickers = []) {
       '正经回答别配图，名字必须从这份清单里原样抄，认不出就别写）：\n' +
       stickers.map((s) => `- ${s}`).join('\n') + '\n'
     : '';
-  const task =
+  const peopleRel = `memory/people/${who}.md`;
+  const openOpts = { group: isGroup, unlocked };
+
+  // 会话先于任务取：是不是「第一轮」决定要不要把纪律与档案贴进这一轮（见 inlineBodies）。
+  const sessions = await loadSessions();
+  let sid = sessions[chat] || null;
+  const buildTask = (fresh) =>
     `（现在是 ${cst()}，北京时间）\n` +
-    promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked }) + '\n' +
+    promptLine(peopleRel, { ...openOpts, inlined: fresh }) + '\n' +
+    (fresh ? inlineBodies(peopleRel, openOpts) + '\n' : '') +
     factsNote +
     systemNote +
     stickerNote +
     `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
     text;
 
-  const sessions = await loadSessions();
-  let sid = sessions[chat] || null;
   let res;
   try {
-    res = await runDsh(task, sid, chat, TIMEOUT_MS, from);
+    res = await runDsh(buildTask(!sid), sid, chat, TIMEOUT_MS, from);
   } catch (exc) {
-    // 会话过期/不存在：DSH 会直接报错，丢掉旧编号重来一次
+    // 会话过期/不存在：DSH 会直接报错，丢掉旧编号重来一次（重来时按第一轮算，把档案贴齐）
     if (sid && /session|未知|unknown|not found/i.test(exc.stderr || exc.message || '')) {
       sid = null;
-      res = await runDsh(task, null, chat, TIMEOUT_MS, from);
+      res = await runDsh(buildTask(true), null, chat, TIMEOUT_MS, from);
     } else {
       throw exc;
     }

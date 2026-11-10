@@ -4297,8 +4297,12 @@ if _p6_brain.is_dir():
           "state.md 还要标 systemOnly：未解锁时连路径都不该出现")
     check("opts.group && f.groupHidden" in _p6_wire,
           "promptLine 的群聊过滤要读表里的 groupHidden，不许在调用处另写清单")
-    check("promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked })" in _p6_srv,
-          "ask() 要把「这是不是群聊」传进 promptLine，否则群聊过滤永远不生效")
+    check("promptLine(peopleRel, { ...openOpts, inlined: fresh })" in _p6_srv,
+          "ask() 要把「这是不是群聊」「解没解锁」和「是不是第一轮」传进 promptLine，否则过滤与贴内容都不生效")
+    check("inlineBodies(peopleRel, openOpts)" in _p6_srv and "INLINE_MAX" in _p6_srv,
+          "第一轮要把纪律与档案直接贴进任务（省掉每轮 2–4 个工具轮），超长要有上限")
+    check("inlined" in _p6_wire,
+          "promptLine 要区分「已经贴进来」与「跟上一轮一样」，否则内容贴了还叫她先读一遍")
     check("memory/state.md 里是项目进度" in _p6_srv,
           "群聊开场指令要明说 state.md 是私事、不要说进度（否则她照样 read 一次）")
 
@@ -4380,7 +4384,7 @@ if _pw.exists():
           "promptLine 要在未解锁时跳过 systemOnly 的条目（否则只是写了标志没用上）")
     check("unlocked" in _w, "promptLine 的签名要收 unlocked")
     _srv = (Path(__file__).resolve().parents[1] / "brain" / "server.mjs").read_text(encoding="utf-8")
-    check("promptLine(`memory/people/${who}.md`, { group: isGroup, unlocked })" in _srv,
+    check("{ ...openOpts, inlined: fresh }" in _srv and "openOpts = { group: isGroup, unlocked }" in _srv,
           "ask() 要把 unlocked 交给 promptLine，别只传 group")
     check("payload.unlocked === true" in _srv,
           "/ask 只认真正的布尔或 \"true\"——别让字符串 \"false\" 把活跃态打开")
@@ -5724,6 +5728,10 @@ _exp = next(s for s in templates.load_template("kaggle")["stages"] if s["id"] ==
 check(_exp.get("verify") == {"name": "experiment-json", "expect_exit": 0},
       "验收：kaggle 的 experiment 挂了 experiment-json（读数必须是跑出来的）")
 check("experiment-json" in cmdmod.available(), "验收：experiment-json 已登记在 commands.yaml")
+_del = next(s for s in templates.load_template("default")["stages"] if s["id"] == "deliver")
+check(_del.get("verify") == {"name": "docs-eight", "expect_exit": 0},
+      "验收：default 的 deliver 挂了 docs-eight（八份文档必须落盘且非空）")
+check("docs-eight" in cmdmod.available(), "验收：docs-eight 已登记在 commands.yaml")
 
 if failures:
     for f in failures:
