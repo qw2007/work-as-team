@@ -609,6 +609,36 @@ class Worker:
                                     result.note, total_cost)
 
             if not gate_ids:
+                # 没有门禁的阶段（探针、ping 这类）也要过出口验收：验收不是
+                # 「门禁的附加项」，而是最后一个关。少了这一段，`verify` 会被
+                # 静默跳过（2026-11-10 发现：把验收挪进循环后，gates: [] 的
+                # 模板直接 break 掉，等于没验收）。
+                if verify_cfg:
+                    ok, detail = Worker._verify_stage(task_id, stage, mounts)
+                    db.add_event("stage.verify", task_id=task_id, run_id=run_id, box=box,
+                                 stage=stage["id"], ok=ok,
+                                 command=detail.get("command"),
+                                 exit_code=detail.get("exit_code"),
+                                 expect_exit=detail.get("expect_exit"),
+                                 seconds=detail.get("seconds"), tail=detail.get("tail"))
+                    if ok:
+                        accept_ok = True
+                        break
+                    if (verify_repairs < 1 and iteration + 1 < max_iter
+                            and stage_cost < stage_cap):
+                        verify_repairs += 1
+                        iteration += 1
+                        db.add_event("stage.verify.retry", task_id=task_id, run_id=run_id,
+                                     box=box, stage=stage["id"],
+                                     command=detail.get("command"),
+                                     exit_code=detail.get("exit_code"),
+                                     expect_exit=detail.get("expect_exit"))
+                        feedback = (Worker._verify_feedback(detail)
+                                    + self._previous_text(result.artifacts))
+                        log.info("任务 %s 阶段 %s 验收没过，带着命令与退出码重跑第 %d 次",
+                                 task_id, stage["id"], iteration + 1)
+                        continue
+                    return self._verify_failed(task_id, stage, run_id, box, detail, total_cost)
                 break
 
             reason = kill.stop_reason(task_id, stage["id"])
