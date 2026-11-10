@@ -249,10 +249,22 @@
     **2026-11-10 补：真流式首块被 harness 卡住（实测）。** 在 brain 容器里跑
     `echo "用中文从一数到十…" | dsh --profile headless --json -`，全程只出现**一个** `text` 事件
     （内容就是完整答案），`dsh --profile headless --help` 也只有 `--json` / `--session-id`，没有流式开关。
-    所以「第一个 `text` 就转发」这条路在 app/brain 层做不到，除非①DSH 先支持增量 `text`（真快，但要等上游）、
-    ②同一轮两次模型调用（先短答再长答：多花一轮钱与 1.5–2 秒，且容易前后矛盾）、
-    ③先发占位再发正文（半天能做，但用户看到的是假速度，与 G4 判据口径不一致）。
-    在①落地之前，纯文字延迟靠已做的三件（会话不丢、纪律预贴、连发合并）维持，不再造假动作。
+
+    看了实现才知道这不是漏做，是**刻意的**：`dsh-headless@0.2.0-rc.2` 的 `lib/json-stream-*.js`
+    只在 `assistant/message` 提交时写 `text` 事件，文件头原话「text and reasoning come from committed
+    `assistant/message` content, never from a live attempt that may still be retried or discarded, so the
+    stream never carries content the durable log does not contain」。而增量片段其实存在——
+    `case "assistant/attempt"` 里 `event.data.stream` 就带着 provider 的 `text_delta`，只是当前只拿它算 usage。
+
+    所以三条路（代价已更新）：
+    ①**给上游提一个 opt-in**（例如 `--json-deltas`）：在那处 `assistant/attempt` 分支把 chunk 投影成
+      `{"type":"text_delta","delta":…}`，brain 转发第一段、后续合并——改动约十几行，但要上游接受，
+      且要接受它的取舍「这段话可能被重试或丢弃」（客户端必须允许重复/回滚）；
+    ②**换传输**：brain 不再调 headless，改接 `dsh web`/ACP 的流式会话（内部确实流），代价是 brain 侧
+      重写一层客户端 + 进程形态变重（常驻服务而非一轮一进程），与现在的「一条消息一个进程、用完即死」相反；
+    ③同一轮两次模型调用（先短答再长答）：多花一轮钱与 1.5–2 秒，且容易前后矛盾——不建议；
+    ④先发占位再发正文：半天能做，但用户看到的是假速度，与 G4 判据口径不一致。
+    在①或②落地之前，纯文字延迟靠已做的三件（会话不丢、纪律预贴、连发合并）维持，不再造假动作。
     - **观察边界**：`quietStart/End` 默认 22:00–08:00，夜里 `tick()` 整条链路会被免打扰挡住
       （这是对的）。所以「自动到点开口」要在白天观察；夜里验的是同一个 `speak_promise()`，
       只把 `quiet` 这一个条件放开，其余（条数、静音、Redis、brain、NapCat）全是真的。
