@@ -2532,6 +2532,38 @@ node --test（packages/persona）     158 条全绿
 还有一件不属于本任务但核对过的事：`brain/memory/people/100000002.md` 是真人（群 `100000001`，
 昵称 `before.`、自称钱旺），11-08 要过一次「服务器数据」、递过一次口令没解开（她没给），不是谁造的。
 
+## 换一套人格终于有入口了（P7–P9，2026-11-10，`39e6a0d`）
+
+在这之前，「她是谁」能改但**换不了**：`pack.json` 缺哪个键就用出厂值、静默生效；换个角色最容易
+栽在「新人格自称旧名字」上；好感与熟悉度只能在 `memory/people/*.md` 的注释里看，改不了也不该改。
+
+- `packages/persona/src/doctor.js`：逐键报「文件 / 出厂」（`*` 标与出厂不同）、必填与期望文件、
+  名单与案例数、**她记得的人**（好感/熟悉度/档位/名单名次/聊过几次，只读）。`doctorAt(dir)` 给导入前校验用。
+  坑：`FILES` 的 rel 相对 **brain 根**（含 `memory/…`），而 `personaDirOf()` 的约定是「人格目录是记忆目录的兄弟」，
+  混用会把好文件全报成缺失。
+- `brain/persona/pack.json` 补齐 `budgets.learned: 300` 与 `group: {awakeSeconds, groupPerDay, maxDelta}`——
+  它们此前只存在于出厂默认里，DIY 时看不见；`proactive.perDay` 那种「文件里写了才生效」的键也一并可查。
+- `scripts/persona-pack.sh doctor|export|list|import`：导入是**先备份 → 白名单校验成员 → 解包 → chown 10001 →
+  doctor，不过自动回滚**；包里只有 persona 五个文件，`memory/people/*.md`、`appraisal.learned.md`、`aliases.md`
+  属运行时，不跟人格走（换人 = 新人从零认识）。
+- `appraisal.md` 仍然没有写入口（AI 只能追加 `appraisal.learned.md`，日上限 3 条）；好感分数只读——
+  手改分数等于把「她的感觉」变成设定值。
+- 界面化的显示与修改（点选改数值、看人档案）留给 bot 独立页面（`docs/bot-backlog.md` 第 15 条 C 步）。
+
+真机验收（VPS `203.0.113.10`，`39e6a0d`）：
+
+```
+bash scripts/persona-tests.sh        167 全绿
+bash scripts/persona-api-selfcheck.sh 4 份 10885 字；续轮 0 份
+docker compose exec app python tests/test_smoke.py   PASS 1572
+bash scripts/persona-pack.sh export 妲霏雨 → _audit/persona-packs/妲霏雨-20261110-235906.tar.gz（5 文件）
+bash scripts/persona-pack.sh import <同一包>        导入前后 md5 三处一致，doctor 通过，persona/ 属主 10001:10001
+/ask「你现在叫什么名字」→「妲霏雨。以前叫 omo，后来改的。」2868ms
+```
+
+`doctor` 顺带暴露一条数据卫生问题：`999888777` 这个探针号在 `people/` 里攒到 344 次对话、熟悉度 26.51——
+探针用的是真上报路径，所以它也真被当成一个人记了下来。不影响功能，但要清就清 `brain/memory/people/999888777.md`。
+
 
 
 
