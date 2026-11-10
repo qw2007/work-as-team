@@ -72,14 +72,33 @@ export const required = () => pick('required');
 export const expected = () => pick('expected');
 
 /**
- * 每轮开场指令里那句「先读 …」。路径与说明都从 FILES 取，手写就会漂。
+ * 第一轮要**直接贴进开场指令**的那几份（与 `promptLine` 同一张表，不另写一份清单）。
+ *
+ * 为什么改成贴而不是让她读（2026-11-10）：实测每轮固定 3–4 次工具往返（`read voice.md`、
+ * `read people/<qq>.md`、`ls people/`、`grep 火锅`），每次 ≈ +1 秒；而前两份**每轮都一样**。
+ * 这些内容由 brain 自己在起进程前读好、拼进任务里，模型就不用再花一轮去确认。
+ * 会话续着的那几轮不重复贴（内容已经在上文里），只提一句「跟上一轮一样」。
+ */
+export const inlineList = (peopleRel, opts = {}) => [
+  'AGENTS.md',
+  ...FILES.filter(
+    (f) => f.inPrompt && !(opts.group && f.groupHidden) && !(f.systemOnly && !opts.unlocked),
+  ).map((f) => f.rel),
+  ...(peopleRel ? [peopleRel] : []),
+];
+
+/**
+ * 每轮开场指令里那句「这些你该知道的东西在哪」。
  *
  * 分两句（2026-11-02，B2）：**每轮都读的**只留 AGENTS.md 与她这个人的档案（外加 voice.md
  * 这种「不读就会说错话」的），其余标了 `when` 的挪到「要用的时候再读」。
  * 理由不是省字数，是省**轮次**：实测一轮开场会把 voice/state/facts/people 全读一遍，
  * 每多一个工具轮 ≈ +1 秒；而 state.md 在「今天她只是聊两句」的那些轮里根本没被用到。
+ *
+ * 第三句（2026-11-10，`inlined`）：内容既然已经贴进任务里，就不能再叫她「先读」——
+ * 那等于同一份信息读两遍，还多花一轮。第一轮说「已经贴在上面」，后续轮说「跟上一轮一样」。
  * @param {string} peopleRel 这一轮的人物档案相对路径（memory/people/<qq>.md）
- * @param {{group?: boolean, unlocked?: boolean}} [opts] 群聊跳过 `groupHidden`；
+ * @param {{group?: boolean, unlocked?: boolean, inlined?: boolean}} [opts] 群聊跳过 `groupHidden`；
  *   未解锁（`unlocked` 不为真）跳过 `systemOnly`——这是「系统内容只在活跃态可谈」的落点。
  */
 export const promptLine = (peopleRel, opts = {}) => {
@@ -92,8 +111,11 @@ export const promptLine = (peopleRel, opts = {}) => {
     const notes = [f.gloss, extra].filter(Boolean);
     return `brain/${f.rel}${notes.length ? `（${notes.join('；')}）` : ''}`;
   };
-  let line = '先读 brain/AGENTS.md、' + always.map((f) => fmt(f)).join('、');
-  line += `；如果 ${peopleRel} 存在也读它。`;
+  let line = opts.inlined
+    ? '你的纪律与档案这一轮已经贴在下面（brain/AGENTS.md、' +
+      always.map((f) => fmt(f)).join('、') +
+      `；${peopleRel}）——不用再读一遍，直接照它说话。`
+    : '你的纪律与档案跟上一轮一样，已经在你上下文里：不要为了确认它们再去读文件。';
   if (later.length) {
     line += '要用的时候再读：' + later.map((f) => fmt(f, f.when)).join('、') + '。';
   }
