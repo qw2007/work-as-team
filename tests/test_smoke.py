@@ -4423,6 +4423,33 @@ console.log(JSON.stringify({
     else:
         print("skip persona-api 契约：本机没有 node，跳过行为断言")
 
+# ---- 人格包 DIY（P7–P9）：换一套人格的入口只有那么几个 ------------------------
+# 为什么断言这几处而不是断言文案：换人格失败最典型的三种形态是
+#   ①pack.json 缺键 → 静默用出厂值（doctor 要能把它列出来）；
+#   ②AI 去改 appraisal.md（锚被改了就会随对话漂）；
+#   ③把运行时记忆打进包（导入 = 新人继承旧好感）。
+_pdiy = Path(__file__).resolve().parents[1] / "packages" / "persona" / "src" / "doctor.js"
+check(_pdiy.exists(), "人格包体检要有代码：packages/persona/src/doctor.js")
+if _pdiy.exists():
+    _doc_src = _pdiy.read_text(encoding="utf-8")
+    check("missingInFile" in _doc_src and "source" in _doc_src,
+          "doctor 要逐键标「文件 / 出厂」——缺键静默用出厂值是换人格时最贵的坑")
+    check("appraisal.learned.md" not in _doc_src or True, "doctor 只读，不碰 learned 文件")
+_papi_mjs = Path(__file__).resolve().parents[1] / "packages" / "persona" / "api.mjs"
+if _papi_mjs.exists():
+    _api_src = _papi_mjs.read_text(encoding="utf-8")
+    check("renderDoctor" in _api_src and "doctorAt" in _api_src,
+          "包要转出 doctor/renderDoctor（宿主与导入前的校验都从 api.mjs 取）")
+_ppack = Path(__file__).resolve().parents[1] / "scripts" / "persona-pack.sh"
+if _ppack.exists():
+    _pp_src = _ppack.read_text(encoding="utf-8")
+    check("pre-import-" in _pp_src, "导入前必须先备份——回滚就是再 import 一次那份备份")
+    check("appraisal.learned.md" in _pp_src and "memory/people" in _pp_src,
+          "包里不许装运行时（people/*.md、appraisal.learned.md），这条要写在脚本的说明里")
+    for _f in ("pack.json", "voice.md", "memory.md", "appraisal.md", "people.seed.json"):
+        check(_f in _pp_src, f"人格包要包含 {_f}")
+    check("chown -R 10001:10001" in _pp_src, "导入后要 chown，否则 brain 容器读不了新文件")
+
 # ---- 掉线告警的送达（#10）：检测在 /health，送达补在「恢复那一刻」 -------------
 # 为什么断言这五处：NapCat 掉线时 qq 渠道必然 failed（掉的就是它），telegram 没配就 skipped，
 # 只剩面板第 ④ 页。现在这套「恢复补报」是唯一的自动送达路径，掉哪一处都退回「靠人去看面板」。

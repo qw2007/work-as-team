@@ -48,12 +48,18 @@
     "person": 520,
     "facts": 500,
     "stale": 240,
-    "appraisal": 400
+    "appraisal": 400,
+    "learned": 300
   },
   "proactive": {
     "perDay": 6,
     "quietStart": 22,
     "quietEnd": 8
+  },
+  "group": {
+    "awakeSeconds": 600,
+    "groupPerDay": 3,
+    "maxDelta": 2
   },
   "traits": {
     "verbosity": 0.4,

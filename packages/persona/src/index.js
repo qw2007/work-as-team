@@ -253,8 +253,8 @@ function makeRememberTool(config) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        text: { type: 'string', description: '人读的那一句，例如「王谦喝咖啡只喝冰美式不加糖」。' },
-        subj: { type: 'string', description: '主语，小写点号路径，例如 王谦.drink、妲霏雨.vision。' },
+        text: { type: 'string', description: '人读的那一句，例如「他喝咖啡只喝冰美式不加糖」。' },
+        subj: { type: 'string', description: '主语，小写点号路径，形如 <对方>.<维度>，例如 drink、vision。' },
         pred: { type: 'string', description: '谓词，一个小写英文词，例如 coffee、vision。' },
         val: { type: 'string', description: '值，例如 冰美式。同一 subj+pred 只能有一个有效值。' },
         imp: { type: 'integer', minimum: 1, maximum: 9, description: '重要度 1–9，缺省 3。' },
@@ -419,7 +419,7 @@ function makeForgetTool(config) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        subj: { type: 'string', description: '主语，与 remember 时写的一致，例如 王谦.drink。' },
+        subj: { type: 'string', description: '主语，与 remember 时写的一致，形如 <对方>.<维度>。' },
         pred: { type: 'string', description: '谓词，例如 coffee。' },
         text: { type: 'string', description: '按正文片段找：原话里包含这几个字。' },
         where: {
