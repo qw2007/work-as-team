@@ -126,7 +126,7 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 验收：`bash scripts/persona-tests.sh` → `# tests 158 / pass 158 / fail 0`；`persona-api` 自检通过；
 真机一轮 `/ask` 正常、无降级行。
 回滚：软链指回 `.bak-20261110`。
-**一处待裁决**：包内 `seed.js` 的 `favorites[{qq, rank, note}]` 数据键仍是 `qq`。裁决结果：**保留 `qq`**
+**一处已裁决**：包内 `seed.js` 的 `favorites[{qq, rank, note}]` 数据键仍是 `qq`。裁决结果：**保留 `qq`**
 ——它是**字段名**不是品牌话术（红线 4 管的是对外话术与依赖），改名要连线上 `people.seed.json` 一起迁，
 收益为零、风险是把三份真实档案写坏。
 
@@ -140,7 +140,7 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 
 | 谁 | 注入什么 | 挂在哪 | 预算 | 每轮？ |
 |---|---|---|---|---|
-| 插件 `apply(ctx)`（`packages/persona/src/index.js:672`） | 人物档案条目（`memory/people/<qq>.md`）+ 长期事实（私聊 `facts.md`／群里 `facts.public.md`） | `ctx.systemPrompt.section({ name: 'memory:person', order: 9100 })`——**system prompt 的末尾**（注释写明：放前面会被 AGENTS.md 里「读 people 文件」的旧习惯盖掉） | `pack.json`：`budgets.inject 1500`、`budgets.facts 500`、人物条目另有一档 | 是（`text: () => buildInjection(...)` 惰性求值） |
+| 插件 `apply(ctx)`（`packages/persona/src/index.js:672`） | 人物档案条目（`memory/people/<qq>.md`）+ 长期事实（私聊 `facts.md`／群里 `facts.public.md`） | `ctx.systemPrompt.section({ name: 'memory:person', order: 9100 })`——**system prompt 的末尾**（注释写明：放前面会被 AGENTS.md 里「读 people 文件」的旧习惯盖掉） | `pack.json`：`budgets.inject 1700`、`person 520`、`facts 500`、`stale 240`、`appraisal 400` | 是（`text: () => buildInjection(...)` 惰性求值） |
 | 我们 `context()`（`packages/persona/src/context.js`） | 纪律（`AGENTS.md`）+ 人格（`voice/memory`）+ 这一轮人物档案**全文** | brain 组装的**任务文本**（`runDsh` 的 stdin） | `INLINE_MAX 24000`，只在第一轮 | 否（后续轮只留一句「跟上一轮一样」） |
 
 三条由此确定的事实：
@@ -150,10 +150,17 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 2. **排序 query 现在是空的**：`buildInjection` 用 `process.env.BOT_TEXT` 排序，而 brain **没有**设置 `BOT_TEXT`
    → `query = ''` → 只按重要度与新近度挑条目。这也意味着「把贴进来的长文本塞进 `BOT_TEXT` 会污染排序」
    这个担心**当前不成立**；但将来谁要加它，只能传**用户原话**，不能传整段任务文本（那会把 8 KB 纪律当 query）。
-3. **人物档案现在被注入两遍**：插件那份是按预算裁剪的条目（`systemPrompt` 末尾），我们那份是全文（任务文本里）。
-   后果是多花一份 `in`，且两份的「选哪些条目」不一定一致。**待裁决**：要么让 `context()` 不再贴 people
-   （交给插件，省 token、但长档案会被裁到预算内），要么把插件的 facts 段与本仓的贴入分工重画。
-   在裁决前不改——这是行为改动，不是清理。
+3. **人物档案被注入两遍是刻意的，已裁决（2026-11-10，用户拍板「A」）**。两遍不是重复劳动：
+   - 插件那份是**当轮视图**：`budgets.inject 1700` 里 `person 520`，按「近 30 天重要度 + 与 query 相关度」
+     排序后截断，外加好感/熟悉度/称呼/复杂度的骰子/她学到的案例——**这些数值只有插件算得出来**，
+     我们贴不出，所以插件那份不可能由我们代劳。
+   - 我们那份是**首轮全文**：`people/<qq>.md` 原样贴，不排序、不截断。档案一旦超过 520 字，
+     插件会先挤掉不常用的条目，而那些条目里可能有「他递过口令但没解开」这类**边界记录**；
+     全文就是这张安全网。
+   - 代价量过：重复的是 `people/<qq>.md` 约 520 字（≈300 input token），首轮实测总量 21725 token 的 1.4%，
+     按 `code-cheap` 档一天二十来轮约 $0.001；不给续轮增加任何成本（我们只在第一轮贴）。
+   - 真出过问题的不是重复，是**排序 query 为空**（见上条）和**缺文件静默**（见 §6 第 2 条），所以这两处才是要盯的。
+   - 因此不再考虑「让 `context()` 不贴 people」：省的是 300 token，赔的是长档案里那几条边界。
 
 ## 6. 红线
 

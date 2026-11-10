@@ -85,6 +85,11 @@ const rootOf = (root) => root || process.env.BRAIN_DIR || '/brain';
  *
  * 为什么改成贴而不是让她读（2026-11-10）：实测每轮固定 3–4 次工具往返（`read voice.md`、
  * `read people/<qq>.md`、`ls people/`、`grep 火锅`），每次 ≈ +1 秒；而前两份**每轮都一样**。
+ *
+ * `peopleRel` 与插件的 `systemPrompt` 注入**故意重复一次**（2026-11-10 裁决，见
+ * `docs/persona-boundary.md` §5.1）：插件那份按 `budgets.person 520` 排序截断、且带好感/称呼等数值，
+ * 是「当轮视图」；我们这份是首轮**全文**，用来兜住被预算挤掉的边界记录（例如「他递过口令但没解开」）。
+ * 代价约 300 input token（首轮量级的 1.4%），只在第一轮，不给续轮花钱。别把这条当冗余删掉。
  */
 export const inlineList = (peopleRel, opts = {}) => [
   'AGENTS.md',
