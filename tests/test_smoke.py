@@ -5795,15 +5795,23 @@ check(escalate.layer_for("cost") == "L1", "升级：超预算进 L1（只允许�
 check(escalate.layer_for("没人认识的信号") == "L3", "升级：没匹配上的信号走 L3（停手等人，不猜）")
 
 _sig_key = f"smoke-escalate-{os.getpid()}-{time.time()}"
+# open_signals() 只捞带任务号的信号（2026-11-10 改的：没有任务号的记录是测试/探针留下的，
+# 放进升级链会让 L0 对着空任务号狂调 requeue），所以这条信号必须挂在一个真任务上。
+_sig_task = db.create_task(title="smoke-escalate-signal", brief="", template="default",
+                           stage="goal", budget_usd=0.01, created_by="smoke")
+_sig_tid = _sig_task["id"]
 _sig_id = db.add_signal(kind="verify.failed", source="smoke", severity="warn",
-                        task_id=None, stage="goal", dedup_key=_sig_key,
+                        task_id=_sig_tid, stage="goal", dedup_key=_sig_key,
                         payload={"command": "python -m pytest -q", "exit_code": 1, "expect_exit": 0})
 check(isinstance(_sig_id, int) and _sig_id > 0, "升级：信号能写进 signals 表")
 check(db.add_signal(kind="verify.failed", source="smoke", severity="warn",
-                    task_id=None, stage="goal", dedup_key=_sig_key) is None,
+                    task_id=_sig_tid, stage="goal", dedup_key=_sig_key) is None,
       "升级：同一 dedup_key 在同一分钟只留一条")
-_open = [s for s in db.open_signals(50) if s["id"] == _sig_id]
+_open = [s for s in db.open_signals(500) if s["id"] == _sig_id]
 check(len(_open) == 1 and _open[0]["kind"] == "verify.failed", "升级：未处理的信号能被捞出来")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_sig_tid,))
 check(db.mark_signal(_sig_id, layer=0, action="retry", note="smoke"), "升级：标记处理成功")
 check(not db.mark_signal(_sig_id, layer=0, action="retry"), "升级：已处理的信号不能重复标记")
 
