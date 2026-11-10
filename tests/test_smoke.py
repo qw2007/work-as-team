@@ -5635,7 +5635,10 @@ check(not dispatch.is_parent({"plan": {"skipped": True}, "stage_scope": None}),
 check(not dispatch.is_parent({"plan": None, "stage_scope": None}), "派发：没 plan 不是容器任务")
 check(not dispatch.is_parent({"plan": {"subtasks": [{"title": "x"}]}, "stage_scope": ["dev"]}),
       "派发：子任务（有 stage_scope）不是容器任务")
-check(dispatch.planner_enabled() is False, "派发：PLANNER_ENABLED 缺省是关的")
+# 「缺省关」说的是 compose 里的缺省（`${PLANNER_ENABLED:-0}`），不是进程环境：VPS 的 .env 里开成 1 是部署决定，不是代码错。
+_want_plan = (os.environ.get("PLANNER_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
+check(dispatch.planner_enabled() is _want_plan,
+      "派发：开关只认 PLANNER_ENABLED（compose 缺省 0，.env 可覆盖）")
 
 
 if failures:
