@@ -1236,6 +1236,20 @@ class Worker:
         返回 `(ok, detail)`；`detail` 里有命令、退出码、耗时与输出尾部，直接进
         `events`/`decisions`，方便人 30 秒内看懂为什么卡住。
         """
+        if stage.get("id") == "deliver":
+            # 交付阶段的八份文档是**渲染**出来的（`docs.render`），先把它们落进
+            # `docs/`，再让 `docs-eight` 去数——这样「八份齐」验的是真文件，
+            # 不是「渲染函数没抛异常」。
+            try:
+                target = sandbox.task_dir(task_id) / "docs"
+                target.mkdir(parents=True, exist_ok=True)
+                for item in docs.render(task_id):
+                    path = target / item["name"]
+                    path.write_text(item["content"], encoding="utf-8")
+                    path.chmod(0o644)
+            except (docs.DocError, OSError) as exc:
+                return False, {"command": "docs.render", "error": f"八份文档没能落盘：{exc}"}
+
         verify = stage.get("verify") or {}
         name = verify.get("name")
         want = int(verify.get("expect_exit", 0))
