@@ -2009,6 +2009,10 @@ def open_signals(limit: int = 20, timeout: float = 3.0) -> list[dict]:
                 SELECT id, ts, task_id, stage, source, kind, severity, payload
                 FROM signals
                 WHERE handled_at IS NULL
+                  -- 没有任务号的信号不是「某个任务卡住了」，是测试/探针留下的记录。
+                  -- 把它们放进升级链，L0 会对着空任务号狂调 requeue（2026-11-10 实测
+                  -- 冒烟跑一遍就留下七条 note='smoke' 的 verify.failed）。
+                  AND task_id IS NOT NULL
                 ORDER BY ts
                 LIMIT %s
                 """,
