@@ -2107,3 +2107,50 @@ def ask_human(task_id: int, reason: str, timeout: float = 3.0) -> bool:
                 (reason[:300], task_id),
             )
             return cur.rowcount > 0
+def replan(task_id: int, timeout: float = 3.0) -> dict | None:
+    """升级链 L2：把一棵任务树退回「重新规划」。
+
+    为什么是退到根、而不是就地清 plan：规划是**父任务**的一次性决定（`plan` 存在父行上），
+    子任务是它的产物。只清子任务或只清父任务都会留下「计划是新的、子任务是旧的」这种
+    半截状态——那种状态下 `dispatch.settle` 会立刻把父任务收口成 done/failed。
+
+    做的三件事（顺序不能换）：
+    1. 把还没结束的子任务标 `cancelled`（它们执行的是旧计划）；
+    2. 清掉根任务的 `plan` / `stage_scope`，`status` 回 `queued` —— 这样 `planner.should_plan`
+       才会再次为真；
+    3. 不清 `spent_usd` / `budget_usd`：钱已经花掉、预算也是人给的，重规划不该顺手改账。
+
+    返回 `{root, cancelled}`；根任务已结束或不存在时返回 None。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, parent_id, status FROM tasks WHERE id = %s", (task_id,))
+            row = cur.fetchone()
+            if not row:
+                return None
+            root = row[1] or row[0]
+            cur.execute("SELECT status FROM tasks WHERE id = %s", (root,))
+            root_row = cur.fetchone()
+            if not root_row or root_row[0] in ("done", "cancelled"):
+                return None
+            cur.execute(
+                """
+                UPDATE tasks
+                SET status = 'cancelled', waiting_approval = NULL, updated_at = now()
+                WHERE parent_id = %s AND status NOT IN ('done', 'cancelled')
+                """,
+                (root,),
+            )
+            cancelled = cur.rowcount
+            cur.execute(
+                """
+                UPDATE tasks
+                SET plan = NULL, stage_scope = NULL, status = 'queued',
+                    waiting_approval = NULL, updated_at = now()
+                WHERE id = %s AND status NOT IN ('done', 'cancelled')
+                """,
+                (root,),
+            )
+            if cur.rowcount == 0:
+                return None
+            return {"root": root, "cancelled": cancelled}

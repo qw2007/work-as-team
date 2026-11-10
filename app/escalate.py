@@ -125,7 +125,10 @@ def handle(signal: dict, task: dict | None = None) -> dict:
             note = "这一层不给加预算"
     elif "replan" in allowed:
         action = "replan"
-        note = "重规划只落账：父任务回滚路径还没实现（P4 补）"
+        got = db.replan(task_id) if task_id else None
+        applied = bool(got)
+        note = (f"退回根任务 {got['root']} 重新规划，作废 {got['cancelled']} 个子任务"
+                if got else "树已结束或不存在，没东西可重规划")
     else:
         action = "ask_human"
         applied = bool(task_id) and db.ask_human(task_id, f"升级到 {layer}：{kind}，需要人看一眼")

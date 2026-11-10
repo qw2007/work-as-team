@@ -5702,6 +5702,23 @@ with db.get_pool().connection() as _c:
         _cur.execute("SELECT status, waiting_approval FROM tasks WHERE id = %s", (_t2["id"],))
         _st, _wa = _cur.fetchone()
 check(_st == "waiting_approval" and _wa, "验收：ask_human 之后状态与理由都落到库里")
+# L2 的 replan：把整棵树退回重新规划（父任务 plan 清空、子任务作废、状态回 queued）。
+_p = db.create_task(title="smoke-replan-parent", brief="", template="default", stage="goal",
+                    budget_usd=0.05, created_by="smoke")
+_c1 = db.create_task(title="smoke-replan-child", brief="", template="default", stage="dev",
+                     budget_usd=0.02, created_by="smoke", parent_id=_p["id"],
+                     depends_on=[], stage_scope=["dev"])
+db.set_plan(_p["id"], {"subtasks": [{"title": "child", "stages": ["dev"], "budget_usd": 0.02}]})
+_got = db.replan(_c1["id"])
+check(_got and _got["root"] == _p["id"], "验收：replan 从子任务能找回根任务")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT status, plan, stage_scope FROM tasks WHERE id = %s", (_p["id"],))
+        _st, _plan, _scope = _cur.fetchone()
+        _cur.execute("SELECT status FROM tasks WHERE id = %s", (_c1["id"],))
+        _child = _cur.fetchone()[0]
+check(_st == "queued" and _plan is None and _scope is None, "验收：replan 之后父任务回到「未规划」")
+check(_child == "cancelled", "验收：replan 把旧计划的子任务作废")
 
 if failures:
     for f in failures:
