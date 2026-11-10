@@ -1,0 +1,18 @@
+# 同上，但把期望退出码写成 7——用来证明「验收不过 → 阶段 failed，且理由带命令与退出码」。
+id: verifyprobe-bad
+name: 验收探针（预期不过）
+description: 与 verifyprobe 相同，只是期望退出码故意写错，用于验证失败路径。
+budget:
+  usd: 0.05
+stages:
+  - id: goal
+    name: 写一页回显
+    tier: code-cheap
+    gates: []
+    approve: HG1
+    verify: {name: ping-check, expect_exit: 7}
+    accept: 故意期望退出码 7（ping-check 实际返回 0），必须判失败
+    loop: {max_iter: 1, budget_usd: 0.02}
+    prompt: prompts/00-ping.md
+    max_tokens: 1024
+    workspace: {rw: [notes], ro: []}

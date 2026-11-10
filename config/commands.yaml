@@ -37,3 +37,9 @@ run-experiments:
   description: 跑特征对比脚本，每行一个 JSON 读数
   argv: ["python", "-m", "src.run_experiments"]
   timeout: 1800
+
+# 阶段出口黑盒验收专用：看产物到底有没有落盘（不认模型自述，只看文件）。
+ping-check:
+  description: notes/ping.md 存在且非空（verify 真跑用）
+  argv: ["python", "-c", "import pathlib,sys; p=pathlib.Path('notes/ping.md'); sys.exit(0 if p.is_file() and p.read_text(encoding='utf-8').strip() else 1)"]
+  timeout: 60
