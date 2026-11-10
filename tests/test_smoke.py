@@ -5732,6 +5732,9 @@ _del = next(s for s in templates.load_template("default")["stages"] if s["id"] =
 check(_del.get("verify") == {"name": "docs-eight", "expect_exit": 0},
       "验收：default 的 deliver 挂了 docs-eight（八份文档必须落盘且非空）")
 check("docs-eight" in cmdmod.available(), "验收：docs-eight 已登记在 commands.yaml")
+_fb = worker.Worker._verify_feedback({"command": "pytest-or-empty", "exit_code": 5, "expect_exit": 0, "tail": "FAILED tests/test_x.py"})
+check("pytest-or-empty" in _fb and "退出码：5" in _fb and "FAILED tests/test_x.py" in _fb,
+      "验收失败要带着命令、退出码与输出尾部回到执行者（没有这些它只能瞎猜）")
 
 if failures:
     for f in failures:
