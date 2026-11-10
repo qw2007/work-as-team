@@ -5503,12 +5503,16 @@ try:
     check(len(_groups) == 2, "群里两个人各说一句不合并（合并会 @ 错人）")
 
     from app import main as _m2  # noqa: E402
-    check(_m2._buffered({"kind": "private", "qq": "1", "text": "x", "images": ["a://b"]}) is False,
+    check(_m2._buffered({"kind": "private", "group": None, "qq": "1", "text": "x",
+                         "images": ["a://b"]}) is False,
           "带图的那条不进窗口：它要先把图取下来看")
-    check(_m2._buffered({"kind": "private", "qq": "1", "text": "x"}, "reply", "先解锁") is False,
+    check(_m2._buffered({"kind": "private", "group": None, "qq": "1", "text": "x"}, "reply", "先解锁") is False,
           "固定话术（解锁提示）不进窗口：必须立刻、必须不花钱")
-    check(_m2._buffered({"kind": "private", "qq": "1", "text": "x"}) is True,
-          "普通聊天进窗口，等静默到点再答")
+    async def _claim_case():
+        # push 里要 create_task，必须在有事件循环的地方跑（真机上永远在请求处理里）
+        return _m2._buffered({"kind": "private", "group": None, "qq": "1", "text": "x"})
+
+    check(_aio2.run(_claim_case()) is True, "普通聊天进窗口，等静默到点再答")
     _db.reset()
 finally:
     for _k, _v in _saved_batch.items():
