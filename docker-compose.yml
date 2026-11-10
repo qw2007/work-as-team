@@ -293,6 +293,11 @@ services:
       BOT_GROUP_TURNS: ${BOT_GROUP_TURNS:-5}
       # M3.9 写命令去重窗口（秒）。0 = 关掉。
       BOT_DUP_SECONDS: ${BOT_DUP_SECONDS:-5}
+      # 连发的几句合并再答（防抖，app/debounce.py）：新消息重置静默计时。
+      # 静默 5 秒就答（群里最多 3 秒，避开 5 秒群限速）；总等待 20 秒封顶，免得对方一直发就不回。
+      # 两个填 0 = 关掉，退回「一条消息答一次」。
+      BOT_BATCH_SILENCE: ${BOT_BATCH_SILENCE:-5}
+      BOT_BATCH_MAX: ${BOT_BATCH_MAX:-20}
       # M3.11 两级口令：一级口令只在 `.env`，二级口令在 config/bot-triggers.json。
       # 这个文件不用 env_file 兜底，少一行容器里就读不到。
       BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
@@ -472,6 +477,10 @@ services:
       # 仓库文档只读挂进 /docs：要回答「我们这项目怎么部署的」就得能真读文档，
       # 否则只能靠记忆和猜。只挂 docs/，不挂仓库根——根上有 .env。
       - ./docs:/docs:ro
+      # 人格包源码（阶段 2：从插件仓库搬进 packages/persona）。只读挂载，
+      # 让 profile 里的 dsh-memory-persona 软链指向 /packages/persona：
+      # 源码在本仓、跑的是同一份文件，不再有「装进去的副本 vs 仓库」两处不一致。
+      - ./packages:/packages:ro
       # DSH 自己的会话、凭据缓存、usage 账本。删掉 = 丢掉多轮上下文（记忆文件还在）。
       - brain-home:/home/omo/.dsh
     mem_limit: 1536m
