@@ -1,0 +1,21 @@
+# 阶段出口黑盒验收（`verify`）的探针模板。
+#
+# 它的唯一用途：证明「验收由退出码裁定、通过就自动放行审批点」这条路真的通了。
+# 不跑真实需求，也不进产品目录；`verify.ok` 与 `verify.bad` 两个变体分别验通过/不过。
+id: verifyprobe
+name: 验收探针（黑盒）
+description: 单阶段 + 一个审批点 + 由命令退出码裁定的出口验收。
+budget:
+  usd: 0.05
+stages:
+  - id: goal
+    name: 写一页回显
+    tier: code-cheap
+    gates: []
+    approve: HG1
+    verify: {name: ping-check, expect_exit: 0}
+    accept: notes/ping.md 存在且非空（由 ping-check 的退出码裁定）
+    loop: {max_iter: 1, budget_usd: 0.02}
+    prompt: prompts/00-ping.md
+    max_tokens: 1024
+    workspace: {rw: [notes], ro: []}
