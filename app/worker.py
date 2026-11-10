@@ -463,6 +463,9 @@ class Worker:
         # （#633 的教训：第三次还一样的时候，第四次不会自动变好；让它交给人。）
         last_gate_sig = ""
         same_gate_repeat = 0
+        verify_repairs = 0
+        verify_cfg = stage.get("verify")
+        accept_ok = False
         base_inputs = {
             "title": task["title"],
             "brief": task.get("brief") or "",
@@ -641,6 +644,39 @@ class Worker:
                 verdict, note = self._review(task_id, run_id, stage, base_inputs["title"],
                                              iteration, result, got, api_key=api_key)
                 if verdict == "pass":
+                    # ---- 出口验收：由系统在沙箱里跑，退出码说了算。放在
+                    # 「门禁与评审都过了」之后、`break` 之前——它才是最后一关。
+                    if verify_cfg:
+                        ok, detail = Worker._verify_stage(task_id, stage, mounts)
+                        db.add_event("stage.verify", task_id=task_id, run_id=run_id, box=box,
+                                     stage=stage["id"], ok=ok,
+                                     command=detail.get("command"),
+                                     exit_code=detail.get("exit_code"),
+                                     expect_exit=detail.get("expect_exit"),
+                                     seconds=detail.get("seconds"), tail=detail.get("tail"))
+                        if ok:
+                            accept_ok = True
+                            break
+                        # 没过：先给执行者一次「看着报错改」的机会。它能拿到的不是
+                        # 一句「没过」，而是命令、退出码、期望值与输出尾部——没有
+                        # 这些，模型只能瞎猜，而瞎猜通常表现为「重写一遍同样的东西」
+                        # （#661 那种）。只给一次：第二次还不过，交给升级链。
+                        if (verify_repairs < 1 and iteration + 1 < max_iter
+                                and stage_cost < stage_cap):
+                            verify_repairs += 1
+                            iteration += 1
+                            db.add_event("stage.verify.retry", task_id=task_id, run_id=run_id,
+                                         box=box, stage=stage["id"],
+                                         command=detail.get("command"),
+                                         exit_code=detail.get("exit_code"),
+                                         expect_exit=detail.get("expect_exit"))
+                            feedback = (Worker._verify_feedback(detail)
+                                        + self._previous_text(result.artifacts))
+                            log.info("任务 %s 阶段 %s 验收没过，带着命令与退出码重跑第 %d 次",
+                                     task_id, stage["id"], iteration + 1)
+                            continue
+                        return self._verify_failed(task_id, stage, run_id, box, detail,
+                                                   total_cost)
                     break
                 if verdict != "fail":
                     # need_human / error：这不是代码的问题，再用模型烧钱也修不出来
@@ -715,44 +751,10 @@ class Worker:
         #
         # 例外（v5 P5.3）：模板给了 `accept` 且验收脚本真的 exit=0 → **自动放行**。
         # 无人值守的前提就是这个：正常路径上人不出现，出现时一定是「系统承认无解」。
-        verify = stage.get("verify")
-        accept_ok = False
-        if verify:
-            ok, detail = Worker._verify_stage(task_id, stage, mounts)
-            db.add_event("stage.verify", task_id=task_id, run_id=run_id, box=box,
-                         stage=stage["id"], ok=ok, command=detail.get("command"),
-                         exit_code=detail.get("exit_code"),
-                         expect_exit=detail.get("expect_exit"),
-                         seconds=detail.get("seconds"), tail=detail.get("tail"))
-            if not ok:
-                # 验收失败是升级链最干净的输入：有命令、有退出码、有期望值，
-                # 不用再猜「是代码错了还是计划错了」。
-                try:
-                    escalate.emit(
-                        "verify.failed",
-                        task_id=task_id,
-                        stage=stage["id"],
-                        severity="warn",
-                        source="verify",
-                        command=detail.get("command"),
-                        exit_code=detail.get("exit_code"),
-                        expect_exit=detail.get("expect_exit"),
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("写验收失败信号出错：%s: %s", type(exc).__name__, exc)
-                return self._failed(
-                    task_id, stage, run_id, box, "gate",
-                    f"验收没过：{detail.get('command')} 退出码 {detail.get('exit_code')}"
-                    f"（期望 {detail.get('expect_exit')}）"
-                    + (f"；{detail.get('error')}" if detail.get("error") else "")
-                    + (f"；输出尾部 {(detail.get('tail') or '')[-160:]}" if detail.get("tail") else ""),
-                    total_cost,
-                )
-            accept_ok = True
+        if accept_ok:
             db.add_decision(
                 "accept", "auto",
-                f"阶段 {stage['id']} 的验收脚本 {detail.get('command')} 退出码 0，"
-                f"自动放行（不等人点批准）",
+                f"阶段 {stage['id']} 的出口验收通过（系统在沙箱里跑的），自动放行（不等人点批准）",
                 task_id=task_id, run_id=run_id,
             )
 
@@ -1088,6 +1090,26 @@ class Worker:
         return "\n\n## 上一版产物（原文，直接改，不要重写）\n\n" + "\n\n".join(blocks)
 
     @staticmethod
+    def _verify_feedback(detail: dict) -> str:
+        """把验收失败的原话整理成给执行者看的一段。
+
+        只贴事实（命令、退出码、期望值、输出尾部），不贴评价：模型对「你不对」
+        这种话几乎不增加信息量，对「退出码 5，期望 7，输出是这些」会立刻行动。
+        """
+        lines = ["验收没通过。下面是系统在沙箱里实际执行的证据，不是评审意见："]
+        if detail.get("command"):
+            lines.append(f"命令：{detail['command']}")
+        if detail.get("error"):
+            lines.append(f"错误：{detail['error']}")
+        if detail.get("exit_code") is not None:
+            lines.append(f"退出码：{detail.get('exit_code')}（期望 {detail.get('expect_exit')}）")
+        tail = (detail.get("tail") or "").strip()
+        if tail:
+            lines.append("输出尾部：\n" + tail[-1200:])
+        lines.append("只修真正让它失败的地方，改完直接交付修好的产物。")
+        return "\n".join(lines)
+
+    @staticmethod
     def _gate_feedback(results: list[dict]) -> str:
         """把门禁的原话整理成下一轮的输入。
 
@@ -1226,6 +1248,36 @@ class Worker:
         log.info("任务 %s 在阶段 %s 被急停：%s", task_id, stage["id"], reason)
         return "cancelled"
 
+    def _verify_failed(self, task_id: int, stage: dict, run_id: int, box: str | None,
+                       detail: dict, total_cost: float):
+        """验收没过、且已经给过一次修复机会：写信号、按失败收尾。
+
+        验收失败是升级链最干净的输入——有命令、有退出码、有期望值，不用再猜
+        「是代码错了还是计划错了」。信号先落库，再由 L0/L1/L2 决定要不要重试。
+        """
+        try:
+            escalate.emit(
+                "verify.failed",
+                task_id=task_id,
+                stage=stage["id"],
+                severity="warn",
+                source="verify",
+                command=detail.get("command"),
+                exit_code=detail.get("exit_code"),
+                expect_exit=detail.get("expect_exit"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("写验收失败信号出错：%s: %s", type(exc).__name__, exc)
+        return self._failed(
+            task_id, stage, run_id, box, "gate",
+            f"验收没过：{detail.get('command')} 退出码 {detail.get('exit_code')}"
+            f"（期望 {detail.get('expect_exit')}）"
+            + (f"；{detail.get('error')}" if detail.get("error") else "")
+            + (f"；输出尾部 {(detail.get('tail') or '')[-160:]}" if detail.get("tail") else ""),
+            total_cost,
+        )
+
+    @staticmethod
     def _verify_stage(task_id: int, stage: dict, mounts: dict) -> tuple[bool, dict]:
         """阶段出口的黑盒验收：在沙箱里跑模板指定的命令，退出码说了算。
 
