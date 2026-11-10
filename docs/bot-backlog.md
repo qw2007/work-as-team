@@ -113,7 +113,12 @@
    文件是宿主 root 的 0644、容器是 uid 10001 → `set_triggers()` 改成「临时文件 + `os.replace`」
    （只需目录可写），宿主 `chmod 777 config` 一次（目录权限不进 Git，merge 不会重置它）。
 
-11. **人格包 DIY（P6 已做，P7–P9 未开工）** —— 现在「她是谁」散在三处都换不了：`brain/AGENTS.md`
+11. ~~**人格包 DIY（P6–P9 已做）**~~ —— **P7/P8/P9 已上线（2026-11-10）**，见 `docs/persona-diy.md`。
+    P7 = 数值全在 `pack.json`（`doctor` 逐键报「文件 / 出厂」）、工具说明里的示例人名去品牌化；
+    P8 = AI 只能追加 `appraisal.learned.md`（日上限 3 条），`appraisal.md` 是锚、代码里没有写它的入口；
+    P9 = 名单 `people.seed.json` 的 `favorites[{qq,rank,note}]` + `scripts/persona-pack.sh export|import|doctor`。
+    界面化的「她记得的人」显示与数值编辑留给第 15 条 C 步（bot 独立页面）。
+    以下为立项时的原文 —— 现在「她是谁」散在三处都换不了：`brain/AGENTS.md`
     （人格与操作规程混在一起；实测 2026-10-30 P6 之后：**164 行 / 10621 B**，人格正文已经搬走，
     剩下的是 runbook 与红线）、`src/*.js` 的 `const`（好感半衰期、
     单次/日上限、等级阈值、用心概率、注入预算）、以及**工具 description 里的示例人名**（「王谦

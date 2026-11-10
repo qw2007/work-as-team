@@ -30,6 +30,9 @@ export {
   required,
 } from './src/context.js';
 
+// 人格包体检（P7）：把「哪些键是你写的、哪些还是出厂值」摊开；换人格前先跑它。
+export { doctor, doctorAt, flatKeys, renderDoctor } from './src/doctor.js';
+
 const DIR = dirname(fileURLToPath(import.meta.url));
 
 // 键是模块文件名，值是「模块 | false（试过失败）| 没试过」。
