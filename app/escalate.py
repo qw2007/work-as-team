@@ -30,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-import db
+from . import db
 
 log = logging.getLogger(__name__)
 
