@@ -4268,7 +4268,8 @@ if _p6_brain.is_dir():
     check("from './persona-wiring.mjs'" in _p6_srv, "server.mjs 的清单要从 persona-wiring.mjs 取")
     check("const MEMORY_REQUIRED" not in _p6_srv,
           "server.mjs 里不许再有手写的 MEMORY_REQUIRED——那份清单就是漂移的源头")
-    check("promptLine(" in _p6_srv, "每轮开场指令要由 promptLine() 生成")
+    check("promptLine" in _p6_wire and "persona.context(" in _p6_srv,
+          "每轮开场指令由 persona-wiring 的 promptLine 生成，由 persona-api 的 context 组装")
     check("brain/persona/" not in _p6_srv,
           "server.mjs 里不许手写 brain/persona/ 路径（开场指令的路径只能从表里来）")
     check("f.inPrompt" in _p6_wire, "promptLine 要按表里的 inPrompt 过滤，不许另写一份清单")
@@ -4304,10 +4305,15 @@ if _p6_brain.is_dir():
           "state.md 还要标 systemOnly：未解锁时连路径都不该出现")
     check("opts.group && f.groupHidden" in _p6_wire,
           "promptLine 的群聊过滤要读表里的 groupHidden，不许在调用处另写清单")
-    check("promptLine(peopleRel, { ...openOpts, inlined: fresh })" in _p6_srv,
-          "ask() 要把「这是不是群聊」「解没解锁」和「是不是第一轮」传进 promptLine，否则过滤与贴内容都不生效")
-    check("inlineBodies(peopleRel, openOpts)" in _p6_srv and "INLINE_MAX" in _p6_srv,
-          "第一轮要把纪律与档案直接贴进任务（省掉每轮 2–4 个工具轮），超长要有上限")
+    # 注入已经从 server.mjs 搬到 brain/persona-api.mjs（docs/persona-boundary.md 阶段 0）：
+    # 哪些文件、什么顺序、超长怎么办，只许在那一个文件里定义。
+    _papi = (_p6_brain / "persona-api.mjs").read_text(encoding="utf-8")
+    check("persona.context(" in _p6_srv,
+          "ask() 要通过 persona-api 的 context() 取这一轮的内容，不许自己读 persona/*.md")
+    check("INLINE_MAX" in _papi and "truncated" in _papi,
+          "第一轮把纪律与档案贴进任务这件事和它的上限，都归 persona-api（超长只留标题、不截半句）")
+    check("persona/voice.md" not in _p6_srv and "memory/people/" not in _p6_srv.split("peopleRel = `")[0],
+          "server.mjs 里不许再写 persona/*.md 与 memory/people/ 的路径——那是第二份清单")
     check("inlined" in _p6_wire,
           "promptLine 要区分「已经贴进来」与「跟上一轮一样」，否则内容贴了还叫她先读一遍")
     check("memory/state.md 里是项目进度" in _p6_srv,
@@ -4354,6 +4360,62 @@ if _p6_brain.is_dir():
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")
 
+# ---- 人格与记忆的契约（docs/persona-boundary.md 阶段 0） -----------------------
+# 这一段验的不是文案，而是「边界真的存在」：
+#   · context() 是唯一决定「塞什么」的地方，第一轮贴正文、后续轮只提醒别重读；
+#   · 缺文件不抛错，但要落在 missing 里（少一份档案也要能说话，静默才致命）；
+#   · 插件能力全部经 persona-api 取，server.mjs 里不再出现插件路径。
+# 没它的话，阶段 1 把注入搬进包里时，回归只能靠真机聊天发现——那太晚了。
+_pa_path = Path(__file__).resolve().parents[1] / "brain" / "persona-api.mjs"
+if _pa_path.exists():
+    import asyncio as _aio
+    import subprocess as _sp
+
+    _pa_src = _pa_path.read_text(encoding="utf-8")
+    for _name in ("export function context", "export async function ledger", "export async function pack",
+                  "export async function aliases", "export async function rotate", "export const INLINE_MAX",
+                  "export const DSH_HOME"):
+        check(_name in _pa_src, f"persona-api 要暴露 {_name}——契约只有这几个入口")
+
+    _srv_src = (Path(__file__).resolve().parents[1] / "brain" / "server.mjs").read_text(encoding="utf-8")
+    check("dsh-memory-persona" not in _srv_src,
+          "插件路径只许出现在 persona-api 里（阶段 2 搬包时只改一个文件）")
+    check("persona.DSH_HOME" in _srv_src, "DSH_HOME 只算一次：server 从 persona-api 取")
+
+    _node = shutil.which("node")
+    if _node:
+        _probe = """
+import { context } from './brain/persona-api.mjs';
+const first = context({ peopleRel: 'memory/people/100000000.md', group: false, unlocked: false, first: true });
+const cont = context({ peopleRel: 'memory/people/100000000.md', group: false, unlocked: false, first: false });
+const gone = context({ peopleRel: 'memory/people/9999999.md', group: false, unlocked: false, first: true });
+console.log(JSON.stringify({
+  firstChars: first.chars, files: first.files.map((f) => f.rel),
+  hasAgents: first.text.includes('===== brain/AGENTS.md ====='),
+  contFiles: cont.files.length, contLine: cont.text.includes('跟上一轮一样'),
+  missing: gone.missing, goneThrew: false,
+}));
+"""
+        try:
+            _out = _sp.run([_node, "--input-type=module", "-e", _probe], capture_output=True, text=True,
+                           timeout=60, cwd=str(Path(__file__).resolve().parents[1]))
+            _ok = _out.returncode == 0
+            _data = json.loads(_out.stdout.strip() or "{}") if _ok else {}
+        except Exception as _exc:  # noqa: BLE001 - 探针失败要当断言失败，不是崩掉整轮冒烟
+            _ok, _data = False, {"error": str(_exc)}
+        if _ok:
+            check(_data.get("hasAgents") is True, "第一轮必须把 AGENTS.md 贴进上下文（省掉每轮的工具往返）")
+            check(_data.get("firstChars", 0) > 3000, "第一轮贴的正文要真有内容，不能只是那句指令")
+            check(_data.get("contFiles") == 0, "后续轮不再重复贴正文——上下文里已经有了")
+            check(_data.get("contLine") is True, "后续轮要明说「跟上一轮一样，别再读一遍」")
+            check(_data.get("missing") == ["memory/people/9999999.md"],
+                  "缺档案要落在 missing 里，不许抛错也不许静默跳过")
+            print("ok  persona-api 契约：context 第一轮贴正文、后续轮不重复、缺文件记在 missing")
+        else:
+            check(False, f"persona-api 探针跑不起来：{_data.get('error') or _data}")
+    else:
+        print("skip persona-api 契约：本机没有 node，跳过行为断言")
+
 # ---- 掉线告警的送达（#10）：检测在 /health，送达补在「恢复那一刻」 -------------
 # 为什么断言这五处：NapCat 掉线时 qq 渠道必然 failed（掉的就是它），telegram 没配就 skipped，
 # 只剩面板第 ④ 页。现在这套「恢复补报」是唯一的自动送达路径，掉哪一处都退回「靠人去看面板」。
@@ -4391,8 +4453,8 @@ if _pw.exists():
           "promptLine 要在未解锁时跳过 systemOnly 的条目（否则只是写了标志没用上）")
     check("unlocked" in _w, "promptLine 的签名要收 unlocked")
     _srv = (Path(__file__).resolve().parents[1] / "brain" / "server.mjs").read_text(encoding="utf-8")
-    check("{ ...openOpts, inlined: fresh }" in _srv and "openOpts = { group: isGroup, unlocked }" in _srv,
-          "ask() 要把 unlocked 交给 promptLine，别只传 group")
+    check("openOpts = { group: isGroup, unlocked }" in _srv and "persona.context({ peopleRel, ...openOpts, first: fresh })" in _srv,
+          "ask() 要把 group 与 unlocked 一起交给 context()，别只传其中一个")
     check("payload.unlocked === true" in _srv,
           "/ask 只认真正的布尔或 \"true\"——别让字符串 \"false\" 把活跃态打开")
     check("这个要口令解锁我才说" in _srv,
