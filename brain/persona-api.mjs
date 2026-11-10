@@ -1,129 +1,108 @@
 // 人格与记忆的唯一对外入口（契约见 docs/persona-boundary.md）。
 //
-// 这个文件的职责只有一件事：把「她是谁、她记得什么」从 brain 的传输逻辑里切出来。
-// brain 只该问三句话：
-//   context({ peopleRel, group, unlocked, first })  —— 这一轮往模型上下文里塞什么
-//   rotate()                                        —— 这一轮要不要换窗
-//   ledger() / pack() / aliases()                   —— 结算、生效数值、叫法
-// 至于「塞哪些文件、按什么顺序、超长怎么办」，都在这里，不许在调用处再写一份。
+// 阶段 1（2026-11-10）之后，这里**只剩转发**：
+//   「塞哪些文件、按什么顺序、第一轮贴什么、超长怎么办」全部搬进了 packages/persona/src/context.js，
+//   三个模块（账本 / 人格包 / 叫法 / 换窗）本来就住在那边的 src/ 里。
+//   这个文件现在的职责是：算出 brain 的根目录、把 root 明确传下去，别的都不写。
 //
-// 现在模块还是从 $DSH_HOME/profiles/node_modules/dsh-memory-persona 里取的（插件线的仓库），
-// 阶段 2 会随包搬进 packages/persona/，届时只需要改 PLUGIN_DIR 的解析与文件位置，
-// brain/server.mjs 一行不用动——这就是这一步存在的理由。
+// 为什么还要留着这一层（而不是让 server.mjs 直接 import 包）：
+//   · 包不知道 brain 的目录在哪。`BRAIN_DIR` 是 brain 侧的事实，包不该自己猜；
+//   · 包取不到时 brain 还要能说话（`context()` 返回空 + 缺文件清单，不抛），
+//     这条降级语义写在调用方这一侧，比写在包里更难漂。
 //
-// 失败语义（写死在这里，调用方不用重复判断）：
-//   - 读不到插件 → 对应能力降级（结算/换窗不做，/persona、/aliases 报 503），**不抛**；
-//   - 缺文件 → 跳过并在 files 里标 missing，**不抛**（少一份档案也要能说话）；
-//   - 缓存里失败过可以重试：装/换插件之后不重启也能恢复（`false` 恒久缓存是已发生过的故障）。
+// 失败语义：取不到包 → 各项降级并打一行日志，**不抛**；失败不写死缓存（下次再试）。
 
-import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { inlineList, promptLine } from './persona-wiring.mjs';
-
 const BRAIN_DIR = dirname(fileURLToPath(import.meta.url));
+// 人格文件在这个目录下面。容器里是 /brain（挂载），检出里是 brain/。
 const ROOT = process.env.BRAIN_DIR || BRAIN_DIR;
+
 // DSH_HOME 只在这里算一次：server.mjs 也从这里取，两处各写一份路径就是漂移的开始。
 export const DSH_HOME =
   process.env.DSH_HOME || join(process.env.HOME || '/home/brain', '.dsh');
 
+// 包的实际位置：profiles 里那个软链指向 /packages/persona（阶段 2 起）。
 export const PLUGIN_DIR = join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona');
 
-// 首轮注入的上限：AGENTS.md 约 10 KB，加 voice/state/人物档案通常 20 KB 上下。
-// 超了就只留标题 + 一句「需要时自己 read」，绝不截半句（截半句比不贴更糟）。
-export const INLINE_MAX = 24000;
-
-// 一次加载、失败可重试。键是插件里的相对路径，值是「模块 | false（试过失败）| null（没试过）」。
-const loaded = new Map();
-
-async function pluginModule(rel, tag) {
-  if (loaded.has(rel)) {
-    const cached = loaded.get(rel);
-    if (cached) return cached;
-    // 上次失败过：再试一次。换插件/装插件之后不必重启（曾经把 false 恒久缓存住，
-    // 表现是 /alias-match 永远 503，而日志里只有一行很旧的话）。
-  }
-  try {
-    const mod = await import(pathToFileURL(join(PLUGIN_DIR, 'src', rel)).href);
-    loaded.set(rel, mod);
-    return mod;
-  } catch (err) {
-    loaded.set(rel, false);
-    console.error(`[persona] ${tag} 读不了，这一项降级：${err.message}`);
-    return undefined;
-  }
+let pkg = null;
+try {
+  pkg = await import(pathToFileURL(join(PLUGIN_DIR, 'api.mjs')).href);
+} catch (err) {
+  console.error(`[persona] 人格包读不了，注入与结算这一整块降级：${err.message}`);
 }
 
-// 结算（`[[aff ±N 理由]]`）。衰减、阻尼、日累计顶都在插件里，我们不复制一份。
+// 上限以包里的为准（那里是「一处定义」的地方）；包没取到就退回同值常量。
+export const INLINE_MAX = pkg?.INLINE_MAX || 24000;
+
+const degrade = (tag) => (err) => {
+  console.error(`[persona] ${tag} 读不了，这一项降级：${err?.message || err}`);
+  return undefined;
+};
+
+// 结算（`[[aff ±N 理由]]`）：衰减、阻尼、日累计顶都在包里。
 export async function ledger() {
-  return pluginModule('ledger.js', '感觉账本');
+  if (!pkg?.ledger) return undefined;
+  try {
+    return await pkg.ledger();
+  } catch (err) {
+    return degrade('感觉账本')(err);
+  }
 }
 
-// 人格包的生效数值（pack.json）：主动开口的频率与作息写在人格里，执行留在 app。
+// 人格包的生效数值（pack.json）。
 export async function pack() {
-  return pluginModule('pack.js', '人格包');
+  if (!pkg?.pack) return undefined;
+  try {
+    return await pkg.pack();
+  } catch (err) {
+    return degrade('人格包')(err);
+  }
 }
 
-// 叫法映射与匹配：Markdown 的解析与正则只在插件里定义，这边不自己拆一份。
+// 叫法映射与匹配：Markdown 解析与正则只在包里定义一次。
 export async function aliases() {
-  return pluginModule('aliases.js', '叫法模块');
+  if (!pkg?.aliases) return undefined;
+  try {
+    return await pkg.aliases();
+  } catch (err) {
+    return degrade('叫法模块')(err);
+  }
 }
 
-// 换窗标记：`bot-sessions.json` 只有 server.mjs 一个读写方，插件自己删 key 会被同一轮写回覆盖，
-// 所以标记必须由这里消费；标记格式也只在插件里定义。
+// 换窗标记：格式只在包里定义，server 的写回前消费走它。
 export async function rotate() {
-  return pluginModule('rotate.js', '换窗模块');
+  if (!pkg?.rotate) return undefined;
+  try {
+    return await pkg.rotate();
+  } catch (err) {
+    return degrade('换窗模块')(err);
+  }
 }
 
 export function pluginState() {
-  const rows = {};
-  for (const [rel, mod] of loaded) rows[rel] = Boolean(mod);
-  return { dir: PLUGIN_DIR, modules: rows };
+  const state = pkg?.pluginState?.() || { dir: PLUGIN_DIR, modules: {} };
+  return { ...state, api: Boolean(pkg) };
 }
 
-function readBrain(rel) {
-  try {
-    const body = readFileSync(join(ROOT, rel), 'utf8').trim();
-    return body || null;
-  } catch {
-    return null;
-  }
-}
+// 下面这些是「一张表」派生的东西，值全部来自包；这一层只把 root 传下去。
 
-// 这一轮往上下文里塞什么。
-// first=true（会话第一轮）才贴正文；后续轮只给一句「已经在你上文里，别为了确认再去读」——
-// 内容贴了还叫她先读一遍等于白贴，而每轮重复灌 20 KB 是拿延迟换更差的输入。
+export const required = () => pkg?.required?.() || [];
+export const expected = () => pkg?.expected?.() || [];
+export const inlineList = (peopleRel, opts = {}) => pkg?.inlineList?.(peopleRel, opts) || [];
+export const promptLine = (peopleRel, opts = {}) => pkg?.promptLine?.(peopleRel, opts) || '';
+
+// 这一轮往上下文里塞什么。包没取到 → 空内容 + 缺文件清单（她还能说话，只是没有人格）。
 export function context({ peopleRel, group = false, unlocked = false, first = true } = {}) {
-  const opts = { group, unlocked };
-  const text = promptLine(peopleRel, { ...opts, inlined: first });
-  if (!first) return { text, files: [], truncated: [], missing: [] };
-
-  const files = [];
-  const truncated = [];
-  const missing = [];
-  let used = 0;
-  const parts = [];
-  for (const rel of inlineList(peopleRel, opts)) {
-    const body = readBrain(rel);
-    if (!body) {
-      missing.push(rel);
-      continue;
-    }
-    if (used + body.length > INLINE_MAX) {
-      truncated.push(rel);
-      parts.push(`===== brain/${rel} =====\n（太长，这一轮没贴，需要时自己 read）`);
-      continue;
-    }
-    used += body.length;
-    files.push({ rel, chars: body.length });
-    parts.push(`===== brain/${rel} =====\n${body}`);
+  if (!pkg?.context) {
+    return { text: '', files: [], truncated: [], missing: required(), chars: 0 };
   }
-  return { text: [text, ...parts].join('\n\n'), files, truncated, missing, chars: used };
+  return pkg.context({ peopleRel, group, unlocked, first, root: ROOT });
 }
 
-// 给 /health 用：缺哪些必读文件、这次注入被砍了几份。
-// 「缺」不算进程故障，但必须变成一条可查的事实——静默比崩溃难发现。
+// 给 /health 用：缺哪些文件。root 由这边给，包不猜 brain 的目录。
 export function missingOf(rels) {
-  return rels.filter((rel) => !existsSync(join(ROOT, rel)));
+  if (!pkg?.missingOf) return [];
+  return pkg.missingOf(rels, { root: ROOT });
 }

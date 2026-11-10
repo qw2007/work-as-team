@@ -1,8 +1,10 @@
 // 人格与记忆包的模块入口（转发层）。
 //
-// 这个文件只回答一件事：**包里的这几个模块，现在能不能取到**。
-// 它不导出 `context()` —— 「往这一轮上下文里塞什么」还住在 brain/persona-api.mjs，
-// 阶段 1 才搬进来。此刻就在包里放一份 context()，等于第二份清单，那是要消灭的病。
+// 这个文件回答两件事：
+//   1. **包里的这几个模块，现在能不能取到**（ledger / pack / aliases / rotate）；
+//   2. 把 `src/context.js` 那张表与「塞什么」的规则转出去。
+// 阶段 1（2026-11-10）之前 context() 住在 brain/persona-api.mjs，现在搬进来了——
+// 那时在包里放一份 context() 会变成第二份清单，现在它就是唯一那份。
 //
 // 失败语义（跟线上 brain/persona-api.mjs 一致，调用方不用重复判断）：
 //   - 取不到 → 返回 `undefined` 并打一行降级日志，**不抛**；
@@ -15,9 +17,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const DSH_HOME =
   process.env.DSH_HOME || `${process.env.HOME || '/home/brain'}/.dsh`;
 
-// 首轮注入的上限（阶段 1 用得上，这里先导出不消费）。
-// 超了只留标题 + 一句「需要时自己 read」，绝不截半句。
-export const INLINE_MAX = 24000;
+// 「塞哪些文件、第一轮贴什么、超长怎么办」——阶段 1 搬进来的，只有 src/context.js 一处定义。
+// 上限也一起从那边来，别在这里再写一个 24000（两个数就是两份真话）。
+export {
+  FILES,
+  INLINE_MAX,
+  context,
+  expected,
+  inlineList,
+  missingOf,
+  promptLine,
+  required,
+} from './src/context.js';
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 
