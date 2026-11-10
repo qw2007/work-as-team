@@ -52,3 +52,11 @@ pytest-or-empty:
   description: 跑单元测试；没收集到测试视为通过（5 → 0）
   argv: ["python", "-c", "import subprocess,sys; r=subprocess.run([sys.executable,'-m','pytest','-q'], capture_output=True, text=True); sys.stdout.write(((r.stdout or '') + (r.stderr or ''))[-2000:]); sys.exit(0 if r.returncode in (0, 5) else r.returncode)"]
   timeout: 900
+# 实验阶段的出口验收：亲眼看「读数是不是跑出来的」。
+# 只验退出码不够——src/run_experiments.py 可以 exit 0 却一行 JSON 都不打印（D19 时
+# 真出现过：模型把读数写进文档、脚本只打了一行日志）。这里重跑一次并检查：
+# 至少一行 JSON、每行都有 route 与数值 mean。本地 CV 不花模型钱，几秒钟的事。
+experiment-json:
+  description: 重跑本地 CV 并检查 stdout 的读数 JSON 行（不花模型钱）
+  argv: ["python", "-c", "import json,subprocess,sys\nr=subprocess.run([sys.executable,'-m','src.run_experiments'],capture_output=True,text=True)\nlines=[l for l in (r.stdout or '').splitlines() if l.strip().startswith('{')]\nbad=[]\nfor l in lines:\n    try:\n        d=json.loads(l)\n    except Exception:\n        bad.append(l[:80]); continue\n    if not isinstance(d.get('mean'),(int,float)) or 'route' not in d:\n        bad.append(l[:80])\nsys.stdout.write(((r.stdout or '')+(r.stderr or ''))[-1500:])\nprint('rc',r.returncode,'json-lines',len(lines),'bad',bad)\nsys.exit(0 if r.returncode==0 and lines and not bad else 1)"]
+  timeout: 1800
