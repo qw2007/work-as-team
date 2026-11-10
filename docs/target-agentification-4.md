@@ -215,3 +215,22 @@ P5（模板 DIY 面）保持最后，可不到：先把「选子集/拆任务/�
 
 
 
+
+## 12. erify：出口验收由退出码裁定（2026-11-10，6a75c8e →  6b6089）
+
+模板阶段可写 erify: {name: <commands.yaml 里登记的命令>, expect_exit: 0}。门禁全绿之后、人工审批点之前，worker 用 sandbox.run() 跑这条命令：
+
+- **exit == expect_exit**：记 stage.verify{ok: true} 事件，写 ccept + pprove_auto 两条 decisions，该阶段的 HG **自动放行**，任务继续；
+- **不等**：阶段直接 ailed，理由里带命令原文、实际退出码、期望值、输出尾部 160 字（这条理由同时进 decisions.route.note，是升级链的证据包雏形）。
+
+模型没有任何「我验收过了」的通道——只有退出码。
+
+真跑证据（VPS，	emplates/verifyprobe.yaml / erifyprobe-bad.yaml，命令 ping-check 检查 
+otes/ping.md 存在且非空）：
+
+| 任务 | 模板 | 子任务结果 | stage.verify | 决策 | 人工 |
+| --- | --- | --- | --- | --- | --- |
+| #671→#672 | verifyprobe | done / .0001 | ok: true，exit 0，0.17s | ccept + pprove_auto | **没有出现 waiting_approval** |
+| #673→#674 | verifyprobe-bad | failed / .0002 | ok: false，exit 0 vs 期望 7 | oute.note = 「验收没过：<命令> 退出码 0（期望 7）」 | 无需人工 |
+
+两件事一并被证伪/证实：**规划者会给探针模板也建一层父任务**（#671 只是壳，真跑在 #672，父任务 .0014 收口）；**验收失败不会卡在审批点等人**。
