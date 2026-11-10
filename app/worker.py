@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, competitions, db, dispatch, docs, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, tasks_entry, templates
+from . import agent, commands, competitions, db, dispatch, docs, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, tasks_entry, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -712,8 +712,43 @@ class Worker:
         # 阶段出口的人工审批（§3.1 的 HG1/HG2/HG3/HG5）。停在这里而不是「先前进
         # 再挂标记」：`tasks.stage` 就是「人现在该看哪一份文档」，提前挪到下一阶段
         # 会让审批人对着一个还没开始跑的阶段点批准。
+        #
+        # 例外（v5 P5.3）：模板给了 `accept` 且验收脚本真的 exit=0 → **自动放行**。
+        # 无人值守的前提就是这个：正常路径上人不出现，出现时一定是「系统承认无解」。
+        verify = stage.get("verify")
+        accept_ok = False
+        if verify:
+            ok, detail = Worker._verify_stage(task_id, stage, mounts)
+            db.add_event("stage.verify", task_id=task_id, run_id=run_id, box=box,
+                         stage=stage["id"], ok=ok, command=detail.get("command"),
+                         exit_code=detail.get("exit_code"),
+                         expect_exit=detail.get("expect_exit"),
+                         seconds=detail.get("seconds"), tail=detail.get("tail"))
+            if not ok:
+                return self._failed(
+                    task_id, stage, run_id, box, "gate",
+                    f"验收没过：{detail.get('command')} 退出码 {detail.get('exit_code')}"
+                    f"（期望 {detail.get('expect_exit')}）"
+                    + (f"；{detail.get('error')}" if detail.get("error") else "")
+                    + (f"；输出尾部 {(detail.get('tail') or '')[-160:]}" if detail.get("tail") else ""),
+                    total_cost,
+                )
+            accept_ok = True
+            db.add_decision(
+                "accept", "auto",
+                f"阶段 {stage['id']} 的验收脚本 {detail.get('command')} 退出码 0，"
+                f"自动放行（不等人点批准）",
+                task_id=task_id, run_id=run_id,
+            )
+
         hg = stage.get("approve")
-        if hg:
+        if hg and accept_ok:
+            db.add_decision(
+                "approve_auto", "auto",
+                f"阶段 {stage['id']} 验收通过，{hg} 由系统自动放行（证据：stage.accept exit=0）",
+                task_id=task_id, run_id=run_id,
+            )
+        if hg and not accept_ok:
             db.add_event("human.waiting", task_id=task_id, run_id=run_id, box=hg,
                          stage=stage["id"], next=next_stage or "")
             db.add_decision(
@@ -1175,6 +1210,36 @@ class Worker:
         db.advance_task(task_id, status="cancelled", spent_delta=total_cost)
         log.info("任务 %s 在阶段 %s 被急停：%s", task_id, stage["id"], reason)
         return "cancelled"
+
+    def _verify_stage(task_id: int, stage: dict, mounts: dict) -> tuple[bool, dict]:
+        """阶段出口的黑盒验收：在沙箱里跑模板指定的命令，退出码说了算。
+
+        为什么必须走 `sandbox.run` 而不是让模型在回复里说「我验收过了」：
+        模型可以写验收脚本，但**由系统执行、由退出码裁决**——这是「验收永远在
+        模型之外」这条红线的具体实现（`docs/human-role-and-escalation.md` §1）。
+
+        返回 `(ok, detail)`；`detail` 里有命令、退出码、耗时与输出尾部，直接进
+        `events`/`decisions`，方便人 30 秒内看懂为什么卡住。
+        """
+        verify = stage.get("verify") or {}
+        name = verify.get("name")
+        want = int(verify.get("expect_exit", 0))
+        try:
+            argv, timeout = commands.build(str(name))
+        except commands.CommandError as exc:
+            return False, {"command": name, "error": f"命令白名单里没有它：{exc}"}
+        try:
+            outcome = sandbox.run(task_id, mounts, command=argv, timeout=timeout)
+        except sandbox.SandboxError as exc:
+            return False, {"command": argv, "error": f"沙箱起不来：{exc}"}
+        ok = int(outcome["exit_code"]) == want
+        return ok, {
+            "command": " ".join(argv),
+            "exit_code": outcome["exit_code"],
+            "expect_exit": want,
+            "seconds": outcome["seconds"],
+            "tail": (outcome.get("output") or "")[-600:],
+        }
 
     @staticmethod
     def _sandbox(task_id: int, stage: dict) -> None:

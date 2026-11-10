@@ -70,6 +70,7 @@ STAGE_KEYS = {
     "tools",
     "commands",
     "checks",
+    "verify",
     "agent",
 }
 LOOP_KEYS = {"max_iter", "budget_usd", "max_cost_usd"}
@@ -297,6 +298,29 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
                 raise TemplateError(
                     f"{where}: checks 给了名称但 tools 里没有 check —— 两张表得一起写"
                 )
+
+        # 阶段出口的黑盒验收（`docs/human-role-and-escalation.md` §1 的 C）。
+        # 只允许引用 `config/commands.yaml` 里的命令：验收是「在沙箱里跑一个外部给定的
+        # 脚本，退出码说了算」，不给模型新开一条自己能写、自己能判的通道。
+        # 键名用 `verify` 而不是 `accept`：`accept` 在模板里已经是「验收标准的一段话」
+        # （`accept: 目标、验收标准…`，会进提示词），两个含义共用一词早晚出事。
+        verify = stage.get("verify")
+        if verify is not None:
+            where_a = f"{where}.verify"
+            if not isinstance(verify, dict):
+                raise TemplateError(f"{where_a}: must be a mapping {{name, expect_exit}}")
+            unknown = set(verify) - {"name", "expect_exit"}
+            if unknown:
+                raise TemplateError(f"{where_a}: unknown key(s) {sorted(unknown)}")
+            name = verify.get("name")
+            if not isinstance(name, str) or name not in set(commands_registry.available()):
+                raise TemplateError(
+                    f"{where_a}.name: unknown command {name!r}, see config/commands.yaml"
+                    f"（可用 {sorted(commands_registry.available())}）"
+                )
+            want = verify.get("expect_exit", 0)
+            if not isinstance(want, int) or isinstance(want, bool) or not 0 <= want <= 255:
+                raise TemplateError(f"{where_a}.expect_exit: must be an int within 0..255")
 
         # 阶段出口的人工审批点（§3.1 的 HG1/HG2/HG3/HG5）。只允许挂「本阶段的
         # 那一个」人工盒子：HG1 只能挂在阶段 1 的出口，HG5 只能挂在阶段 6。

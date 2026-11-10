@@ -180,6 +180,14 @@ rejects({"id": "x", "name": "x", "stages": [{"id": "a", "loop": {"max_iter": 1, 
 rejects({"id": "x", "name": "x", "stages": [{"id": "a", "gates": "Q1"}]}, "gates must be a list")
 rejects({"name": "x", "stages": []}, "missing id")
 rejects({"id": "x", "name": "x"}, "missing stages")
+rejects({"id": "x", "name": "x", "stages": [{"id": "a", "verify": "pytest"}]},
+        "verify must be a mapping")
+rejects({"id": "x", "name": "x", "stages": [{"id": "a", "verify": {"name": "rm-rf"}}]},
+        "verify.command must be registered in commands.yaml")
+rejects({"id": "x", "name": "x", "stages": [{"id": "a", "verify": {"name": "pytest", "expect_exit": 300}}]},
+        "verify.expect_exit out of range")
+rejects({"id": "x", "name": "x", "stages": [{"id": "a", "verify": {"name": "pytest", "shell": True}}]},
+        "verify has no shell switch")
 print("ok  9 malformed templates were rejected")
 
 # --- 4. 模板不能带代码进来 --------------------------------------------------

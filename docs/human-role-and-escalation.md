@@ -26,7 +26,7 @@
 
 1. 修改门禁定义、`config/gates.yaml`、`config/commands.yaml`；
 2. 把「没通过的阶段」标记为通过；
-3. 自己宣布验收通过（验收只能由 `gates.run` 跑出来的退出码决定）；
+3. 自己宣布验收通过（验收只能由 `gates.run`/`sandbox.run` 跑出来的退出码决定）；
 4. 增加任务总预算以外的隐性开销（所有花费必须进 `spans`）。
 
 ## 2. 升级的证据包（固定格式，缺一项就不许升级）
@@ -80,6 +80,8 @@ monitor 扫到异常 → 写 signals(kind, task_id, stage, payload, severity)
 | 决策账本 | `db.add_decision` | 每条升级动作必须带层号 |
 
 要新增的：`db/migrations/007_signals.sql`、`app/escalate.py`、`config/escalation.yaml`（权限格子与阈值）、`docs` 本文件。
+
+已落地（P5.3 第一步，2026-11-10）：`app/templates.py` 的 `STAGE_KEYS` 增加 `verify`（只允许引用 `config/commands.yaml` 里的命令、`expect_exit` 限 0..255），`app/worker.py::_verify_stage()` 在门禁全绿之后用 `sandbox.run` 执行它；exit 符合预期则该阶段的 HG 审批点**自动放行**（记 `stage.verify` + `accept`/`approve_auto` 两条 decisions），不符合则阶段直接 `failed` 并把命令、退出码、输出尾部写进理由。默认模板尚未启用 `verify`——它是可选键，等真跑验收后再决定给哪些阶段挂。
 
 ## 5. 落地顺序（与 v5 一致）
 
