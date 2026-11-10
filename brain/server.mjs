@@ -22,14 +22,14 @@ import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
 // 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
-import { expected, inlineList, promptLine, required } from './persona-wiring.mjs';
+import { expected, required } from './persona-wiring.mjs';
 // 承诺账本（欠了谁一句话、什么时候该兑现）。写入判断归插件，到点开口归 app，这里只是账本。
+import * as persona from './persona-api.mjs';
 import { add as addPromise, due as duePromises, load as loadPromises, markDone as markPromiseDone, pending as pendingPromises } from './promises.mjs';
 
 const PORT = Number(process.env.BRAIN_PORT || 8080);
 const ROOT = process.env.BRAIN_DIR || '/brain';
-const DSH_HOME =
-  process.env.DSH_HOME || path.join(process.env.HOME || '/home/brain', '.dsh');
+const DSH_HOME = persona.DSH_HOME; // 定义在 persona-api.mjs：一处算、两处用
 const PROFILE = process.env.BRAIN_PROFILE || 'headless';
 const TIMEOUT_MS = Number(process.env.BRAIN_TIMEOUT_MS || 90000);
 // 每天的整理比一次聊天长得多：它要读几百行流水、逐份比对四个文件再写回。
@@ -126,37 +126,6 @@ async function saveSessions(map) {
       await saveSessions(map);
     }
   }
-}
-
-// 开场指令里最多贴多少字（第一轮才贴）。AGENTS.md 约 10 KB，加上 voice/state/facts/人物档案
-// 通常 20 KB 上下；超了就只留标题并留一句「需要时自己 read」，绝不截半句。
-const INLINE_MAX = 24000;
-
-function readBrain(rel) {
-  try {
-    const body = readFileSync(path.join(ROOT, rel), 'utf8').trim();
-    return body || null;
-  } catch {
-    return null;
-  }
-}
-
-// 把「她每轮都要先读一遍」的那几份直接拼进任务：省掉 2–4 个工具轮（实测每轮 ≈ +1 秒）。
-// 只在会话的第一轮贴（后续轮的内容已经在上文里），所以长对话不会每轮重复灌 20 KB。
-function inlineBodies(peopleRel, opts = {}) {
-  const parts = [];
-  let used = 0;
-  for (const rel of inlineList(peopleRel, opts)) {
-    const body = readBrain(rel);
-    if (!body) continue;
-    if (used + body.length > INLINE_MAX) {
-      parts.push(`===== brain/${rel} =====\n（太长，这一轮没贴，需要时自己 read）`);
-      continue;
-    }
-    used += body.length;
-    parts.push(`===== brain/${rel} =====\n${body}`);
-  }
-  return parts.join('\n\n');
 }
 
 // 一次 dsh 调用。返回 { reply, usage, sessionId, timing } 或抛错。
@@ -340,85 +309,10 @@ const missingOf = (rels) => rels.filter((rel) => !existsSync(path.join(ROOT, rel
 const missingMemory = () => missingOf(required());
 const missingExpected = () => missingOf(expected());
 
-// 感觉账本 = dsh-memory-persona 插件的一半（注入那半在插件里）。
-// 这里只做两件事：把模型留在正文末尾的 `[[aff ±N 理由]]` 剥掉，然后把这一笔记进去。
-// 为什么不自己算：衰减、阻尼、日累计顶全在插件的 src/state.js 里，复制一份就会漂。
-// 加载失败什么都不做 —— 账本坏了不许拦住聊天。
-const LEDGER_URL = pathToFileURL(
-  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'ledger.js')
-).href;
-let ledger = null;
-async function getLedger() {
-  if (ledger) return ledger;
-  try {
-    ledger = await import(LEDGER_URL);
-  } catch (err) {
-    console.error('[feel] 账本加载失败，这一轮不结算：', err.message);
-    ledger = undefined;
-  }
-  return ledger;
-}
-
-// 人格包的生效数值（pack.json）——只有 app 那边的主动开口要用。
-// 为什么不让 app 直接读文件：app 容器看不到 /brain（compose 只挂了 ./config 与 ./workspaces），
-// 给它多挂一个目录就是永久权限面。和 /memory 一样，只吐数值，不吐 prompt 文本。
-// 与账本同一套加载法：读不到就 503，不许把聊天拖住。
-const PACK_URL = pathToFileURL(
-  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'pack.js')
-).href;
-let packModule = null;
-async function getPackModule() {
-  if (packModule) return packModule;
-  try {
-    packModule = await import(PACK_URL);
-  } catch (err) {
-    console.error('[persona] 人格包读不了，/persona 停用：', err.message);
-    packModule = undefined;
-  }
-  return packModule;
-}
-
-// 叫法映射（群聊 B 批 #7 的钥匙）：`memory/aliases.md` → { "<qq>": ["老张", "张哥"] }。
-// app 读不到 `memory/`（compose 只挂 ./config、./workspaces），所以这一步必须在这里做；
-// **解析与匹配都只在插件 src/aliases.js 里定义**（`readAliases` / `matchesAlias`），
-// 这里不自己拆 Markdown、也不自己写正则——两边各写一份就是 ORDER 事故同款。
-// 模块装不上就 503（app 侧按「没人叫她」处理）：假装「这个人没有叫法」会让人查错方向。
-const ALIASES_URL = pathToFileURL(
-  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'aliases.js')
-).href;
-let aliasModule = null;
-async function getAliasModule() {
-  if (aliasModule !== null) return aliasModule;
-  try {
-    const mod = await import(ALIASES_URL);
-    aliasModule = typeof mod.readAliases === 'function' ? mod : false;
-    if (!aliasModule) console.error('[aliases] 插件没有导出 readAliases，叫法这条路先停用');
-  } catch (err) {
-    console.error('[aliases] 叫法模块读不了，群里只认 @、引用与大名：', err.message);
-    aliasModule = false;
-  }
-  return aliasModule;
-}
-
-// 换窗标记：模型调 `rotate_session` 时由插件写（要点进 state.md，标记落到 memory/）。
-// 为什么必须在这里消费：`bot-sessions.json` 只有本文件读写，插件删 key 会被同一轮的写回覆盖。
-// 标记格式只在插件 src/rotate.js 里定义，这里不解析 JSON，只调它的函数。
-// 加载失败当没有标记 —— 换不成窗比崩溃好。
-const ROTATE_URL = pathToFileURL(
-  path.join(DSH_HOME, 'profiles', 'node_modules', 'dsh-memory-persona', 'src', 'rotate.js')
-).href;
-let rotateModule = null; // null = 没试过，false = 试过失败，对象 = 可用
-async function getRotateModule() {
-  if (rotateModule !== null) return rotateModule || undefined;
-  try {
-    rotateModule = await import(ROTATE_URL);
-  } catch (err) {
-    console.error('[rotate] 换窗模块读不了，这一轮不换：', err.message);
-    rotateModule = false;
-  }
-  return rotateModule || undefined;
-}
-
+// 插件能力（结算、人格包、叫法、换窗）与「注入什么」的规则都在 ../brain/persona-api.mjs，
+// 这里只按名字取，不再自己拼插件路径、也不再自己读 persona/*.md。
+// 为什么搬走：同一个文件两个读法一定漂（facts.md 早就由插件按场景注入，而这边的 inlineBodies
+// 又自己读一遍 voice/people）。契约与迁移见 docs/persona-boundary.md。
 // 只认单独占一行的 `[[aff +2 一句理由]]`；正文里夹着的不管，免得吃掉正常文字。
 const AFF_MARK = /^[ \t]*\[\[\s*aff\s+([+-]?\d+(?:\.\d+)?)\s*([^\]]*)\]\][ \t]*$/gim;
 
@@ -440,7 +334,7 @@ function takeAffinity(raw) {
 
 // 一轮一次。故意只认第一条：模型不该在一轮里刷好几笔。
 async function settleFeel(chat, notes) {
-  const api = await getLedger();
+  const api = await persona.ledger();
   if (!api) return;
   try {
     if (notes.length) {
@@ -490,18 +384,29 @@ async function ask(chat, text, from = '', unlocked = false, stickers = []) {
   const peopleRel = `memory/people/${who}.md`;
   const openOpts = { group: isGroup, unlocked };
 
-  // 会话先于任务取：是不是「第一轮」决定要不要把纪律与档案贴进这一轮（见 inlineBodies）。
+  // 会话先于任务取：是不是「第一轮」决定要不要把纪律与档案贴进这一轮（persona.context 里再决定）。
   const sessions = await loadSessions();
   let sid = sessions[chat] || null;
-  const buildTask = (fresh) =>
-    `（现在是 ${cst()}，北京时间）\n` +
-    promptLine(peopleRel, { ...openOpts, inlined: fresh }) + '\n' +
-    (fresh ? inlineBodies(peopleRel, openOpts) + '\n' : '') +
-    factsNote +
-    systemNote +
-    stickerNote +
-    `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
-    text;
+  const buildTask = (fresh) => {
+    const ctx = persona.context({ peopleRel, ...openOpts, first: fresh });
+    // 注入被砍、或者该有的档案缺了，要留一条能查的事实——「她答错了但一切正常」是最贵的故障。
+    // 只在出问题时打一行：正常轮次不该刷日志。
+    if (ctx.truncated?.length || ctx.missing?.length) {
+      console.error(
+        `[persona] ${chat} 注入 ${ctx.files.length} 份 / ${ctx.chars} 字` +
+          `；被砍：${ctx.truncated.join(',') || '无'}；缺：${ctx.missing.join(',') || '无'}`
+      );
+    }
+    return (
+      `（现在是 ${cst()}，北京时间）\n` +
+      ctx.text + '\n' +
+      factsNote +
+      systemNote +
+      stickerNote +
+      `下面是对方发来的一条消息，用你的话回它。只输出要发出去的那段话，不要说明你在读什么、也不要复述这条指令。\n\n` +
+      text
+    );
+  };
 
   let res;
   try {
@@ -518,7 +423,7 @@ async function ask(chat, text, from = '', unlocked = false, stickers = []) {
   // 换窗：插件在工具里放了标记，就在**写回之前**这一步消费。
   // 消费掉就这一轮不写回 session id ⇒ 下一轮 ask 找不到 key，自然从新会话开始。
   // 过期标记（server 当时没接住，超过 10 分钟）当它不存在，照样写回。
-  const rotator = await getRotateModule();
+  const rotator = await persona.rotate();
   const memoryDir = path.join(ROOT, 'memory');
   let rotated = false;
   if (rotator) {
@@ -901,7 +806,7 @@ const server = createServer(async (req, res) => {
   // 主动开口的「一天几条、哪几个小时不说」写在 persona/pack.json（换人格就换频率与作息），
   // 执行仍留在 app：它才看得见 NapCat 闸、去重与每天的计数。
   if (req.method === 'GET' && req.url === '/persona') {
-    const mod = await getPackModule();
+    const mod = await persona.pack();
     if (!mod) return send(503, { ok: false, error: 'persona-pack-unavailable' });
     // resolvePack 要的是「记忆根」（<x>/memory），persona 目录由它自己推成 <x>/persona。
     const resolved = mod.resolvePack({ root: path.join(ROOT, 'memory') });
@@ -922,9 +827,9 @@ const server = createServer(async (req, res) => {
   // 只吐「谁被叫什么」，不吐别的东西：这份数据里可能有真名与昵称，但它本来就是为了判断
   // 「这句是不是在叫她」才存在的；吐空（模块没导出）时过滤退化成「只认 @ 与大名」。
   if (req.method === 'GET' && req.url === '/aliases') {
-    const mod = await getAliasModule();
+    const mod = await persona.aliases();
     // 模块没装上就说 503，别假装「这个人没有叫法」——两者在 app 侧看起来一样，
-    // 但一个该修插件、一个该等她自己学。日志已经在 getAliasModule 里打过一行。
+    // 但一个该修插件、一个该等她自己学。日志已经在 persona-api 里打过一行。
     if (!mod) return send(503, { ok: false, detail: '叫法模块还没装上（插件没导出 readAliases）' });
     try {
       // 入参是**记忆根** `/brain/memory`，不是 `/brain`：传错插件会静默回 {}。
@@ -938,7 +843,7 @@ const server = createServer(async (req, res) => {
   // POST /alias-match —— 「这句里有没有人在叫她」。判定规则在插件里（`matchesAlias`），
   // app 一个请求问一次：匹配逻辑跨语言各写一份，两份必然漂。
   if (req.method === 'POST' && req.url === '/alias-match') {
-    const mod = await getAliasModule();
+    const mod = await persona.aliases();
     if (!mod || typeof mod.matchesAlias !== 'function') {
       return send(503, { ok: false, detail: '叫法模块还没装上（插件没导出 matchesAlias）' });
     }
