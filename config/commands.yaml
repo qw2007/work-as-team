@@ -60,3 +60,10 @@ experiment-json:
   description: 重跑本地 CV 并检查 stdout 的读数 JSON 行（不花模型钱）
   argv: ["python", "-c", "import json,subprocess,sys\nr=subprocess.run([sys.executable,'-m','src.run_experiments'],capture_output=True,text=True)\nlines=[l for l in (r.stdout or '').splitlines() if l.strip().startswith('{')]\nbad=[]\nfor l in lines:\n    try:\n        d=json.loads(l)\n    except Exception:\n        bad.append(l[:80]); continue\n    if not isinstance(d.get('mean'),(int,float)) or 'route' not in d:\n        bad.append(l[:80])\nsys.stdout.write(((r.stdout or '')+(r.stderr or ''))[-1500:])\nprint('rc',r.returncode,'json-lines',len(lines),'bad',bad)\nsys.exit(0 if r.returncode==0 and lines and not bad else 1)"]
   timeout: 1800
+# 交付阶段的出口验收：八份交接文档必须真的在盘上、且每份都不是空壳。
+# 为什么不在「渲染函数没抛异常」就算过：渲染成功也可能生成一份几十字节的空模板，
+# 而读者拿到的正是这些文件。这里只数名字与大小，不评判写得好不好。
+docs-eight:
+  description: 检查 docs/ 下八份交接文档齐全且非空（交付阶段出口验收）
+  argv: ["python", "-c", "import pathlib,sys\nnames=['project-charter.md','architecture.md','prototype-report.md','quality-report.md','operations-log.md','README.md','decisions.md','termination.md']\nd=pathlib.Path('docs')\nbad=[n for n in names if not (d/n).is_file() or (d/n).stat().st_size < 200]\nprint('docs', len([n for n in names if (d/n).is_file()]), 'too-small-or-missing', bad)\nsys.exit(0 if not bad else 1)"]
+  timeout: 120

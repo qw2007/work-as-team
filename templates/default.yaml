@@ -97,3 +97,5 @@ stages:
     prompt: prompts/06-deliver.md
     workspace: {rw: [deploy, scripts, reports, docs], ro: [src]}
     approve: HG5
+    # 出口验收：八份交接文档必须真的落进 docs/，且每份不是空壳。
+    verify: {name: docs-eight, expect_exit: 0}
