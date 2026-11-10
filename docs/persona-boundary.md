@@ -107,23 +107,28 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 验收：冒烟 `PASS`，真机一轮对话（`[[aff]]` 结算、`/persona`、`/alias-match`、换窗各打一次）。
 回滚：删 `api.mjs`、恢复四处 import。
 
-**阶段 1：注入搬家（一天）**
+**阶段 1：注入搬家（一天）—— 已完成（2026-11-10）**
 `inlineBodies()` 与 `persona-wiring.mjs` 的 `FILES` 表搬进 `packages/persona/src/context.js`，
-`brain` 只传 `{chat, from, unlocked, first, maxChars}`。同时把 `getAliasModule()` 的
-`false` 缓存改成"可重试"（与 rotate 一致）。
-验收：真机 journal 显示首轮 `0 次 read`、续轮 `0 次 read`；`in` 与今天同量级（≤ 24 K）；
-断言"`server.mjs` 里不再出现 `brain/persona/`、不再出现 `memory/people/`"。
+`brain` 只传 `{peopleRel, group, unlocked, first}`（`root` 由 brain 侧给，包不猜 brain 目录）。
+`brain/persona-wiring.mjs` 已删；`brain/persona-api.mjs` 退化成转发层（保留 `DSH_HOME`/`PLUGIN_DIR`，
+`context()` 取不到包时返回空 + 缺文件清单，不抛）。
+验收（全部实测通过）：`node --test` 158 条全绿；`.stage/check_persona_stage1.mjs` 第一轮 4 份 8807 字、
+续轮 0 份、群里不含 `state.md`；VPS `bash scripts/persona-api-selfcheck.sh` 与真机 `/ask` 无降级行。
 回滚：`context()` 退化为"返回空字符串"，`brain` 回落到旧 `inlineBodies`（保留一个 commit 的窗口）。
 
-**阶段 2：并入本仓（半天，纯机械）**
-把插件线仓库的 `src/`、`tests/` 搬进 `packages/persona/`，保留其 111 条测试并挂进本仓冒烟入口；
-`$DSH_HOME/profiles/node_modules/dsh-memory-persona` 改成指向 `packages/persona` 的软链（或
-`npm i ./packages/persona` 装成本地包）。**不改任何行为**。
-验收：插件 111 条测试本仓可跑；真机一轮对话正常；`git log` 里出现插件历史的合并提交。
-回滚：软链指回原目录。
-**交接文档：[`docs/persona-stage2-handoff.md`](persona-stage2-handoff.md)**（要你做的四件事、
-`api.mjs` 的签名、两条加载路、验收命令与回执清单）。注意顺序：阶段 1 要搬的
-`context()` 得等 `packages/persona/` 存在，所以**先骨架后搬家**。
+**顺序修正**：原计划阶段 1 先搬、阶段 2 建骨架，实际是**阶段 2 先做**（`ec385f6`/`1c61f01`，
+插件线把包搬进来、测试 111 → **158** 条），阶段 1 再把表与注入搬进去——目录不存在时硬搬会造出第二份清单。
+
+**阶段 2：并入本仓（半天，纯机械）—— 已完成（2026-11-10）**
+插件线把 `src/`、`tests/` 搬进 `packages/persona/`，测试从 111 条变成 **158 条**（对方实际条数，没删测试）；
+`$DSH_HOME/profiles/node_modules/dsh-memory-persona` 改成指向 `/packages/persona` 的软链（原目录留
+`.bak-20261110`），`docker-compose.yml` 的 brain 加一行 `- ./packages:/packages:ro`。
+验收：`bash scripts/persona-tests.sh` → `# tests 158 / pass 158 / fail 0`；`persona-api` 自检通过；
+真机一轮 `/ask` 正常、无降级行。
+回滚：软链指回 `.bak-20261110`。
+**一处待裁决**：包内 `seed.js` 的 `favorites[{qq, rank, note}]` 数据键仍是 `qq`。裁决结果：**保留 `qq`**
+——它是**字段名**不是品牌话术（红线 4 管的是对外话术与依赖），改名要连线上 `people.seed.json` 一起迁，
+收益为零、风险是把三份真实档案写坏。
 
 **阶段 3：与面板解耦（按 backlog 第 15 条 C 步）**
 `app/bot_*` 收进 `bot/` 子包，主系统只留一行 `include_router`；compose 用 profile 开关。

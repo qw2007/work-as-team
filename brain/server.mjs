@@ -22,7 +22,7 @@ import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
 // 人格与运行时记忆的那张单表（required / expected / 每轮开场指令）都在这儿，见文件头。
-import { expected, required } from './persona-wiring.mjs';
+import { expected, required } from './persona-api.mjs';
 // 承诺账本（欠了谁一句话、什么时候该兑现）。写入判断归插件，到点开口归 app，这里只是账本。
 import * as persona from './persona-api.mjs';
 import { add as addPromise, due as duePromises, load as loadPromises, markDone as markPromiseDone, pending as pendingPromises } from './promises.mjs';
@@ -299,7 +299,7 @@ async function appendJournal(chat, said, reply, tools) {
 // 而 people 下的文件名是裸 QQ 号（2026-10-29 实测：带前缀的路径从来没命中过）。
 const personOf = (chat) => String(chat || '').split(':').pop();
 
-// 运行时记忆该有哪些文件、哪些只算「期望」——清单本身在 persona-wiring.mjs（单表派生，
+// 运行时记忆该有哪些文件、哪些只算「期望」——清单本身在 packages/persona/src/context.js（单表派生，
 // 开场指令那句也从同一张表来，免得「清单说必须、prompt 却没提」）。
 // 缺了**不算进程故障**（服务照跑），但必须喊出来：2026-10-30 有人为了「不入库」把
 // memory/*.md 与 persona/appraisal.md 从库里删掉，磁盘上的文件跟着没了；插件读到空，于是

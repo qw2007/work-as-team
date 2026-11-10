@@ -2676,7 +2676,7 @@ check('"stt": _probe(_stt)' in _main_src and '"gsv": _probe(_gsv)' in _main_src,
       "A3：/health 要有 stt 与 gsv——这两种坏法的表现是「她听不了/换了嗓子」，不报错")
 check("_warm_voice()" in _main_src and "gsv-warm" in _main_src,
       "C4：启动时后台预热千夏（不预热＝第一条语音等 46 秒模型加载）")
-_wire_src = (Path(__file__).resolve().parent.parent / "brain" / "persona-wiring.mjs").read_text(encoding="utf-8")
+_wire_src = (Path(__file__).resolve().parent.parent / "packages" / "persona" / "src" / "context.js").read_text(encoding="utf-8")
 check("要用的时候再读" in _wire_src,
       "B2：开场指令分「先读」与「要用的时候再读」（每多一个工具轮 ≈ +1 秒）")
 check("BOT_VOICE_MAX_CHARS:-25" in (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text(encoding="utf-8"),
@@ -4233,7 +4233,7 @@ print("ok  brain       整理结果落盘并在 /health 里报（见 brain/serve
 
 
 # ---- 人格抽包（P6，2026-10-30）：AGENTS.md 只留指针，正文在 persona/ 下；
-# 清单（required/expected）与每轮开场指令同源于 brain/persona-wiring.mjs——一次定义、三处消费。
+# 清单（required/expected）与每轮开场指令同源于 packages/persona/src/context.js——一次定义、三处消费。
 # 这一类错不报错：指针写歪、清单和开场指令各写一份，模型读到空人格照常回话，只是不是她。
 # 只在仓库检出里跑（app 镜像不带 brain/，容器里跳过并说明，别假装测过）。
 _p6_brain = Path(__file__).resolve().parents[1] / "brain"
@@ -4245,9 +4245,9 @@ if _p6_brain.is_dir():
         check((_p6_brain / _rel).is_file(),
               f"AGENTS.md 引用的 {_rel} 必须真实存在——悬空指针等于人格静默丢失")
 
-    _p6_wire = (_p6_brain / "persona-wiring.mjs").read_text(encoding="utf-8")
+    _p6_wire = (Path(__file__).resolve().parents[1] / "packages" / "persona" / "src" / "context.js").read_text(encoding="utf-8")
     _p6_rows = re.findall(r"rel:\s*'([^']+)',\s*level:\s*'(required|expected)'", _p6_wire)
-    check(len(_p6_rows) >= 5, "persona-wiring.mjs 那张表要能被读出来（rel + level 成对出现）")
+    check(len(_p6_rows) >= 5, "packages/persona/src/context.js 那张表要能被读出来（rel + level 成对出现）")
     _p6_lv = dict(_p6_rows)
     check(_p6_lv.get("persona/voice.md") == "required", "voice.md 缺了她在说别人的话，必须 required")
     check(_p6_lv.get("persona/appraisal.md") == "required",
@@ -4258,18 +4258,19 @@ if _p6_brain.is_dir():
           "state.md / facts.md 缺了就是「第一次见」，必须 required")
     for _rel in _p6_refs:
         # 反向漂移：AGENTS.md 里点名的人格文件，必须也在这张表里，否则「说明」和「清单」会分叉。
-        check(_rel in _p6_lv, f"AGENTS.md 提到的 {_rel} 要进 persona-wiring 的表")
+        check(_rel in _p6_lv, f"AGENTS.md 提到的 {_rel} 要进包里那张表（阶段 1 之后它在 packages/persona/src/context.js）")
     for _rel, _lvl in _p6_rows:
         if _rel.startswith("memory/"):
             continue  # 运行时数据：（.gitignore 忽略、靠 pull-brain-memory.sh 恢复），检出里可能没有
         check((_p6_brain / _rel).is_file(), f"表里的 {_rel}（{_lvl}）必须真实存在")
 
     _p6_srv = (_p6_brain / "server.mjs").read_text(encoding="utf-8")
-    check("from './persona-wiring.mjs'" in _p6_srv, "server.mjs 的清单要从 persona-wiring.mjs 取")
+    check("from './persona-api.mjs'" in _p6_srv and "persona-wiring" not in _p6_srv,
+          "server.mjs 的清单要从 persona-api 取（阶段 1：表与注入已搬进包，brain 侧不留第二份）")
     check("const MEMORY_REQUIRED" not in _p6_srv,
           "server.mjs 里不许再有手写的 MEMORY_REQUIRED——那份清单就是漂移的源头")
     check("promptLine" in _p6_wire and "persona.context(" in _p6_srv,
-          "每轮开场指令由 persona-wiring 的 promptLine 生成，由 persona-api 的 context 组装")
+          "每轮开场指令由包里的 promptLine 生成，由 persona-api 的 context 组装")
     check("brain/persona/" not in _p6_srv,
           "server.mjs 里不许手写 brain/persona/ 路径（开场指令的路径只能从表里来）")
     check("f.inPrompt" in _p6_wire, "promptLine 要按表里的 inPrompt 过滤，不许另写一份清单")
@@ -4356,7 +4357,7 @@ if _p6_brain.is_dir():
           "换窗必须删映射再写回——只标记不删就等于没换")
     check("[rotate] digest 之后轮换" in _p6_srv, "digest 成功后要自动轮换（记忆已落盘才敢丢上下文）")
     print("ok  rotate     换窗：标记在写回前消费、删映射、digest 成功后自动轮换")
-    print("ok  persona     AGENTS.md 指针、persona-wiring 的单表与开场指令同源，都指向真文件")
+    print("ok  persona     AGENTS.md 指针、包里那张单表与开场指令同源，都指向真文件")
 else:
     print("skip persona    当前环境没有仓库里的 brain/（app 镜像不带它），这一节在仓库检出里跑")
 
@@ -4443,7 +4444,7 @@ print()
 # 其余（read/grep/docs/bash）都只是纪律。所以路径过滤的四处必须一起对：
 # 表里有 systemOnly、promptLine 真按它过滤、server.mjs 真把 unlocked 传下去、
 # 没解锁那句「不要说」真的在。任何一处漏掉都会让「没解锁也能查到」静默成立。
-_pw = Path(__file__).resolve().parents[1] / "brain" / "persona-wiring.mjs"
+_pw = Path(__file__).resolve().parents[1] / "packages" / "persona" / "src" / "context.js"
 if _pw.exists():
     _w = _pw.read_text(encoding="utf-8")
     check("systemOnly" in _w, "wiring 表要给系统内容标 systemOnly（state.md、facts.system.md）")

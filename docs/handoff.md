@@ -2502,6 +2502,36 @@ journal 里翻出来的浪费：她**每轮固定 3–4 次工具往返**（`rea
 
 journal 原文里带着 `[[分条]]`，两条发出去的内容里都没有它。冒烟 `PASS 1558`。
 
+## 阶段 1：那张表搬进包里，brain 不再自己读人格（2026-11-10）
+
+阶段 0 之后 brain 只剩一个入口 `brain/persona-api.mjs`，但**表和注入还在 brain 里**
+（`brain/persona-wiring.mjs` 的 `FILES`、`persona-api.mjs` 的 `inlineBodies/context`）。
+阶段 1 把它们挪进 `packages/persona/src/context.js`——现在问「她该读哪些文件、第一轮贴什么」
+只有一个答案，而且在包里。`brain/persona-wiring.mjs` 已删。
+
+- `packages/persona/src/context.js`：`FILES`（voice/memory/appraisal/state/facts.system/facts/facts.public
+  七条，带 `level`/`inPrompt`/`when`/`groupHidden`/`systemOnly`）、`required/expected/inlineList/promptLine`、
+  `context({peopleRel, group, unlocked, first, root, maxChars})`、`missingOf(rels, {root})`、`INLINE_MAX = 24000`。
+- `brain/persona-api.mjs`：只剩转发。**`root` 由 brain 给**（`BRAIN_DIR` 是 brain 的事实，包不该猜）；
+  包取不到时 `context()` 返回空 + `missing`，她还能说话，只是没有人格。上限也从包里取，不再写第二个 24000。
+- `brain/server.mjs:25` 改成从 `./persona-api.mjs` 取 `expected/required`；冒烟里 5 处指向
+  `brain/persona-wiring.mjs` 的断言改指 `packages/persona/src/context.js`，并新增一条
+  「`server.mjs` 里不许再出现 `persona-wiring`」。
+
+验收（都跑过）：
+
+```
+node --test（packages/persona）     158 条全绿
+.stage/check_persona_stage1.mjs     第一轮 AGENTS.md+voice+memory+people = 4 份 8807 字；续轮 0 份；群里不含 state.md
+```
+
+顺带答了插件线回执里的三处偏差：测试 **111 → 158** 是实际条数（没删）；包内两处品牌名已中性化；
+`seed.js` 的 `favorites[{qq,…}]` **保留 `qq`**——它是字段名不是对外话术，改名要连 `people.seed.json`
+一起迁，收益为零、风险是把三份真实档案写坏。
+
+还有一件不属于本任务但核对过的事：`brain/memory/people/100000002.md` 是真人（群 `100000001`，
+昵称 `before.`、自称钱旺），11-08 要过一次「服务器数据」、递过一次口令没解开（她没给），不是谁造的。
+
 
 
 
