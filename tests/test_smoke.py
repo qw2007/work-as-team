@@ -5719,6 +5719,11 @@ with db.get_pool().connection() as _c:
         _child = _cur.fetchone()[0]
 check(_st == "queued" and _plan is None and _scope is None, "验收：replan 之后父任务回到「未规划」")
 check(_child == "cancelled", "验收：replan 把旧计划的子任务作废")
+# kaggle 的 experiment 阶段也要有出口验收：光有退出码不够，要有读数 JSON 行。
+_exp = next(s for s in templates.load_template("kaggle")["stages"] if s["id"] == "experiment")
+check(_exp.get("verify") == {"name": "experiment-json", "expect_exit": 0},
+      "验收：kaggle 的 experiment 挂了 experiment-json（读数必须是跑出来的）")
+check("experiment-json" in cmdmod.available(), "验收：experiment-json 已登记在 commands.yaml")
 
 if failures:
     for f in failures:
