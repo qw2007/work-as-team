@@ -22,8 +22,9 @@ else
 fi
 
 # 通过条数 + 失败用例名（只给一个总失败数没法定位）
-echo "$out" | grep -E '^ℹ (tests|pass|fail) ' || true
-fails=$(echo "$out" | grep -E '^✖ ' || true)
+# 两种格式都要认：有 TTY 时 node 用 spec（`ℹ tests 158`），容器里没有 TTY 时是 TAP（`# tests 158`）。
+echo "$out" | grep -E '^(ℹ |# )(tests|pass|fail) ' || true
+fails=$(echo "$out" | grep -E '^(✖ |not ok )' || true)
 if [ -n "$fails" ]; then
   echo
   echo '--- 失败的用例 ---'
