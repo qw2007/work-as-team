@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync, readdirSync, renameSync, statSync, appendFileSync, writeFileSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, readFileSync, readdirSync, renameSync, statSync, appendFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -44,7 +44,27 @@ const DIGEST_STATUS = path.join(DSH_HOME, 'wat-digest.json');
 const DIGEST_STALE_MS = 26 * 3600 * 1000;
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 4000;
+// 会话映射：哪个 chat 接着哪个会话。
+//
+// 这张文件「写不进去」曾经安静地毁掉过跨轮记忆（2026-11-10）：它被写成 root:root 600，
+// 而 server 是 uid 10001，`saveSessions` 的 catch 只 `console.error` 一句——于是映射永远停在
+// 一个早就被清掉的会话 id 上，每轮 `/ask` 拿 `--session-id` 去撞「未知会话」，fail 后重试成
+// 全新会话。表现是「她每句都像第一次见你」，日志里只有一行没人看的 EACCES。
+//
+// 所以这里做两件事：写不进去就**换一份能写的地方继续**（宁可换文件名，也不要丢记忆），
+// 并把实际在用哪一份报给 `/health`。目录本身归 10001（只有文件被 chown 走），所以备用那份能落地。
 const SESSIONS = path.join(DSH_HOME, 'bot-sessions.json');
+const SESSIONS_FALLBACK = path.join(DSH_HOME, 'bot-sessions.local.json');
+let sessionsPath = SESSIONS;
+try {
+  accessSync(SESSIONS, fsConstants.W_OK);
+} catch {
+  sessionsPath = SESSIONS_FALLBACK;
+  console.error(
+    `sessions 映射不可写（${SESSIONS}），改用 ${SESSIONS_FALLBACK}；` +
+      '修法：chown 10001:10001 bot-sessions.json',
+  );
+}
 
 // 图片：只收 `read_image` 认的四种；上限 8 MB——手机原图通常 2–4 MB，
 // 再大就不是「看一眼」而是「搬文件」了，那种应该走文件那条路。
@@ -81,19 +101,30 @@ function cst(date = new Date()) {
 }
 
 async function loadSessions() {
-  try {
-    return JSON.parse(await readFile(SESSIONS, 'utf8'));
-  } catch {
-    return {};
-  }
+  // 两份都读、备用那份优先：换过文件之后再修好属主，旧的死 id 不该把新的盖回去。
+  const read = async (file) => {
+    try {
+      return JSON.parse(await readFile(file, 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  const [primary, alt] = await Promise.all([read(SESSIONS), read(SESSIONS_FALLBACK)]);
+  return { ...primary, ...alt };
 }
 
 async function saveSessions(map) {
   try {
-    await mkdir(path.dirname(SESSIONS), { recursive: true });
-    await writeFile(SESSIONS, JSON.stringify(map, null, 2) + '\n', 'utf8');
+    await mkdir(path.dirname(sessionsPath), { recursive: true });
+    await writeFile(sessionsPath, JSON.stringify(map, null, 2) + '\n', 'utf8');
   } catch (err) {
     console.error("sessions 写不进去：", err.message);
+    if (sessionsPath !== SESSIONS_FALLBACK) {
+      // 换一份能写的继续：宁可映射换个文件名，也不要让每轮都从新会话开始。
+      sessionsPath = SESSIONS_FALLBACK;
+      console.error(`改用 ${SESSIONS_FALLBACK}；修法：chown 10001:10001 bot-sessions.json`);
+      await saveSessions(map);
+    }
   }
 }
 
@@ -807,6 +838,8 @@ const server = createServer(async (req, res) => {
       uptime_s: Math.round((Date.now() - started) / 1000),
       dsh_home: DSH_HOME,
       digest: digestStatus(),
+      // 会话映射实际写在哪一份：`fallback: true` 说明主文件写不进去（跨轮记忆会断，要修属主）。
+      sessions: { path: sessionsPath, fallback: sessionsPath !== SESSIONS },
     });
   }
   // GET /memory —— 运行时记忆文件在不在（给 app 的 /health 与探针用）。
