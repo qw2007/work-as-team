@@ -37,7 +37,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import db, keys, notify, proactive
+from . import db, escalate, keys, notify, proactive
 
 log = logging.getLogger("uvicorn.error")
 
@@ -204,6 +204,20 @@ def record(f: dict) -> dict:
             channel=row["channel"],
             status=row["status"],
         )
+    # 告警只解决「人看见」；signals 解决「谁接手」。两条路都写，互不阻塞：
+    # 升级链自己出错不该让一轮巡检失败（sweep 内部已经兜底，这里再兜一层）。
+    try:
+        escalate.emit(
+            f["kind"],
+            task_id=f.get("task_id"),
+            stage=f.get("stage"),
+            severity=f["severity"],
+            source="monitor",
+            message=f["message"],
+            detail=f["detail"],
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("写升级信号失败：%s: %s", type(exc).__name__, exc)
     log.warning("告警 %s（%s）：%s", f["kind"], f["severity"], f["message"])
     return got
 
@@ -282,6 +296,7 @@ class Monitor:
         self._thread: threading.Thread | None = None
         self.scans = 0
         self.alerts = 0
+        self.escalated = 0
         self.last_scan: str | None = None
         self.last_error: str | None = None
         self.gateway: dict = {"ok": False, "detail": "还没扫过", "spend": None, "limit": None}
@@ -372,6 +387,12 @@ class Monitor:
             self.gateway = gateway_budget()
         except Exception as exc:  # noqa: BLE001
             self.gateway = {"ok": False, "detail": f"{type(exc).__name__}: {exc}", "spend": None, "limit": None}
+        # 升级链：把上一轮攒下的信号过一遍（L0/L1 会动手，L2/L3 只落账）。
+        # 放在 scan 末尾：先发现、再处理，同一轮里不会出现「刚报的错已经被处理」。
+        try:
+            self.escalated += len([h for h in escalate.sweep() if h.get("applied")])
+        except Exception as exc:  # noqa: BLE001
+            log.warning("升级链这一轮失败：%s: %s", type(exc).__name__, exc)
         self.scans += 1
         self.last_scan = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return {

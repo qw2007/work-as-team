@@ -1,0 +1,57 @@
+# 升级链：谁在什么条件下接手，能做什么，不能做什么。
+#
+# 为什么做成配置而不是写死在 `escalate.py` 里：阈值会随实测成本漂移（P1 真跑
+# 已经把 dev 的合理花费从 $0.03 修到 $0.08 又收到 $0.08），而「哪一层能做什么」
+# 是设计决定、不该被顺手改。分成两个文件，改阈值不用碰代码，改权限不用碰数字。
+#
+# 动作只有五个，别的都不许写：
+#   retry    把 failed 的任务放回队列（同 given kind 每个任务最多 max_retries 次）
+#   rework   让当前阶段再跑一轮（同 retry，但保留阶段）
+#   replan   丢弃现有计划、回到规划者
+#   grant    追加预算（比例，上限 max_grant_ratio）
+#   ask_human 停下来等人（L3 唯一允许的动作）
+#
+# 人都可能错、agent 也会错，所以：**没有任何一层能改门禁、能把未通过的标成通过**。
+# 这条不是策略，是硬边界——写在这里，改它要动这个文件，评审时看得见。
+
+layers:
+  L0:
+    name: 自动重试
+    description: 第一次见到的失败，先原样再试一次；不追加预算。
+    max_retries: 1
+    max_grant_ratio: 0.0
+    actions: [retry]
+  L1:
+    name: 自动修复
+    description: 重试过一次还失败，允许加一点预算再试——但只加预算，不改方法。
+    max_retries: 2
+    max_grant_ratio: 0.2
+    actions: [rework, grant]
+  L2:
+    name: 重新规划
+    description: 连续失败说明计划本身不对，交给规划者重排；这一层也只允许回到规划者。
+    max_retries: 1
+    max_grant_ratio: 0.0
+    actions: [replan]
+  L3:
+    name: 兜底
+    description: 前面三层都没解决，停手等人——L3 只允许 ask_human。
+    max_retries: 0
+    max_grant_ratio: 0.0
+    actions: [ask_human]
+
+# 什么信号进哪一层。按顺序匹配，first match 生效。
+rules:
+  - match: {kind: verify.failed}
+    layer: L0
+  - match: {kind: loop}
+    layer: L2
+  - match: {kind: stalled}
+    layer: L2
+  - match: {kind: cost}
+    layer: L1
+  - match: {kind: failures}
+    layer: L1
+
+# 没匹配上的信号：不猜，交给 L3 停手等人（比默默放行安全）。
+default_layer: L3

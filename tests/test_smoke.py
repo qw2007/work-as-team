@@ -64,7 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
 from app import (agent, bot_chat, bot_onebot, competitions, contract, db, dispatch, docs,
-                 gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
+                 escalate, gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
                  planner, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, tasks_entry, templates, tools, worker)
 from app import approval_remind  # noqa: E402 —— B4：超时提醒
@@ -5639,6 +5639,53 @@ check(not dispatch.is_parent({"plan": {"subtasks": [{"title": "x"}]}, "stage_sco
 _want_plan = (os.environ.get("PLANNER_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
 check(dispatch.planner_enabled() is _want_plan,
       "派发：开关只认 PLANNER_ENABLED（compose 缺省 0，.env 可覆盖）")
+
+
+# ---- 升级链（007_signals.sql + config/escalation.yaml + app/escalate.py）-----
+# 这一节验的是「分层规则」和「动作真的落地」，不是策略好不好——策略的好坏只能
+# 由真跑的成本账回答。
+check(escalate.layer_for("verify.failed") == "L0", "升级：验收失败进 L0（先原样再试）")
+check(escalate.layer_for("loop") == "L2", "升级：死循环进 L2（计划错了，重规划）")
+check(escalate.layer_for("cost") == "L1", "升级：超预算进 L1（只允许加预算再试）")
+check(escalate.layer_for("没人认识的信号") == "L3", "升级：没匹配上的信号走 L3（停手等人，不猜）")
+
+_sig_key = f"smoke-escalate-{os.getpid()}-{time.time()}"
+_sig_id = db.add_signal(kind="verify.failed", source="smoke", severity="warn",
+                        task_id=None, stage="goal", dedup_key=_sig_key,
+                        payload={"command": "python -m pytest -q", "exit_code": 1, "expect_exit": 0})
+check(isinstance(_sig_id, int) and _sig_id > 0, "升级：信号能写进 signals 表")
+check(db.add_signal(kind="verify.failed", source="smoke", severity="warn",
+                    task_id=None, stage="goal", dedup_key=_sig_key) is None,
+      "升级：同一 dedup_key 在同一分钟只留一条")
+_open = [s for s in db.open_signals(50) if s["id"] == _sig_id]
+check(len(_open) == 1 and _open[0]["kind"] == "verify.failed", "升级：未处理的信号能被捞出来")
+check(db.mark_signal(_sig_id, layer=0, action="retry", note="smoke"), "升级：标记处理成功")
+check(not db.mark_signal(_sig_id, layer=0, action="retry"), "升级：已处理的信号不能重复标记")
+
+# retry 只动 failed：拿一个真任务验一次「放回队列」，再验一次「cancelled 不被动」。
+_t = db.create_task(title="smoke-escalate-retry", brief="", template="default",
+                    stage="goal", budget_usd=0.02, created_by="smoke")
+_tid = _t["id"]
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'failed' WHERE id = %s", (_tid,))
+check(db.requeue_failed(_tid), "升级：failed 的任务能被 retry 放回队列")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT status FROM tasks WHERE id = %s", (_tid,))
+        _st = _cur.fetchone()[0]
+check(_st == "queued", "升级：retry 之后任务真的在 queued")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_tid,))
+check(not db.requeue_failed(_tid), "升级：cancelled 的任务不该被 retry 复活")
+
+# grant 加预算：0.02 加 20% 得 0.024
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'failed' WHERE id = %s", (_tid,))
+_new_budget = db.grant_budget(_tid, 0.2)
+check(_new_budget is not None and abs(_new_budget - 0.024) < 1e-9, "升级：grant 按比例加预算（0.02 → 0.024）")
 
 
 if failures:

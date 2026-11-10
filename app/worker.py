@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, commands, competitions, db, dispatch, docs, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, tasks_entry, templates
+from . import agent, commands, competitions, db, dispatch, docs, escalate, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, tasks_entry, templates
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn
@@ -725,6 +725,21 @@ class Worker:
                          expect_exit=detail.get("expect_exit"),
                          seconds=detail.get("seconds"), tail=detail.get("tail"))
             if not ok:
+                # 验收失败是升级链最干净的输入：有命令、有退出码、有期望值，
+                # 不用再猜「是代码错了还是计划错了」。
+                try:
+                    escalate.emit(
+                        "verify.failed",
+                        task_id=task_id,
+                        stage=stage["id"],
+                        severity="warn",
+                        source="verify",
+                        command=detail.get("command"),
+                        exit_code=detail.get("exit_code"),
+                        expect_exit=detail.get("expect_exit"),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("写验收失败信号出错：%s: %s", type(exc).__name__, exc)
                 return self._failed(
                     task_id, stage, run_id, box, "gate",
                     f"验收没过：{detail.get('command')} 退出码 {detail.get('exit_code')}"
