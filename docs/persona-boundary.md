@@ -121,6 +121,9 @@ rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
 `npm i ./packages/persona` 装成本地包）。**不改任何行为**。
 验收：插件 111 条测试本仓可跑；真机一轮对话正常；`git log` 里出现插件历史的合并提交。
 回滚：软链指回原目录。
+**交接文档：[`docs/persona-stage2-handoff.md`](persona-stage2-handoff.md)**（要你做的四件事、
+`api.mjs` 的签名、两条加载路、验收命令与回执清单）。注意顺序：阶段 1 要搬的
+`context()` 得等 `packages/persona/` 存在，所以**先骨架后搬家**。
 
 **阶段 3：与面板解耦（按 backlog 第 15 条 C 步）**
 `app/bot_*` 收进 `bot/` 子包，主系统只留一行 `include_router`；compose 用 profile 开关。
