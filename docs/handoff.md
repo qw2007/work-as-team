@@ -2352,6 +2352,64 @@ app 传清单、brain 拼规矩）。
    一直配着，于是「什么都没配」这个场景是假的，`enabled` 里多一个 `webhook`。
 3. `_GROUP_ADMIN_CMDS = frozenset({...})` 被写死整行比对——集合会长，钉住「这三条必须在里面」即可。
 
+## 「她像没有记忆」的真因：会话映射写不进去（2026-11-10，`39c4fcb`）
+
+症状是微信级别的：火锅口味被问四遍、照片问过又问「今天拍的还是旧图」、用户说一句
+「感觉你好像不能联系我们聊天的上下文」。**不是人格，也不是上下文窗口**——每一轮都开了新会话。
+
+根因链（一条能复现的证据链，不是猜）：
+
+```
+/home/omo/.dsh/bot-sessions.json    root:root 600，mtime 停在 11-03 23:26
+brain 容器进程                      uid=10001(omo)
+docker compose logs brain           12 行 `sessions 写不进去： EACCES open bot-sessions.json`
+⇒ 映射永远停在旧值 session-8a1644e3-…（该目录早已被修剪掉）
+⇒ 每轮 /ask 带 --session-id → 未知会话 → 重试分支退回不带 id
+⇒ 每轮新会话（21:27–21:38 五分钟里 5 个新会话目录，就是它）
+```
+
+修法是三层，最要紧的是第二层：**映射写不进去就换一份能写的**（`SESSIONS_FALLBACK =
+bot-sessions.local.json`，启动时 `accessSync(SESSIONS, W_OK)` 失败即切过去，`saveSessions`
+写失败时也切）。宁可换文件名，也不丢记忆。第三层 `loadSessions` 两份都读、**备用优先**，
+免得属主修好之后旧死 id 又把新的盖回去——这一层不写，修完过一夜症状会回来。
+另外 `brain /health` 多一个 `sessions: {path, fallback}`，出这事一眼能看出来。
+
+真机验证：修完两轮隔 14 秒，她答「清汤火锅，你 21:42 亲口说的」，映射更新为
+`session-b3bf39a0-…`；再 `chmod 400` 做破坏性验证 → `fallback: true`，恢复 644 → `false` 且映射完好。
+
+## 纪律与档案直接贴进第一轮（2026-11-10，`b5767c6`）
+
+journal 里翻出来的浪费：她**每轮固定 3–4 次工具往返**（`read persona/voice.md`、
+`read memory/people/<qq>.md`、`ls people/`、`grep`），读的内容每轮一模一样，每次 ≈ +1 秒。
+这些内容本来就该在开场指令里。
+
+现在 `brain/server.mjs` 在**会话的第一轮**把 `inlineList()` 那几份（`AGENTS.md`、`persona/voice.md`、
+`memory/people/<qq>.md`，解锁时再加 `state.md`）以 `===== brain/<rel> =====` 拼进任务，
+`INLINE_MAX = 24000` 字封顶（超了只留标题 + 一句「需要时自己 read」，绝不截半句）；
+`promptLine(…, {inlined})` 按「已经贴进来」还是「跟上一轮一样」给两种开场指令——
+内容贴了还叫她先读一遍等于白贴。
+
+为什么只在第一轮：后续轮的内容已经在会话上文里，每轮重复灌 20 KB 是拿延迟换更差的输入。
+
+真机（清掉映射逼出新会话）：
+
+| | 工具往返 | total | rounds | in |
+| --- | --- | --- | --- | --- |
+| 第一句（新会话，贴全文） | `remember` ×2，**0 次 read** | 8136 ms | 2 | 21725 |
+| 第二句（同一会话） | **0 次** | 2436 ms | 1 | 2259 |
+
+改前同一探针：首轮 12.2 秒、`tools: ["bash","remember"]`、rounds 4。第二句仍记得「三岁半，团子」，
+所以省下来的是读文件，不是省掉记忆。
+
+两个坑记着：①冒烟断言里 `promptLine(...)` 的调用形态被写死过两处，改签名要一起改；
+②**镜像里的 `brain/*.mjs` 是旧的**——app 容器里那份 `brain/` 是构建时拷进去的，
+冒烟在容器里跑会读它，得先 `docker compose cp` 进去（或干脆重建）；同理
+`templates/*.yaml` 换了内容必须 `build --no-cache`，普通 build 会 CACHED 成旧模板，
+于是冒烟报「docs-eight 没挂」这种假红。
+
+冒烟 `PASS 1530`。
+
+
 
 
 

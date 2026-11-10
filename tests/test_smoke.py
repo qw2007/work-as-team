@@ -2201,9 +2201,16 @@ check(proactive.quiet(_pdt(2026, 10, 27, 13, 0, tzinfo=_ptz(_ptd(hours=0)))) is 
 check(proactive.quiet(_pdt(2026, 10, 27, 14, 0, tzinfo=_ptz(_ptd(hours=0)))) is True,
       "UTC 14 点 = 北京 22 点，边界上就该闭嘴")
 
-_got = proactive.announce("跑完", {"id": 7, "title": "演示", "status": "done"})
-check(_got["sent"] is False and "BOT_ALLOWED_QQ" in _got["detail"],
-      "没配推给谁就不发——别往虚空里喊")
+# 这条要验「谁都没配就不发」。白名单改成「库优先、env 兜底」之后，光删 env 已经不够了
+# （真机上库里就有人），所以这里直接把 owner 打桩成空——测的是分支，不是现场配置。
+_orig_owner = proactive.owner
+try:
+    proactive.owner = lambda: ""
+    _got = proactive.announce("跑完", {"id": 7, "title": "演示", "status": "done"})
+    check(_got["sent"] is False and "BOT_ALLOWED_QQ" in _got["detail"],
+          "没配推给谁就不发——别往虚空里喊")
+finally:
+    proactive.owner = _orig_owner
 
 if bot_chat._client() is not None:
     os.environ["BOT_ALLOWED_QQ"] = "100000000"
