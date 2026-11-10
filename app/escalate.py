@@ -128,6 +128,8 @@ def handle(signal: dict, task: dict | None = None) -> dict:
         note = "重规划只落账：父任务回滚路径还没实现（P4 补）"
     else:
         action = "ask_human"
+        applied = bool(task_id) and db.ask_human(task_id, f"升级到 {layer}：{kind}，需要人看一眼")
+        note = "已停到 waiting_approval" if applied else "任务已结束或不存在，没东西可停"
 
     # `signals.layer` 是 SMALLINT（0..3）：层号是结构，不是文案；`L0` 只用于显示。
     db.mark_signal(signal["id"], layer=int(layer[1:]), action=action, note=note)

@@ -5687,6 +5687,21 @@ with db.get_pool().connection() as _c:
 _new_budget = db.grant_budget(_tid, 0.2)
 check(_new_budget is not None and abs(_new_budget - 0.024) < 1e-9, "升级：grant 按比例加预算（0.02 → 0.024）")
 
+# dev 阶段的出口验收：有测试必须全过，没测试不算失败。
+_dev = next(s for s in templates.load_template("default")["stages"] if s["id"] == "dev")
+check(_dev.get("verify") == {"name": "pytest-or-empty", "expect_exit": 0},
+      "验收：default 的 dev 阶段挂了 pytest-or-empty（有测试必须全过）")
+check("pytest-or-empty" in cmdmod.available(), "验收：pytest-or-empty 已登记在 commands.yaml")
+
+# L3 的 ask_human 真把任务停住，而不是只写一行账。
+_t2 = db.create_task(title="smoke-escalate-ask", brief="", template="default",
+                     stage="goal", budget_usd=0.02, created_by="smoke")
+check(db.ask_human(_t2["id"], "smoke：升级到 L3"), "验收：ask_human 能把任务停到 waiting_approval")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT status, waiting_approval FROM tasks WHERE id = %s", (_t2["id"],))
+        _st, _wa = _cur.fetchone()
+check(_st == "waiting_approval" and _wa, "验收：ask_human 之后状态与理由都落到库里")
 
 if failures:
     for f in failures:
