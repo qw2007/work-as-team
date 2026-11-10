@@ -2413,6 +2413,39 @@ journal 里翻出来的浪费：她**每轮固定 3–4 次工具往返**（`rea
 解没解锁」。边界、契约草案与四阶段迁移写在 [`docs/persona-boundary.md`](persona-boundary.md)
 （结论：接口保留、产品合并进本仓 `packages/persona/`）。
 
+## 阶段 0：人格与记忆收进 `brain/persona-api.mjs`（2026-11-10，`b2ebea4`）
+
+按 [`docs/persona-boundary.md`](persona-boundary.md) 的四阶段，先做**冻结契约**这一步：
+插件那边的搬迁由他们做，这边只准备 `api.mjs` 与冒烟。
+
+- `brain/persona-api.mjs` 是**唯一**碰插件源码的地方：`ledger()/pack()/aliases()/rotate()`
+  四个懒加载的模块入口、`context({peopleRel, group, unlocked, first})` 一个人格入口、
+  `INLINE_MAX` 与 `DSH_HOME` 两个常量。`server.mjs` 里不再出现 `dsh-memory-persona`
+  这个字符串，也不再自己读 `persona/voice.md`、`memory/people/<qq>.md`——冒烟里有断言盯着。
+- **懒加载失败可重试**：原来 `getAliasModule()` 把一次失败（`false`）永远缓存住，插件装上
+  也还是 503；现在每次失败都不写缓存，下一步就能成功。换插件后仍旧 `restart brain`。
+- `context()` 的返回是 `{text, files, truncated, missing, chars}`：**缺文件不抛错**，
+  记进 `missing`，`server.mjs` 打一行 `[persona] … 注入 N 份 / M 字；被砍：…；缺：…`。
+  静默丢人格比报错难查得多。
+- 为什么文件放 `brain/` 不放 `packages/persona/`：brain 容器只挂 `./brain`，放包目录得新增
+  compose 挂载；阶段 2 随包搬走时只改文件位置，接口不变。
+
+**自检**：`bash scripts/persona-api-selfcheck.sh`（在 brain 容器里跑——app 容器没有 node）：
+
+```
+第一轮 ['AGENTS.md', 'persona/voice.md', 'persona/memory.md', 'memory/people/100000000.md']，
+       共 10712 字（上限 24000）；后续轮 0 份
+插件模块：{'pack.js': True, 'aliases.js': True, 'rotate.js': True, 'ledger.js': True}
+```
+
+真机四条路都还通：`/persona` 200（`perDay=6`）、`/aliases` 200（`{"100000002":["钱旺"]}`）、
+一条聊天 `mode=chat` 回「在。」、brain 日志无 `[persona]/[aliases]/[rotate]/[feel]` 降级行。
+冒烟 `PASS 1540`。
+
+两个部署坑：①`scp` 覆盖了 VPS 上的 `brain/server.mjs` 再去 `git merge --ff-only`，会被自己的
+本地改动挡住（`Aborting`）；先 `git checkout --` 那一个文件再 merge。②`scp` 过去的
+**未跟踪**新文件也会挡住合并（`Please move or remove them`）——删掉再 merge，内容库里就有。
+
 
 
 
