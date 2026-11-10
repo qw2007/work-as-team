@@ -305,9 +305,10 @@ const personOf = (chat) => String(chat || '').split(':').pop();
 // memory/*.md 与 persona/appraisal.md 从库里删掉，磁盘上的文件跟着没了；插件读到空，于是
 // 好感账本、人物档案、last_seen 全当「第一次见」，不报错也不告警。静默比崩溃难发现，
 // 所以这里把「缺」变成一条可查的事实。
-const missingOf = (rels) => rels.filter((rel) => !existsSync(path.join(ROOT, rel)));
-const missingMemory = () => missingOf(required());
-const missingExpected = () => missingOf(expected());
+// 缺哪些文件由包里的 missingOf 判（root 由 persona-api 传下去）：
+// 这条规则以前在这里另抄了一份，两份「缺」的口径迟早会分叉。
+const missingMemory = () => persona.missingOf(required());
+const missingExpected = () => persona.missingOf(expected());
 
 // 插件能力（结算、人格包、叫法、换窗）与「注入什么」的规则都在 ../brain/persona-api.mjs，
 // 这里只按名字取，不再自己拼插件路径、也不再自己读 persona/*.md。

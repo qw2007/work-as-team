@@ -4311,6 +4311,12 @@ if _p6_brain.is_dir():
     _papi = (_p6_brain / "persona-api.mjs").read_text(encoding="utf-8")
     check("persona.context(" in _p6_srv,
           "ask() 要通过 persona-api 的 context() 取这一轮的内容，不许自己读 persona/*.md")
+    # 2026-11-10：缺文件的判定也只有一处（包里的 missingOf）。这里以前另抄了一份
+    # `rels.filter((rel) => !existsSync(path.join(ROOT, rel)))`，两份「缺」迟早口径不一。
+    check("persona.missingOf(" in _p6_srv,
+          "缺哪些文件要问 persona-api 的 missingOf（/health 的 memory 组件靠它）")
+    check("existsSync(path.join(ROOT, rel))" not in _p6_srv,
+          "server.mjs 里不许再自己算一遍缺文件——同一个规则两处实现就是漂移")
     check("INLINE_MAX" in _papi and "truncated" in _papi,
           "第一轮把纪律与档案贴进任务这件事和它的上限，都归 persona-api（超长只留标题、不截半句）")
     check("persona/voice.md" not in _p6_srv and "memory/people/" not in _p6_srv.split("peopleRel = `")[0],
