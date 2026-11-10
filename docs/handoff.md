@@ -2409,6 +2409,10 @@ journal 里翻出来的浪费：她**每轮固定 3–4 次工具往返**（`rea
 
 冒烟 `PASS 1530`。
 
+**这段代码的归属是临时的**：注入该由人格包负责，`brain` 只该传「是不是第一轮 / 群聊还是私聊 /
+解没解锁」。边界、契约草案与四阶段迁移写在 [`docs/persona-boundary.md`](persona-boundary.md)
+（结论：接口保留、产品合并进本仓 `packages/persona/`）。
+
 
 
 

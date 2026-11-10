@@ -1,0 +1,151 @@
+# 人格/记忆的边界：接口保留，产品合并
+
+> 状态：**已定方向（2026-11-10）**，按第 5 节四阶段落地。决定人：user。
+> 一句话：**不拆成两个产品、两次发布、两套版本；但保留一条窄接口**，让"她的人格与记忆"
+> 能作为一个整体被替换、被测试、将来被别的入口复用。
+
+## 1. 结论与理由
+
+- **合并**：人格与记忆的核心（内容 + 注入策略 + 记忆工具 + 账本）并入本仓 `packages/persona/`，
+  一次发布、一个负责人。它不是附件，是她这个人本身。
+- **保留边界**：`packages/persona` 对外只暴露三个入口（第 4 节），`brain/` 只调用它们，
+  不再自己读 `persona/*.md`、不再自己解析插件格式；`app/` 完全看不见人格。
+- 现在"插件"（`dsh-memory-persona`，插件线仓库 `d8ff0fc`、111 条测试）**继续以插件方式装进
+  profile**，但源码由本仓提供——对外仍叫插件、对内算同产品的一个包。
+
+不做"两个产品"的理由（都是踩过的事实，不是担心）：
+
+| 事实 | 代价 |
+| --- | --- |
+| 边界是**语义层**且很宽：哪些文件进上下文、顺序、群/未解锁过滤、每份超长怎么办、记忆 schema、好感语义 | 每个功能穿一次边界 → 两个 PR + 版本对齐 |
+| 失效是**静默**的（插件缺失/读不到，她答错而不是报错） | `744011e` 删掉运行时记忆后，好感与档案当"第一次见"；`getAliasModule()` 把 `false` 缓存住 → `/alias-match` 永久 503 |
+| 共享状态是**同一批文件**（`memory/`、`persona/`） | 两个"负责人"改同一份文件 → 归因与恢复都难 |
+| 部署**永远同机同次**，没有独立扩容/独立发布需求 | 边界零运维收益，只在协调上加税 |
+| 共享工作树 + 两条线交替提交 | `git commit --amend` 误收别人 9 个文件、镜像里 `brain/*.mjs` 是旧版 |
+
+不合并成一团的理由：**对 harness 的隔离**必须留下。插件依赖 DSH 内部（profile、hook、session、
+`sessions/*.jsonl.zstd`，锁 `@deepseek-ai/dsh@0.2.0-rc.2`），而 bot 依赖 QQ/NapCat、cron、任务系统。
+将来换执行器，或她要在网页/Telegram 出现，人格与记忆核心要能带走，而传输与调度一行不动。
+
+## 2. 现状：耦合点在哪（2026-11-10 实测）
+
+`brain/server.mjs` 里**四处**按路径直连插件源码，都是"读不到就降级、不拦聊天"：
+
+| 位置 | 指向 | 用途 | 失败时 |
+| --- | --- | --- | --- |
+| `brain/server.mjs:347` `LEDGER_URL` | `…/dsh-memory-persona/src/ledger.js` | `[[aff ±N 理由]]` 结算 | 这一轮不结算 |
+| `brain/server.mjs:366` `PACK_URL` | `…/src/pack.js` | `/persona` 吐生效数值（app 的主动开口要用） | 503 |
+| `brain/server.mjs:386` `ALIASES_URL` | `…/src/aliases.js` | 群聊"叫法"解析与匹配 | 503（按"没人叫她"处理） |
+| `brain/server.mjs:407` `ROTATE_URL` | `…/src/rotate.js` | 换窗标记的读写 | 这一轮不换窗 |
+
+其中 `DSH_HOME/profiles/node_modules/…` 是唯一安装位；`getRotateModule()` 是三态缓存，
+`getAliasModule()` 是两态（`false` 会被缓存住——这是已发生的故障模式，合并时必须一并改掉）。
+
+另外两处**语义重复**（真正的漂移源）：
+
+1. `brain/persona-wiring.mjs` 是"运行时记忆清单 + 开场指令"的单表（`FILES`：`required`/`expected`/
+   `inPrompt`/`groupHidden`/`systemOnly`），但它描述的是**插件拥有的文件**；
+2. `brain/server.mjs:146` 的 `inlineBodies()` 自己读 `AGENTS.md`、`persona/voice.md`、
+   `memory/people/<qq>.md` 拼进任务——而 `facts.md`/`facts.public.md` 的注入**在插件里**按场景做。
+   同一件事两个读法，是"两条手写清单一定漂"的直接实例。
+
+还缺一件现在做不了、合并后能做的事：**注入量归谁管**。首轮贴全文实测 `in=21725`，
+将来"每轮都注入还是只第一轮"必须是一个参数，而不是靠调用方偷偷少传。
+
+## 3. 目标形态
+
+```
+work-as-team/                    一次发布、一个仓库、一个负责人
+├─ app/                          传输 + 调度 + 面板（不碰人格语义）
+├─ brain/                        dsh 适配层：spawn、会话、计时、超时、降级
+├─ packages/persona/
+│   ├─ content/                  AGENTS.md、voice.md、appraisal、people/ 的模板与纪律
+│   ├─ src/                      ledger / pack / aliases / rotate / state / memory / promises
+│   ├─ api.mjs                   唯一对外入口（第 4 节）
+│   ├─ index.html?               —（不做）
+│   └─ docs/persona-api.md       契约 + 一次契约测试
+└─ docs/persona-boundary.md      本文件
+```
+
+装法不变：`packages/persona` 被拷/链到 `$DSH_HOME/profiles/node_modules/dsh-memory-persona`，
+插件机制（hook、工具注册）照旧。区别是**源码在同一个 git 历史里**，改注入与改聊天在同一个 PR。
+
+## 4. 契约草案（`packages/persona/api.mjs`）
+
+只三组，全部同步返回或 `Promise`，**任何一组失败都不许让整轮聊天失败**（降级语义写死在各组里）：
+
+```js
+// ① 这一段进模型上下文的内容（包含纪律、voice、state、facts、人物档案、群/解锁过滤）
+context({
+  chat: 'private:100000000' | 'group:100000000',
+  from: '100000000' | '',      // 说话人（群聊时是成员，不是群号）
+  unlocked: false,              // 活跃态（10 分钟口令窗口）
+  first: true,                  // 是否会话第一轮：决定"贴全文"还是"只提醒别重读"
+  maxChars: 24000,              // 上限，超出的条目只留标题 + "需要时自己 read"
+  inlineEachTurn: false,        // 注入节奏由这里决定，不许调用方偷偷改
+}) -> { text, files: [{ rel, chars, inlined }], truncated: [...] }
+
+// ② 她可用的记忆工具（remember / recall / supersede / promise），注册给 DSH 的工具层
+tools({ chat, from }) -> { specs: [...], invoke(name, args) -> { text, ok } }
+
+// ③ 换窗标记：读、清、以及"这一轮要不要换"
+rotate({ chat }) -> { marked: bool, reason: string, clear() -> void }
+```
+
+约定：
+
+- `context()` 是**唯一**决定"哪些文件进上下文"的地方；`brain` 不再 import 任何 `persona/*.md` 路径。
+- 出错返回 `{ text: '', error }` 并写一行日志，**不抛**；`brain` 照常问模型（宁可这轮少一份档案）。
+- `truncated` 非空要能让 `/health` 看见（"这次注入被砍掉 2 份"是可观测事实，不是静默）。
+- `/persona`、`/aliases`、`/memory` 这些 HTTP 面留在 `brain`（它们是 app 的门），但数据一律经 `api.mjs`。
+
+## 5. 迁移四阶段（每一步都能单独回滚）
+
+**阶段 0：冻结契约（半天，不动行为）**
+写 `docs/persona-api.md` + `packages/persona/api.mjs` 的**转发实现**（内部仍调现有 `src/*.js`），
+`brain/server.mjs` 里四处 import 改成从 `api.mjs` 取。
+验收：冒烟 `PASS`，真机一轮对话（`[[aff]]` 结算、`/persona`、`/alias-match`、换窗各打一次）。
+回滚：删 `api.mjs`、恢复四处 import。
+
+**阶段 1：注入搬家（一天）**
+`inlineBodies()` 与 `persona-wiring.mjs` 的 `FILES` 表搬进 `packages/persona/src/context.js`，
+`brain` 只传 `{chat, from, unlocked, first, maxChars}`。同时把 `getAliasModule()` 的
+`false` 缓存改成"可重试"（与 rotate 一致）。
+验收：真机 journal 显示首轮 `0 次 read`、续轮 `0 次 read`；`in` 与今天同量级（≤ 24 K）；
+断言"`server.mjs` 里不再出现 `brain/persona/`、不再出现 `memory/people/`"。
+回滚：`context()` 退化为"返回空字符串"，`brain` 回落到旧 `inlineBodies`（保留一个 commit 的窗口）。
+
+**阶段 2：并入本仓（半天，纯机械）**
+把插件线仓库的 `src/`、`tests/` 搬进 `packages/persona/`，保留其 111 条测试并挂进本仓冒烟入口；
+`$DSH_HOME/profiles/node_modules/dsh-memory-persona` 改成指向 `packages/persona` 的软链（或
+`npm i ./packages/persona` 装成本地包）。**不改任何行为**。
+验收：插件 111 条测试本仓可跑；真机一轮对话正常；`git log` 里出现插件历史的合并提交。
+回滚：软链指回原目录。
+
+**阶段 3：与面板解耦（按 backlog 第 15 条 C 步）**
+`app/bot_*` 收进 `bot/` 子包，主系统只留一行 `include_router`；compose 用 profile 开关。
+这一步只让"装了 bot 才有 bot"，与人格包无关。
+
+## 6. 红线
+
+1. **单一定义**：哪些文件、什么顺序、超长怎么办、注入多少——只在 `packages/persona/src/context.js`；
+   出现第二份清单就算 bug（`persona-wiring.mjs` 的教训）。
+2. **静默失败禁止**：缺文件、注入被砍、`api.mjs` 调用失败，都要在 `/health` 或日志里留下名字。
+   "她答错了但一切正常"是本项目最贵的一类故障。
+3. **不把内容拼进 app**：app 只认数字（`/persona` 的 pack 值）与开关，不认文本。
+4. **harness 隔离**：`packages/persona` 里不许出现 qq/napcat/任务/面板字样；反向，
+   `app/` 与 `brain/` 里不许出现 `persona/*.md` 路径。
+5. 合并期间**同一工作树**：提交前 `git status` 并按 hunk 只挑自己的（多会话共用的老坑）。
+
+## 7. 未验证（写清，免得当成事实）
+
+- 插件现在**在哪一步注入** `facts.md`（hook 名与时机）没有在本仓读过源码确认；阶段 1 动注入前要先读。
+- `npm i ./packages/persona` 能否让 DSH 正常加载本地包（是否要求发布名/版本匹配），未实测。
+- `inlineEachTurn: true` 的每轮成本（预估每轮 +20 K `in`）未测；默认保持 `false`。
+- 插件 111 条测试里有多少依赖它自己仓库的 fixture 路径，未清点。
+
+## 8. 与其它文档的关系
+
+- `docs/handoff.md` §「纪律与档案直接贴进第一轮」：本文件阶段 1 要搬走的那段。
+- `docs/bot-backlog.md` 第 15 条（bot 独立页面 + 解耦 A/B/C）与第 16 条（多问一答/多答）。
+- `docs/agentification-lessons.md` 第 3、4 条（两条手写清单一定漂 / 本地对机器上不对）。
