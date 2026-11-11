@@ -2685,6 +2685,26 @@ check("AFTER" in _audit and "BEFORE" in _audit,
 check("sys.exit(1 if bad else 0)" in _audit, "有越界要退出码 1，否则 cron 里等于没报警")
 check("trap 'rm -f \"$TMP\"' EXIT" in _audit, "临时文件要收干净（journal 是私事，别留在 /tmp）")
 
+# --- 审计留量：一条一条留得住，按周切片 ------------------------------------------------
+# 起因是一次事后追查：想知道她读了哪个文件，journal 里只剩 `read_file(/brain/memory/peop…`
+# ——有记录却没法用。所以留量本身要有断言：太小等于没有，太大就成仓库（全文该在 workspace 的产出里）。
+_brain_src = (Path(__file__).resolve().parent.parent / "brain" / "server.mjs").read_text(encoding="utf-8")
+for _name, _want in (("AUDIT_ARGS", 300), ("AUDIT_TOOLS", 1200), ("AUDIT_SAID", 200), ("AUDIT_REPLY", 400)):
+    check(f"const {_name} = {_want};" in _brain_src, f"审计留量 {_name} 必须写死为 {_want}（口径的一处在 server.mjs）")
+check("slice(0, AUDIT_ARGS)" in _brain_src and "slice(0, AUDIT_SAID)" in _brain_src,
+      "截断必须真的用上这些常量，而不是留着常量、代码里还写 60/120")
+check("slice(0, 60)" not in _brain_src and "slice(0, 120)" not in _brain_src,
+      "旧的两个字面量（60/120）不许再出现——它们正是「有记录但没法用」的原因")
+check("function weekStamp(" in _brain_src and "%Y-W" not in _brain_src and "`${stamp}.md`" not in _brain_src,
+      "journal 要按 ISO 周切片（YYYY-Www），不再按月")
+check("`${weekStamp(now)}.md`" in _brain_src, "两个写 journal 的地方都必须用同一个切片函数")
+_prune = Path(__file__).resolve().parent.parent / "scripts" / "prune-journal.sh"
+check(_prune.exists(), "留量要靠 prune 脚本收（切片管大小，留存管总量）")
+_prune_src = _prune.read_text(encoding="utf-8") if _prune.exists() else ""
+check("KEEP=${KEEP:-26}" in _prune_src, "默认留 26 周——审计要能回答半年前的事")
+check("-name '*-W??.md'" in _prune_src and "--dry-run" in _prune_src,
+      "只删认得出周号的文件，且要能 dry-run（认不出来的宁可多留）")
+
 # --- bot 优化批（A1/A2/A3/B1/B2/B3/C3/C4，2026-11-02）-------------------------------
 # 这一批的共同点：**每一条都是「坏了没人知道」**——延迟样本随容器重建丢、缩图没做、
 # 语音两条腿没进 /health、掉线期间的消息静默丢。所以断言既查代码也查「看得见的那一面」。

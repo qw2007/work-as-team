@@ -2617,6 +2617,27 @@ docker compose exec app python tests/e2e_sandbox.py         PASS 6 个阶段的�
 `e2e_sandbox.py` 用 `task-0` 做自检（真任务从 1 起，永远不会撞），所以 `sandboxd` 的校验放行 `task_id=0`，
 只在 `plan()` 里写了注释说明这是**故意**的——校验收得太紧会把自检也挡在外面。
 
+## 审计从「一行 120 字」变成「一条一条留得住」（2026-11-11）
+
+原来的样子：`brain/server.mjs` 的 `briefArgs()` 每个参数留 60 字、`toolsLine()` 合计 300 字、
+双方原话各 120 字。真正出问题的场景很具体——事后想知道「她读过哪个文件」，
+journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用**。
+
+- 留量改成四个写死的常量（口径只有这一处）：`AUDIT_ARGS = 300`、`AUDIT_TOOLS = 1200`、
+  `AUDIT_SAID = 200`、`AUDIT_REPLY = 400`，整行上限约 1900 字。
+  为什么不是无限：journal 是**流水**不是仓库，完整内容该落在 workspace 的产出里；
+  这里要的是「能指着这一行说清她做了什么」。
+- 切片从**按月**改成**按 ISO 周**（`2026-W46.md`）：一个月一个文件能长到几百 KB，出问题反而更难 grep。
+  `weekStamp()` 先挪到本周四再取年——跨年那一周属于上一年的 W52/W53，直接用公历年会切错。
+- `scripts/prune-journal.sh`：`KEEP=26` 周（半年），**只删认得出周号的文件**
+  （老按月命名的 `2026-11.md`、别人放的手写笔记一律不碰），支持 `--dry-run`，
+  删除名单写进 `/var/log/wat-journal-prune.log`。宿主 cron：`40 4 * * 0`。
+- `scripts/promise-stats.sh` 跟着改：不再拼 `YYYY-MM.md` 文件名，而是把目录里所有 `.md`
+  读一遍按行首日期筛窗口——换切片粒度不会再让这份读数**静默归零**（这正是它上次踩过的坑）。
+- 冒烟新增一节盯着这四件事：四个常量必须写死并真的被 `slice()` 用上、旧的 `60/120` 字面量不许再出现、
+  两个写 journal 的地方必须共用一个切片函数、prune 只认周号且能 dry-run。
+
+
 
 
 

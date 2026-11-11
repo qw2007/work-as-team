@@ -254,12 +254,21 @@ function runDsh(task, sessionId, chat, timeoutMs = TIMEOUT_MS, from = '') {
   });
 }
 
-// 一行的工具摘要。参数只留前 60 字——够认出「她查的是哪个文件」，
-// 又不至于把整份文件内容抄进 journal。
+// 审计留多少（2026-11-11 从「一行只留 120 字」放大）：
+// 起因是「事后查不到她到底读了哪个文件」——60 字的参数一截，「read_file(/brain/memory/people/2235」
+// 就断在半截，等于有记录却没法用。现在的口径是**一条一条留下来**：
+// 参数每项 300 字、工具段合计 1200 字、双方原话各 200/400 字，整行不超过 2000 字。
+// 为什么不是无限：journal 是**流水**不是仓库，全文该进 workspace 的产出里；这里要的是
+// 「能指着这一行说清她做了什么」。
+const AUDIT_ARGS = 300;
+const AUDIT_TOOLS = 1200;
+const AUDIT_SAID = 200;
+const AUDIT_REPLY = 400;
+
 function briefArgs(input) {
   try {
     const text = typeof input === 'string' ? input : JSON.stringify(input || {});
-    return text.replace(/\s+/g, ' ').slice(0, 60);
+    return text.replace(/\s+/g, ' ').slice(0, AUDIT_ARGS);
   } catch {
     return '';
   }
@@ -274,19 +283,31 @@ function toolsLine(tools) {
     return `${t.tool}(${t.args || ''})→${mark}`;
   });
   const text = parts.join('；');
-  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+  return text.length > AUDIT_TOOLS ? `${text.slice(0, AUDIT_TOOLS)}…（共 ${parts.length} 次）` : text;
+}
+
+// journal 的切片粒度：按 ISO 周（`2026-W46.md`）。此前按月，实测一个月能长到几百 KB，
+// 出了问题反而难 grep；按周切 + `scripts/prune-journal.sh` 留 26 周，既小又留得住。
+// ISO 周的年不一定是公历年（跨年那一周属于上一年的 W52/W53），所以要挪到本周四再取年。
+function weekStamp(now) {
+  const d = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const year = d.getUTCFullYear();
+  const jan1 = Date.UTC(year, 0, 1);
+  const week = Math.ceil(((d.getTime() - jan1) / 86400000 + 1) / 7);
+  return `${year}-W${String(week).padStart(2, '0')}`;
 }
 
 async function appendJournal(chat, said, reply, tools) {
   const now = new Date();
-  const stamp = now.toISOString().slice(0, 7); // YYYY-MM
   const used = toolsLine(tools);
   const line =
-    `- ${cst(now).slice(0, 16)} [${chat}] 用户：${said.replace(/\s+/g, ' ').slice(0, 120)}` +
-    ` ｜ 妲霏雨：${reply.replace(/\s+/g, ' ').slice(0, 120)}` +
+    `- ${cst(now).slice(0, 16)} [${chat}] 用户：${said.replace(/\s+/g, ' ').slice(0, AUDIT_SAID)}` +
+    ` ｜ 妲霏雨：${reply.replace(/\s+/g, ' ').slice(0, AUDIT_REPLY)}` +
     (used ? ` ｜ 工具：${used}` : '') +
     '\n';
-  const file = path.join(ROOT, 'memory', 'journal', `${stamp}.md`);
+  const file = path.join(ROOT, 'memory', 'journal', `${weekStamp(now)}.md`);
   try {
     await mkdir(path.dirname(file), { recursive: true });
     await appendFile(file, line, 'utf8');
@@ -1151,7 +1172,7 @@ server.listen(PORT, '0.0.0.0', () => {
     const line =
       `- ${cst(now).slice(0, 16)} [system] 启动时发现运行时记忆缺文件（${say}）` +
       '（插件会静默当成「第一次见面」，别只当它不存在）\n';
-    appendFile(path.join(ROOT, 'memory', 'journal', `${now.toISOString().slice(0, 7)}.md`), line)
+    appendFile(path.join(ROOT, 'memory', 'journal', `${weekStamp(now)}.md`), line)
       .catch((exc) => console.error('连 journal 都写不进：', exc.message));
   }
 });
