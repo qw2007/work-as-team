@@ -6027,6 +6027,14 @@ check("docs-eight" in cmdmod.available(), "验收：docs-eight 已登记在 comm
 _fb = worker.Worker._verify_feedback({"command": "pytest-or-empty", "exit_code": 5, "expect_exit": 0, "tail": "FAILED tests/test_x.py"})
 check("pytest-or-empty" in _fb and "退出码：5" in _fb and "FAILED tests/test_x.py" in _fb,
       "验收失败要带着命令、退出码与输出尾部回到执行者（没有这些它只能瞎猜）")
+_ATTEMPT_TASK = 987654
+_att_before = db.signal_attempts(kind="verify.failed", task_id=_ATTEMPT_TASK)
+db.record_attempt("verify.failed", task_id=_ATTEMPT_TASK, stage="dev", note="smoke")
+_att_after = db.signal_attempts(kind="verify.failed", task_id=_ATTEMPT_TASK)
+check(_att_after == _att_before + 1,
+      "验收修复回合也计入 attempts（同一阶段早一步升到 L3）")
+with db.get_pool().connection() as _ac, _ac.cursor() as _acur:
+    _acur.execute("delete from signals where task_id = %s", (_ATTEMPT_TASK,))
 
 if failures:
     for f in failures:

@@ -628,6 +628,13 @@ class Worker:
                             and stage_cost < stage_cap):
                         verify_repairs += 1
                         iteration += 1
+                        # 这一轮修复尝试也计入 attempts：代价已经付了，系统应该在
+                        # 同一阶段上更早承认「不是手误」，而不是等下一次 emit 才数。
+                        try:
+                            db.record_attempt("verify.failed", task_id=task_id,
+                                              stage=stage["id"], note="验收修复回合")
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning("记修复回合出错：%s: %s", type(exc).__name__, exc)
                         db.add_event("stage.verify.retry", task_id=task_id, run_id=run_id,
                                      box=box, stage=stage["id"],
                                      command=detail.get("command"),
@@ -695,6 +702,13 @@ class Worker:
                                 and stage_cost < stage_cap):
                             verify_repairs += 1
                             iteration += 1
+                            # 同前面：修复回合也要计数，升级链才能早一步升 L3。
+                            try:
+                                db.record_attempt("verify.failed", task_id=task_id,
+                                                  stage=stage["id"], note="验收修复回合")
+                            except Exception as exc:  # noqa: BLE001
+                                log.warning("记修复回合出错：%s: %s",
+                                            type(exc).__name__, exc)
                             db.add_event("stage.verify.retry", task_id=task_id, run_id=run_id,
                                          box=box, stage=stage["id"],
                                          command=detail.get("command"),
