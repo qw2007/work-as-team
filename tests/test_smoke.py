@@ -413,6 +413,11 @@ check(_imp and " sandbox," in _imp[0].replace("import ", "import ", 1),
       "（NameError 被 _probe 吞成一条 detail）")
 check("def probe()" in _sbx_src and "probe()" in _sbx_src,
       "sandbox.probe() 要留着：/health 组件靠它判断执行器还在不在，别把它当没人用的东西删掉")
+_off_src = (Path(__file__).resolve().parent.parent / "scripts" / "offsite-backup.sh").read_text(encoding="utf-8")
+check("stamp unconfigured" in _off_src and '"state": state' in _off_src,
+      "异地备份脚本必须写状态戳：没配 BUCKET 时「跳过并返回 0」= 永久静默成功")
+check('"offsite": _probe(_offsite)' in _main_src,
+      "/health 必须有 offsite 组件：本地那份照常、异地那份从没存在过，是两种不同的事")
 print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
 
 # §3.10 那四句话的编码：角色决定读写范围，错了不该等到运行期才发现。

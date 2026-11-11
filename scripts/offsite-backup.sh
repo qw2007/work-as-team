@@ -1,27 +1,63 @@
 #!/usr/bin/env bash
 # 把 /root/backups 传到 OSS，并删掉 30 天前的远端副本。
 #
-# 由 cron 在每日本地备份（scripts/backup.sh，03:15）之后调用。也可手动跑：
+# 由 systemd 在每日本地备份（scripts/backup.sh，03:15）之后调用。也可手动跑：
 #   BUCKET=wat-backup-xxxx scripts/offsite-backup.sh
 #
 # 依赖：/root/.ossutilconfig（由 setup-offsite.sh 生成）。凭据只落在服务器上。
+#
+# 为什么无论如何都写一份状态戳 `${SRC}/.offsite.json`：
+#   「没配 BUCKET 就跳过、还返回 0」意味着 `systemctl status wat-backup` 永远是绿的，
+#   而异地那份从来没存在过。这种「静默成功」只有把它变成一条可读的状态，
+#   `/health` 的 offsite 组件才有东西可看（见 app/main.py 的 `_offsite()`）。
 set -euo pipefail
 
-BUCKET="${BUCKET:-}"
-if [ -z "$BUCKET" ]; then
-  echo "[offsite] 跳过：没配 BUCKET（本地备份照常）"
-  exit 0
-fi
 SRC="${SRC:-/root/backups}"
+BUCKET="${BUCKET:-}"
 KEEP_DAYS="${KEEP_DAYS:-30}"
 OSSUtil="${OSSUtil:-ossutil}"
 PREFIX="wat/"
+STAMP="${SRC}/.offsite.json"
 
-[ -f /root/.ossutilconfig ] || { echo "[offsite] 缺 /root/.ossutilconfig，先跑 setup-offsite.sh" >&2; exit 1; }
-[ -d "$SRC" ] || { echo "[offsite] 源目录不存在：$SRC" >&2; exit 1; }
+# 状态戳只写本机、不进备份包（文件名带点，backup.sh 的清理 glob 也不认它）。
+stamp() {  # $1=state  $2=detail  $3=ok(true/false)
+  python3 - "$STAMP" "$1" "$2" "$3" <<'PY' || echo "[offsite] 状态戳写不进去：$STAMP" >&2
+import json, sys, time
+path, state, detail, ok = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "true"
+payload = {"state": state, "detail": detail, "ok": ok, "at": int(time.time())}
+with open(path + ".tmp", "w", encoding="utf-8") as fh:
+    json.dump(payload, fh, ensure_ascii=False)
+    fh.write("\n")
+import os
+os.replace(path + ".tmp", path)
+PY
+}
+
+if [ "$BUCKET" = "" ]; then
+  echo "[offsite] 跳过：没配 BUCKET（本地备份照常）—— 这就是「只有一份备份」的状态"
+  # 返回 0：本地那一半是好的，不该让 systemd 把整个 wat-backup 判红。
+  # 「异地没做」这件事由 /health 的 offsite 组件负责说出来。
+  stamp unconfigured "没配 BUCKET：备份只在本机 /root/backups 一份" false
+  exit 0
+fi
+
+[ -f /root/.ossutilconfig ] || {
+  echo "[offsite] 缺 /root/.ossutilconfig，先跑 setup-offsite.sh" >&2
+  stamp failed "缺 /root/.ossutilconfig" false
+  exit 1
+}
+[ -d "$SRC" ] || {
+  echo "[offsite] 源目录不存在：$SRC" >&2
+  stamp failed "源目录不存在：$SRC" false
+  exit 1
+}
 
 # 1) 上传（--update 只传比远端新的，重跑不重传）
-"$OSSUtil" cp -r "$SRC/" "oss://$BUCKET/$PREFIX" --update -f
+if ! "$OSSUtil" cp -r "$SRC/" "oss://$BUCKET/$PREFIX" --update -f; then
+  echo "[offsite] 上传失败" >&2
+  stamp failed "ossutil cp 失败（看日志）" false
+  exit 1
+fi
 echo "[offsite] uploaded $(date -Is)"
 
 # 2) 远端只留 KEEP_DAYS 天：文件名里的 YYYYMMDD 拿来和截止日比字符串
@@ -42,4 +78,6 @@ CUTOFF="$(date -d "-${KEEP_DAYS} days" +%Y%m%d)"
   echo "[offsite] removed old: $url"
 done
 
+FILES="$(ls -1 "$SRC" | grep -vc '^\.' || true)"
+stamp ok "已上传到 oss://$BUCKET/$PREFIX（本机 $FILES 个文件，远端留 ${KEEP_DAYS} 天）" true
 echo "[offsite] ok $(date -Is) (keep ${KEEP_DAYS}d)"
