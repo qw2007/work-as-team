@@ -14,6 +14,7 @@ D4 加了 worker 要用的那一组：`claim_task` 捞活，`add_run` / `add_spa
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -2040,6 +2041,36 @@ def mark_signal(signal_id: int, *, layer: str | None = None, action: str | None 
                 (layer, action, note[:500], signal_id),
             )
             return cur.rowcount > 0
+
+
+def record_attempt(kind: str, *, task_id: int | None, stage: str | None = None,
+                   note: str = "", timeout: float = 3.0) -> int | None:
+    """记一次「试过了」，但不产生待处理信号。
+
+    升级链用 `signal_attempts()` 数 `handled_at IS NOT NULL` 的行来决定
+    「同一种毛病还能不能再自动重试」；所以这里直接写一行**已完成**的记录：
+    它不进未处理队列（扫描不会对它动作），只是把计数 +1。
+
+    验收的修复回合就是这种动作——模型已经拿着证据又试了一次，代价已经付了，
+    只是这次尝试没走到 `escalate.emit`。不把它计入 attempts，系统就会在同一
+    阶段上多花一整轮才承认「这不是手误」。
+    """
+    if not task_id:
+        return None
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO signals (task_id, stage, source, kind, severity, dedup_key,
+                                     payload, layer, action, note, handled_at)
+                VALUES (%s, %s, 'escalate', %s, 'info', %s, '{}'::jsonb, 0, %s, %s, now())
+                RETURNING id
+                """,
+                (task_id, stage, kind, f"attempt:{kind}:{task_id}:{uuid4().hex[:8]}",
+                 "attempt", note[:200]),
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row else None
 
 
 def signal_attempts(*, kind: str, task_id: int | None, timeout: float = 3.0) -> int:
