@@ -185,6 +185,40 @@ services:
       - ./workspaces:/workspaces
     restart: "no"
 
+  # M7：沙箱执行器。**唯一**持有 /var/run/docker.sock 的进程，只做一件事：
+  # 按 app 给的 {目录名: 模式} 起一个一次性的 agent 容器，跑完删掉。
+  # 收窄点（详见 app/sandboxd.py）：镜像固定、挂载必须在 <工作区根>/task-<id>/ 下面、
+  # 目录名只认裸名、资源写死 4g/1.5vCPU/512pids、不实现 exec/build/pull。
+  # 于是就算 app 被骗了，它也只能在工作区里起一个跑固定镜像的容器。
+  sandboxd:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    command: ["python", "-m", "app.sandboxd"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+    environment:
+      AGENT_IMAGE: ${AGENT_IMAGE:-work-as-team-agent}
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      SANDBOX_PORT: "8091"
+      SANDBOX_WORK_ROOT: /srv/workspaces
+    volumes:
+      # 它需要看见工作区的**宿主**路径，靠的就是这个绑定挂载（named volume 不行）。
+      - ./workspaces:/srv/workspaces
+      - /var/run/docker.sock:/var/run/docker.sock
+    # 套接字在 Linux 上是 root:docker 0660（docker 组 gid 各机器不同），Windows 上是
+    # root 组。所以带上 0 与 DOCKER_GID 两个组，哪台机器都能连。
+    group_add: ["0", "${DOCKER_GID:-999}"]
+    mem_limit: 256m
+    depends_on:
+      workspaces-init:
+        condition: service_completed_successfully
+
   app:
     build:
       context: .
@@ -214,6 +248,11 @@ services:
       # 指的是同一个目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
       WORKSPACES_ROOT: /srv/workspaces
       AGENT_IMAGE: ${AGENT_IMAGE:-work-as-team-agent}
+      # D4b/M7：起 agent 容器这件事已搬进 sandboxd（见下面那个服务与 app/sandboxd.py）。
+      # app 只发一次 HTTP，不再挂 /var/run/docker.sock —— 挂着它等于把宿主 root
+      # 交给一个跑模型输出的进程。宿主路径由 sandboxd 自己反查，不用填。
+      SANDBOX_URL: http://sandboxd:8091
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
       # D8c：告警的第二个渠道。两个都留空时 notify.channels() 只有 web，
       # 每一轮分发仍然写一行 `skipped`——「没配」和「配了发不出去」在账本上
       # 是两种状态，不该长得一样。
@@ -354,16 +393,8 @@ services:
       # M3.10：宿主的备份目录**只读**挂进来，只为 `/backup` 能回答「最近一份是哪个」。
       # 不挂的话 bot 只能说「我看不到」，而「看不到」正是备份悄悄没跑时唯一的表现。
       - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
-      # D4b：起兄弟容器要套接字。这等于把宿主 root 交给 app —— 它是「一个镜像 ＋
-      # 容器按需启停」（L265）这条要求的代价。README 里明写，不藏起来。
-      - /var/run/docker.sock:/var/run/docker.sock
-    # 套接字在 Linux 上是 root:docker 0660（docker 组的 gid 各机器不同），app 是非
-    # root（uid 10001），所以要带上套接字的组。Windows 上套接字属 root 组（gid 0），
-    # 而 Linux 上实测是 gid 999 —— 写死哪一个都会在另一半上失败：
-    #   PermissionError(13, 'Permission denied') → 连不上守护进程
-    # 所以留一个 DOCKER_GID 变量，部署时按 stat -c %g /var/run/docker.sock 填。
-    # 注意这**没有**额外扩大权限：能开容器的人本来就能开特权容器。
-    group_add: ["0", "${DOCKER_GID:-999}"]
+      # 注意：**没有** /var/run/docker.sock。起 agent 容器的是 sandboxd（见下），
+      # app 只通过 HTTP 请它干活。这条变化的意义见 app/sandboxd.py 顶部注释。
     mem_limit: 512m
     depends_on:
       postgres:

@@ -19,11 +19,14 @@ class Settings:
     redis_url: str
     litellm_base_url: str
     litellm_master_key: str
-    # D4b：沙箱工作区在**本容器里**的路径。宿主上的名字不在这里——它是从守护
-    # 进程问出来的（app/sandbox.py:host_root），因为那两个名字必须指的是同一个
-    # 目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
+    # D4b：沙箱工作区在**本容器里**的路径。宿主上的名字不在这里——它由 sandboxd
+    # 从守护进程问出来（见 app/sandboxd.py），因为那两个名字必须指的是同一个目录，
+    # 而「填两遍、靠人保证一致」正好是它们会不一致的地方。
     workspaces_root: str
     agent_image: str
+    # 沙箱执行器：app 不再挂 docker.sock，起 agent 容器这件事交给这个内网服务。
+    sandbox_url: str
+    sandbox_token: str
     # D10：§3.11 的四道线读的是**日额度**（§6：$60–80/月 ≈ 每天 $2）。这个数字是
     # 团队的 `max_budget`，由网关按天重置；0 表示不设上限（只留任务级预算）。
     daily_budget_usd: float
@@ -72,6 +75,8 @@ def get_settings() -> Settings:
         litellm_master_key=os.environ.get("LITELLM_MASTER_KEY", ""),
         workspaces_root=os.environ.get("WORKSPACES_ROOT", "/srv/workspaces"),
         agent_image=os.environ.get("AGENT_IMAGE", "work-as-team-agent"),
+        sandbox_url=os.environ.get("SANDBOX_URL", "http://sandboxd:8091"),
+        sandbox_token=os.environ.get("SANDBOX_TOKEN", ""),
         daily_budget_usd=_number("DAILY_BUDGET_USD", 2.0),
         task_rpm=int(_number("TASK_RPM", 60)),
     )

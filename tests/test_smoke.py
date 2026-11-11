@@ -375,6 +375,37 @@ check(
 )
 print("ok  mounts         矩阵翻译与宿主路径拼接都对")
 
+# M7：沙箱执行权已经搬出 app。这条断言盯的是**权限边界**，不是代码风格：
+# app 里出现 docker 客户端、或者 compose 又把套接字挂回 app，都等于把宿主 root
+# 交给了一个跑模型输出的进程。反向漂移（有人「顺手」加回去）必须当场红。
+_sbx_src = (Path(__file__).resolve().parent.parent / "app" / "sandbox.py").read_text(encoding="utf-8")
+check("import docker" not in _sbx_src and "from_env" not in _sbx_src,
+      "app/sandbox.py 不许再直接连 Docker 守护进程——起容器走 sandboxd")
+check("_call(" in _sbx_src and '"/run"' in _sbx_src and "containers.run" not in _sbx_src,
+      "app/sandbox.py 的 run() 必须是一次到 /run 的 HTTP 调用，而不是本地 containers.run")
+_sd = Path(__file__).resolve().parent.parent / "app" / "sandboxd.py"
+check(_sd.exists(), "app/sandboxd.py 必须存在（唯一持有 docker.sock 的进程）")
+_sd_src = _sd.read_text(encoding="utf-8")
+for _needle, _why in (
+    ("network_disabled=True", "沙箱默认不能联网，这条写死在执行器里"),
+    ("X-Sandbox-Token", "执行器要校验口令，不能匿名可用"),
+    ('"ro")', "挂载模式只认 rw/ro"),
+    ("_NAME.match", "目录名必须是裸名，否则 `..` 就能逃出工作区"),
+    ("AGENT_IMAGE", "镜像固定，不接受请求里带来的镜像名"),
+):
+    check(_needle in _sd_src, f"sandboxd 必须管住这件事：{_why}（缺 {_needle!r}）")
+_compose = __import__("yaml").safe_load((Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text(encoding="utf-8"))
+_svcs = _compose["services"]
+check("sandboxd" in _svcs, "compose 里必须有 sandboxd 服务")
+_app_vols = " ".join(_svcs["app"].get("volumes") or [])
+check("docker.sock" not in _app_vols,
+      "app 不许再挂 /var/run/docker.sock——那是宿主 root 的等价物（应挂在 sandboxd 上）")
+_sd_vols = " ".join(_svcs["sandboxd"].get("volumes") or [])
+check("docker.sock" in _sd_vols, "sandboxd 必须挂着 docker.sock（它才是执行器）")
+check(_svcs["app"].get("environment", {}).get("SANDBOX_URL") == "http://sandboxd:8091",
+      "app 必须知道 sandboxd 的地址")
+print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
+
 # §3.10 那四句话的编码：角色决定读写范围，错了不该等到运行期才发现。
 roles = {s["id"]: sandbox.matrix(s.get("workspace")) for s in default["stages"]}
 check(roles["goal"].get("docs") == "rw" and roles["goal"].get("src") == "ro",

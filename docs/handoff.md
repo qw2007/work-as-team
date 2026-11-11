@@ -2570,6 +2570,54 @@ bash scripts/persona-pack.sh import <同一包>        导入前后 md5 三处�
 `doctor` 顺带暴露一条数据卫生问题：`999888777` 这个探针号在 `people/` 里攒到 344 次对话、熟悉度 26.51——
 探针用的是真上报路径，所以它也真被当成一个人记了下来。不影响功能，但要清就清 `brain/memory/people/999888777.md`。
 
+## 备份从「一天一次」变成「一小时一次」（2026-11-11）
+
+原来的样子：`wat-backup.timer` 每天 03:15 跑 `scripts/backup.sh`（`pg_dump -Fc` + tar 配置与模板，`KEEP=14`），
+异地那一半 `scripts/offsite-backup.sh` 因为没配 `BUCKET` 自己 skip 并返回 0 —— 所以**看着有异地备份，其实是关的**。
+
+- `scripts/backup-hourly.sh`：只做 `pg_dump -Fc`，`KEEP_HOURLY=48`（两天），文件名 `hourly-YYYYmmdd-HH.dump`
+  **故意不匹配**日备的 `wat-*.dump` 清理 glob，两套互不干扰；先写 `.part` 再 `mv`，失败不留半个文件。
+- `scripts/install-backup-hourly.sh`：写 `/etc/systemd/system/wat-backup-hourly.{service,timer}`
+  （`OnCalendar=hourly`、`Persistent=true`、`RandomizedDelaySec=60`，避免整点抢 IO），enable 后立刻跑一次自检。
+- 恢复演练（真跑，不是「应该能恢复」）：把一份 dump `pg_restore` 进临时库 `wat_restore_check`，
+  行数对照 `tasks 404/404`、`submissions 16/16`、`notifications 243/243`，然后删临时库。
+
+于是 RPO 从 24 小时降到 1 小时。**异地那半仍未开**：需要对象存储凭据（`/root/.ossutilconfig` + `BUCKET`，
+ossutil 命令与容器逻辑都在 `offsite-backup.sh` 里，属于「填两个值就能跑」）。这是备份这条链上唯一还横着的缺口。
+
+## 起容器的权限搬出 app：`sandboxd`（2026-11-11）
+
+原来 `app` 容器挂着 `/var/run/docker.sock`（rw，root:999 组）—— 容器里进程等同宿主 root。
+**但它不是为了「重签 NapCat」或「触发备份」**（那两件本来就在宿主上跑），真正使用方是
+`app/sandbox.py` 的 `docker.from_env()` / `containers.run()`：worker 每个阶段要起一个一次性 agent 容器。
+
+- 新 `app/sandboxd.py`：唯一持有套接字的进程，只实现 `GET /health` 与 `POST /run`。收窄点：
+  镜像必须等于 `AGENT_IMAGE`、`task_id` 非负整数、目录名只认裸名（`^[A-Za-z0-9._-]{1,64}$`）、
+  模式只 `rw|ro`、挂载必须落在 `<宿主工作区>/task-<id>/` 下面、资源写死 `4g / 1.5 vCPU / 512 pids`、
+  超时上限 600 秒、`network_disabled=True`、跑完无论成败都 `remove(force=True)`。
+  它不实现 exec/build/pull/compose —— 就算 app 被骗了，也只可能在工作区里起一个跑固定镜像的容器。
+- `app/sandbox.py` 退化成客户端：`run()` 就是一次到 `sandboxd` 的 HTTP 调用；`host_root()` 问 `/health`。
+  连不上时的报错写的是人话（「连不上沙箱执行器…compose 里的 sandboxd 起了吗？」）。
+- compose：app 摘掉 `docker.sock` 与 `group_add`，新增 `sandboxd` 服务（`mem_limit 256m`、`group_add: ["0","${DOCKER_GID}"]`、
+  依赖 `workspaces-init`）；`.env.example` 加 `SANDBOX_TOKEN` 与 `DOCKER_GID` 说明。
+- 冒烟新增 M7 断言：`app/sandbox.py` 不许再出现 `import docker`/`from_env`/`containers.run`、
+  compose 里 app 的 volumes 不许含 `docker.sock`、`sandboxd` 必须含它、`SANDBOX_URL == http://sandboxd:8091`。
+  这几条是**反向漂移**闸：有人「顺手」把套接字挂回 app，冒烟当场红。
+
+真机验收（VPS `203.0.113.10`）：
+
+```
+docker compose up -d sandboxd app      app Up (healthy) / sandboxd Up
+GET http://sandboxd:8091/health        {'ok': True, 'agent_image': 'work-as-team-agent',
+                                        'host_root': '/root/work-as-team/workspaces'}
+docker compose exec app python tests/test_smoke.py          PASS 1584
+docker compose exec app python tests/e2e_sandbox.py         PASS 6 个阶段的挂载矩阵都与声明一致
+```
+
+`e2e_sandbox.py` 用 `task-0` 做自检（真任务从 1 起，永远不会撞），所以 `sandboxd` 的校验放行 `task_id=0`，
+只在 `plan()` 里写了注释说明这是**故意**的——校验收得太紧会把自检也挡在外面。
+
+
 
 
 

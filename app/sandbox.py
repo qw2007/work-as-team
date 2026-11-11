@@ -1,48 +1,53 @@
 """沙箱：按需起一个容器，只让它碰该碰的目录（规格 §3.10 / L258 / L265）。
 
+## 谁真的在起容器
+
+这个模块**不再碰 Docker 套接字**。起容器的是 `sandboxd`（`app/sandboxd.py`，单独一个
+容器）：它持有 `/var/run/docker.sock`，只接受「镜像固定、挂载必须在工作区里、资源写死」
+的请求。原因是 app 里跑的是模型输出，而握着套接字的进程等于宿主 root —— 一旦 prompt
+或模板能被写成命令，`docker run --privileged -v /:/host` 就是一条消息的距离。
+
+这里保留的是**不该也不再需要特权的部分**：把模板的 `workspace:` 翻译成矩阵
+（`matrix`）、在工作区里把目录建好并放开权限（`prepare` / `_open_up`）、拼宿主路径
+（`_join_host`，纯字符串运算，冒烟要测它）。真正执行的那一步是 `run()` 里的一次 HTTP。
+
 ## 一个镜像，按需启停
 
 不是每个 Agent 一个镜像，也不是常驻容器：需要执行的时候才起，跑完就删。
 资源上限照 L326 抄（4g / 1.5 vCPU / 512 pids）—— 那是「8 GiB 目标机上 agent
-并发 1」这条预算真正被兑现的地方。
+并发 1」这条预算真正被兑现的地方；这条写死在 sandboxd 里，请求方改不了。
 
 ## 矩阵是数据，翻译才是代码
 
 哪个阶段读哪里、写哪里，写在模板的 `workspace:` 里（§13 缝 3：每个盒子一行）。
-这个模块只把那份声明翻译成 `docker run -v`、把目录建出来、把容器起起来。
-矩阵本身不在这里 —— 写在这儿的话，加一个阶段就要改一次 Python。
+这个模块只把那份声明翻译成目录清单，矩阵本身不在这里 —— 写在这儿的话，
+加一个阶段就要改一次 Python。
 
 ## 为什么必须给**宿主**路径
 
-app 在容器里，agent 容器由守护进程创建，而守护进程只在**宿主**上解析 `-v` 的
-来源。所以 app 容器里的 `/srv/workspaces/task-3/docs` 对它毫无意义，要给它
-`D:\\DSh\\work-AS-team\\workspaces\\task-3\\docs`（Linux 上是另一种写法）。
+agent 容器由守护进程创建，而守护进程只在**宿主**上解析 `-v` 的来源。app 容器里的
+`/srv/workspaces/task-3/docs` 对它毫无意义。这个翻译现在发生在 sandboxd 里
+（它从自己身上的挂载反查宿主名字，原理同下）；app 只需要交出 `{目录名: 模式}`。
 
-而这个宿主路径**不需要人去填**：app 可以从守护进程问自己 —— 自己身上那个
+而这个宿主路径**不需要人去填**：那个进程可以从守护进程问自己 —— 自己身上那个
 挂载的 `Mounts` 项里就写着同一个目录的宿主名字。两个名字由构造保证一致，
 比在 .env 里填两遍、然后靠人保证它们指的是同一个目录要可靠。
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
-import time
+import urllib.error
+import urllib.request
 from functools import lru_cache
 from pathlib import Path
-
-import docker
-from docker.errors import NotFound
 
 from .config import get_settings
 
 log = logging.getLogger("uvicorn.error")
 
-# 规格 L326 给 agent 容器的三行预算。写在代码里而不是模板里：模板描述「做什么」，
-# 这里描述「最多能用多少机器」—— 后者是部署约束，不该由模板作者随手改。
-MEM_LIMIT = "4g"
-NANO_CPUS = 1_500_000_000  # 1.5 vCPU
-PIDS_LIMIT = 512
 RUN_TIMEOUT_S = 120
 
 PROBE_COMMAND = ["sh", "/probe.sh"]
@@ -54,46 +59,42 @@ class SandboxError(RuntimeError):
 
 
 @lru_cache(maxsize=1)
-def _client():
-    try:
-        return docker.from_env()
-    except Exception as exc:  # noqa: BLE001 — 连不上守护进程的原因不止一种，都归成 SandboxError
-        raise SandboxError(
-            f"连不上 Docker 守护进程：{exc}。"
-            f"沙箱要起兄弟容器，app 必须挂上 /var/run/docker.sock（见 docker-compose.yml）"
-        ) from exc
+def _base() -> str:
+    return get_settings().sandbox_url.rstrip("/")
 
 
-@lru_cache(maxsize=1)
-def _me() -> dict:
-    """app 自己的容器信息，用来反查宿主路径。"""
-    name = os.environ.get("HOSTNAME", "")
+def _call(path: str, payload: dict | None = None, *, timeout: float = 30.0) -> dict:
+    """向 sandboxd 发一次请求。连不上/不是 2xx 都变成 SandboxError。"""
+    url = _base() + path
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST" if payload is not None else "GET")
+    req.add_header("Content-Type", "application/json")
+    token = get_settings().sandbox_token
+    if token:
+        req.add_header("X-Sandbox-Token", token)
     try:
-        return _client().containers.get(name).attrs
-    except NotFound as exc:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode("utf-8")).get("detail")
+        except Exception:  # noqa: BLE001 — 读不出正文时退回状态码
+            detail = None
+        raise SandboxError(f"sandboxd 拒绝了这次执行（HTTP {exc.code}）：{detail or exc.reason}") from exc
+    except (urllib.error.URLError, OSError) as exc:
         raise SandboxError(
-            f"用 HOSTNAME={name!r} 找不到自己的容器：{exc}。"
-            f"沙箱靠它反查宿主路径，所以 app 得能在守护进程里看见自己（默认就能，"
-            f"除非把 hostname 改成了别的）"
+            f"连不上沙箱执行器（{url}）：{exc}。compose 里的 sandboxd 起了吗？"
         ) from exc
 
 
 @lru_cache(maxsize=1)
 def host_root() -> str:
-    """`workspaces_root` 在**宿主**上的名字。
-
-    这是整个模块存在的理由：守护进程只在宿主上解析 `-v` 的来源。app 看不见宿主，
-    但它看得见自己 —— 自己身上那个挂载就写着同一个目录的宿主名字。
-    """
-    root = get_settings().workspaces_root
-    for mount in _me().get("Mounts") or []:
-        if mount.get("Destination") == root:
-            return mount["Source"]
-    raise SandboxError(
-        f"app 自己身上没有 {root} 这个挂载 —— docker-compose.yml 里必须把工作区"
-        f"目录挂进来（`./workspaces:{root}`）。而且要是**绑定挂载**：named volume 的"
-        f"Source 是守护进程内部的路径，挂给兄弟容器属于未定义行为"
-    )
+    """`workspaces_root` 在**宿主**上的名字（由 sandboxd 从它自己的挂载反查）。"""
+    health = _call("/health", timeout=10)
+    root = health.get("host_root") or ""
+    if not root:
+        raise SandboxError(f"sandboxd 没告诉我们宿主工作区路径：{health}")
+    return root
 
 
 def _join_host(root: str, *parts: str) -> str:
@@ -162,7 +163,12 @@ def _open_up(path: Path, depth: int = 4) -> None:
 
 
 def mounts_for(task_id: int, mounts: dict[str, str]) -> dict[str, dict]:
-    """{宿主路径: {"bind": 容器路径, "mode": "rw"|"ro"}} —— 就是 docker run 的 -v。"""
+    """{宿主路径: {"bind": 容器路径, "mode": …}} —— 只是给人看的翻译，本地不再用它起容器。
+
+    真正拼 `-v` 的是 sandboxd（它必须自己反查宿主路径，app 看不见那一层）。
+    保留这个函数是因为 e2e/冒烟要打印「声明被翻译成了什么」，而两份翻译逻辑
+    用的是同一个 `_join_host`。
+    """
     root = _join_host(host_root(), f"task-{task_id}")
     return {
         _join_host(root, name): {"bind": f"{WORK_DIR}/{name}", "mode": mode}
@@ -179,7 +185,7 @@ def run(
     declared: dict[str, str] | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> dict:
-    """起一个 agent 容器跑一条命令，跑完删掉 → {exit_code, output, seconds}。
+    """请 sandboxd 起一个 agent 容器跑一条命令 → {exit_code, output, seconds}。
 
     **命令失败不是异常**：退出码是结果。异常只留给「容器没起来 / 没跑完」——
     那两种情况调用方没有退出码可看，只能当成沙箱本身坏了。
@@ -192,7 +198,6 @@ def run(
         return {"exit_code": 0, "output": "（该阶段没有声明工作区，没起容器）", "seconds": 0.0}
 
     prepare(task_id, mounts)
-    image = get_settings().agent_image
     says = declared if declared is not None else mounts
     env = {
         "SANDBOX_RW": " ".join(d for d, m in says.items() if m == "rw"),
@@ -202,47 +207,22 @@ def run(
     # 决定，不写死在命令里）。这是只读事实，不是秘钥。
     if extra_env:
         env.update(extra_env)
-    started = time.time()
-    container = None
-    try:
-        try:
-            container = _client().containers.run(
-                image,
-                command=command or PROBE_COMMAND,
-                volumes=mounts_for(task_id, mounts),
-                working_dir=WORK_DIR,
-                environment=env,
-                mem_limit=MEM_LIMIT,
-                nano_cpus=NANO_CPUS,
-                pids_limit=PIDS_LIMIT,
-                # 现在跑的是自检命令，不需要网络，所以干脆不给：**能连网的沙箱是
-                # 默认可连网的沙箱**。D5 需要它访问网关时再显式接上，并在这一行
-                # 写下理由。
-                network_disabled=True,
-                labels={"wat.task": str(task_id), "wat.role": "agent"},
-                detach=True,
-            )
-        except Exception as exc:  # noqa: BLE001 — 起不来的原因（没镜像、没权限、没守护进程）都归成 SandboxError
-            raise SandboxError(
-                f"起不了 agent 容器（镜像 {image!r}）：{exc}。"
-                f"镜像要先建出来：docker build -f Dockerfile.agent -t {image} ."
-            ) from exc
 
-        try:
-            status = container.wait(timeout=timeout)
-            exit_code = int(status.get("StatusCode", -1))
-            output = container.logs(stdout=True, stderr=True).decode("utf-8", "replace")
-        except Exception as exc:  # noqa: BLE001 — 超时/连接断了；容器由下面的 finally 收拾
-            raise SandboxError(f"agent 容器没跑完（超过 {timeout}s 或连接断了）：{exc}") from exc
-    finally:
-        if container is not None:
-            try:
-                container.remove(force=True)
-            except Exception as exc:  # noqa: BLE001 — 删不掉一个临时容器不该把这一阶段拖垮
-                log.warning("删不掉 agent 容器 task=%s：%s", task_id, exc)
-
+    got = _call(
+        "/run",
+        {
+            "task_id": task_id,
+            "image": get_settings().agent_image,
+            "mounts": dict(mounts),
+            "command": command or PROBE_COMMAND,
+            "timeout": timeout,
+            "env": env,
+        },
+        # 给执行留出它自己的超时 + 起容器的开销（sandboxd 内部还有 MAX_TIMEOUT 兜底）
+        timeout=timeout + 60,
+    )
     return {
-        "exit_code": exit_code,
-        "output": output.strip(),
-        "seconds": round(time.time() - started, 2),
+        "exit_code": int(got.get("exit_code", -1)),
+        "output": str(got.get("output") or "").strip(),
+        "seconds": float(got.get("seconds") or 0.0),
     }
