@@ -848,7 +848,7 @@ def send_segments(napcat: str, token: str, ev: dict, segments: list[dict]) -> No
 
     action = "send_group_msg" if ev["kind"] == "group" else "send_private_msg"
     payload = {"message": segments, "auto_escape": False}
-    payload["group_id" if ev["kind"] == "group" else "user_id"] = int(ev["group"] or ev["qq"])
+    payload["group_id" if ev["kind"] == "group" else "user_id"] = int(ev.get("group") or ev["qq"])
     req = urllib.request.Request(
         f"{napcat.rstrip('/')}/{action}",
         data=json.dumps(payload).encode(),
@@ -903,7 +903,7 @@ def send_poke(napcat: str, token: str, ev: dict, target: str | None = None) -> N
     action = "group_poke" if ev["kind"] == "group" else "friend_poke"
     payload = {"user_id": who}
     if ev["kind"] == "group":
-        payload["group_id"] = int(ev["group"])
+        payload["group_id"] = int(ev.get("group") or 0)
     req = urllib.request.Request(
         f"{napcat.rstrip('/')}/{action}",
         data=json.dumps(payload).encode(),
