@@ -268,3 +268,27 @@ otes/ping.md 存在且非空）：
 验这条路径必须给 `max_iter ≥ 2`（`verifyprobe-bad2.yaml` 就是为此新增的）。
 
 **冒烟**：`PASS 1606 checks`（本机栈，含 `_verify_feedback` 的内容断言）。
+
+### 13.1 修复回合计入 attempts（2026-11-11，`8efac73`）
+
+第一版有个漏洞：修复回合是「已经花过钱的一次尝试」，但 `escalate` 只看
+`signals` 里 `handled_at IS NOT NULL` 的行——修复回合不写信号，于是
+`signal_attempts()` 少算一次，同一阶段的失败要多跑一整轮才升到 L3。
+
+补法：`app/db.py::record_attempt(kind, *, task_id, stage, note)` 直接写一行
+**已完成**的 `signals`（`layer=0, action='attempt', handled_at=now()`）：
+它不进未处理队列（扫描不会对它动作），只把计数加一。`app/worker.py` 的两条
+修复分支（有门禁 / `gates: []`）在重跑前各调一次。
+
+**真跑对照（#1038，`verifyprobe-bad2`）**
+
+| 步 | `signals` 行 | 结果 |
+| --- | --- | --- |
+| 第一轮验收失败 + 修复回合 | #96 `action=attempt`（已处理）、#97 `verify.failed`（待处理） | `sweep` → **L0 retry**（attempts=2 里 1 条是修复回合） |
+| 放回队列后第二轮失败 + 修复回合 | #102 `action=attempt`、#103 `verify.failed` | `sweep` → **L3 ask_human**（`signal_attempts=4`） |
+
+也就是说：**一次 L0 重试之后就承认「这不是手误」**，比原来的「两次 L0 再升」少烧一整轮
+（本例每轮 ~$0.0005，真实任务这个数字是 $0.02–0.30）。
+
+冒烟：`PASS 1607 checks`（新增一条：`record_attempt` 之后 `signal_attempts` 恰好 +1，
+测试自己把那一行删掉，不留垃圾）。
