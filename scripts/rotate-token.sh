@@ -160,6 +160,8 @@ NEW_NAPCAT=""; NEW_REPORT=""; NEW_BOT=""
 [ "$DO_BOT" = 1 ] && NEW_BOT="$(new_token)"
 
 # 两边都改完再重启：只改一边会让「app 拿旧 token 调新 NapCat」这种半状态在线上一段时间。
+# 只换 BOT_TOKEN 时这里整段跳过——NapCat 的配置一个字节都不该动。
+if [ "$TOUCH_NAPCAT" = 1 ]; then
 python3 - "$BK/onebot11.json" "$NEW_NAPCAT" "$NEW_REPORT" <<'PY' || exit 1
 import json, sys
 path, new_napcat, new_report = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -178,6 +180,7 @@ if new_report:
     changed.append("httpClients.token")
 print("配置已改：", ", ".join(changed) or "（无）")
 PY
+fi
 
 python3 - "$ENV_FILE" "$NEW_NAPCAT" "$NEW_REPORT" "$NEW_BOT" <<'PY' || exit 1
 import re, sys
