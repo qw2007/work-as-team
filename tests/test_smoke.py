@@ -2705,6 +2705,25 @@ check("KEEP=${KEEP:-26}" in _prune_src, "默认留 26 周——审计要能回�
 check("-name '*-W??.md'" in _prune_src and "--dry-run" in _prune_src,
       "只删认得出周号的文件，且要能 dry-run（认不出来的宁可多留）")
 
+# --- 三把钥匙，各管一件事 ---------------------------------------------------------------
+# 曾经三件事共用一把 token：换「脚本调 API 的身份」也要重启 NapCat，而重启 NapCat
+# 会掉登录态、要重新扫码。所以这三条界线要有断言：它们的差别是「换它要不要扫码」。
+_repo = Path(__file__).resolve().parent.parent
+_auth_src = (_repo / "app" / "auth.py").read_text(encoding="utf-8")
+check('return _env("NAPCAT_REPORT_TOKEN") or _env("BOT_TOKEN")' in _auth_src,
+      "上报签名优先用 NAPCAT_REPORT_TOKEN，没配才退回 BOT_TOKEN（老部署兼容）")
+check("BOT_TOKEN" in _auth_src and "bot_token_ok" in _auth_src,
+      "BOT_TOKEN 仍然是 app 的 bot 身份（X-Bot-Token）")
+_compose_tok = __import__("yaml").safe_load((_repo / "docker-compose.yml").read_text(encoding="utf-8"))
+_app_env = _compose_tok["services"]["app"]["environment"]
+check("NAPCAT_REPORT_TOKEN" in _app_env and "BOT_TOKEN" in _app_env and "NAPCAT_TOKEN" in _app_env,
+      "compose 必须把三把钥匙都交给 app（少一把就会退回共用）")
+_rot = (_repo / "scripts" / "rotate-token.sh").read_text(encoding="utf-8")
+check("--report" in _rot and "NAPCAT_REPORT_TOKEN" in _rot and "httpClients" in _rot,
+      "轮换脚本要能单独换上报密钥（httpClients.token）")
+check("TOUCH_NAPCAT=0" in _rot.replace(" ", "") or "不碰 NapCat" in _rot,
+      "只换 BOT_TOKEN 的那条路必须明说「不碰 NapCat」——那正是拆分换来的东西")
+
 # --- bot 优化批（A1/A2/A3/B1/B2/B3/C3/C4，2026-11-02）-------------------------------
 # 这一批的共同点：**每一条都是「坏了没人知道」**——延迟样本随容器重建丢、缩图没做、
 # 语音两条腿没进 /health、掉线期间的消息静默丢。所以断言既查代码也查「看得见的那一面」。

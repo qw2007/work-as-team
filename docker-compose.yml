@@ -300,7 +300,13 @@ services:
       # 写死的开发密钥（auth.secret()）。公网部署必须填，.env.example 里写了生成命令。
       SECRET_KEY: ${SECRET_KEY:-}
       # M2（QQ bot）：NapCat 不经过 Access，所以它自己的 token 就是门。
+      # 三把钥匙各管一件事，别合成一把（`app/auth.py:report_secret` 的注释讲了原因）：
+      #   BOT_TOKEN          = app 的 bot 身份（脚本/告警带 X-Bot-Token 调自己的 API）
+      #   NAPCAT_TOKEN       = app → NapCat 调 API（httpServers.token）
+      #   NAPCAT_REPORT_TOKEN= NapCat → app 的上报签名密钥（httpClients.token）
+      # 只有前两把会牵动 NapCat：换 BOT_TOKEN 不重启任何容器。
       BOT_TOKEN: ${BOT_TOKEN:-}
+      NAPCAT_REPORT_TOKEN: ${NAPCAT_REPORT_TOKEN:-}
       BOT_ACTOR: ${BOT_ACTOR:-}
       BOT_ALLOWED_QQ: ${BOT_ALLOWED_QQ:-}
       BOT_ALLOWED_GROUPS: ${BOT_ALLOWED_GROUPS:-}

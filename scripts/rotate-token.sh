@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# 轮换两个 token：`NAPCAT_TOKEN`（app → NapCat 调用要用）与 `BOT_TOKEN`（NapCat → app
-# 上报的签名密钥，同时是 app 的 bot 身份）。
+# 轮换三把钥匙。**它们不该是一把**（并成一把的代价：换「脚本调 API 的身份」也得重启
+# NapCat，而重启 NapCat 会掉登录态、要重新扫码）：
 #
-# 为什么这事不能"零重启"：两个值都写在 NapCat 的配置里（`onebot11_100000001.json` 的
-# `httpServers[0].token` 与 `httpClients[0].token`），而 NapCat 只在启动时读那份文件。
-# app 侧同样只在进程启动时读 `.env`。所以轮换 = 改两处 + 重启两个容器。
+#   BOT_TOKEN           app 的 bot 身份（X-Bot-Token）。只在 `.env` 里，换它**零重启**。
+#   NAPCAT_TOKEN        app → NapCat（NapCat `httpServers[0].token`）
+#   NAPCAT_REPORT_TOKEN NapCat → app 的上报签名（NapCat `httpClients[0].token`）
+#
+# 后两把写在 NapCat 的配置里（`onebot11_100000001.json`），它只在启动时读那份文件；
+# app 也只在进程启动时读 `.env`。所以换后两把 = 改两处 + 重启两个容器。
 #
 # 默认**不动手**：只打印计划、影响面、备份位置。加 `--apply` 才真换。
 #
 #   用法：
 #     bash scripts/rotate-token.sh                    # 看一眼计划（不改任何东西）
-#     bash scripts/rotate-token.sh --apply            # 真换两个 token
+#     bash scripts/rotate-token.sh --apply            # 换 NAPCAT_TOKEN + NAPCAT_REPORT_TOKEN
+#     bash scripts/rotate-token.sh --apply --bot      # 只换 BOT_TOKEN（不用重启 napcat）
 #     bash scripts/rotate-token.sh --apply --napcat   # 只换 NAPCAT_TOKEN
-#     bash scripts/rotate-token.sh --apply --bot      # 只换 BOT_TOKEN
+#     bash scripts/rotate-token.sh --apply --report   # 只换 NAPCAT_REPORT_TOKEN
 #     bash scripts/rotate-token.sh --verify           # 换完/扫完码后验一次（会发一条真告警）
 #     bash scripts/rotate-token.sh --rollback /root/wat-rotate-20261026-0930   # 回滚
 #
@@ -31,20 +35,34 @@ cd "$REPO" || exit 1
 NAP_CONFIG_PATH="/app/napcat/config/onebot11_100000001.json"
 ENV_FILE="$REPO/.env"
 ACTION="plan"
-WHICH="both"
+# 三把钥匙分开控制。默认换「要动 NapCat 的那两把」；BOT_TOKEN 要显式点名才换，
+# 因为它能零重启换、不该被顺带牵连进一次 NapCat 重启。
+DO_NAPCAT=1
+DO_REPORT=1
+DO_BOT=0
+ONLY=""
 BACKUP=""
 
 for arg in "$@"; do
     case "$arg" in
         --apply) ACTION="apply" ;;
-        --napcat) WHICH="napcat" ;;
-        --bot) WHICH="bot" ;;
+        --napcat) ONLY="napcat" ;;
+        --report) ONLY="report" ;;
+        --bot) ONLY="bot" ;;
         --rollback) ACTION="rollback" ;;
         --verify) ACTION="verify" ;;
         /root/wat-rotate-*) BACKUP="$arg" ;;
         *) echo "不认识的参数：$arg" >&2; exit 2 ;;
     esac
 done
+
+case "$ONLY" in
+    napcat) DO_NAPCAT=1; DO_REPORT=0; DO_BOT=0 ;;
+    report) DO_NAPCAT=0; DO_REPORT=1; DO_BOT=0 ;;
+    bot)    DO_NAPCAT=0; DO_REPORT=0; DO_BOT=1 ;;
+    "")     : ;;
+esac
+TOUCH_NAPCAT=$(( DO_NAPCAT || DO_REPORT ))
 
 say() { printf '%s\n' "$*"; }
 new_token() {
@@ -112,13 +130,13 @@ fi
 if [ "$ACTION" = "plan" ]; then
     cat <<EOF
 计划（现在什么都没改）：
-  会改：$ENV_FILE 里$( [ "$WHICH" != "bot" ] && printf ' NAPCAT_TOKEN' )$( [ "$WHICH" != "napcat" ] && printf ' BOT_TOKEN' )
-        NapCat 容器内 $NAP_CONFIG_PATH 的对应 token
-  会重启：app（要读新 .env）、napcat（要重读配置）
+  会改 .env：$( [ "$DO_NAPCAT" = 1 ] && printf ' NAPCAT_TOKEN' )$( [ "$DO_REPORT" = 1 ] && printf ' NAPCAT_REPORT_TOKEN' )$( [ "$DO_BOT" = 1 ] && printf ' BOT_TOKEN' )
+$( [ "$TOUCH_NAPCAT" = 1 ] && printf '  会改 NapCat：%s（httpServers / httpClients）\n' "$NAP_CONFIG_PATH" )
+  会重启：app$( [ "$TOUCH_NAPCAT" = 1 ] && printf '、napcat（要重读配置）' )
   备份到：/root/wat-rotate-<时间戳>/（.env + onebot11.json）
-  风险：napcat 重启后如果登录态也过期，需要扫一次二维码；
-        失败就 \`bash scripts/rotate-token.sh --rollback <备份目录>\` 退回原值。
-真换：bash scripts/rotate-token.sh --apply$( [ "$WHICH" != "both" ] && printf ' --%s' "$WHICH" )
+$( [ "$TOUCH_NAPCAT" = 1 ] && printf '  风险：napcat 重启后如果登录态也过期，需要扫一次二维码；\n' )
+  失败就 \`bash scripts/rotate-token.sh --rollback <备份目录>\` 退回原值。
+真换：bash scripts/rotate-token.sh --apply$( [ "$ONLY" = "napcat" ] && printf ' --napcat' )$( [ "$ONLY" = "report" ] && printf ' --report' )$( [ "$ONLY" = "bot" ] && printf ' --bot' )
 EOF
     exit 0
 fi
@@ -130,39 +148,46 @@ mkdir -p "$BK" || exit 1
 cp "$ENV_FILE" "$BK/.env" || exit 1
 say "备份：$BK"
 
-say "取 NapCat 配置（容器 → 宿主）…"
-docker compose cp "napcat:$NAP_CONFIG_PATH" "$BK/onebot11.json" || {
-    echo "拿不到 NapCat 配置，中止（什么都没改）" >&2; exit 1; }
+if [ "$TOUCH_NAPCAT" = 1 ]; then
+    say "取 NapCat 配置（容器 → 宿主）…"
+    docker compose cp "napcat:$NAP_CONFIG_PATH" "$BK/onebot11.json" || {
+        echo "拿不到 NapCat 配置，中止（什么都没改）" >&2; exit 1; }
+fi
 
-NEW_NAPCAT=""; NEW_BOT=""
-[ "$WHICH" != "bot" ] && NEW_NAPCAT="$(new_token)"
-[ "$WHICH" != "napcat" ] && NEW_BOT="$(new_token)"
+NEW_NAPCAT=""; NEW_REPORT=""; NEW_BOT=""
+[ "$DO_NAPCAT" = 1 ] && NEW_NAPCAT="$(new_token)"
+[ "$DO_REPORT" = 1 ] && NEW_REPORT="$(new_token)"
+[ "$DO_BOT" = 1 ] && NEW_BOT="$(new_token)"
 
 # 两边都改完再重启：只改一边会让「app 拿旧 token 调新 NapCat」这种半状态在线上一段时间。
-python3 - "$BK/onebot11.json" "$NEW_NAPCAT" "$NEW_BOT" <<'PY' || exit 1
+python3 - "$BK/onebot11.json" "$NEW_NAPCAT" "$NEW_REPORT" <<'PY' || exit 1
 import json, sys
-path, new_napcat, new_bot = sys.argv[1], sys.argv[2], sys.argv[3]
+path, new_napcat, new_report = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(path, encoding="utf-8") as fh:
     conf = json.load(fh)
 net = conf.get("network") or {}
 if new_napcat:
     net["httpServers"][0]["token"] = new_napcat
-if new_bot:
-    net["httpClients"][0]["token"] = new_bot
+if new_report:
+    net["httpClients"][0]["token"] = new_report
 with open(path, "w", encoding="utf-8") as fh:
     json.dump(conf, fh, ensure_ascii=False, indent=2)
     fh.write("\n")
 changed = ["httpServers.token"] if new_napcat else []
-if new_bot:
+if new_report:
     changed.append("httpClients.token")
 print("配置已改：", ", ".join(changed) or "（无）")
 PY
 
-python3 - "$ENV_FILE" "$NEW_NAPCAT" "$NEW_BOT" <<'PY' || exit 1
+python3 - "$ENV_FILE" "$NEW_NAPCAT" "$NEW_REPORT" "$NEW_BOT" <<'PY' || exit 1
 import re, sys
-path, new_napcat, new_bot = sys.argv[1], sys.argv[2], sys.argv[3]
+path, new_napcat, new_report, new_bot = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
-want = {k: v for k, v in (("NAPCAT_TOKEN", new_napcat), ("BOT_TOKEN", new_bot)) if v}
+want = {k: v for k, v in (
+    ("NAPCAT_TOKEN", new_napcat),
+    ("NAPCAT_REPORT_TOKEN", new_report),
+    ("BOT_TOKEN", new_bot),
+) if v}
 seen = set()
 out = []
 for line in lines:
@@ -181,14 +206,26 @@ open(path, "w", encoding="utf-8").write("".join(out))
 print("已写回 .env：", ", ".join(want) or "（无）")
 PY
 
-say "写回 NapCat 配置…"
-docker compose cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" || {
-    echo "写不回 NapCat 配置，回滚 .env" >&2
-    cp "$BK/.env" "$ENV_FILE"; exit 1; }
+if [ "$TOUCH_NAPCAT" = 1 ]; then
+    say "写回 NapCat 配置…"
+    docker compose cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" || {
+        echo "写不回 NapCat 配置，回滚 .env" >&2
+        cp "$BK/.env" "$ENV_FILE"; exit 1; }
 
-say "重启 app 与 napcat…"
-docker compose up -d app >/dev/null 2>&1
-docker compose restart napcat >/dev/null 2>&1
+    say "重启 app 与 napcat…"
+    docker compose up -d app >/dev/null 2>&1
+    docker compose restart napcat >/dev/null 2>&1
+else
+    say "只换了 BOT_TOKEN：重启 app，不碰 NapCat（登录态与上报密钥都不受影响）…"
+    docker compose up -d app >/dev/null 2>&1
+fi
+
+if [ "$TOUCH_NAPCAT" = 0 ]; then
+    # 只换 BOT_TOKEN：这一步完全不碰 NapCat，所以没有「要不要扫码」这个问题。
+    say "BOT_TOKEN 已换新（app 已重启）。NapCat 没动过，登录态与上报密钥都不受影响。"
+    say "旧值在 $BK，确认无事后可删。"
+    exit 0
+fi
 
 say "等 NapCat 起来（最多 120 秒）…"
 state="down"
@@ -202,7 +239,7 @@ done
 if [ "$state" = "ok" ]; then
     say "NapCat 用新 token 应答了。再验一条端到端（会往 QQ 发一条真消息）…"
     docker compose exec -T app python -m app.alerts --kind health --severity info \
-        --detail "token 轮换完成：NAPCAT_TOKEN / BOT_TOKEN 已换新并验证" \
+        --detail "token 轮换完成：NAPCAT_TOKEN / NAPCAT_REPORT_TOKEN 已换新并验证" \
         || say "（端到端告警没发出去，请看 /api/monitor 的 notify 一栏）"
     say "完成。旧值还在 $BK，确认无事后可删。"
     exit 0
