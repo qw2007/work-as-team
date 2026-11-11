@@ -952,6 +952,19 @@ def _digest() -> dict:
     return {"ok": True, "detail": head + "（正常区间 50–140 秒，取决于这轮有多少新流水）"}
 
 
+def _sandbox() -> dict:
+    """起容器的那条腿还通不通。
+
+    为什么单独一条：`sandboxd` 死了，任务的每个阶段都会在 `SandboxError` 上失败，
+    但 app 自己活着、`/health` 照样 ok——**所有任务都跑不动，页面却一片绿**。
+    判据只打 `/health`（不真起容器），确认「能连上、镜像名一致、宿主根目录认得出来」。
+    """
+    try:
+        info = sandbox.probe()
+    except sandbox.SandboxError as exc:
+        return {"ok": False, "detail": f"{exc}——`docker compose ps sandboxd` 看一眼，它死了任务就全都跑不动"}
+    return {"ok": True, "detail": "在（镜像 %s，宿主根 %s）" % (info.get("agent_image"), info.get("host_root"))}
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -978,6 +991,8 @@ def health() -> dict:
         "bot": _probe(_bot_report),
         # 讨论区：关掉之后页面照常开、但每轮都 400；在 /health 里写清「是关着」而不是「坏了」
         "intake": _probe(_intake),
+        # 沙箱执行器：它死了所有任务阶段都会失败，但 app 自己活着
+        "sandbox": _probe(_sandbox),
     }
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {

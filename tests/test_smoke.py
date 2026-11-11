@@ -404,6 +404,11 @@ _sd_vols = " ".join(_svcs["sandboxd"].get("volumes") or [])
 check("docker.sock" in _sd_vols, "sandboxd 必须挂着 docker.sock（它才是执行器）")
 check(_svcs["app"].get("environment", {}).get("SANDBOX_URL") == "http://sandboxd:8091",
       "app 必须知道 sandboxd 的地址")
+_main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+check('"sandbox": _probe(_sandbox)' in _main_src,
+      "sandboxd 死了所有任务阶段都会失败，app 却照样活着——必须在 /health 里露出来")
+check("def probe()" in _sbx_src and "probe()" in _sbx_src,
+      "sandbox.probe() 要留着：/health 组件靠它判断执行器还在不在，别把它当没人用的东西删掉")
 print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
 
 # §3.10 那四句话的编码：角色决定读写范围，错了不该等到运行期才发现。
