@@ -1,0 +1,20 @@
+# 验收修复回合探针：`ping-check` 实际退出码 0，这里故意期望 7。
+# 与 verifyprobe-bad 的唯一区别是 `loop.max_iter: 2`——给「验收失败 → 带着证据
+# 重跑一次」留出位置，用来证明 `stage.verify.retry` 这条路径真的会走。
+id: verifyprobe-bad2
+name: 验收探针（修复回合）
+description: 验收必然不过，但允许一轮修复，用于验证「失败 → 回给执行者 → 再验」。
+budget:
+  usd: 0.05
+stages:
+  - id: goal
+    name: 写一页回显
+    tier: code-cheap
+    gates: []
+    approve: HG1
+    verify: {name: ping-check, expect_exit: 7}
+    accept: 期望退出码 7（实际 0），第一轮必失败，第二轮仍失败则交升级链
+    loop: {max_iter: 2, budget_usd: 0.02}
+    prompt: prompts/00-ping.md
+    max_tokens: 1024
+    workspace: {rw: [notes], ro: []}
