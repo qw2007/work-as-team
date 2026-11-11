@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, settings, submit as submitmod, tasks_entry, templates, whitelist
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
 from .config import get_settings
 from .monitor import monitor as scanner
