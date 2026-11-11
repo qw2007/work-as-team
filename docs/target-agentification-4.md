@@ -234,3 +234,37 @@ otes/ping.md 存在且非空）：
 | #673→#674 | verifyprobe-bad | failed / .0002 | ok: false，exit 0 vs 期望 7 | oute.note = 「验收没过：<命令> 退出码 0（期望 7）」 | 无需人工 |
 
 两件事一并被证伪/证实：**规划者会给探针模板也建一层父任务**（#671 只是壳，真跑在 #672，父任务 .0014 收口）；**验收失败不会卡在审批点等人**。
+
+## 13. 验收失败的修复回合与信号闭环（2026-11-11）
+
+过去验收不过只有两条路：判失败，或者等升级链重跑同一份产物——重跑时模型拿不到
+「为什么没过」，于是经常原样重写一遍（#661 那种）。这一节记的是补上的第三条路：
+
+**先回给执行者一次，再交给系统。**
+
+- `app/worker.py`：验收失败且「还没修过 / 还有轮次 / 本阶段还有钱」时，记
+  `stage.verify.retry`，把 `_verify_feedback(detail)` 拼进下一轮 `feedback`：
+  命令、退出码、期望值、输出尾部 1200 字。只给一次——第二次还不过就走
+  `_verify_failed()`（写 `verify.failed` 信号 + 按 `gate` 失败收尾）。
+- 验收逻辑同时覆盖「有门禁」与「`gates: []`」两条路径。后者原来在循环里直接
+  `break`，把验收静默跳过（#793 的 `stage.pass → human.waiting` 就是证据）。
+- `app/db.py::open_signals` 只取 `task_id IS NOT NULL`：冒烟与探针会留下没有
+  任务号的 `verify.failed`，L0 对着空任务号 `requeue` 没有意义（实测一次冒烟留七条）。
+
+**真跑证据（VPS，#1035 父 / #1036 子，`templates/verifyprobe-bad2.yaml`）**
+
+| 事件 | 内容 |
+| --- | --- |
+| `stage.verify` #6035 | `ok:false`，`ping-check` 退出码 0、期望 7 |
+| `stage.verify.retry` #6036 | 带着命令与退出码重跑第 2 次 |
+| `llm.call` #6037 | 第二次尝试，$0.0002 |
+| `stage.verify` #6038 | 仍然 `ok:false` |
+| `stage.gate` #6039 / `error` #6040 | 阶段 `failed`，理由带命令与退出码 |
+| `signals` #92 | `verify.failed`（task 1036） |
+| `escalate.sweep()` | `升级 L0：verify.failed → retry（applied=True）`，#1036 回到 `running` |
+
+**一条必须记住的约束**：`loop.max_iter: 1` 的模板（`verifyprobe-bad`）没有修复
+回合——条件里就有「还有轮次」。所以「验收修复」只对允许重试的阶段生效，探针要
+验这条路径必须给 `max_iter ≥ 2`（`verifyprobe-bad2.yaml` 就是为此新增的）。
+
+**冒烟**：`PASS 1606 checks`（本机栈，含 `_verify_feedback` 的内容断言）。
