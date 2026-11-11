@@ -806,6 +806,40 @@ def _backup() -> dict:
     return {"ok": age_h <= limit, "detail": "最新 %s，%.1f 小时前" % (dumps[-1].name, age_h)}
 
 
+def _offsite() -> dict:
+    """异地那一份到底存不存在。
+
+    为什么要单独一条：`scripts/offsite-backup.sh` 在没配 BUCKET 时**跳过并返回 0**，
+    所以 `systemctl status wat-backup` 永远是绿的，而异地副本从来没存在过——
+    这正是「静默成功」的典型形态。脚本现在无论走哪条路都写 `${SRC}/.offsite.json`，
+    这一条把它读出来：没配、跑失败、太久没成功，都要在 `/health` 上看得见。
+    """
+    root = (os.environ.get("BACKUP_DIR") if "BACKUP_DIR" in os.environ else "/srv/backups").strip()
+    if not root:
+        return {"ok": True, "detail": "BACKUP_DIR 为空：本机没启用备份检查"}
+    stamp = Path(root) / ".offsite.json"
+    if not stamp.exists():
+        return {"ok": False, "detail": (
+            "从来没跑过异地备份（%s 不在）。本地那份照常，但机器没了就只剩这份——"
+            "配好 OSS 后跑 `BUCKET=<名字> scripts/offsite-backup.sh`" % stamp)}
+    try:
+        data = json.loads(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "detail": "状态戳读不出来（%s: %s）" % (type(exc).__name__, exc)}
+    state = str(data.get("state") or "")
+    detail = str(data.get("detail") or "")
+    if state == "unconfigured":
+        return {"ok": False, "detail": "异地没开：" + detail + "（配 OSS 即可，见 docs/deploy-vps.md §备份）"}
+    if not data.get("ok"):
+        return {"ok": False, "detail": "上一次异地备份失败：" + (detail or state or "原因没写")}
+    at = float(data.get("at") or 0)
+    age_h = (time.time() - at) / 3600.0 if at else 1e9
+    limit = float(os.environ.get("BACKUP_MAX_AGE_H") or 26)
+    if age_h > limit:
+        return {"ok": False, "detail": "最近一次异地成功是 %.1f 小时前（阈值 %.0f 小时）：%s" % (
+            age_h, limit, detail)}
+    return {"ok": True, "detail": "%.1f 小时前成功：%s" % (age_h, detail)}
+
 def _bot_report() -> dict:
     """最后一次 QQ 上报是几点。
 
@@ -988,6 +1022,8 @@ def health() -> dict:
         "gsv": _probe(_gsv),
         # 新鲜度也是「在不在工作」：备份没跑、上报断了，容器照样 Up
         "backup": _probe(_backup),
+        # 异地那一份：脚本在没配 BUCKET 时会「跳过并返回 0」，只能靠这一条说出来
+        "offsite": _probe(_offsite),
         "bot": _probe(_bot_report),
         # 讨论区：关掉之后页面照常开、但每轮都 400；在 /health 里写清「是关着」而不是「坏了」
         "intake": _probe(_intake),
