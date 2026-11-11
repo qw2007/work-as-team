@@ -407,6 +407,10 @@ check(_svcs["app"].get("environment", {}).get("SANDBOX_URL") == "http://sandboxd
 _main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
 check('"sandbox": _probe(_sandbox)' in _main_src,
       "sandboxd 死了所有任务阶段都会失败，app 却照样活着——必须在 /health 里露出来")
+_imp = [ln for ln in _main_src.splitlines() if ln.startswith("from . import auth,")]
+check(_imp and " sandbox," in _imp[0].replace("import ", "import ", 1),
+      "加了探针就得把 sandbox 导进来：漏了 import 的结果不是报错，是 /health 自己 degraded"
+      "（NameError 被 _probe 吞成一条 detail）")
 check("def probe()" in _sbx_src and "probe()" in _sbx_src,
       "sandbox.probe() 要留着：/health 组件靠它判断执行器还在不在，别把它当没人用的东西删掉")
 print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
