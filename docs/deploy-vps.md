@@ -200,6 +200,29 @@ curl -s http://127.0.0.1:8010/health | python3 -c "import json,sys;print(json.lo
 - 原来是 cron 跑的，脚本会把它改名成 `/etc/cron.d/wat-backup.disabled-*` 留档；
 - `BACKUP_DIR` 空串 = 本机不检查备份新鲜度（本地开发用），`/srv/backups` = 检查
   （VPS 用；`.env` 里写 `BACKUP_DIR=/srv/backups`）。**别写成 `:-` 兜底**，空串会被兜回默认值。
+
+#### 7.1.1 每小时一份（RPO 1 小时）＋ 异地那一份
+
+```bash
+sudo bash /root/work-as-team/scripts/install-backup-hourly.sh
+systemctl list-timers 'wat-backup*' --no-pager
+```
+
+- 小时备份只 `pg_dump`，`KEEP_HOURLY=48`（两天），文件名 `hourly-YYYYmmdd-HH.dump`；
+- 日备仍是 03:15，`KEEP=14`；两者清理规则互不覆盖，别把 glob 改成 `*.dump`。
+
+异地副本由 `scripts/offsite-backup.sh` 做（`ossutil` 推到 OSS，远端留 30 天）。**没配 `BUCKET`
+时它会跳过并返回 0**——所以「只有本机一份」这件事不能靠 `systemctl status` 看，得看 `/health`：
+
+```bash
+cat /root/backups/.offsite.json        # {"state":"unconfigured"|"failed"|"ok", "detail": …, "at": …}
+curl -s http://127.0.0.1:8010/health | python3 -c "import json,sys;print(json.load(sys.stdin)['components']['offsite'])"
+```
+
+配好之后的期望值：`{"ok": true, "detail": "0.x 小时前成功：已上传到 oss://…"}`。
+状态戳写在 `backups/` 里（带点号），不会被 `backup.sh` 的清理规则删掉，也会随备份包一起上传——
+恢复之后它只是历史记录，不代表新机器已经传过。
+
 ## 8. 公网入口：Cloudflare Tunnel ＋ Access（M0）
 
 从这一版起 8010 **只绑 127.0.0.1**，公网入口只有 Tunnel 一条。裸端口暴露时

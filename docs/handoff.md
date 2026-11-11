@@ -2680,3 +2680,20 @@ journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用
   得直接调用 `auth.bot_token_ok()`／`report_token_ok()`，别用 HTTP 状态码。
 - 冒烟新增五条断言（`auth.py` 的兜底表达式、compose 三把钥匙都进 app、脚本支持 `--report`、
   脚本里那条「不碰 NapCat」的路存在）。`docs/runbook-token-rotation.md` 的第一、三、五、六节同步重写。
+
+## 异地备份：把「没做」变成看得见的一条（2026-11-11，`3109638`）
+
+`scripts/offsite-backup.sh` 原来在没配 `BUCKET` 时打印一句「跳过」并返回 0——
+`systemd` 因此永远是绿的，而异地副本从来没存在过。这是本项目反复出现的那个形态：
+**静默成功**（本地那份在，看起来一切正常）。
+
+- 脚本现在无论走哪条路都写一份状态戳 `backups/.offsite.json`：
+  `{"state":"unconfigured"|"failed"|"ok", "detail": …, "ok": bool, "at": 秒}`。
+  跳过时仍返回 **0**（本地那一半是好的，不该把整个 `wat-backup` 判红），
+  但状态写成 `unconfigured`。
+- `/health` 多一条 `offsite` 组件：没戳 / `unconfigured` / `failed` / 超过 `BACKUP_MAX_AGE_H`
+  （26 小时）都报 degraded，detail 里直接给下一步（`BUCKET=<名字> scripts/offsite-backup.sh`）。
+- 真机现状（凭据还没给）：`degraded: ['offsite']`，`异地没开：没配 BUCKET：备份只在本机 /root/backups 一份`。
+  这条 degraded 是**正确**的——它说的就是事实。
+- 冒烟新增两条：脚本必须写状态戳（`stamp unconfigured` 与 `"state": state`）、
+  `/health` 必须有 `offsite` 组件。
