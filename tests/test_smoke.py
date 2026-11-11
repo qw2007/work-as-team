@@ -1942,6 +1942,10 @@ check(bot_chat.chat_key({"kind": "private", "qq": "42", "group": ""}) == "privat
       "私聊的会话 key 是号")
 check(bot_chat.chat_key({"kind": "group", "qq": "42", "group": "7"}) == "group:7",
       "群聊的会话 key 是群号——私聊和群聊不共享记忆")
+# 事件字典不只来自 NapCat 上报：探针、冒烟、后台补发都会拼最小事件（只有 kind/qq）。
+# 缺 group 时该按私聊算，而不是 KeyError 把整条回复炸掉（2026-11-11 冒烟就是这么红的）。
+check(bot_chat.chat_key({"kind": "private", "qq": "42"}) == "private:42",
+      "缺 group 字段时退回按私聊算：chat_key 不能被最小事件字典打崩")
 
 check("妲霏雨" in bot_chat.persona(), "人格文件读得到（config/bot-persona.md 是 bind-mount，改完不用重建）")
 check(bot_chat.CHAT_TIER in ("planning", "code-strong", "code-cheap", "judge"),
