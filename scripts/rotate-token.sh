@@ -101,7 +101,7 @@ if [ "$ACTION" = "rollback" ]; then
         say "回滚 NapCat 配置 ← $BACKUP/onebot11.json"
         docker compose cp "$BACKUP/onebot11.json" "napcat:$NAP_CONFIG_PATH" || exit 1
     fi
-    docker compose up -d app >/dev/null 2>&1
+    docker compose up -d --force-recreate app >/dev/null 2>&1
     docker compose restart napcat >/dev/null 2>&1
     say "回滚完成（容器已重启）。若 napcat 日志要二维码，扫一次即可。"
     exit 0
@@ -216,11 +216,11 @@ if [ "$TOUCH_NAPCAT" = 1 ]; then
         cp "$BK/.env" "$ENV_FILE"; exit 1; }
 
     say "重启 app 与 napcat…"
-    docker compose up -d app >/dev/null 2>&1
+    docker compose up -d --force-recreate app >/dev/null 2>&1
     docker compose restart napcat >/dev/null 2>&1
 else
     say "只换了 BOT_TOKEN：重启 app，不碰 NapCat（登录态与上报密钥都不受影响）…"
-    docker compose up -d app >/dev/null 2>&1
+    docker compose up -d --force-recreate app >/dev/null 2>&1
 fi
 
 if [ "$TOUCH_NAPCAT" = 0 ]; then
@@ -259,7 +259,7 @@ fi
 say "新 token 被 NapCat 拒绝（HTTP 403），开始回滚…"
 cp "$BK/.env" "$ENV_FILE"
 docker compose cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" >/dev/null 2>&1
-docker compose up -d app >/dev/null 2>&1
+docker compose up -d --force-recreate app >/dev/null 2>&1
 docker compose restart napcat >/dev/null 2>&1
 say "已回滚到原 token（备份：$BK）。"
 say "如果 NapCat 日志在要二维码，那是登录态过期，与本次轮换无关：扫码即可。"
