@@ -63,6 +63,15 @@ def _base() -> str:
     return get_settings().sandbox_url.rstrip("/")
 
 
+def probe() -> dict:
+    """只打 `/health`，不真起容器：给 `/health` 组件用。
+
+    为什么不缓存：判断「现在还通不通」不该复用上一次的答案（`host_root()` 缓存是因为
+    宿主路径不会中途变，而进程是否活着会）。
+    """
+    return _call("/health", timeout=5.0)
+
+
 def _call(path: str, payload: dict | None = None, *, timeout: float = 30.0) -> dict:
     """向 sandboxd 发一次请求。连不上/不是 2xx 都变成 SandboxError。"""
     url = _base() + path
