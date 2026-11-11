@@ -179,7 +179,7 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 | 端口 8000 / 3000 被占 | 实测 owner 是 `wslrelay`（WSL 的端口转发），不是别的栈 | app 发布在 **8010** |
 | 写 `.stage/xxx` 报 `file no longer exists` | 目录被清过 | 先 `New-Item -ItemType Directory -Force .stage` |
 | `docker compose up -d` 之后改了 `providers.env` 不生效 | `env_file` 只读一次 | `--force-recreate litellm` |
-| 云主机停机再开机后 SSH 报 `Connection refused`，`121.196.147.220:22` 打不通 | 阿里云**非弹性公网 IP 会变**（这次从 `.220` 变成 `.194`），不是 sshd 坏了 | 先看控制台「公网 IP」，再更新本地 `known_hosts` / 隧道命令；想固定就转弹性公网 IP |
+| 云主机停机再开机后 SSH 报 `Connection refused`，`121.196.147.220:22` 打不通 | 阿里云**非弹性公网 IP 会变**（那次从 `.220` 变成 `.194`），不是 sshd 坏了 | 先看控制台「公网 IP」，再更新本地 `known_hosts` / 隧道命令。**2026-11-11 已换成弹性公网 IP**（`203.0.113.10`，见下一节），正常停机重启不再变；只有解绑或欠费才会换 |
 | 加了登录后本机浏览器一直 401/503，或容器反复重启、`exec` 报 exit 137 | ①经 docker 端口映射的请求 `client.host` 是网桥地址，**不算回环**，要先登录；②`.env` 没 `WEB_PASSWORD` 时登录页回 503；③装 `python-multipart` 之前，导入 `app/main.py` 就抛 `RuntimeError: Form data requires "python-multipart"`，容器表现为不停重启（exit 137 是重启后 exec 被杀，不是 OOM） | 从 `.env.example` 的 M0 段填 `WEB_PASSWORD`（或 `WEB_PASSWORD_HASH`）与 `SECRET_KEY`；`requirements.txt` 已加 `python-multipart`，改依赖后要 `docker compose build app` |
 | 新加了 `app/xxx.py`，`build` 打印 `Built`、`ps` 是 `Up (healthy)`，容器里却 `ModuleNotFoundError` | **BuildKit 把 `COPY app ./app` 判成 CACHED**（构建上下文快照和磁盘不一致）。镜像是「刚构建的」但内容是老的，四个绿勾里没有一个会报警 | `docker compose build --no-cache app` 重建；**部署后的第一件事是问容器有没有那个东西**（`docker compose exec -T app python -c "import app.xxx"`），不是问 compose 起没起来 |
 | Docker VM 突然只有 4 vCPU / 7.76 GiB（原本 15 GiB） | 2026-10-22 为了模拟 4C8G 目标机，把 `%UserProfile%\.wslconfig` 写成 `[wsl2] memory=8GB processors=4 swap=2GB`，重启 Docker 后生效 | 要恢复就删掉或改成 `memory=15GB`；建议先保持 8 GiB，它更接近目标机（实测数据见第五节第 8 条） |
@@ -1337,6 +1337,12 @@ chown -R 10001:10001 brain/memory brain/inbox
 
 **端口**：只有 `127.0.0.1:3000/4000/6099/8010/8088` 与 `172.18.0.1:7070`（千夏 TTS，宿主 systemd
 `wat-gsv.service`）。一个公网端口都没有——面板走 Cloudflare Tunnel + Access，其余全 SSH 隧道。
+
+**公网地址（2026-11-11 起固定）**：弹性公网 IP **`203.0.113.10`**，SSH 走 `2222`（`sshd` 听 `0.0.0.0:2222`）。
+机器里 `eth0` 仍然是私网 `172.19.79.156`（默认路由 `172.19.79.253`，阿里云 NAT），所以**不要在机器里找
+公网 IP**——`curl https://ipinfo.io/ip` 才看得到。面板域名 `panel.example.com` 解析到 Cloudflare
+（`104.21.46.78` / `172.67.136.106`），源站经 `cloudflared` 隧道（`/etc/systemd/system/cloudflared.service`，
+`active`），**换 IP 不影响面板**。留住这个地址的前提：EIP 绑定着这台实例、账户不欠费；解绑或换实例都会变。
 
 **出网**（brain 容器内逐条打）：npm / pypi / github / **modelscope** / nodejs 通；
 **huggingface.co 与 hf-mirror.com 都不通**；`registry-1.docker.io` 不通（走 `docker.m.daocloud.io`）；
