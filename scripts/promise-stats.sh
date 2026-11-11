@@ -95,20 +95,23 @@ for row in rows:
             asked[when] += 1
 
 # journal 里的工具审计：`｜ 工具：promise(今晚备份跑完没)→ok`
+# 2026-11-11 起 journal 按**周**切片（`2026-W46.md`），此前是按月（`2026-11.md`）。
+# 所以这里不再拼文件名，而是把目录里所有 .md 读一遍、按行首日期筛窗口——
+# 两种命名都能读，换切片粒度不会再让这份读数静默归零。
 tool_calls = Counter()
 pattern = re.compile(r"promise\(")
-for day in days:
-    month_file = os.path.join(journal_dir, day.strftime("%Y-%m") + ".md")
-    if not os.path.exists(month_file):
+for name in sorted(os.listdir(journal_dir)) if os.path.isdir(journal_dir) else []:
+    if not name.endswith(".md"):
         continue
-    with open(month_file, encoding="utf-8", errors="replace") as fh:
+    with open(os.path.join(journal_dir, name), encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if not line.startswith("- "):
                 continue
-            m = re.match(r"- (\d{4})/(\d{2})/(\d{2}) ", line)
+            m = re.match(r"- (\d{4})/(\d{1,2})/(\d{1,2}) ", line)
             if not m:
                 continue
-            if date(int(m.group(1)), int(m.group(2)), int(m.group(3))) != day:
+            day = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            if day not in window:
                 continue
             if pattern.search(line):
                 tool_calls[day] += 1
