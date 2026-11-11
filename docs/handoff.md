@@ -2643,3 +2643,40 @@ journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用
 
 
 
+
+## 三把钥匙分开：`BOT_TOKEN` 终于能一个人换（2026-11-11，`692e76b`／`c55de15`／`65a23a8`）
+
+拆分之前 `BOT_TOKEN` 一钥双职：app 拿它验 NapCat 上报、脚本又拿它调 app 自己的 API。
+于是「想换一个只在本机用的 token」也得连 NapCat 的启动配置一起改、一起重启 ——
+而 NapCat 重启就可能掉登录态要重新扫码。为一把本机 token 付一次扫码，不划算。
+
+| 值 | 谁在用 | 写在哪 | 轮换代价 |
+|---|---|---|---|
+| `BOT_TOKEN` | app 的 bot 身份（`X-Bot-Token`） | 只有 `.env` | 只 `--force-recreate app`，**不碰 NapCat** |
+| `NAPCAT_TOKEN` | app → NapCat（`Authorization: Bearer`） | `onebot11_*.json` 的 `httpServers[0].token` ＋ `.env` | 两个容器都重启，**可能要扫码** |
+| `NAPCAT_REPORT_TOKEN` | NapCat → app 上报签名（`httpClients[0].token`） | 同一份 JSON ＋ `.env` | 同上 |
+
+- `app/auth.py` 的 `report_secret()` 是 `_env("NAPCAT_REPORT_TOKEN") or _env("BOT_TOKEN")`——
+  没配新变量时行为与以前完全一样，老部署不用改任何东西。
+- **零重启拆分法**：正因为有上面那条兜底，把当时 `httpClients[0].token` 的**原值**写进
+  `NAPCAT_REPORT_TOKEN` 就完成了拆分——NapCat 的 JSON 一个字节没动、没重启、没扫码，
+  上报签名从此读新变量。实测三把钥匙各 64 字符、`report_token_ok(旧值)` = True。
+- `scripts/rotate-token.sh` 重写成三档：默认换「要动 NapCat 的两把」，`--napcat`／`--report`／`--bot`
+  单换一把。`--bot` 那条路整段跳过取配置、改配置、重启 NapCat（`TOUCH_NAPCAT` 闸），
+  并明说「不碰 NapCat」。
+- 真机验证（`--apply --bot`）：`docker inspect -f "{{.State.StartedAt}}"` 前后**完全相同**，
+  即 NapCat 没被重启；`auth.bot_token_ok(新)` = True、`auth.bot_token_ok(旧)` = False、
+  `report_token_ok(上报密钥)` = True；按 NapCat 的鉴权方式打一条 `/api/bot/onebot` → 200；
+  NapCat 配置复核 `httpClients.token == NAPCAT_REPORT_TOKEN` 且 `!= BOT_TOKEN`；
+  `/health` 的 `bot` 组件「最后一次上报 0.0 小时前」。
+- **两个坑（都只在真跑时出现）**：
+  1. `--bot` 第一版仍去读 `$BK/onebot11.json`（改配置的 python 段没包在 guard 里）→
+     `FileNotFoundError`。改配置这件事必须和「取配置」一起被闸住。
+  2. `docker compose up -d app` 在镜像与配置都没变时只打印 `Running`，**新 `.env` 不进容器**：
+     换完 `BOT_TOKEN` 后旧值还能进 `/api/monitor`、新值反而 401。四处统一改成
+     `up -d --force-recreate app`。
+- 还有一个「测不出来」的陷阱：**从容器里打自己 8010 永远 200**——请求源是 127.0.0.1，
+  `auth.identify()` 会落到「本机回环」那条兜底，好 token 坏 token 都一样。要判 token 是否生效，
+  得直接调用 `auth.bot_token_ok()`／`report_token_ok()`，别用 HTTP 状态码。
+- 冒烟新增五条断言（`auth.py` 的兜底表达式、compose 三把钥匙都进 app、脚本支持 `--report`、
+  脚本里那条「不碰 NapCat」的路存在）。`docs/runbook-token-rotation.md` 的第一、三、五、六节同步重写。
