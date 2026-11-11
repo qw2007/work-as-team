@@ -276,7 +276,7 @@ otes/ping.md 存在且非空）：
 `signal_attempts()` 少算一次，同一阶段的失败要多跑一整轮才升到 L3。
 
 补法：`app/db.py::record_attempt(kind, *, task_id, stage, note)` 直接写一行
-**已完成**的 `signals`（`layer=0, action='attempt', handled_at=now()`）：
+**已完成**的 `signals`（`layer IS NULL`、`action='attempt'`、`handled_at=now()`）：
 它不进未处理队列（扫描不会对它动作），只把计数加一。`app/worker.py` 的两条
 修复分支（有门禁 / `gates: []`）在重跑前各调一次。
 
@@ -292,3 +292,8 @@ otes/ping.md 存在且非空）：
 
 冒烟：`PASS 1607 checks`（新增一条：`record_attempt` 之后 `signal_attempts` 恰好 +1，
 测试自己把那一行删掉，不留垃圾）。
+
+**为什么 `layer` 是 NULL 而不是 0**：`layer` 的语义是「这次由哪一层处理」。
+修复回合没有走到任何一层（没 emit、没动作），写 0 会被读成「L0 处理过」，和真正
+的 L0 重试混在一起；写 NULL 在 `select ... where layer is null` 里自解释，
+`where layer = 0` 也再不会误伤它。
