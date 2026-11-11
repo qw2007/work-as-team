@@ -2061,9 +2061,12 @@ def record_attempt(kind: str, *, task_id: int | None, stage: str | None = None,
         with conn.cursor() as cur:
             cur.execute(
                 """
+                -- layer 留 NULL：它表示「这是一次尝试、没有走到任何一层」。
+                -- 写 0 会读成「L0 处理过」，和真正的 L0 重试混在一起；NULL 在
+                -- `select ... where layer is null` 里自解释。
                 INSERT INTO signals (task_id, stage, source, kind, severity, dedup_key,
                                      payload, layer, action, note, handled_at)
-                VALUES (%s, %s, 'escalate', %s, 'info', %s, '{}'::jsonb, 0, %s, %s, now())
+                VALUES (%s, %s, 'escalate', %s, 'info', %s, '{}'::jsonb, NULL, %s, %s, now())
                 RETURNING id
                 """,
                 (task_id, stage, kind, f"attempt:{kind}:{task_id}:{uuid4().hex[:8]}",

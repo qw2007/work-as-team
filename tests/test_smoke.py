@@ -6034,7 +6034,15 @@ _att_after = db.signal_attempts(kind="verify.failed", task_id=_ATTEMPT_TASK)
 check(_att_after == _att_before + 1,
       "验收修复回合也计入 attempts（同一阶段早一步升到 L3）")
 with db.get_pool().connection() as _ac, _ac.cursor() as _acur:
+    _acur.execute(
+        "select layer, action, (handled_at is not null) as handled from signals where task_id = %s",
+        (_ATTEMPT_TASK,),
+    )
+    _att_row = _acur.fetchone()
     _acur.execute("delete from signals where task_id = %s", (_ATTEMPT_TASK,))
+check(_att_row is not None and _att_row[0] is None and _att_row[1] == "attempt"
+      and _att_row[2] is True,
+      "修复回合那一行的 layer 是 NULL、action=attempt、已标记处理（它不是任何一层的动作）")
 
 if failures:
     for f in failures:
