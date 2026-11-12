@@ -5976,6 +5976,34 @@ with db.get_pool().connection() as _c:
         _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_tid,))
 check(not db.requeue_failed(_tid), "升级：cancelled 的任务不该被 retry 复活")
 
+# rework：同一阶段「换一次做法」再跑。与 retry 的区别不在 SQL，而在
+# `notes/rework-<stage>.md` 这一页——没有它，rework 就退化成了 retry。
+check(escalate.layout()["layers"]["L0"]["actions"] == ["rework"],
+      "升级：L0 的动作是 rework（带证据再跑一次），不是裸 retry")
+_rt = db.create_task(title="smoke-escalate-rework", brief="", template="default",
+                     stage="dev", budget_usd=0.02, created_by="smoke")
+_rtid = _rt["id"]
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'failed', stage = 'dev' WHERE id = %s", (_rtid,))
+from app import notes as _notes, sandbox as _sandbox  # noqa: E402
+_rdir = _sandbox.task_dir(_rtid)
+_brief = escalate._rework_brief("verify.failed", {"command": "python -m pytest -q",
+                                                  "exit_code": 1, "expect_exit": 0})
+check("python -m pytest -q" in _brief and "1" in _brief,
+      "升级：换做法的说明里带上了上次失败的命令与退出码")
+_notes.write_rework(_rdir, "dev", _brief)
+check(_notes.read_rework(_rdir, "dev").startswith("- 上一轮没过的是：verify.failed"),
+      "升级：换做法说明能写到任务目录里（下一轮的 agent 读得到）")
+check(db.rework_stage(_rtid, "dev"), "升级：rework 把 failed 的任务放回队列")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT status, stage FROM tasks WHERE id = %s", (_rtid,))
+        _st_rw, _stage_rw = _cur.fetchone()
+check(_st_rw == "queued" and _stage_rw == "dev", "升级：rework 之后仍是 queued + 同一个阶段")
+_notes.clear_rework(_rdir, "dev")
+check(_notes.read_rework(_rdir, "dev") == "", "升级：换做法说明读完就删，不会背到下一轮正常重跑")
+
 # grant 加预算：0.02 加 20% 得 0.024
 with db.get_pool().connection() as _c:
     with _c.cursor() as _cur:

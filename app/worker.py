@@ -506,7 +506,11 @@ class Worker:
 
         total_cost = 0.0
         iteration = 0
-        feedback: str | None = None
+        # 升级链的 `rework` 会在上一轮失败时留一页「这次换什么做法」。
+        # 读完就删：它只对紧接着的这一轮有效，留着会让后面的正常重跑也背着旧结论。
+        feedback: str | None = notes.read_rework(task_dir, stage["id"]) or None
+        if feedback:
+            notes.clear_rework(task_dir, stage["id"])
         prev_sig: str | None = None
         result = None
         run_id = None

@@ -16,17 +16,17 @@
 
 layers:
   L0:
-    name: 自动重试
-    description: 第一次见到的失败，先原样再试一次；不追加预算。
+    name: 自动重试（换做法）
+    description: 第一次见到的失败，把失败证据放在同一阶段眼前再跑一次；不追加预算。
     max_retries: 1
     max_grant_ratio: 0.0
-    actions: [retry]
+    actions: [rework]
   L1:
-    name: 自动修复
-    description: 重试过一次还失败，允许加一点预算再试——但只加预算，不改方法。
+    name: 加预算
+    description: 换过做法还失败，允许加一点预算再试——只加钱，不改方法（改方法在 L0）。
     max_retries: 2
     max_grant_ratio: 0.2
-    actions: [rework, grant]
+    actions: [grant]
   L2:
     name: 重新规划
     description: 连续失败说明计划本身不对，交给规划者重排；这一层也只允许回到规划者。
