@@ -282,6 +282,9 @@ services:
       KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       # P4：规划者开关。默认关——不写这一行，代码里的规划者永远不会被调到，
       # 「agent 在干活」就只是文档上的一句话。打开后每单先花 ≤$0.02 拆一次。
+      # P5.1：同进程 worker 线程数。默认 1（行为不变）；>1 时靠 claim_task 的
+      # FOR UPDATE SKIP LOCKED 各自领取，互不协调。
+      WORKER_THREADS: ${WORKER_THREADS:-1}
       PLANNER_ENABLED: ${PLANNER_ENABLED:-0}
       # 单个任务 key 的每分钟调用上限：防「一个 bug 在 60 秒里把一天额度打光」。
       TASK_RPM: ${TASK_RPM:-60}
