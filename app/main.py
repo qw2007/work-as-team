@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
+from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, nav, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
 from . import runtime as runtimemod  # P5.2 运行时探测：并行池的默认并发取它的推断
 from .config import get_settings
@@ -60,6 +60,11 @@ log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没
 # 控制台的页面文件。app/ 的兄弟目录，容器里就是 /srv/web。
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 web = Jinja2Templates(directory=str(WEB_DIR))
+# 导航：机制在 app/nav.py，模板里只写 {% include "_nav.html" %}。
+# 注册成 Jinja 全局（而不是每个 TemplateResponse 都塞一遍 context），
+# 这样新增页面不会忘带导航项。
+web.env.globals["nav_items"] = nav.items()
+# nav.register(nav.bot_item)  # C 步：/bot 页面注册之后再放这一项，否则导航指向 404
 
 # 进程起来的时刻：调度线程的「第一次扫描还没发生」要用它区分「刚启动」和「卡死」。
 APP_STARTED = time.time()

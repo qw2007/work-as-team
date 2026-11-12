@@ -748,6 +748,44 @@ def add_event(
             return cur.fetchone()[0]
 
 
+def recent_events(
+    limit: int = 20,
+    *,
+    since_id: int | None = None,
+    timeout: float = 3.0,
+) -> list[dict]:
+    """最近的事件，按 id 倒序（新→旧）。
+
+    `since_id` 是给订阅方续读的游标：给了就只要比它新的，仍按倒序返回。
+    为什么要有这个函数而不是各处自己写 SQL：`payload` 是 jsonb，取出来必须保证是
+    dict，页面上直接 `.get()` 才不会因为一行脏数据把整页打挂。
+    """
+    limit = max(1, min(int(limit or 20), 200))
+    sql = "SELECT id, ts, task_id, run_id, kind, payload FROM events"
+    args: list = []
+    if since_id is not None:
+        sql += " WHERE id > %s"
+        args.append(int(since_id))
+    sql += " ORDER BY id DESC LIMIT %s"
+    args.append(limit)
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, tuple(args))
+            rows = cur.fetchall()
+    out = []
+    for row in rows:
+        payload = row[5] if isinstance(row[5], dict) else {}
+        out.append({
+            "id": row[0],
+            "ts": row[1].isoformat() if hasattr(row[1], "isoformat") else str(row[1]),
+            "task_id": row[2],
+            "run_id": row[3],
+            "kind": row[4],
+            "payload": payload,
+        })
+    return out
+
+
 def add_decision(
     kind: str,
     actor: str,
