@@ -231,7 +231,8 @@ otes/ping.md 存在且非空）：
 | 任务 | 模板 | 子任务结果 | stage.verify | 决策 | 人工 |
 | --- | --- | --- | --- | --- | --- |
 | #671→#672 | verifyprobe | done / .0001 | ok: true，exit 0，0.17s | ccept + pprove_auto | **没有出现 waiting_approval** |
-| #673→#674 | verifyprobe-bad | failed / .0002 | ok: false，exit 0 vs 期望 7 | oute.note = 「验收没过：<命令> 退出码 0（期望 7）」 | 无需人工 |
+| #673→#674 | verifyprobe-bad | failed / .0002 | ok: false，exit 0 vs 期望 7 | 
+oute.note = 「验收没过：<命令> 退出码 0（期望 7）」 | 无需人工 |
 
 两件事一并被证伪/证实：**规划者会给探针模板也建一层父任务**（#671 只是壳，真跑在 #672，父任务 .0014 收口）；**验收失败不会卡在审批点等人**。
 
@@ -297,3 +298,57 @@ otes/ping.md 存在且非空）：
 修复回合没有走到任何一层（没 emit、没动作），写 0 会被读成「L0 处理过」，和真正
 的 L0 重试混在一起；写 NULL 在 `select ... where layer is null` 里自解释，
 `where layer = 0` 也再不会误伤它。
+
+## 14. P5.4 验收：主力 provider 坏掉仍跑完（2026-11-12）
+
+判据是「主 provider 坏掉仍跑完」，做法不是读配置，而是**真把 planning 指向一个死地址**：
+
+```yaml
+# .stage/litellm-bad.yaml（由 config/litellm.yaml 派生，只改这一处）
+- model_name: planning
+  litellm_params:
+    model: deepseek/deepseek-reasoner
+    api_base: http://127.0.0.1:9      # 必然连不上
+    api_key: os.environ/DEEPSEEK_API_KEY
+```
+
+用同一个网关镜像起一个临时实例（`--config /app/mount/bad.yaml`，端口 4999），然后打 `model=planning`：
+
+| 网关 | 请求 | 返回 |
+| --- | --- | --- |
+| 正常（4000） | `model=planning` | `model=planning`，正文 PONG |
+| 坏掉（4999） | `model=planning` | **`model=deepseek-flash`**，正文 PONG |
+
+差别就是判据：坏掉的 planning 没有把请求打死，而是落到了 `config/litellm.yaml` 里声明的
+下一档（`planning → code-strong`）；响应里的模型名暴露了这次是另一档在回答。
+
+**探针脚本不进仓库**（它要临时把 key 打进容器），复现就是上面三步；`config/litellm.yaml`
+与 `config/tiers.yaml` 的 fallback 两处必须同时改、同时看。
+
+## 15. P5.5 验收：换做法（rework）真的换了一次（2026-11-12，`b30380e`）
+
+`rework` 之前是**声明了但没接线**的动作：`ACTIONS` 里有，`_apply` 里没有分支。现在它落地为：
+
+- `db.rework_stage(task_id, stage)`：把 `failed` 放回 `queued` 且**保留阶段**；
+- `notes.write_rework(task_dir, stage, text)` + `escalate._rework_brief()`：把这次失败的事实
+  （命令、退出码、期望值、输出尾巴）写一页 `notes/rework-<stage>.md`；
+- `worker.run_stage` 在每轮开始前读它、读后立即删（只对紧接着的这一轮有效）；
+- 升级链 L0 的动作从 `retry` 换成 `rework`：第一次失败不是「原样再试」，而是「带着证据再试」。
+
+验收探针 `templates/verifyprobe-rework2.yaml` + 命令 `two-strikes`（第一次必失败、第二次通过，
+靠 `notes/.two-strikes` 标记）。真跑 **#1054 父 / #1055 子**：
+
+| 事件 | 内容 |
+| --- | --- |
+| `#6216 stage.start` | goal 第一次 |
+| `#6219 stage.verify` | `ok:false`，`exit_code:1`，tail `first attempt: fail on purpose` |
+| `signals #110` | `verify.failed` → `L0` → `action=rework` → `applied=t`，note「阶段 goal 带证据再跑一次」 |
+| `#6240 stage.start` | goal 第二次（任务被放回队列，同一阶段） |
+| `#6243 stage.verify` | `ok:true`，tail `second attempt: ok` |
+| `#6244 stage.pass` | 阶段通过，任务 `done`，花费 $0.0004 |
+
+`notes/` 里只剩 `.two-strikes`、`contract.md`、`handoff-goal.md`、`ping.md`——`rework-goal.md`
+被读完删掉，不会背到下一轮正常重跑。
+
+对照 `verifyprobe-rework.yaml`（`max_iter: 2`）：验收失败先走**阶段内修复回合**（`stage.verify.retry`），
+不进升级链；这说明两条路是**分工**而不是重复——能在一轮内自己修的，不惊动升级链。

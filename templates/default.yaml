@@ -54,6 +54,9 @@ stages:
     tier: code-strong
     gates: []
     accept: 可行性有实验证据，原型能跑，方案决策写明否决了什么
+    # 出口验收：原型的判据是「能跑」。有测试就跑测试；没有测试时退化为
+    # `compileall src`——至少证明这一版代码是能加载的，不是写了一半的草稿。
+    verify: {name: pytest-or-empty, expect_exit: 0}
     loop: {max_iter: 3, budget_usd: 3.0}
     prompt: prompts/03-prototype.md
     workspace: {rw: [src, tests, config], ro: [docs]}
@@ -85,6 +88,9 @@ stages:
     tier: code-cheap
     gates: []
     accept: 配置有版本，构建可重现，部署可回滚
+    # 工程化阶段的出口验收：scripts/ 与 deploy/ 里的东西至少要是能编译/能加载的
+    # 脚本（`compileall src` 已由 dev 覆盖；这里同样用 pytest-or-empty 的退化行为）。
+    verify: {name: pytest-or-empty, expect_exit: 0}
     loop: {max_iter: 2, budget_usd: 2.0}
     prompt: prompts/05-eng.md
     workspace: {rw: [deploy, scripts, docs], ro: [src]}

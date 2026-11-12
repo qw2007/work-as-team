@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -35,6 +36,26 @@ from . import db, notes, sandbox
 log = logging.getLogger(__name__)
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "escalation.yaml"
+
+# 信号保留：每小时最多清一次库。清的是「已处理 + 超过 30 天 + 不在最近 5000 行」，
+# 未处理的一条都不动——那是升级链的待办，删掉等于把事私了。
+_PRUNE_EVERY_S = float(os.environ.get("SIGNALS_PRUNE_EVERY_S") or 3600)
+_last_prune = 0.0
+
+
+def _maybe_prune() -> None:
+    global _last_prune
+    now = time.monotonic()
+    if _PRUNE_EVERY_S <= 0 or now - _last_prune < _PRUNE_EVERY_S:
+        return
+    _last_prune = now
+    try:
+        removed = db.prune_signals()
+    except Exception as exc:  # noqa: BLE001 —— 清理失败不能拖住升级链
+        log.warning("信号清理失败：%s: %s", type(exc).__name__, exc)
+        return
+    if removed:
+        log.info("信号清理：删掉 %s 条已处理的旧信号", removed)
 
 # 每个任务每种信号最多被自动处理这么多次，超过就升一层。这个数不进配置：
 # 它是「升级」这件事本身的定义（同一种毛病试太多次就不是重试，是计划错了）。
@@ -202,6 +223,8 @@ def sweep(limit: int = 20, *, run: bool = True) -> list[dict]:
             log.warning("信号 %s 处理失败：%s: %s", signal.get("id"), type(exc).__name__, exc)
             db.mark_signal(signal["id"], layer=3, action="ask_human",
                            note=f"处理异常：{type(exc).__name__}: {exc}"[:200])
+    if run:
+        _maybe_prune()
     return out
 
 

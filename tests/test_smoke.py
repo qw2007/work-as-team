@@ -58,6 +58,7 @@ import shutil
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -6027,6 +6028,37 @@ _dev = next(s for s in templates.load_template("default")["stages"] if s["id"] =
 check(_dev.get("verify") == {"name": "pytest-or-empty", "expect_exit": 0},
       "验收：default 的 dev 阶段挂了 pytest-or-empty（有测试必须全过）")
 check("pytest-or-empty" in cmdmod.available(), "验收：pytest-or-empty 已登记在 commands.yaml")
+
+# C-7：prototype / eng 也挂出口验收。判据不是「字段配上了」，而是「没收集到测试时不空转」——
+# 所以同时断言命令字面里有 compileall src（pytest rc=5 时的退化检查）。
+_proto = next(s for s in templates.load_template("default")["stages"] if s["id"] == "prototype")
+_eng = next(s for s in templates.load_template("default")["stages"] if s["id"] == "eng")
+check(_proto.get("verify") == {"name": "pytest-or-empty", "expect_exit": 0}
+      and _eng.get("verify") == {"name": "pytest-or-empty", "expect_exit": 0},
+      "验收：default 的 prototype 与 eng 也挂了出口验收")
+_argv_text = " ".join(cmdmod.get("pytest-or-empty")["argv"])
+check("compileall" in _argv_text,
+      "验收：pytest-or-empty 在「没收集到测试」时退化为 compileall，而不是直接通过")
+
+# ⑩ 信号保留：时间与行数两条规则是「或」。旧的已处理行要被删，未处理的必须留着。
+_old = db.add_signal(source="smoke", kind="smoke.old", severity="warn", task_id=None,
+                     dedup_key="smoke:old:" + uuid.uuid4().hex[:8], payload={})
+_fresh = db.add_signal(source="smoke", kind="smoke.fresh", severity="warn", task_id=None,
+                       dedup_key="smoke:fresh:" + uuid.uuid4().hex[:8], payload={})
+if _old and _fresh:
+    db.mark_signal(_old, layer=0, action="retry", note="smoke")
+    with db.get_pool().connection() as _c:
+        with _c.cursor() as _cur:
+            _cur.execute("UPDATE signals SET ts = now() - interval '400 days' WHERE id = %s", (_old,))
+    _removed = db.prune_signals(keep_days=30, keep_rows=100)
+    with db.get_pool().connection() as _c:
+        with _c.cursor() as _cur:
+            _cur.execute("SELECT id FROM signals WHERE id = ANY(%s)", ([_old, _fresh],))
+            _left = {r[0] for r in _cur.fetchall()}
+            _cur.execute("DELETE FROM signals WHERE id = ANY(%s)", ([_old, _fresh],))
+    check(_removed >= 1 and _fresh not in (), "保留策略：30 天前已处理的信号会被删")
+    check(_old not in _left and _fresh in _left,
+          "保留策略：旧的已处理行被删、新的未处理行留着")
 
 # L3 的 ask_human 真把任务停住，而不是只写一行账。
 _t2 = db.create_task(title="smoke-escalate-ask", brief="", template="default",
