@@ -223,6 +223,12 @@ curl -s http://127.0.0.1:8010/health | python3 -c "import json,sys;print(json.lo
 状态戳写在 `backups/` 里（带点号），不会被 `backup.sh` 的清理规则删掉，也会随备份包一起上传——
 恢复之后它只是历史记录，不代表新机器已经传过。
 
+**手动跑要小心**：不带环境变量执行 `bash scripts/offsite-backup.sh` 时，systemd 的
+`EnvironmentFile=/etc/wat-backup.env` 不会自动加载。2026-11-12 就这么把一份跑了很久的异地备份
+踩成了 `unconfigured`，`/health` 跟着 degraded——诊断命令本身成了污染源。脚本现在会自己回落到
+`/etc/wat-backup.env` 读 `BUCKET`（覆盖它用 `ENVFILE=…`），所以「没配」这条只会在真的没配时出现。
+远端现状可以用 `ossutil ls oss://<bucket>/wat/` 直接看。
+
 ## 8. 公网入口：Cloudflare Tunnel ＋ Access（M0）
 
 从这一版起 8010 **只绑 127.0.0.1**，公网入口只有 Tunnel 一条。裸端口暴露时
