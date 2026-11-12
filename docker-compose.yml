@@ -298,6 +298,8 @@ services:
       # Access 邮箱 → 账本短名（可选）：只改显示，不改身份。见 docs/security-rotation.md §2。
       ACCESS_ACTOR_MAP: ${ACCESS_ACTOR_MAP:-}
       WEB_PASSWORD: ${WEB_PASSWORD:-}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-}
+      SERVICE_TOKEN_PREV: ${SERVICE_TOKEN_PREV:-}
       # 会话签名密钥。换掉它 = 所有已发出的 cookie 立即失效。
       # 不强制必填：本机开发与 CI 冒烟没有 .env 也要能起栈，空的会退化成一个
       # 写死的开发密钥（auth.secret()）。公网部署必须填，.env.example 里写了生成命令。

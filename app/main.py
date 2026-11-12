@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_panel, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, nav, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
+from . import api_v1, auth, bot_chat, bot_media, bot_onebot, bot_panel, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, nav, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
 from . import runtime as runtimemod  # P5.2 运行时探测：并行池的默认并发取它的推断
 from .config import get_settings
@@ -270,6 +270,9 @@ app = FastAPI(title="Work as Team", lifespan=lifespan)
 # 藏起来的东西 URL 还能直接进，404 才算真的不存在。
 # 运行开关（`BOT_ENABLED`）是另一层：它只让页面显示「已停用」，不能让页面消失，
 # 否则从页面关掉之后就再也点不回来了。
+if api_v1.enabled():
+    # /v1：给程序与 bot 的版本化只读契约；没配服务令牌就整体不注册。
+    app.include_router(api_v1.router)
 if bot_panel.installed():
     app.include_router(bot_panel.router)
     # 导航项跟页面同生同死：/bot 存在，导航里才有这一项（不是前端藏）。
