@@ -47,6 +47,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
+from . import runtime as runtimemod  # P5.2 运行时探测：并行池的默认并发取它的推断
 from .config import get_settings
 from .monitor import monitor as scanner
 from . import scheduler as schedmod
@@ -1241,6 +1242,8 @@ def api_config() -> dict:
         # 运行时开关：白名单内的非密钥项，值 + 来源（库 / .env / 默认）。
         # 密钥不在这张表里，面板只显示「已设置」。
         "switches": settings.snapshot(),
+        # 这台机器现在能承受多少活：并行池的默认值就取这里的 suggested_workers。
+        "runtime": runtimemod.facts(),
     }
 
 
