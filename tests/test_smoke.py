@@ -421,6 +421,12 @@ check('"offsite": _probe(_offsite)' in _main_src,
 check('_hint BUCKET' in _off_src and 'ENVFILE="${ENVFILE:-/etc/wat-backup.env}"' in _off_src,
       "手动跑也要读 /etc/wat-backup.env：不带环境变量时把「已配好」写成「没配」，"
       "等于自己把一份好好的异地备份踩成 degraded（2026-11-12 真发生过）")
+_qr_src = (Path(__file__).resolve().parent.parent / "scripts" / "qr-url.sh").read_text(encoding="utf-8")
+check("--refresh" in _qr_src and "wait_new_qr" in _qr_src,
+      "扫码脚本要有 --refresh：靠 sleep 20 猜「新码写好了没」，忙的时候拷到的是上一张，"
+      "于是「码过期了」——实际是图没换")
+check("qr.png" in (Path(__file__).resolve().parent.parent / ".gitignore").read_text(encoding="utf-8"),
+      "qr.png 是 --png 的落地文件，别让它进仓库")
 print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
 
 # §3.10 那四句话的编码：角色决定读写范围，错了不该等到运行期才发现。
