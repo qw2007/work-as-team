@@ -6206,5 +6206,55 @@ for _k, _val in _saved.items():
         _os.environ.pop(_k, None)
     else:
         _os.environ[_k] = _val
+# --- 事件保留策略（2026-11-12） ----------------------------------------------
+# 一刀切「30 天 + 2 KB」会把审计证据一起裁掉，所以策略必须按 kind 分层，
+# 而且这里要钉住「哪一类活得长」——它是「为什么这么判」的唯一来源。
+_er = __import__("app.event_retention", fromlist=["event_retention"])
+for _kind in ("stage.pass", "stage.fail", "stage.verify", "decision", "policy",
+              "planner.plan", "task.depends.abandoned"):
+    check(_er.days_for(_kind) == 180, f"审计类 {_kind} 要留 180 天（复盘与归因要用）")
+check(_er.days_for("stage.tool") == 30, "高频的 stage.tool 只留 30 天")
+check(_er.days_for("bot.chat") == 30 and _er.days_for("group.setting") == 30
+      and _er.days_for("llm.call") == 30, "bot./group./llm. 前缀归 30 天")
+check(_er.days_for("某个没人想过的类型") == 180,
+      "不认识的 kind 走保守档（180 天）——宁可多留，别静默删证据")
+
+_small = _er.trim_payload({"a": "b"})
+check(_small == {"a": "b"}, "没超预算的 payload 一个字节都不改")
+_big = _er.trim_payload({"verify_tail": "T" * 40000, "msg": "M" * 5000, "n": 1})
+check(_big.get("payload_truncated") is True and "payload_bytes" in _big,
+      "超预算必须留痕（payload_truncated + 原始字节数），不能静默丢")
+check(_big.get("verify_tail", "").startswith("TTT") and len(_big["verify_tail"]) > 2000,
+      "verify_tail 要整段保留（它是「这轮为什么没过」的唯一来源）")
+check(_big.get("verify_tail_truncated") is True,
+      "但「整段」不等于无限：超过 16KB 也要留一个 truncated 标记")
+check(len(_big.get("msg", "")) <= 300,
+      "其余长字段截到 300 字符并各自打标记")
+
+_eid = db.add_event("smoke.payload", big="x" * 5000, note="smoke")
+with db.get_pool().connection() as _c, _c.cursor() as _cur:
+    _cur.execute("select payload from events where id = %s", (_eid,))
+    _pl = _cur.fetchone()[0]
+    _cur.execute("delete from events where id = %s", (_eid,))
+check(isinstance(_pl, dict) and _pl.get("payload_truncated") is True,
+      "add_event 落库前就截断（别等查询时才发现一条事件把整页撑爆）")
+
+with db.get_pool().connection() as _c, _c.cursor() as _cur:
+    _cur.execute("select count(*) from events")
+    _n_before = _cur.fetchone()[0]
+_dry = _er.prune(dry_run=True, now=__import__("time").time() + 400 * 86400)
+with db.get_pool().connection() as _c, _c.cursor() as _cur:
+    _cur.execute("select count(*) from events")
+    _n_after = _cur.fetchone()[0]
+check(_n_after == _n_before, "干跑一条都不删（--dry-run 是给人先看数的）")
+check(isinstance(_dry, dict), "干跑也返回「会删什么」的清单，而不是只打印")
+_prune_sh = (Path(__file__).resolve().parent.parent / "scripts" / "prune-events.sh").read_text(encoding="utf-8")
+check("python -m app.event_retention" in _prune_sh and "--no-deps" in _prune_sh,
+      "保留策略要有一条能 cron 的命令（--no-deps，不碰正在跑的容器）")
+
+if failures:
+    for f in failures:
+        print(f"  - {f}")
+    sys.exit(1)
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
