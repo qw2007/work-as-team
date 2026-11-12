@@ -739,6 +739,11 @@ def add_event(
     data = dict(payload)
     if box:
         data["box"] = box
+    # 超预算的 payload 在这里就削掉并留痕（`payload_truncated`），别等到查询时才发现
+    # 一条事件把整页撑爆。lazy import：`event_retention` 反过来要用本模块的 SQL 助手。
+    from .event_retention import trim_payload  # noqa: PLC0415
+
+    data = trim_payload(data)
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -784,6 +789,40 @@ def recent_events(
             "payload": payload,
         })
     return out
+
+
+def event_counts_by_kind(where: str, args: tuple, chunk: int = 5000) -> dict[str, int]:
+    """按 `where` 条件数一遍事件，返回 {kind: 条数}，最多看 `chunk` 行。
+
+    给 `app/event_retention.py` 的保留策略用：删之前先知道「删的是什么」——
+    日志里只写「删了 N 条」等于没写，出问题时没法判断删错没删错。
+    """
+    sql = (
+        "SELECT kind, count(*) FROM ("
+        f"  SELECT kind FROM events WHERE {where} LIMIT %s"
+        ") t GROUP BY kind"
+    )
+    with get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (*args, int(chunk)))
+            return {row[0]: row[1] for row in cur.fetchall()}
+
+
+def delete_events_where(where: str, args: tuple, chunk: int = 5000) -> int:
+    """删掉满足 `where` 的事件，一次最多 `chunk` 行；返回实际删掉的行数。
+
+    分块是为了不长时间锁表：cron 每天跑一次，删不完明天继续，
+    这比「一条大 DELETE 把表锁住几十秒」安全得多。
+    """
+    sql = (
+        "DELETE FROM events WHERE id IN ("
+        f"  SELECT id FROM events WHERE {where} LIMIT %s"
+        ")"
+    )
+    with get_pool().connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (*args, int(chunk)))
+            return cur.rowcount or 0
 
 
 def add_decision(
