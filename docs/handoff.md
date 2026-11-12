@@ -2737,3 +2737,34 @@ journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用
   这条 degraded 是**正确**的——它说的就是事实。
 - 冒烟新增两条：脚本必须写状态戳（`stamp unconfigured` 与 `"state": state`）、
   `/health` 必须有 `offsite` 组件。
+
+## 事件保留分两层：高频 30 天，审计证据 180 天（2026-11-12，`3f40777`）
+
+`events` 表原来没有任何出口：写得进、删不掉，跑一年就是第二个日志文件。按
+`docs/bot-panel-decouple.md` §9.4 拍板的策略落地了（这条必须排在 B 步写操作**之前**——
+写操作会让事件量涨起来，先开写再定保留，等于往没有出口的桶里倒水）。
+
+| 档 | kind | 理由 |
+|---|---|---|
+| **30 天** | `stage.tool`、`bot.*`、`group.*`、`llm.*` | 高频流水，留着只为看最近发生了什么 |
+| **180 天** | `stage.pass`、`stage.fail`、`stage.verify`、`decision`、`policy`、`planner.plan`、`task.depends.abandoned` | 「为什么这么判」的唯一来源，页面复盘与 signals 归因都要用 |
+| **180 天（兜底）** | 不认识的 kind | 宁可多留，别静默删证据 |
+
+三条实现细节（都写进了冒烟）：
+
+- **`payload` 超 2 KB 在写入时就削**（`app/event_retention.py:trim_payload()`，由
+  `db.add_event()` 调用），削完写 `payload_truncated: true` 与原始字节数 `payload_bytes`
+  ——静默丢的结果是页面上半截证据却看不出来。
+- **`verify_tail` 单独整段保留**（硬上限 16 KB，超了另打 `verify_tail_truncated`）。
+  它和别的字段挤同一个 2 KB 预算的话，必然第一个被切——而它正是「这轮为什么没过」的
+  唯一来源。
+- **删之前先按 kind 数一遍**（`db.event_counts_by_kind()`），日志写「30 天档：删了
+  12 条（stage.tool 9、bot.chat 3）」。只写「删了 N 条」等于没写——出问题时没法判断删错没删错。
+
+真机（VPS `203.0.113.10`，`3f40777`）：
+
+- `python -m app.event_retention --plan` 打印分档（30: `stage.tool` / 180: 七类 /
+  prefixes `bot. group. llm.` / `default_days: 180` / `max_payload_bytes: 2048`）
+- `python -m app.event_retention --dry-run` → `干跑：会删 0 条`（库还年轻，全在保留期内）
+- 冒烟 `PASS 1661 checks, 10 templates`
+- 宿主 `/etc/cron.d/wat-prune-events`：`30 4 * * * root cd /root/work-as-team && bash scripts/prune-events.sh >> /var/log/wat-prune-events.log 2>&1`
