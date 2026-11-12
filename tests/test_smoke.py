@@ -418,6 +418,9 @@ check("stamp unconfigured" in _off_src and '"state": state' in _off_src,
       "异地备份脚本必须写状态戳：没配 BUCKET 时「跳过并返回 0」= 永久静默成功")
 check('"offsite": _probe(_offsite)' in _main_src,
       "/health 必须有 offsite 组件：本地那份照常、异地那份从没存在过，是两种不同的事")
+check('_hint BUCKET' in _off_src and 'ENVFILE="${ENVFILE:-/etc/wat-backup.env}"' in _off_src,
+      "手动跑也要读 /etc/wat-backup.env：不带环境变量时把「已配好」写成「没配」，"
+      "等于自己把一份好好的异地备份踩成 degraded（2026-11-12 真发生过）")
 print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
 
 # §3.10 那四句话的编码：角色决定读写范围，错了不该等到运行期才发现。

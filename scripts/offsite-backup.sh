@@ -19,6 +19,24 @@ OSSUtil="${OSSUtil:-ossutil}"
 PREFIX="wat/"
 STAMP="${SRC}/.offsite.json"
 
+# 手动跑（`bash scripts/offsite-backup.sh`）时 systemd 不会替我们加载 EnvironmentFile，
+# BUCKET 因此为空、状态戳被写成「没配」——2026-11-12 就这么把一份好好的异地备份
+# 记成了「只有本机一份」（/health 跟着 degraded）。状态戳只能反映真实状态，
+# 所以这里回落到 env 文件。
+ENVFILE="${ENVFILE:-/etc/wat-backup.env}"
+_hint() {  # 从 EnvironmentFile 读回一个值
+  [ -r "$ENVFILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENVFILE" | tail -1 | tr -d '\r' | sed "s/^[\"']//; s/[\"']$//"
+}
+if [ "$BUCKET" = "" ]; then
+  BUCKET="$(_hint BUCKET)"
+  if [ "$BUCKET" != "" ]; then
+    KEEP_DAYS="$(_hint KEEP_DAYS)"
+    KEEP_DAYS="${KEEP_DAYS:-30}"
+    echo "[offsite] BUCKET 取自 $ENVFILE（手动跑没带环境变量）"
+  fi
+fi
+
 # 状态戳只写本机、不进备份包（文件名带点，backup.sh 的清理 glob 也不认它）。
 stamp() {  # $1=state  $2=detail  $3=ok(true/false)
   python3 - "$STAMP" "$1" "$2" "$3" <<'PY' || echo "[offsite] 状态戳写不进去：$STAMP" >&2
@@ -37,7 +55,7 @@ if [ "$BUCKET" = "" ]; then
   echo "[offsite] 跳过：没配 BUCKET（本地备份照常）—— 这就是「只有一份备份」的状态"
   # 返回 0：本地那一半是好的，不该让 systemd 把整个 wat-backup 判红。
   # 「异地没做」这件事由 /health 的 offsite 组件负责说出来。
-  stamp unconfigured "没配 BUCKET：备份只在本机 /root/backups 一份" false
+  stamp unconfigured "没配 BUCKET（$ENVFILE 里也没有）：备份只在本机 /root/backups 一份" false
   exit 0
 fi
 
