@@ -37,7 +37,8 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import db, escalate, keys, notify, proactive
+from . import db
+from . import escalate as escalate_mod, escalate, keys, notify, proactive
 
 log = logging.getLogger("uvicorn.error")
 
@@ -207,7 +208,7 @@ def record(f: dict) -> dict:
     # 告警只解决「人看见」；signals 解决「谁接手」。两条路都写，互不阻塞：
     # 升级链自己出错不该让一轮巡检失败（sweep 内部已经兜底，这里再兜一层）。
     try:
-        escalate.emit(
+        escalate_mod.emit(
             f["kind"],
             task_id=f.get("task_id"),
             stage=f.get("stage"),
@@ -390,7 +391,7 @@ class Monitor:
         # 升级链：把上一轮攒下的信号过一遍（L0/L1 会动手，L2/L3 只落账）。
         # 放在 scan 末尾：先发现、再处理，同一轮里不会出现「刚报的错已经被处理」。
         try:
-            self.escalated += len([h for h in escalate.sweep() if h.get("applied")])
+            self.escalated += len([h for h in escalate_mod.sweep() if h.get("applied")])
         except Exception as exc:  # noqa: BLE001
             log.warning("升级链这一轮失败：%s: %s", type(exc).__name__, exc)
         self.scans += 1

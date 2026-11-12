@@ -2315,10 +2315,21 @@ def bot_page(request: Request):
     这里自然 404；`/groups` 是它的旧入口，见下一个函数。
     """
     state = bot_panel.state()
+    channel = _probe(_napcat)
+    # 只有「通道不通」时才发现二维码：走 sandboxd 读 NapCat 容器里那张图，
+    # app 自己不握 docker.sock（A 步上线时定下的边界）。
+    qr_age = None
+    if not channel.get("ok"):
+        png, _mtime, _detail = bot_panel.napcat_qr()
+        if png is None:
+            channel = dict(channel, qr_detail=_detail)
+        else:
+            qr_age = int(max(0.0, time.time() - _mtime))
     return web.TemplateResponse(request, "bot.html", {
         "version": get_settings().version,
         "enabled": state["enabled"],
-        "channel": _probe(_napcat),
+        "channel": channel,
+        "qr_age": qr_age,
         "switches": state["switches"],
         "wl": state.get("whitelist") or {},
         "events": state["events"],

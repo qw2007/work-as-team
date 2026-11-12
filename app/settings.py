@@ -126,3 +126,14 @@ def snapshot() -> list[dict]:
             value, source = default, "默认"
         rows.append({"key": key, "kind": kind, "value": value, "source": source, "note": note})
     return rows
+
+
+def source(key: str) -> str:
+    """这个键现在是从哪儿读出来的：`db` / `env` / `default`。
+
+    `/v1` 契约要把它报给调用方，让人一眼看出「页面上改的值到底生效了没有」。
+    """
+    for entry in snapshot():
+        if entry.get("key") == key:
+            return str(entry.get("source") or "default")
+    return "default"

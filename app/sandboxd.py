@@ -167,6 +167,52 @@ def execute(spec: dict) -> dict:
     return {"exit_code": code, "output": output.strip(), "seconds": round(time.time() - started, 2)}
 
 
+#: 登录二维码在哪个容器的哪个路径（只读：这两个常量写死，不接受请求里的参数）。
+NAPCAT_CONTAINER = os.environ.get("NAPCAT_CONTAINER", "work-as-team-napcat-1")
+NAPCAT_QR_PATH = os.environ.get("NAPCAT_QR_PATH", "/app/napcat/cache/qrcode.png")
+
+
+def _untar_first(data: bytes) -> bytes:
+    """从 `get_archive` 回来的 tar 里取第一个普通文件的内容。
+
+    为什么不用 `exec_run(["cat", ...])`：那等于给 sandboxd 开了一个「在别的容器里执行
+    任意命令」的口子——而这里只需要读一个已知路径的文件。`get_archive` 是 docker API 的
+    只读接口，拿不到执行能力。
+    """
+    import io as _io
+    import tarfile
+
+    try:
+        with tarfile.open(fileobj=_io.BytesIO(data)) as tar:
+            for member in tar.getmembers():
+                if member.isfile():
+                    handle = tar.extractfile(member)
+                    return handle.read() if handle else b""
+    except (tarfile.TarError, OSError):
+        return b""
+    return b""
+
+
+def _mtime_of(stat) -> float:
+    """`get_archive` 回来的 mtime 可能是 RFC3339 字符串，也可能是数字。
+
+    docker SDK 这一版给的是 `2026-11-12T23:45:00.969815009+08:00`——直接 `float()` 会
+    抛 `ValueError`，而它跟「文件不存在」被同一个 `except` 收掉，于是报出来的是
+    「读不到这张图」，错得非常误导（图好好在那儿）。
+    """
+    from datetime import datetime
+
+    raw = stat.get("mtime") if isinstance(stat, dict) else None
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.fromisoformat(str(raw)).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "wat-sandboxd/1"
 
@@ -182,8 +228,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):  # noqa: N802 — BaseHTTPRequestHandler 的约定
+        if self.path == "/napcat-qr":
+            self._napcat_qr()
+            return
         if self.path != "/health":
-            self._send(404, {"ok": False, "detail": "只有 /health 与 /run"})
+            self._send(404, {"ok": False, "detail": "只有 /health、/napcat-qr 与 /run"})
             return
         try:
             root = host_root()
@@ -191,6 +240,41 @@ class Handler(BaseHTTPRequestHandler):
             self._send(503, {"ok": False, "detail": f"{type(exc).__name__}: {exc}"})
             return
         self._send(200, {"ok": True, "agent_image": os.environ.get("AGENT_IMAGE", ""), "host_root": root})
+
+    def _napcat_qr(self) -> None:
+        """把 NapCat 容器里那张登录二维码原样吐出来（只读，一个固定文件）。
+
+        为什么这个活落在 sandboxd：登录二维码在 NapCat 容器的 `/app/napcat/cache/qrcode.png`
+        里，而 `app` 在 `sandboxd` 上线后已经**不挂 `docker.sock`** 了——它没办法再 `docker cp`。
+        与其为了读一张图把套接字还给 app（那等于把宿主 root 还给「跑模型输出」的进程），
+        不如在这里多开一个**只读**入口：容器名固定、路径固定、只 GET，不 exec、不写、不删。
+        面比 `/run` 还窄——那边能起容器，这边只能读一个 png。
+
+        返回头里带容器内文件的 mtime（秒），页面用来看「这张码是不是已经过期」。
+        """
+        if TOKEN and self.headers.get("X-Sandbox-Token", "") != TOKEN:
+            self._send(403, {"ok": False, "detail": "token 不对"})
+            return
+        try:
+            container = client().containers.get(NAPCAT_CONTAINER)
+            stream, stat = container.get_archive(NAPCAT_QR_PATH)
+            data = b"".join(chunk for chunk in stream)
+            mtime = _mtime_of(stat)
+        except Exception as exc:  # noqa: BLE001
+            self._send(404, {"ok": False, "detail": (
+                f"读不到 {NAPCAT_CONTAINER}:{NAPCAT_QR_PATH}（{type(exc).__name__}: {exc}）。"
+                "没登录时这张图可能还没生成：先 docker compose restart napcat，再看容器日志里的二维码地址")})
+            return
+        png = _untar_first(data)
+        if not png:
+            self._send(404, {"ok": False, "detail": "归档里没有文件（NapCat 还没生成码？）"})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(png)))
+        self.send_header("X-Qr-Mtime", f"{mtime:.0f}")
+        self.end_headers()
+        self.wfile.write(png)
 
     def do_POST(self):  # noqa: N802
         if self.path != "/run":

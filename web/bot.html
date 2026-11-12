@@ -19,10 +19,22 @@
   <section class="block">
     <h2>通道 <span class="sub">她能不能收到消息、能不能发出来</span></h2>
     <p class="note">{{ channel.detail }}</p>
+    {% if not channel.ok %}
+    {% if channel.qr_detail %}
+    <p class="note warn">二维码取不到：{{ channel.qr_detail }}</p>
+    {% else %}
+    <p class="note">
+      这张码是 NapCat 刚签的{% if qr_age is not none %}（{{ qr_age }} 秒前生成，超过两分钟基本扫不动）{% endif %}，
+      扫完刷新本页；还不行就重启 NapCat 让容器重签。<a href="api/bot/napcat-qr" target="_blank">新窗口打开大图</a>
+    </p>
+    <p><img id="qr" src="api/bot/napcat-qr" alt="NapCat 登录二维码"
+           style="width:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px"></p>
+    {% endif %}
+    {% endif %}
     <p class="note">
       掉登录态时 NapCat 的 OneBot 服务<b>根本不监听</b>，页面上其他组件却全是绿的——
-      所以这一行要单独看。恢复办法：<code>ssh -p 2222 root@… 'cd /root/work-as-team &amp;&amp; bash scripts/qr-url.sh --refresh'</code>，
-      扫出来的码会落到仓库根的 <code>qr.png</code>。
+      所以这一行要单独看。要换号或重新登录：<code>ssh -p 2222 root@… 'cd /root/work-as-team &amp;&amp; bash scripts/qr-url.sh --refresh'</code>
+      （重启才会签新码，旧码不会自己刷新）。
     </p>
   </section>
 
