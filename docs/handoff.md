@@ -1302,6 +1302,9 @@ chown -R 10001:10001 brain/memory brain/inbox
 - **TTS 鉴权（#14）**：`GSV_TOKEN` → 请求头 `X-Gsv-Token`，配了就必须带；实测算力不再白嫖（403）。
 - **扫码工具化（#6，只能做到这一步）**：新增 `scripts/qr-url.sh`（`--fresh` 重启后等 mtime 变化再取码、
   `--png` 拷图并判新鲜度）。扫码本身仍要人。
+  - 2026-11-12 补 `--refresh`：`--fresh` 那 20 秒是猜的，机器忙时新码要 25–30 秒才落盘，
+    早一秒拷到的还是上一张（「码过期了」的真实原因常常是这张图）。`--refresh` 盯容器里
+    `qrcode.png` 的 mtime 变没变，最多等 60 秒，落盘后直接打印地址并拷图。
 
 **四个只在真机出现的坑**：①容器里 `python` 是符号链接到宿主 `/usr/bin/python3.10`，得用镜像自带
 `python3` + `PYTHONPATH`；②配置里存宿主路径要 `GSV_PATH_MAP` 翻译，否则 `FileNotFoundError`；
