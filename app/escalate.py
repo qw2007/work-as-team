@@ -30,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-from . import db
+from . import db, notes, sandbox
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,25 @@ def layout() -> dict:
 ACTIONS = ("retry", "rework", "replan", "grant", "ask_human")
 
 
+def _rework_brief(kind: str, payload: dict) -> str:
+    """把信号变成「下一轮要改什么」的一页纸。
+
+    只写事实：这次是什么检查没过、命令是什么、退出码和期望值、输出尾巴。
+    不写「可能是网络问题」这类猜测——猜测会把 agent 引到错误的方向。
+    """
+    lines = [f"- 上一轮没过的是：{kind}"]
+    for key in ("command", "exit_code", "expect_exit", "reason"):
+        if payload.get(key) not in (None, ""):
+            lines.append(f"- {key}: {payload.get(key)}")
+    tail = str(payload.get("tail") or payload.get("output") or "").strip()
+    if tail:
+        lines.append(f"- 输出尾巴：{tail[:1200]}")
+    lines.append("")
+    lines.append("这次换一种做法：先修掉上面这条证据指向的问题，再写文档；"
+                 "不要原样重复上一轮的输出。")
+    return "\n".join(lines)
+
+
 def layer_for(kind: str, severity: str = "warn") -> str:
     """这条信号该进哪一层。first match 生效；没匹配上不猜，走 default（L3）。"""
     conf = layout()
@@ -109,7 +128,26 @@ def handle(signal: dict, task: dict | None = None) -> dict:
         task = db.get_task(task_id)
     status = (task or {}).get("status")
 
-    if "retry" in allowed and status == "failed":
+    if "rework" in allowed and status == "failed":
+        # 换做法：同一阶段再跑一次，但把这次失败的证据放在它眼前。
+        # 证据来自信号自身的 payload（verify 的命令/退出码/期望值），不臆造理由。
+        stage_id = signal.get("stage") or (task or {}).get("stage")
+        action = "rework"
+        if not task_id or not stage_id:
+            note = "没有任务号或阶段号，没法换做法"
+        else:
+            text = _rework_brief(kind, signal.get("payload") or {})
+            try:
+                notes.write_rework(sandbox.task_dir(task_id), stage_id, text)
+            except OSError as exc:       # 盘写不了就退化成 retry，别把任务卡死
+                note = f"写换做法说明失败（{exc}），按原样重试"
+                applied = db.requeue_failed(task_id)
+                action = "retry"
+            else:
+                applied = db.rework_stage(task_id, stage_id)
+                note = (f"阶段 {stage_id} 带证据再跑一次" if applied
+                        else "任务不在 failed，没动")
+    elif "retry" in allowed and status == "failed":
         action = "retry"
         applied = db.requeue_failed(task_id)
         note = "原样放回队列再试一次" if applied else "任务不在 failed，没动"

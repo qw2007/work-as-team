@@ -2104,6 +2104,27 @@ def requeue_failed(task_id: int, timeout: float = 3.0) -> bool:
             return cur.rowcount > 0
 
 
+def rework_stage(task_id: int, stage: str | None, timeout: float = 3.0) -> bool:
+    """把 failed 的任务放回队列，**保留阶段**（升级链的 `rework`）。
+
+    与 `requeue_failed`（`retry`）的区别只在语义：retry 是「原样再试」，
+    rework 是「带上上一轮失败的证据，在同一阶段换一次做法」。实现上都要把任务
+    放回队列，但 rework 要求调用方先写好 `notes/rework-<stage>.md`——那一页
+    就是「换做法」的全部内容，不写它，rework 退化成 retry。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks SET status = 'queued', stage = COALESCE(%s, stage),
+                                 waiting_approval = NULL
+                WHERE id = %s AND status = 'failed'
+                """,
+                (stage, task_id),
+            )
+            return cur.rowcount > 0
+
+
 def grant_budget(task_id: int, ratio: float, timeout: float = 3.0) -> float | None:
     """给任务加预算（升级链的 `grant`）。返回新预算；没加成返回 None。
 

@@ -45,6 +45,33 @@ def plan_path(task_dir) -> Path:
     return notes_dir(task_dir) / "plan.json"
 
 
+def rework_path(task_dir, stage: str) -> Path:
+    """`rework` 留下一句话：上一轮为什么没过。
+
+    P5.5 的「换做法」不是换模型，而是**换一次尝试**：同一个阶段再跑，但把失败证据
+    放在它眼前。写进 `notes/` 而不是数据库，是因为只有下一轮的 agent 需要它，
+    而且它必须能被下一轮的沙箱读到（agent 看不见数据库）。
+    """
+    return notes_dir(task_dir) / f"rework-{stage}.md"
+
+
+def read_rework(task_dir, stage: str) -> str:
+    return read(rework_path(task_dir, stage), limit=4000)
+
+
+def write_rework(task_dir, stage: str, text: str) -> Path:
+    return write(rework_path(task_dir, stage), text)
+
+
+def clear_rework(task_dir, stage: str) -> None:
+    try:
+        rework_path(task_dir, stage).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
 def write_plan(task_dir, plan: dict) -> Path:
     """把规划结果也落一份到盘上（P4）。
 

@@ -1,0 +1,25 @@
+# 「换做法」验收探针（P5.5）。
+#
+# 单阶段、无门禁、出口验收命令 `two-strikes` 第一次必失败、第二次通过。
+# 它验证的链路是：
+#   阶段通过 → 验收失败（verify.failed）→ 升级链 L0 = rework
+#   → 同一阶段带着 notes/rework-goal.md 里的证据再跑一次 → 验收通过 → 自动放行 HG1。
+#
+# 它不是产品模板：没有设计、没有评审、只回显一句话，成本约 $0.001。
+id: verifyprobe-rework
+name: 换做法验收探针
+description: 单阶段回显；出口验收第一次故意失败、第二次通过，用来验收 rework 链路。
+budget:
+  usd: 0.05
+stages:
+  - id: goal
+    name: 回显
+    tier: code-cheap
+    gates: []
+    accept: notes/ping.md 存在，且第二行起等于任务简报原文
+    verify: {name: two-strikes, expect_exit: 0}
+    loop: {max_iter: 2, budget_usd: 0.02}
+    prompt: prompts/00-ping.md
+    max_tokens: 512
+    workspace: {rw: [notes], ro: []}
+    approve: HG1
