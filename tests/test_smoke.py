@@ -425,8 +425,10 @@ _qr_src = (Path(__file__).resolve().parent.parent / "scripts" / "qr-url.sh").rea
 check("--refresh" in _qr_src and "wait_new_qr" in _qr_src,
       "扫码脚本要有 --refresh：靠 sleep 20 猜「新码写好了没」，忙的时候拷到的是上一张，"
       "于是「码过期了」——实际是图没换")
-check("qr.png" in (Path(__file__).resolve().parent.parent / ".gitignore").read_text(encoding="utf-8"),
-      "qr.png 是 --png 的落地文件，别让它进仓库")
+_gi = Path(__file__).resolve().parent.parent / ".gitignore"
+if _gi.exists():  # 镜像里按 .dockerignore 排除了 .gitignore，这一条只在仓库/宿主上跑时才成立
+    check("qr.png" in _gi.read_text(encoding="utf-8"),
+          "qr.png 是 --png 的落地文件，别让它进仓库")
 print("ok  sandboxd       起容器的权限在 sandboxd 里，app 不再碰套接字")
 
 # §3.10 那四句话的编码：角色决定读写范围，错了不该等到运行期才发现。
