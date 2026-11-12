@@ -59,6 +59,7 @@ import sys
 import tempfile
 import time
 import uuid
+
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -6059,6 +6060,14 @@ if _old and _fresh:
     check(_removed >= 1 and _fresh not in (), "保留策略：30 天前已处理的信号会被删")
     check(_old not in _left and _fresh in _left,
           "保留策略：旧的已处理行被删、新的未处理行留着")
+# P5.2 运行时探测：字段可以缺（拿不到就 None），但形状与推断不能崩。
+from app import runtime as runtimemod  # noqa: E402
+_rt = runtimemod.facts()
+check(isinstance(_rt.get("cpus"), int) and _rt["cpus"] >= 1, "运行时：能数出 CPU 核数")
+check(1 <= int(_rt["suggested_workers"]) <= int(_rt["max_workers"]),
+      "运行时：建议并发落在 1..MAX_WORKERS 之间")
+check(set(_rt) >= {"cpus", "memory_gib", "disk", "gpu", "suggested_workers", "notes"},
+      "运行时：facts() 的字段齐全（缺项写 None，不拿 0 冒充）")
 
 # L3 的 ask_human 真把任务停住，而不是只写一行账。
 _t2 = db.create_task(title="smoke-escalate-ask", brief="", template="default",

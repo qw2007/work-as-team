@@ -109,6 +109,15 @@
     <h2>门禁集<span class="n" id="gaten">0</span></h2>
     <div id="gates"></div>
   </section>
+
+  <section class="block">
+    <h2>这台机器<span class="n" id="runtimen">—</span></h2>
+    <p class="note">
+      并行池的默认并发就取这里的<b>建议并发</b>：`min(CPU//2, 内存 GiB//2, MAX_WORKERS)`。
+      它是推断不是承诺——真跑时以实测为准；读不到的项写「未知」，不拿 0 冒充事实。
+    </p>
+    <div id="runtime"></div>
+  </section>
 </main>
 
 <script>
@@ -130,6 +139,46 @@ function renderCompetition(info) {
   box.textContent = "当前提交到 `" + info.active + "`（" + info.id_column + "," + info.label_column + "，合法标签 " + info.labels.join("/") + "）；今日真提交 " + info.submits_today + "/" + info.daily_submits + "（上限来自比赛配置，DAILY_SUBMIT_MAX 可覆盖）；可选：" + info.known.join("、") + "。换赛题改 config/competitions.yaml 或部署变量 KAGGLE_COMPETITION，代码里没有比赛名。"
 }
 
+// 运行时事实：只读探测的结果，缺项一律显示「未知」，不显示 0。
+function renderRuntime(info) {
+  const box = $("#runtime");
+  if (!info) {
+    box.textContent = "读不到运行时事实（见 /health 的 runtime 一节）。";
+    $("#runtimen").textContent = "—";
+    return;
+  }
+  const disk = info.disk || {};
+  const gpu = info.gpu && info.gpu.length
+    ? info.gpu.map((g) => g.name + "（" + g.memory_mib + " MiB）").join("、")
+    : "无";
+  const rows = [
+    ["CPU", info.cpus == null ? "未知" : info.cpus + " 核"],
+    ["内存", info.memory_gib == null ? "未知" : info.memory_gib + " GiB"],
+    ["磁盘", disk.total_gib == null ? "未知"
+      : disk.total_gib + " GiB（剩 " + disk.free_gib + " GiB，" + disk.used_pct + "% 已用）"],
+    ["GPU", gpu],
+    ["Docker", info.docker_version || "未知"],
+    ["建议并发", info.suggested_workers + "（上限 " + info.max_workers + "）"],
+  ];
+  const dl = document.createElement("dl");
+  for (const [k, v] of rows) {
+    const dt = document.createElement("dt");
+    dt.textContent = k;
+    const dd = document.createElement("dd");
+    dd.textContent = v;
+    dl.appendChild(dt);
+    dl.appendChild(dd);
+  }
+  box.replaceChildren(dl);
+  $("#runtimen").textContent = info.checked_at || "—";
+  if (info.notes && info.notes.length) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "说明：" + info.notes.join("；");
+    box.appendChild(p);
+  }
+}
+
 async function load() {
   const res = await fetch("api/config");
   if (!res.ok) throw new Error("GET /api/config → " + res.status);
@@ -142,6 +191,7 @@ async function load() {
   renderTemplates(cfg.templates);
   renderCompetition(cfg.competition);
   renderGates(cfg.gates);
+  renderRuntime(cfg.runtime);
   renderSwitches(cfg.switches || []);
   renderBudget(cfg.budget, cfg.budget.lines);
   const pulse = $("#pulse");
