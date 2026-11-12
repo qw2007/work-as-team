@@ -16,10 +16,15 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import time
+import urllib.error
+import urllib.request
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse, Response
 
 from . import db, settings, whitelist
 
@@ -147,3 +152,53 @@ router = APIRouter()
 def api_state() -> dict[str, Any]:
     """只读。**没有** POST：写操作进 B 步，且必须走二次确认。"""
     return state()
+
+
+def napcat_qr() -> tuple[bytes | None, float, str]:
+    """去 sandboxd 要一张 NapCat 登录二维码（不回落到 app 自己握套接字）。
+
+    为什么要绕这一下：登录二维码在 NapCat 容器的 `/app/napcat/cache/qrcode.png`，
+    而 `app` 在 `sandboxd` 上线后已经不挂 `docker.sock` 了。把读一张图的活交给
+    sandboxd（那边本来就有 docker API），比为了让 app 能 `docker cp` 而把宿主 root
+    还给「跑模型输出」的进程划算得多。
+
+    返回 `(png, 生成时刻, 说明)`；读不到时 `png is None`，说明里写清楚下一步该做什么。
+    """
+    base = (os.environ.get("SANDBOX_URL") or "http://sandboxd:8091").rstrip("/")
+    token = os.environ.get("SANDBOX_TOKEN") or ""
+    req = urllib.request.Request(
+        base + "/napcat-qr",
+        headers={"X-Sandbox-Token": token} if token else {},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            png = resp.read()
+            mtime = float(resp.headers.get("X-Qr-Mtime") or 0)
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = json.loads(exc.read().decode("utf-8", "replace")).get("detail") or ""
+        except Exception:  # noqa: BLE001
+            detail = ""
+        return None, 0.0, detail or f"sandboxd 说 HTTP {exc.code}"
+    except Exception as exc:  # noqa: BLE001
+        return None, 0.0, (
+            "连不上 sandboxd（%s: %s）——compose 里那个容器起了吗？"
+            % (type(exc).__name__, str(exc)[:120])
+        )
+    if not png.startswith(b"\x89PNG"):
+        return None, 0.0, "sandboxd 给回来的不是 PNG（NapCat 那边可能还没生成码）"
+    return png, mtime, ""
+
+
+@router.get("/api/bot/napcat-qr")
+def api_napcat_qr() -> Response:
+    """二维码图片。页面直接当 `<img src>` 用，所以失败也得给一个能看懂的东西。"""
+    png, mtime, detail = napcat_qr()
+    if png is None:
+        return JSONResponse({"ok": False, "detail": detail}, status_code=404)
+    headers = {"Cache-Control": "no-store"}
+    if mtime:
+        headers["X-Qr-Mtime"] = f"{mtime:.0f}"
+        headers["X-Qr-Age"] = f"{max(0.0, time.time() - mtime):.0f}"
+    return Response(content=png, media_type="image/png", headers=headers)

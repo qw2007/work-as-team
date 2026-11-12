@@ -6182,6 +6182,26 @@ _db_src = (_root / "app" / "db.py").read_text(encoding="utf-8")
 check("def recent_events(" in _db_src and "since_id" in _db_src,
       "events 要能按 id 增量读（C 步的总线靠这个游标续读）")
 
+# ---- 二维码走 sandboxd（用户 2026-11-12 选 ①）-----------------------------
+# app 在 sandboxd 上线后已经不挂 docker.sock，读 NapCat 容器里那张图必须另开口子。
+# 钉住三件事：那个口子只读一个固定路径、不许 exec、页面自己不去碰 docker。
+_sd_src = (_root / "app" / "sandboxd.py").read_text(encoding="utf-8")
+check('"/napcat-qr"' in _sd_src and "def _napcat_qr(" in _sd_src,
+      "sandboxd 要有只读的 /napcat-qr（app 不能为了读一张图把 docker.sock 要回来）")
+check("get_archive(" in _sd_src and "exec_run(" not in _sd_src,
+      "取二维码只能用 get_archive —— exec_run 等于给 sandboxd 开了「在别的容器里执行命令」的口子")
+check('NAPCAT_QR_PATH = os.environ.get("NAPCAT_QR_PATH", "/app/napcat/cache/qrcode.png")' in _sd_src,
+      "二维码路径要写死成常量（不从请求里拿路径，否则就是任意文件读取）")
+check("X-Qr-Mtime" in _sd_src and "X-Qr-Mtime" in _bp_src,
+      "二维码要带生成时刻，否则页面没法说「这张码过期了没有」")
+check('@router.get("/api/bot/napcat-qr")' in _bp_src and "def napcat_qr(" in _bp_src,
+      "面板要有一个转手端点：页面 <img> 只能打到 app，不能直接打 compose 内网")
+check("import docker" not in _bp_src and "docker.sock" not in _bp_src,
+      "面板自己不许碰 docker（拿回套接字就把这次收窄全退回去了）")
+_page_src = (_root / "web" / "bot.html").read_text(encoding="utf-8")
+check('src="api/bot/napcat-qr"' in _page_src and "qr_age" in _page_src,
+      "通道不通时页面要直接把码画出来，并说清这张码多久前生成的")
+
 if failures:
     for f in failures:
         print(f"  - {f}")

@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import db
+from . import settings as settingsmod
 
 router = APIRouter(prefix="/v1")
 
