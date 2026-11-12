@@ -2684,6 +2684,43 @@ journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用
 - 冒烟新增五条断言（`auth.py` 的兜底表达式、compose 三把钥匙都进 app、脚本支持 `--report`、
   脚本里那条「不碰 NapCat」的路存在）。`docs/runbook-token-rotation.md` 的第一、三、五、六节同步重写。
 
+## A 步上线：`/bot` 这一页终于有了（2026-11-12，`ac75148`）
+
+`docs/bot-panel-decouple.md` 的三步里，A 步（只读页）做完了。落地的东西：
+
+| 位置 | 什么 |
+|---|---|
+| `app/bot_panel.py` | 数据层：`installed()` / `enabled()` / `switches()` / `whitelist_state()` / `recent_events()` / `state()`，一个写口都没有 |
+| `app/db.py` | `recent_events(limit, since_id=…)`——C 步的事件总线要靠这个游标续读 |
+| `app/main.py` | `if bot_panel.installed(): app.include_router(...)` + `nav.register(nav.bot_item)`；`/bot` 页；`/groups` 变 **302 → `/bot#groups`** |
+| `web/bot.html` | 通道、开关清单（带来源）、群设置（从 `groups.html` 搬来）、最近事件；导航走 `{% include "_nav.html" %}` |
+| `web/groups.html` | 删掉——留着就是第二份真相 |
+
+**两条边界是这一页的全部意义**（也都写进冒烟了）：
+
+1. **存在性 ≠ 开关**。`installed()` 只看部署形态（`app.bot_onebot` 在不在 + `NAPCAT_API_URL`），
+   算一次缓存进进程；`BOT_ENABLED` 只让页面显示「已停用」。合成一个开关的话，
+   从页面关掉自己就再也点不回来。
+2. **运行开关不缓存**。`group_settings` 那套 300 秒 TTL 不能照抄：
+   「点了停用还在回消息」比「改了不起作用」更伤信任。
+
+真机读数（VPS `203.0.113.10`，`ac75148`）：
+
+- `GET /bot` → 200，16 426 字节；导航项 `['总览','审批','监控','急停','交付物','日程','配置','Bot']`
+- `GET /groups` → **302 `Location: /bot#groups`**（urllib 默认跟随重定向，所以要用不吃重定向的 opener 才看得见这一条）
+- `GET /api/bot/state` → 200，6408 字节（开关 15 项 + 白名单 + 最近 20 条事件）
+- 冒烟 `PASS 1636 checks, 10 templates`
+
+两个只在这次才暴露的坑：
+
+- **`include_router` 会在 `app.routes` 里留一个没有 `.path` 的占位对象**（这版 FastAPI 的
+  `_IncludedRouter`），`tests/test_smoke.py` 那句 `{r.path for r in fastapi_app.routes}`
+  会 `AttributeError`。已经在冒烟里统一走 `_paths()` 兜底——以后多加一个 router 不会再红一次。
+- **`git add` 带一个不存在的路径会整条失败**：`git rm web/groups.html` 之后再把它写进
+  `git add a b c web/groups.html`，git 直接 `fatal: pathspec ... did not match`，
+  前面那些文件一个都没加上——于是出现了「提交信息写了四件事、提交里只有一行删除」。
+  提交后要用 `git show --stat HEAD` 核一遍，别只看提交信息。
+
 ## 异地备份：把「没做」变成看得见的一条（2026-11-11，`3109638`）
 
 `scripts/offsite-backup.sh` 原来在没配 `BUCKET` 时打印一句「跳过」并返回 0——
