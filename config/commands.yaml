@@ -56,7 +56,7 @@ pytest-or-empty:
   # 退化检查必须是**只读**的：eng 阶段把 src 挂成 ro，`compileall` 会因为写
   # `src/__pycache__` 报 Read-only file system，把「语法没问题」误判成失败
   # （C-8 对照第一次真跑就是这样：两条路都在 eng 被这条自己加的闸拦死）。
-  argv: ["python", "-c", "import pathlib,subprocess,sys\nr=subprocess.run([sys.executable,'-m','pytest','-q'],capture_output=True,text=True)\nout=(r.stdout or '')+(r.stderr or '')\nif r.returncode==0:\n    sys.stdout.write(out[-2000:]); sys.exit(0)\nif r.returncode!=5:\n    sys.stdout.write(out[-2000:]); sys.exit(r.returncode)\nbad=[]\nfor p in sorted(pathlib.Path('src').rglob('*.py')):\n    try:\n        compile(p.read_text(encoding='utf-8'), str(p), 'exec')\n    except SyntaxError as e:\n        bad.append(str(p)+': '+str(e.lineno)+': '+str(e.msg))\nsys.stdout.write('no tests collected; syntax check src: '+str(len(bad))+' bad\n'+chr(10).join(bad)[-1500:])\nsys.exit(0 if not bad else 1)"]
+  argv: ["python", "-c", "import pathlib,subprocess,sys\nr=subprocess.run([sys.executable,'-m','pytest','-q'],capture_output=True,text=True)\nout=(r.stdout or '')+(r.stderr or '')\nif r.returncode==0:\n    sys.stdout.write(out[-2000:]); sys.exit(0)\nif r.returncode!=5:\n    sys.stdout.write(out[-2000:]); sys.exit(r.returncode)\nbad=[]\nfor p in sorted(pathlib.Path('src').rglob('*.py')):\n    try:\n        compile(p.read_text(encoding='utf-8'), str(p), 'exec')\n    except SyntaxError as e:\n        bad.append(str(p)+': '+str(e.lineno)+': '+str(e.msg))\nsys.stdout.write('no tests collected; syntax check src: '+str(len(bad))+' bad'+chr(10)+chr(10).join(bad)[-1500:])\nsys.exit(0 if not bad else 1)"]
   timeout: 900
 # 实验阶段的出口验收：亲眼看「读数是不是跑出来的」。
 # 只验退出码不够——src/run_experiments.py 可以 exit 0 却一行 JSON 都不打印（D19 时
