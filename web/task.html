@@ -30,6 +30,11 @@
     <div id="task-line" class="card" style="min-height:0"><div class="name">载入中…</div></div>
   </section>
 
+  <section class="block" id="family" hidden>
+    <h2>拆分与依赖<span class="n" id="family-note"></span></h2>
+    <div id="family-body" class="card" style="min-height:0"></div>
+  </section>
+
   <section class="block">
     <h2>阶段<span class="n" id="stages-note"></span></h2>
     <div class="grid" id="stages"></div>
@@ -195,6 +200,71 @@ function renderHead(data) {
   }
   renderApproval(t);
   renderReopen(t);
+}
+
+// 家谱与计划：父任务、依赖、子任务、规划者拆出来的块。
+// 不给普通任务显示——没有父子关系、没有 plan 的任务，这一块是空的噪音。
+function renderFamily(data) {
+  const t = data.task || {};
+  const kids = data.children || [];
+  const plan = t.plan || null;
+  const subs = (plan && plan.subtasks) || [];
+  const box = $("#family");
+  const has = Boolean(t.parent_id || (t.depends_on || []).length || kids.length || subs.length);
+  box.hidden = !has;
+  if (!has) return;
+  $("#family-note").textContent = kids.length
+    ? kids.length + " 个子任务"
+    : (subs.length ? "计划里有 " + subs.length + " 块" : "没有拆分");
+  const body = $("#family-body");
+  clear(body);
+  if (data.parent) {
+    body.appendChild(el("div", "detail",
+      "父任务 #" + data.parent.id + " " + data.parent.title
+      + "（" + data.parent.status + "）"));
+  }
+  if ((t.depends_on || []).length) {
+    body.appendChild(el("div", "detail", "依赖任务：" + t.depends_on.map(function (x) { return "#" + x; }).join(" · ")));
+  }
+  if (subs.length) {
+    body.appendChild(el("div", "detail", "计划里的块（规划者写的）："));
+    const ul = el("div", "detail");
+    subs.forEach(function (s) {
+      ul.appendChild(el("div", null,
+        "· " + (s.title || "(未命名)")
+        + "  阶段 " + ((s.stages || []).join("→") || "—")
+        + "  预算 $" + Number(s.budget_usd || 0).toFixed(4)));
+    });
+    body.appendChild(ul);
+  }
+  if (kids.length) {
+    const table = el("table", "rows");
+    const head = el("thead");
+    const hr = el("tr");
+    ["任务", "状态", "阶段", "已花/预算", "依赖"].forEach(function (name) {
+      hr.appendChild(el("th", null, name));
+    });
+    head.appendChild(hr);
+    table.appendChild(head);
+    const tb = el("tbody");
+    kids.forEach(function (k) {
+      const tr = el("tr");
+      const name = el("td");
+      const a = el("a", null, "#" + k.id + " " + k.title);
+      a.href = "/task?id=" + k.id;
+      name.appendChild(a);
+      tr.appendChild(name);
+      const st = el("td"); st.appendChild(statusPill(k.status)); tr.appendChild(st);
+      tr.appendChild(el("td", null, k.stage || "—"));
+      tr.appendChild(el("td", null,
+        "$" + Number(k.spent_usd || 0).toFixed(4) + " / $" + Number(k.budget_usd || 0).toFixed(4)));
+      tr.appendChild(el("td", null, (k.depends_on || []).length
+        ? k.depends_on.map(function (x) { return "#" + x; }).join(" · ") : "—"));
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
+    body.appendChild(table);
+  }
 }
 
 // 审批区只在真的要人决定时出现。常驻两个按钮会让「等人」和「在跑」看起来一样，
@@ -678,6 +748,7 @@ async function tick() {
     if (!res.ok || !data.ok) throw new Error(data.detail || res.status);
     clearError();
     renderHead(data);
+    renderFamily(data);
     renderStages(data);
     renderCostByStage(data);
   renderSpans(data);

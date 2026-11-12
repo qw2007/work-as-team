@@ -1,0 +1,23 @@
+# 「换做法」验收探针（P5.5，升级链版）。
+#
+# 与 `verifyprobe-rework` 的区别只有一处：`max_iter: 1`。
+# 阶段内没有修复回合（修复回合需要「还有轮次」），所以验收失败会直接变成
+# `verify.failed` 信号 → 升级链 L0 = rework → 同一阶段带着证据再跑一次 →
+# 第二次验收通过。它验的是「系统自己重来」，不是「这一轮自己重试」。
+id: verifyprobe-rework2
+name: 换做法验收探针（升级链）
+description: 单阶段回显；阶段内没有修复回合，验收失败只能走升级链的 rework。
+budget:
+  usd: 0.05
+stages:
+  - id: goal
+    name: 回显
+    tier: code-cheap
+    gates: []
+    accept: notes/ping.md 存在，且第二行起等于任务简报原文
+    verify: {name: two-strikes, expect_exit: 0}
+    loop: {max_iter: 1, budget_usd: 0.02}
+    prompt: prompts/00-ping.md
+    max_tokens: 512
+    workspace: {rw: [notes], ro: []}
+    approve: HG1

@@ -97,6 +97,22 @@
     </table>
     <p class="note" id="noAlerts">还没有告警。空表是正常状态，不是故障。</p>
   </section>
+
+  <section class="block">
+    <h2>升级链最近做了什么<span class="n" id="signalCount">—</span></h2>
+    <p class="note">
+      每条信号一行：哪一层接手（L0 换做法 / L1 加预算 / L2 重规划 / L3 停手等人）、
+      <strong>有没有真动手</strong>（动作后面的「已执行 / 只记账」）。只记 <code>attempt</code>
+      的行是阶段内修复回合，不属于任何一层。
+    </p>
+    <table>
+      <thead><tr>
+        <th>时间</th><th>任务</th><th>信号</th><th>层</th><th>动作</th><th>结果</th>
+      </tr></thead>
+      <tbody id="signals"></tbody>
+    </table>
+    <p class="note" id="noSignals">还没有信号。没有失败就没有升级——空表是好事。</p>
+  </section>
 </main>
 
 <script>
@@ -241,6 +257,35 @@ function renderAlerts(list) {
   }
 }
 
+// 升级链的账：只看「谁接手、做了什么、有没有真动手」三件事。
+// attempt 行的 layer 是 NULL 且 action=attempt——它是阶段内修复回合，不属于任何层，
+// 所以这里不显示层号，免得读者以为 L0 又跑了一次。
+function renderSignals(list) {
+  const body = $("#signals");
+  clear(body);
+  $("#signalCount").textContent = list.length ? list.length + " 条" : "0";
+  $("#noSignals").hidden = list.length > 0;
+  for (const s of list) {
+    const tr = document.createElement("tr");
+    tr.appendChild(el("td", "detail", when(s.ts)));
+    const who = document.createElement("td");
+    if (s.task_id) {
+      const link = el("a", null, "#" + s.task_id + (s.stage ? " " + s.stage : ""));
+      link.href = "/task/" + s.task_id;
+      who.appendChild(link);
+    } else {
+      who.textContent = "全局";
+    }
+    tr.appendChild(who);
+    tr.appendChild(el("td", "mono", s.kind));
+    tr.appendChild(el("td", null, s.layer == null ? "—" : "L" + s.layer));
+    tr.appendChild(el("td", "mono", s.action || "—"));
+    tr.appendChild(el("td", "detail", (s.handled ? "已处理" : "待处理")
+      + (s.note ? "：" + s.note : "")));
+    body.appendChild(tr);
+  }
+}
+
 async function tick() {
   try {
     const res = await fetch("/api/monitor?t=" + Date.now(), { cache: "no-store" });
@@ -252,6 +297,7 @@ async function tick() {
     renderBoxes(boxes(n, scanner, limits, data.notify || {}));
     renderLimits(scanner, n, data.daily_budget);
     renderAlerts(data.alerts || []);
+    renderSignals(data.signals || []);
 
     // last_scan 是带时区的 ISO（容器是 UTC）。直接印 ISO 会让人以为「8 小时没扫了」，
     // 所以先换算成本地时间再显示。

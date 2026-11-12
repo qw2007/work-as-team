@@ -66,6 +66,10 @@ stages:
     # 阶段内工具：读 → 写 → 跑 → 自查。写与跑都只在任务目录/白名单里，
     # 「跑什么」由下面两行决定，模型拿不到通用 shell（理由见 app/tools.py 文件头）。
     tools: [read_file, list_files, grep, write_file, patch, run, check, finish]
+    # P2 验收：这一阶段整段交给 DSH 执行器（第三条路）。实验阶段本来就该
+    # 「跑一轮→看读数→改一版」，把它交给会自己多轮的工具循环，而不是单轮生成。
+    # 去掉这一行即回到自研工具循环（`agent` 缺省就是 `llm`/`agent` 那条）。
+    agent: dsh
     commands: [run-experiments, train, pytest]
     checks: [Q2, Q3]
     approve: HG3

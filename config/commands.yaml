@@ -48,9 +48,12 @@ ping-check:
 # 为什么容忍空：dev 阶段的任务有的只产出脚本、没有测试；用它当硬闸会把「没写测试」
 # 判成「测试挂了」，而这两件事的处置完全不同（前者是缺东西，后者是坏了）。
 # 有测试就必须全过——这是这条命令唯一保证的事。
+# 有测试就必须全过。这条命令的第二个作用是「没有测试时也不空转」：
+# 收集到 0 个测试（pytest rc=5）不等于是好的，改跑一次 `compileall src`——
+# 至少要证明「代码是能加载的」。否则给 prototype/eng 挂它等于挂了一个永远通过的空闸。
 pytest-or-empty:
-  description: 跑单元测试；没收集到测试视为通过（5 → 0）
-  argv: ["python", "-c", "import subprocess,sys; r=subprocess.run([sys.executable,'-m','pytest','-q'], capture_output=True, text=True); sys.stdout.write(((r.stdout or '') + (r.stderr or ''))[-2000:]); sys.exit(0 if r.returncode in (0, 5) else r.returncode)"]
+  description: 跑单元测试；没收集到测试就退化为编译检查（5 → compileall src）
+  argv: ["python", "-c", "import subprocess,sys\nr=subprocess.run([sys.executable,'-m','pytest','-q'],capture_output=True,text=True)\nout=(r.stdout or '')+(r.stderr or '')\nif r.returncode==0:\n    sys.stdout.write(out[-2000:]); sys.exit(0)\nif r.returncode!=5:\n    sys.stdout.write(out[-2000:]); sys.exit(r.returncode)\nc=subprocess.run([sys.executable,'-m','compileall','-q','src'],capture_output=True,text=True)\nsys.stdout.write('no tests collected; compileall src rc='+str(c.returncode)+'\\n'+((c.stdout or '')+(c.stderr or ''))[-1500:])\nsys.exit(0 if c.returncode==0 else 1)"]
   timeout: 900
 # 实验阶段的出口验收：亲眼看「读数是不是跑出来的」。
 # 只验退出码不够——src/run_experiments.py 可以 exit 0 却一行 JSON 都不打印（D19 时

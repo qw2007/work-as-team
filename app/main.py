@@ -1418,6 +1418,17 @@ def api_task(task_id: int) -> dict:
         detail["submissions"] = db.list_submissions(task_id)
     except Exception:  # noqa: BLE001 - 表还没建时不该让任务页 500
         detail["submissions"] = []
+    # P4 家谱：父任务、子任务、依赖。读失败也不该让整页 404——这时候页面还能
+    # 展示这个任务自己的执行记录，比整页报错有用。
+    try:
+        detail["children"] = db.children(task_id)
+    except Exception:  # noqa: BLE001
+        detail["children"] = []
+    try:
+        pid = (detail.get("task") or {}).get("parent_id")
+        detail["parent"] = db.get_task(pid) if pid else None
+    except Exception:  # noqa: BLE001
+        detail["parent"] = None
     return {"ok": True, "stages": stages, **detail}
 
 
@@ -1835,11 +1846,19 @@ def api_monitor() -> dict:
         numbers["alerts_error"] = f"{type(exc).__name__}: {exc}"
     # 日预算闸门（D）的状态：它把任务拦在队列里时，面板上必须能看见
     # 「今天花了多少 / 上限多少」，否则和「worker 卡死」长得一模一样。
+    try:
+        signals = db.recent_signals(20)
+    except Exception as exc:  # noqa: BLE001 - 007 迁移没跑时页面照常显示
+        signals = []
+        numbers["signals_error"] = f"{type(exc).__name__}: {exc}"
     return {
         "ok": True,
         "daily_budget": _daily_budget(),
         "numbers": numbers,
         "alerts": alerts,
+        # 升级链的账：哪一层接手、做了什么、有没有真动手。没这一块，
+        # 「系统自己重试了」和「没人管」在页面上长得一模一样。
+        "signals": signals,
         "scanner": scanner.stats(),
         "notify": notify.state(),
         # M3.12：聊天是走 app 内那个单轮接口，还是转给了 DSH 那个大脑。

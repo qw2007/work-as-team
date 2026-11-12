@@ -785,7 +785,8 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
             cur.execute(
                 """
                 SELECT id, title, brief, template, stage, status, priority, budget_usd, spent_usd,
-                       waiting_approval, created_at, updated_at
+                       waiting_approval, created_at, updated_at,
+                       parent_id, depends_on, plan, stage_scope
                 FROM tasks WHERE id = %s
                 """,
                 (task_id,),
@@ -799,6 +800,12 @@ def task_detail(task_id: int, timeout: float = 3.0) -> dict | None:
                 "budget_usd": float(row[7]), "spent_usd": float(row[8]),
                 "waiting_approval": row[9],
                 "created_at": row[10].isoformat(), "updated_at": row[11].isoformat(),
+                # P4：家谱与计划。面板要能直接说「这一单拆成了哪几块、谁在等谁」，
+                # 而不是让人去 psql 里翻 parent_id。
+                "parent_id": row[12],
+                "depends_on": list(row[13] or []),
+                "plan": row[14],
+                "stage_scope": list(row[15] or []),
             }
 
             cur.execute(
@@ -2213,3 +2220,59 @@ def replan(task_id: int, timeout: float = 3.0) -> dict | None:
             if cur.rowcount == 0:
                 return None
             return {"root": root, "cancelled": cancelled}
+
+
+def recent_signals(limit: int = 20, timeout: float = 3.0) -> list[dict]:
+    """最近的信号（含已处理），新的在前——给监控页看「升级链到底做了什么」。
+
+    `open_signals` 是给升级链自己消费的（只捞未处理、无任务号的不要），
+    这里相反：页面要看的是历史，包括那些已经处理过的和只记了一笔 attempt 的。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, ts, task_id, stage, kind, severity, layer, action, note, handled_at
+                FROM signals
+                ORDER BY id DESC
+                LIMIT %s
+                """,
+                (max(1, min(int(limit), 200)),),
+            )
+            rows = cur.fetchall()
+    return [
+        {"id": r[0], "ts": r[1].isoformat(), "task_id": r[2], "stage": r[3], "kind": r[4],
+         "severity": r[5], "layer": r[6], "action": r[7], "note": r[8],
+         "handled": r[9].isoformat() if r[9] else None}
+        for r in rows
+    ]
+
+
+def prune_signals(keep_days: int = 30, keep_rows: int = 5000, timeout: float = 5.0) -> int:
+    """删掉已处理的旧信号：超过 `keep_days` 天，或者超出最近 `keep_rows` 条。
+
+    两条规则是「或」不是「与」——它们是两个独立的保留目的：
+    时间管「别留两年前的现场」，行数管「别让高频告警把库撑爆」。
+    若写成「与」，小系统里的旧行永远删不掉（行数没超上限），保留策略等于没做。
+    未处理的行一条都不动：那是升级链的待办，删掉等于把事私了。
+    """
+    days = max(1, min(int(keep_days), 3650))
+    rows = max(100, min(int(keep_rows), 100000))
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                DELETE FROM signals
+                WHERE handled_at IS NOT NULL
+                  AND (
+                        ts < now() - make_interval(days => %s)
+                     OR id < (SELECT COALESCE(MIN(id), 0) FROM (
+                            SELECT id FROM signals
+                            WHERE handled_at IS NOT NULL
+                            ORDER BY id DESC LIMIT %s
+                        ) keep)
+                  )
+                """,
+                (days, rows),
+            )
+            return cur.rowcount
