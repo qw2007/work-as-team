@@ -166,3 +166,42 @@ def items() -> list[dict]:
 - **页面壳**：bot 页面沿用现有 `<header>/<main>/<style>`；主 app 上下文已提供 `version`、`pulse`、`app.css`，不需要额外机制。
 - **「面板不依赖 bot」的断言**：`grep -rn "from \.bot\|import bot" app/ web/` 无输出；`BOT_ENABLED=0` 下 `python -c "import app.main"` 通过；`/bot` 返回 404。
 - **监控页要不要露 bot 状态**：不露（同意对方——两处真相会更难查）；`/health` 里保留 `napcat/bot` 组件，那是给巡检用的，不是给人看的第二块面板。
+### 11.5 三条拍板的成立条件（2026-11-12 定稿）
+
+**① `BOT_ENABLED` 拆两层，别做成自锁开关**
+
+| 层 | 由谁决定 | 后果 |
+| --- | --- | --- |
+| 存在性（这个部署有没有 bot） | 部署形态：compose 有没有 `profile: bot` / `NAPCAT_*` 是否配了 | 决定 `/bot` 是否 404 |
+| 运行开关（现在开不开） | `settings.BOT_ENABLED`（env 兜底） | 页面永远可达，显示「已停用」+ 启用按钮 |
+
+- 只装不装由部署决定之后，「点了停用再也点不回来」这件事从设计上就不存在。
+- 若坚持单开关：`BOT_ENABLED` 必须同时进 `app/settings.py` 的 `WHITELIST`，让 `/config` 能改回来；否则不允许只放在 `/bot`。
+- **缓存**：`group_settings` 的 `CACHE_TTL_S=300` 不能照抄。`BOT_ENABLED` 写入即失效（读完走库、写后 `invalidate()`），否则「点了停用还在回消息」比不生效更可疑。
+
+**② `/groups` → `/bot`，302 不是 301**
+
+- 302：今天只有 GET，不缓存、可改主意；301 会被浏览器记死。
+- `/api/groups` A 步保留（`/bot` 的群设置段要用）；B 步改 `/api/bot/groups`，旧名留 GET/POST 转发别名，B 步验收后删。
+- 导航里「群设置」在 A 步就消失：9 个模板的 `<nav>` 收成 `_nav.html`，群设置作为 `/bot#groups` 出现在 bot 自己贡献的那一项里；`web/groups.html` 的内容进 `/bot`，文件 B 步删。
+- 判据一条：`grep -c '<nav' web/*.html` 必须是 1。
+
+**③ bus 两后端、一个接口**
+
+```python
+publish(kind: str, payload: dict) -> int | None   # 先落 events 拿到 id，再派发
+# 后端 inproc：进程内订阅者同步收（今天用这条）
+# 后端 poll  ：订阅者按 since_id 拉 /v1/events（拆容器那天切，调用方不改）
+```
+
+- **先落表再派发**：`db.add_event()` 返回 id；派发失败只 log，绝不让主流程挂。
+- 订阅方自己记游标（`wat:bot:events:cursor`），按 id 去重（bus 与轮询可能重放）。
+- 不成立的条件要写清：inproc 只在「生产者与 bot 同进程」成立——今天成立（`WORKER_THREADS` 同进程 + `task_push.push` 九个调用点全在 `app/worker.py`），C 步拆容器时切 poll。
+
+**④ 事件表保留（我的一处修正）**
+
+同意 30 天 + payload 上限，但**审计类事件不参与 30 天裁剪**：
+
+- 30 天：`bot.*`、`group.*`、`llm.*`、`stage.tool`（量大、可重放）。
+- 180 天：`stage.pass`、`stage.fail`、`stage.verify`、`decision`、`policy`、`planner.plan`、`task.depends.abandoned`（这些是「为什么这么判」的证据，页面与复盘都要用）。
+- payload 上限 2 KB：**超了截断并写 `payload_truncated: true`**，不要静默丢弃——否则页面会显示半截证据却看不出来。`stage.verify` 的输出尾巴单独保留（它是失败理由的唯一来源）。
