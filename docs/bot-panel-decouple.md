@@ -1,0 +1,203 @@
+# bot 与页面解耦：一份实现文书（2026-11-12）
+
+> 这是 **bot 线**出的那一份。面板线出的那份请按第 8 节「给面板线的对接口」写，
+> 两份对照着看才算方案齐。
+> 前身：`docs/bot-backlog.md` 第 15 条（只读页 / 可写 / 拆包三步）、
+> `docs/persona-boundary.md`（人格与记忆已经按「接口保留、产品合并」拆过一轮，本文件沿用同一套思路）。
+
+## 1. 一页结论
+
+**目标**：bot 的开关、NapCat 登录态与二维码、群设置、白名单，不再散落在主面板与 `.env` 里，
+而是集中到一个**跟 bot 一起存在**的页面：能装 bot 就有这个页面，不装 bot 就访问不到（404，不是藏起来）。
+
+**做法**（三步，每步都可独立上线、可独立回滚）：
+
+| 步 | 内容 | 产出 | 回滚 |
+|---|---|---|---|
+| A | 只读页：开关清单 + NapCat 登录态/二维码 + 最近事件 | 一个页面、零写操作 | 删路由注册一行 |
+| B | 可写：只放「改了立刻生效」的开关（白名单、群设置、静音），重签必须二次确认 | 写操作 + 审计 | 关一个 feature 开关 |
+| C | 拆包：bot 相关路由/模板/模块收进 `bot/`，主系统只留一行注册 | 目录级隔离 | 换回旧 import |
+
+**不做什么**（写清是为了以后别偷偷加）：
+不做前端框架、不新增表（白名单已进 `settings`、群设置已有 `group_settings`）、
+页面里不放任何 token、不允许「点一下就重启 NapCat」这种无确认操作。
+
+**为什么不是「把现有页面挪走」**：主面板是任务流水线的主界面，bot 是外挂通道；
+真正的解耦点是**路由注册**与**导航片段**，不是目录搬家。先让「装了才有」成立，再谈搬文件。
+
+## 2. 现状盘点（2026-11-12 实测）
+
+### 2.1 bot 侧代码量
+
+`app/` 下 16 个文件 ≈ 4.9k 行：
+
+| 文件 | 行 | 归属 |
+|---|---|---|
+| `bot_chat.py` | 857 | 纯 bot（聊天/命令/戳/限速/换窗入口） |
+| `bot_onebot.py` | 922 | 纯 bot（上报解析、发送、段、上传、白名单判断） |
+| `bot_media.py` | 600 | 纯 bot（看图/语音/文件） |
+| `bot_segments.py` | 187 | 纯 bot（段与标记） |
+| `tasks_entry.py` | 340 | 边界：用 bot 通道建任务（写 `tasks` 表） |
+| `proactive.py` | 413 | 边界：到点主动开口（读任务、读承诺） |
+| `group_gate.py` / `group_settings.py` / `group_state.py` | 102/197/84 | 纯 bot |
+| `brain.py` | 227 | 纯 bot（brain sidecar 的客户端） |
+| `debounce.py` / `stickers.py` | 112/198 | 纯 bot |
+| `whitelist.py` | 176 | 边界：bot 读口，但白名单决定「谁能进来」 |
+| `approval_remind.py` | 95 | 边界：读 `db.waiting_tasks()`，走 bot 通道提醒 |
+| `task_push.py` | 259 | **跨线**：worker/monitor 调它，它再走 bot 通道 |
+| `alerts.py` | 122 | **跨线**：webhook/qq 告警，不依赖 bot 页面 |
+
+`task_push.py` 与 `alerts.py` 是「主系统会调用、bot 负责送达」的两块，
+拆包时**留在主系统**（放在 `bot/` 里会让主系统反向依赖 bot）。
+
+### 2.2 页面侧
+
+- 10 个模板在 `web/`；**导航是手抄的**：`<nav>` 出现在 9 个模板的固定行
+  （`index.html:18`、`approvals.html:22`、`monitor.html:23`、`kill.html:25`、
+  `deliverables.html:24`、`schedule.html:12`、`config.html:25`、`groups.html:12`、`task.html:12`），
+  每份都是同一串 `<a>`，新增一项要改 9 处——这就是「装了 bot 才显示」今天做不了的原因。
+- 先例：`app/main.py:2288` 起是 `/groups` 页与 `/api/groups`（`group_settings` 单表），
+  它已经是「一个功能的页面 + 自己的 API」，**不是**跟着 bot 开关走的。
+- 面板「配置」页只认 `app/settings.py` 的 `WHITELIST`（系统键 `INTAKE_*`/`SUBMIT_*`/`DAILY_*`）；
+  **bot 的开关一个都没进面板**，现在改一个开关的路径是：SSH → 改 `.env` → `--force-recreate app`。
+
+### 2.3 与 bot 相关的路由（今天散在 `app/main.py`）
+
+| 路由 | 行 | 性质 |
+|---|---|---|
+| `POST /api/bot/onebot` | 上报入口 | 唯一外部入站，必须留 |
+| `GET /groups` + `GET/POST /api/groups` | 2288 起 | 群设置页（bot 的，但挂在主面板） |
+| `GET /health` 的 bot 组件 | 1016–1028 | `napcat`/`memory`/`digest`/`stt`/`gsv`/`bot` 六个 |
+| `GET /api/monitor` | 监控 | 含 bot 额度（`limits`）、最后上报时间 |
+
+## 3. 边界：谁拥有什么
+
+| 东西 | 拥有者 | 说明 |
+|---|---|---|
+| QQ 通道（NapCat/brain/stt/gsv 容器） | bot（compose `profile: bot`） | 不装 bot 时这些服务根本不起 |
+| bot 的页面与 API（本文件 A/B 步） | bot | 由 `bot/` 提供路由与模板 |
+| 导航栏 | **面板**（壳），内容由各功能提供 | 面板提供 `nav` 片段机制，bot 贡献一项 |
+| `settings` 表 | 主系统 | bot 只在 `BOT_*` 键名空间里写 |
+| `group_settings` 表 | bot | 面板只读展示 |
+| `events` 表 | 主系统 | bot 写 `kind` 前缀 `bot.*`/`group.*`/`whitelist.*`/`task.*` |
+| `task_push.py` / `alerts.py` | 主系统 | 它们**调用** bot 通道，方向是「主系统 → bot」 |
+| `tasks` / `submissions` | 主系统 | bot 只通过既有函数写，不直连 SQL |
+
+一句话：**bot 可以依赖主系统（db/settings/registry），主系统不许反向依赖 bot。**
+今天这条已经被破过一次：`task_push.py` 在主系统里 `import bot_onebot`——拆包里要把它挪到 `bot/` 的边界内，
+由主系统发事件、bot 监听（见 5.3）。
+
+## 4. 契约（三个入口，写死这三个就够）
+
+### 4.1 路由注册（存在性跟路由走）
+
+```python
+# bot/__init__.py
+def enabled() -> bool:            # BOT_ENABLED 且 napcat 配置存在
+def router() -> APIRouter:        # 前缀 /bot，含页面与 /api/bot/*
+def nav() -> dict | None:         # {"href": "bot", "label": "Bot"}
+def health() -> dict              # 供主 /health 合并的组件
+```
+
+主 app：`if bot.enabled(): app.include_router(bot.router())`。
+**不装 bot 时 `/bot` 就是 404**——不是前端隐藏，因为隐藏会被 URL 直接绕过去。
+
+### 4.2 导航片段（面板提供机制，bot 提供内容）
+
+面板把 9 处手抄的 `<nav>` 换成一次 include（`{{ nav_html }}` 或 Jinja 的
+`{% include "_nav.html" %}`），`_nav.html` 里按 `nav_items()` 渲染。
+`nav_items()` 由主系统汇总各功能（含 bot 的 `nav()`），**bot 不自己拼 HTML**。
+
+验收：`grep -c '<nav' web/*.html` 只剩 1 处（`_nav.html` 自己）。
+
+### 4.3 数据键名空间
+
+- `settings`：bot 只写 `BOT_*`（白名单已经这么做了：`BOT_ALLOWED_QQ`/`BOT_ALLOWED_GROUPS`）；
+- `events.kind`：bot 只写 `bot.*`、`group.*`、`whitelist.*`、`task.*`；
+- 页面读的状态一律走 `/api/bot/state` 一个聚合接口（开关清单带 `source: env|db`、默认值、
+  **改了要不要重启**），而不是页面去点一堆小接口。
+
+## 5. 三步的细活
+
+### 5.1 A 步（只读，约半天）
+
+页面三块：
+
+1. **开关清单**：键名、当前值、来源（`env` / `库`）、默认值、`改了要不要重启`。
+   值从 `app/config.py` + `settings` 拼，**只读**。
+2. **NapCat 登录态与二维码**：调 `get_login_info` 判断在不在；不在就给码。
+   取码两条路：短期用 app 已握的 `docker.sock`（**注意**：`sandboxd` 上线后 app 已经不挂它了，
+   所以这条要改成让 `sandboxd` 或宿主脚本代取），长期改成共享卷 `napcat/cache`。
+   页面只展示 `<img>`（数据来自 API），不落任何 token。
+3. **最近事件**：`events` 里 `kind like 'bot.%' or 'group.%'` 最近 20 条。
+
+验收：不装 bot（`BOT_ENABLED=0`）时 `/bot` 返回 404、导航里没有这一项；
+装了之后能看到上面三块，且**页面没有任何写操作按钮**。
+
+### 5.2 B 步（可写，约一天）
+
+只放三类：
+
+- 白名单（复用现成的 `app/whitelist.py`，写 `settings` + `events`，不能删自己、不能清空私聊）；
+- 群设置（复用 `group_settings.set()`，`via="panel"`）；
+- 静音/免打扰（写 `BOT_MUTE_UNTIL`，页面显示倒计时）。
+
+重签 NapCat = **重启容器**，必须二次确认（输入群号或点两次），并在确认框里写明
+「会掉线 → 要重新扫码」。**不做**「一键轮换 token」（那会牵连两个容器与扫码窗口）。
+
+验收：每条写操作在 `events` 里留一条（`actor` 是登录用户）；写不进制时页面显示原因而不是静默失败。
+
+### 5.3 C 步（拆包，约两天）
+
+```
+bot/
+  __init__.py        # enabled/ router()/ nav()/ health()
+  api.py             # /api/bot/*
+  pages.py           # /bot 页面
+  templates/bot.html
+  chat.py media.py onebot.py segments.py debounce.py stickers.py
+  group_gate.py group_settings.py group_state.py
+  brain.py whitelist.py
+  entry.py           # 原 tasks_entry.py（建任务入口）
+  proactive.py       # 到点开口
+  push.py            # 主系统事件 → bot 通道（把 task_push 里「发」的那半拿过来）
+```
+
+- 主系统留 `task_push.py` 的**事件产生**部分，发送部分挪到 `bot/push.py`；
+  接口：`bus.emit("task.done", {...})`，bot 订阅。没有订阅者（没装 bot）时事件直接丢弃。
+- `alerts.py` 留在主系统，`qq` 渠道的实现挪进 `bot/`（主系统通过 `bus` 或可选 import 调用）。
+- `docker-compose.yml`：bot 相关服务已在 `profile: bot`；C 步只额外确认 `app` 不因拆包改变依赖方向。
+
+验收：`grep -rn "from .bot\|import bot" app/` 在主系统模块里为空（`bot/` 自己可以有）；
+`python -c "import app.main"` 在 `BOT_ENABLED=0` 下通过。
+
+## 6. 验收清单（每步都要全绿）
+
+- 冒烟新增：`/bot` 路由存在性与 `BOT_ENABLED=0` 下 404 的断言；`grep -c '<nav' web/*.html == 1`；
+  bot 页面不含 `token`/`Bearer` 字样；`bot/` 不被主系统 import（C 步）。
+- 真机：关掉 bot profile 起一次（`docker compose --profile bot stop napcat brain stt gsv`），
+  主面板一切正常、`/bot` 404；打开后 `/bot` 能看到登录态。
+- 反向漂移：把 `enabled()` 改成永远 `True` → 冒烟必须红（证明它真的按配置走）。
+
+## 7. 风险
+
+| 风险 | 处置 |
+|---|---|
+| 二维码取图依赖 `docker.sock`，而 app 已经不挂了 | 短期让 `sandboxd` 代取（它本来就有套接字），或宿主 cron 写共享卷 |
+| 页面能改开关 = 新攻击面 | 只放「立即生效」的项；重签要二次确认；所有写操作落 `events` |
+| 拆包动 4.9k 行，容易出「碰一下就坏」 | 先 A/B（纯新增），C 步拆完立刻跑 `tests/e2e_sandbox.py` + 冒烟 + 一条真机聊天 |
+| 多会话共用工作树（本仓库现状） | 按 hunk 挑自己的改动；拆包期间一次只做一件事 |
+
+## 8. 给面板线的对接口（他们要交付什么）
+
+1. **导航片段机制**：9 处 `<nav>` 抽成一个 include，`nav_items()` 由谁汇总、怎么注册（给个函数签名）。
+2. **页面壳**：bot 页面沿用现有 `<header>/<main>/<style>` 结构，需要面板提供什么（`version`、`pulse`、`app.css`）。
+3. **权限**：`/bot` 走现有登录（`require_user`），还是要单独的角色？我们默认**沿用现有登录**。
+4. **只读展示**：bot 的状态在「监控」页要不要也露一条（我们建议不露，避免两处真相）。
+5. 他们那份文书里请写明：改导航机制会碰哪些模板、验收命令、以及「面板不依赖 bot」的断言怎么写。
+
+## 9. 还没定的三件事（等拍板）
+
+1. `BOT_ENABLED` 到底由什么决定：`compose` 有没有 profile、还是 `settings` 里一行？建议 `settings` 优先、env 兜底（与白名单同构）。
+2. `/bot` 与现有 `/groups` 的关系：把群设置并入 bot 页（推荐），还是保留 `/groups` 只换入口？
+3. C 步的事件总线：用现有 `events` 表轮询，还是进程内 `bus`（重启丢事件）？建议**进程内 bus + events 表落账**，两者都要。
