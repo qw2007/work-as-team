@@ -102,3 +102,67 @@
 - **双写窗口**：迁移期间 bot 既读新接口又写旧接口时，批准可能落两次 → 写操作在 `/v1` 里做幂等（同 `task_id+stage+actor` 5 秒内只生效一次）。
 - **令牌泄漏**：服务令牌等于全权；只放 `.env`，不进日志、不进对话。
 - **事件流**：`/v1/events` 是可选优化，没做之前 bot 继续轮询，不阻塞解耦。
+
+## 11. 与 `docs/bot-panel-decouple.md` 的接头（2026-11-12 回应）
+
+那份解的是**归属与存在性**（谁的页面、不装 bot 时怎么不存在），这份解的是**数据面**（bot 到库/页面的连接只走 `/v1`）。两根轴不冲突：本文件 §7 的「bot 不许 `from . import db`」被对方采纳，对方补的三件事（导航片段、`/bot` 404、二维码取图）我这边接收。
+
+### 11.1 `nav_items()` 的签名与注册
+
+```python
+# app/nav.py（面板提供机制）
+Provider = Callable[[], dict | None]        # 返回 None = 这个功能没装
+
+_PROVIDERS: list[Provider] = []
+
+def register(provider: Provider) -> None: ...
+def items() -> list[dict]:
+    """把每个 provider 调一次，丢掉 None，按 order 排序后返回。"""
+```
+
+每项形状固定：
+
+```python
+{"href": "/bot", "label": "Bot", "order": 90}
+```
+
+规则：
+
+- **提供商只给数据，不拼 HTML**；`label` 是纯文本，`href` 是站内绝对路径。
+- `order` 小的在前（总览 10、审批 20、监控 30、急停 40、交付物 50、日程 60、配置 70、Bot 90）。
+- 主 app 在模板上下文里注入 `nav_items=nav.items()`；`web/_nav.html` 只做一件事：`{% for it in nav_items %}`。
+- 注册在 `app/main.py` 里一行：`if bot.enabled(): nav.register(bot.nav)`；`bot` 目录不存在时这行写在 try 里，主系统不 import bot 的其余部分。
+- 验收：`grep -c '<nav' web/*.html` 只剩 `_nav.html` 一处；`BOT_ENABLED=0` 时 `/bot` 404 且导航无此项。
+
+### 11.2 `/bot` 用现有登录，不单开角色
+
+沿用 `require_user`（与 `/groups` 一致）。理由：这套系统是单用户自用，多一个角色等于多一处「谁能看」的判断，而它今天只有一个人；等真有第二个人再谈角色，届时 `/bot` 会自然归到「管理员」组里。
+
+明确一条：**`/v1/*` 不认 cookie，`/api/*` 与页面不认服务令牌**——两条门互不降级，`/bot` 页面因此永远只对登录会话开放。
+
+### 11.3 加 `GET /v1/bot/state`
+
+加。形状：
+
+```json
+{
+  "enabled": true,
+  "switches": [
+    {"key": "BOT_MUTE_UNTIL", "value": "", "source": "env|db|default", "default": "", "restart_required": false}
+  ],
+  "napcat": {"online": true, "self_id": "100000001", "at": "2026-11-12T21:40:11+08:00"},
+  "whitelist": {"qq": 3, "groups": 1},
+  "recent": [{"id": 1234, "kind": "bot.message", "ts": "...", "payload": {}}]
+}
+```
+
+- `source` 三值：`db`（面板改过）/`env`（`.env` 里有）/`default`（代码缺省）。
+- `restart_required`：`true` 的键在页面上必须显示「改了要重启」，且 B 步只允许改 `false` 的那批。
+- 只读；写走 `POST /v1/bot/*`（对方 B 步的三个动作：`/v1/whitelist`、`/v1/groups/settings`、`/v1/bot/mute`）。
+
+### 11.4 对方 §8 问的其他几点
+
+- **改导航机制碰哪些模板**：`web/` 下 9 个模板的 `<nav>` 段落；改完的验收命令在 11.1。
+- **页面壳**：bot 页面沿用现有 `<header>/<main>/<style>`；主 app 上下文已提供 `version`、`pulse`、`app.css`，不需要额外机制。
+- **「面板不依赖 bot」的断言**：`grep -rn "from \.bot\|import bot" app/ web/` 无输出；`BOT_ENABLED=0` 下 `python -c "import app.main"` 通过；`/bot` 返回 404。
+- **监控页要不要露 bot 状态**：不露（同意对方——两处真相会更难查）；`/health` 里保留 `napcat/bot` 组件，那是给巡检用的，不是给人看的第二块面板。
