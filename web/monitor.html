@@ -20,15 +20,7 @@
 <body>
 <header>
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
-  <nav>
-    <a href="/">总览</a>
-    <a href="/approvals">审批</a>
-    <a href="/monitor" aria-current="page">监控</a>
-    <a href="/kill">急停</a>
-    <a href="/deliverables">交付物</a>
-    <a href="/schedule">日程</a>
-    <a href="/config">配置</a>
-  </nav>
+  {% include "_nav.html" %}
   <span id="summary"></span>
   <span id="pulse">同步中…</span>
 </header>
