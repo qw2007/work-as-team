@@ -62,6 +62,14 @@ log = logging.getLogger("uvicorn.error")
 
 IDLE_SLEEP_S = 2.0
 
+# P5.1：同一个进程里开几个 worker 线程。
+#
+# 为什么是线程不是副本：领取的正确性靠 `claim_task` 的 `FOR UPDATE SKIP LOCKED`，
+# 与「几个进程」无关；线程省掉拆 web/worker、改 compose、改健康检查那一整套运维面。
+# 代价是崩溃半径共享（一个线程把进程弄崩，全死）——单机单用户的规模下可以接受。
+# 缺省 1 = 行为与之前完全一致；上限 8，防止有人一激动把连接池打空。
+WORKER_THREADS = max(1, min(int(os.environ.get("WORKER_THREADS") or 1), 8))
+
 # 一次任务允许自动重试几次。默认 1：第一次失败多半是偶发（网关抽风、扫描超时），
 # 第二次还失败就是这条流水线本身的问题，再自动烧钱没有意义。
 RETRY_MAX = int(os.environ.get("TASK_RETRY_MAX") or 1)
@@ -133,7 +141,7 @@ class Worker:
     def __init__(self, *, idle_sleep: float = IDLE_SLEEP_S) -> None:
         self._idle_sleep = idle_sleep
         self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
         self.claims = 0
         # 没有单独的 stages_run：一次领取就是跑一个阶段，claims 就是它。
         self.last_error: str | None = None
@@ -147,21 +155,32 @@ class Worker:
 
     # ---------------------------------------------------------------- 生命周期
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+        if self._threads and any(t.is_alive() for t in self._threads):
             return
         self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="wat-worker", daemon=True)
-        self._thread.start()
+        # 每个线程一个名字（`wat-worker-1`…），这个名字会写进 tasks.worker_id，
+        # 于是「卡在 running 的任务是谁在跑」不用再靠猜。
+        self._threads = []
+        for i in range(1, WORKER_THREADS + 1):
+            self._threads.append(
+                threading.Thread(target=self._loop, args=(f"wat-worker-{i}",),
+                                 name=f"wat-worker-{i}", daemon=True))
+        for t in self._threads:
+            t.start()
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=timeout)
-            self._thread = None
+        for t in self._threads or []:
+            t.join(timeout=timeout)
+        self._threads = []
 
     def stats(self) -> dict:
+        alive = [t for t in (self._threads or []) if t.is_alive()]
         return {
-            "alive": bool(self._thread and self._thread.is_alive()),
+            "alive": bool(alive),
+            "threads": len(alive),
+            "configured_threads": WORKER_THREADS,
+            "thread_names": [t.name for t in alive],
             "claims": self.claims,
             "stages_run": self.claims,
             "last_activity": self.last_activity,
@@ -171,20 +190,20 @@ class Worker:
             "budget_line": self._budget_text[0],
         }
 
-    def _loop(self) -> None:
-        log.info("worker 起来了（空闲每 %s 秒扫一次队列）", self._idle_sleep)
+    def _loop(self, name: str = "wat-worker-1") -> None:
+        log.info("worker 起来了（%s，空闲每 %s 秒扫一次队列）", name, self._idle_sleep)
         while not self._stop.is_set():
             try:
-                if not self.run_once():
+                if not self.run_once(worker_id=name):
                     self._stop.wait(self._idle_sleep)
             except Exception as exc:  # noqa: BLE001 —— 循环本身绝不允许死掉
                 self.last_error = f"{type(exc).__name__}: {exc}"
-                log.exception("worker 循环出错，%s 秒后重试", self._idle_sleep)
+                log.exception("worker 循环出错（%s），%s 秒后重试", name, self._idle_sleep)
                 self._stop.wait(self._idle_sleep)
-        log.info("worker 停了")
+        log.info("worker 停了（%s）", name)
 
     # ---------------------------------------------------------------- 一次 claim
-    def run_once(self) -> bool:
+    def run_once(self, worker_id: str | None = None) -> bool:
         """捞一个任务跑一个阶段。捞到返回 True。"""
         # ponytail: 没有 reaper——进程正好在这个阶段中途被杀，任务就永远停在
         # 'running'。现在靠人在控制台看见并重发（D4 阶段没有真数据，不值得为它
@@ -197,7 +216,7 @@ class Worker:
             return False
         if not self._budget_gate():
             return False
-        task = db.claim_task()
+        task = db.claim_task(worker_id=worker_id)
         if task is None:
             return False
         self.claims += 1

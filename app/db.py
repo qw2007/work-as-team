@@ -306,7 +306,7 @@ def queue_depth(timeout: float = 3.0) -> dict[str, int]:
 # ---------------------------------------------------------------- D4：worker 用的那一组
 
 
-def claim_task(timeout: float = 3.0) -> dict | None:
+def claim_task(timeout: float = 3.0, worker_id: str | None = None) -> dict | None:
     """捞一个待跑的任务；没有就返回 None。
 
     `FOR UPDATE SKIP LOCKED` 是这一句的全部要点（§13 缝 6）：两个 worker 同时来捞，
@@ -321,7 +321,8 @@ def claim_task(timeout: float = 3.0) -> dict | None:
             cur.execute(
                 """
                 UPDATE tasks
-                   SET status = 'running', updated_at = now()
+                   SET status = 'running', updated_at = now(),
+                       worker_id = COALESCE(%s, worker_id)
                  WHERE id = (SELECT t.id
                                FROM tasks t
                               WHERE t.status = 'queued'
@@ -337,7 +338,8 @@ def claim_task(timeout: float = 3.0) -> dict | None:
                                 FOR UPDATE SKIP LOCKED)
                 RETURNING id, title, brief, template, stage, budget_usd, spent_usd,
                           created_by, parent_id, depends_on, stage_scope, plan
-                """
+                """,
+                (worker_id,),
             )
             row = cur.fetchone()
     if row is None:

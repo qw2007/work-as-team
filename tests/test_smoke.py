@@ -6062,10 +6062,27 @@ if _old and _fresh:
           "保留策略：旧的已处理行被删、新的未处理行留着")
 # P5.2 运行时探测：字段可以缺（拿不到就 None），但形状与推断不能崩。
 from app import runtime as runtimemod  # noqa: E402
+from app import worker as worker_mod  # noqa: E402
 _rt = runtimemod.facts()
 check(isinstance(_rt.get("cpus"), int) and _rt["cpus"] >= 1, "运行时：能数出 CPU 核数")
 check(1 <= int(_rt["suggested_workers"]) <= int(_rt["max_workers"]),
       "运行时：建议并发落在 1..MAX_WORKERS 之间")
+
+# P5.1 并行：线程数与 worker_id 都要真的落到行为上，不能只是常量。
+check(1 <= worker_mod.WORKER_THREADS <= 8,
+      "并行：WORKER_THREADS 被夹在 1..8")
+_wid_task = db.create_task(title="smoke-worker-id", brief="", template="default",
+                           stage="goal", budget_usd=0.02, created_by="smoke")
+_claimed = db.claim_task(worker_id="smoke-worker-1")
+check(_claimed is not None,
+      "并行：claim_task 能捞到新建的任务")
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT worker_id FROM tasks WHERE id = %s", (_claimed["id"],))
+        _wrow = _cur.fetchone()
+        _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_claimed["id"],))
+check(_wrow and _wrow[0] == "smoke-worker-1",
+      "并行：claim 时把 worker_id 写进任务行（谁在跑可追溯）" )
 check(set(_rt) >= {"cpus", "memory_gib", "disk", "gpu", "suggested_workers", "notes"},
       "运行时：facts() 的字段齐全（缺项写 None，不拿 0 冒充）")
 
