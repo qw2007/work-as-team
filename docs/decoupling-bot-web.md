@@ -1,0 +1,104 @@
+# bot 与页面解耦：现状、契约与迁移
+
+> 目标：bot、网页、脚本都只是**核心服务的客户端**，彼此之间不再互相 import、不再直接读库。
+> 这份文书分成两半：§7 是给 bot 侧改的清单，§8 是我这边要改的；谁都不许越界改对方的文件。
+
+## 1. 一句话
+
+现在 bot 有**三条腿**：`from . import db`（直接读库）、`api.get("/api/...")`（HTTP 调 web）、`napcat`（发消息）。
+第一条和第二条要合并成一条：**只走版本化 HTTP 契约**。
+
+## 2. 现状（实测，带行号）
+
+| 耦合点 | 位置 | 性质 |
+| --- | --- | --- |
+| 直接查库拿待审批 | `app/bot_onebot.py:465` `db.waiting_tasks()`（注释明说「不走 /api/approvals」） | 破坏性：bot 读的是表结构 |
+| 局部 import | `app/bot_onebot.py:457`、`:485` `from .tasks_entry import approval_code` | 破坏性：改函数名就断 |
+| HTTP 只读 | `:635` `/api/tasks?limit=5`、`:664` `/api/monitor`、`:686` `/api/task/{id}`、`:703` `/api/backup` | 良性的，但用的是**页面同名**端点 |
+| HTTP 写 | `:743` `/api/task/{id}/approve`、`:754` `/api/kill`、`:774` `/api/kill/{cancel_id}/resume` | 同上，且没有服务身份 |
+| 推送 | `app/task_push.py:131` 走 `NAPCAT_API_URL` | bot 自己的腿，保留 |
+| 客户端封装 | `app/bot_onebot.py:828` `def get(self, path)`、`:831` `def post(...)` | 就是它指向 8010 |
+
+结论：**bot 与页面共用同一批 `/api/*`，且 bot 还额外穿透到库**。页面改字段，bot 跟着坏；表结构改，bot 也坏。
+
+## 3. 目标架构
+
+```
+        ┌──────────────┐
+        │  core (app)  │  只做业务与数据，唯一有数据库凭据的东西
+        └──────┬───────┘
+      /v1 (契约)      /api (页面专用，随时可改)
+        ┌──┴───┐        ┌──┴───┐
+      bot    scripts   web 页面（服务端渲染 + 同源 fetch）
+```
+
+- **`/v1/*`：给程序和 bot 用**，字段只增不改，改要升版本（`/v2`）。鉴权用服务令牌。
+- **`/api/*`：给页面用**，跟着页面走，允许随时改；只认同源会话 cookie。
+- bot 与 web 之间**零依赖**：谁不部署，另一个都能跑。
+
+## 4. 契约 v1（bot 需要的全集，先于代码冻结）
+
+| 方法 | 路径 | 用途 | 返回要点 |
+| --- | --- | --- | --- |
+| GET | `/v1/tasks?status=&limit=` | 队列摘要 | `{tasks:[{id,title,status,stage,spent_usd}]}` |
+| GET | `/v1/tasks/{id}` | 任务详情 | `{task, runs, artifacts, gates, decisions}`（**只读快照**，字段只增） |
+| GET | `/v1/approvals` | 待审批 | `{approvals:[{task_id, stage, gate, code, asked_at}]}` |
+| POST | `/v1/tasks/{id}/approve` | 批准 | body `{actor, note}`；幂等 |
+| POST | `/v1/tasks/{id}/reject` | 驳回 | 同上 |
+| POST | `/v1/kill` | 急停 | body `{scope, target, actor, reason}` |
+| POST | `/v1/kill/{cancel_id}/resume` | 恢复 | body `{actor, reason}` |
+| GET | `/v1/health` | 自检 | `{status, degraded[], version, components}` |
+| GET | `/v1/events?since_id=` | 增量事件（可选，替代轮询） | `{events:[{id,kind,task_id,ts,payload}]}` |
+| GET | `/v1/schedules` | 日程列表 | `{schedules:[...]}` |
+
+规则：
+1. **字段只增不删不改名**；删改走 `/v2`，`v1` 至少保留一个发布周期。
+2. 所有写操作必须带 `actor`（账本里要写「谁决定的」），并在返回里回显 `acted_at`。
+3. 错误统一 `{error:{code, message}}`，`code` 是稳定字符串（`task_not_found` / `not_waiting` / `kill_exists` …），**bot 按 code 分支，不解析 message**。
+4. 时间一律 ISO8601 带时区；金额一律十进制字符串（`"0.0317"`），不要 float。
+
+## 5. 鉴权
+
+- 新增服务令牌 `SERVICE_TOKEN`（`.env`，随机 32 字节），bot 请求带 `Authorization: Bearer <token>`。
+- `/v1/*` 只认服务令牌，不认会话 cookie；`/api/*` 只认同源 cookie，不认服务令牌。两条路互不降级。
+- 令牌轮换：双令牌并存一个窗口（`SERVICE_TOKEN` + `SERVICE_TOKEN_PREV`），旧令牌过期后删。
+
+## 6. 迁移五步（每步都能单独回滚）
+
+1. **加而不删**：`/v1/*` 上线（内部先转发到现有实现），`/api/*` 一行不动。
+2. bot 切读：`db.waiting_tasks()` → `GET /v1/approvals`；`from .tasks_entry import approval_code` → 用返回里的 `code`。
+3. bot 切写：approve/reject/kill/resume 改 `/v1/*`，带令牌。
+4. 收口：删掉 bot 里的 `from . import db`；`/api/*` 不再保证兼容 bot。
+5. 观察一个发布周期后，才允许删 `/api/*` 里 bot 用过的旧字段（页面自己用不到的先删）。
+
+回滚：每步只涉及一侧；bot 回滚 = 换回旧版镜像，`/v1` 留着不影响页面。
+
+## 7. bot 侧要改的（清单，给 bot 作者）
+
+- [ ] `app/bot_onebot.py:465` 不再调 `db.waiting_tasks()`，改 `GET /v1/approvals`。
+- [ ] `:457`、`:485` 去掉 `from .tasks_entry import approval_code`，直接用 `/v1/approvals` 返回的 `code`。
+- [ ] `:635–:781` 的 `api.get/post` 路径统一前缀改 `/v1`，并加 `Authorization` 头。
+- [ ] `:828` 的客户端封装加超时（3s）与重试（1 次），失败时按 `error.code` 回话术。
+- [ ] 断言：`grep -n "from \. import db\|from \.tasks_entry" app/bot_*.py` 必须为空。
+- [ ] 冒烟里新增「bot 只依赖 /v1」的静态检查（字符串级即可）。
+
+## 8. 我这边要改的（§8 由我实现）
+
+- [ ] `app/main.py` 新增 `/v1` 路由（实现复用现有函数，只做序列化与鉴权）。
+- [ ] 中间件：`/v1` 只认 `Authorization`；`/api` 只认 cookie。
+- [ ] `SERVICE_TOKEN` / `SERVICE_TOKEN_PREV` 进 `.env.example` 与 `docs/deploy-vps.md`。
+- [ ] 冒烟：`/v1/approvals` 字段稳定、服务令牌缺失 401、`/api/approvals` 不认服务令牌。
+- [ ] 文档：本文 §4 与实现绑死，改契约先改这里。
+
+## 9. 验收判据
+
+1. `grep -rn "from \. import db" app/bot_*.py` 无输出。
+2. 停掉 web 页面进程（只留 core 与 bot），bot 的「查队列 / 批准 / 急停 / 恢复」四条命令全部可用。
+3. 停掉 bot，页面所有功能不受影响。
+4. `/v1/tasks/{id}` 的返回在 web 页面重排后仍不变（用同一份 JSON 快照做 diff）。
+
+## 10. 风险
+
+- **双写窗口**：迁移期间 bot 既读新接口又写旧接口时，批准可能落两次 → 写操作在 `/v1` 里做幂等（同 `task_id+stage+actor` 5 秒内只生效一次）。
+- **令牌泄漏**：服务令牌等于全权；只放 `.env`，不进日志、不进对话。
+- **事件流**：`/v1/events` 是可选优化，没做之前 bot 继续轮询，不阻塞解耦。
