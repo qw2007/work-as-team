@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot · Work as Team</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
+{% include "_nav.html" %}
+  <span id="summary">{{ "Bot 在" if enabled else "Bot 已停用" }}</span>
+  <span id="pulse" class="{{ "live" if channel.ok else "stale" }}">{{ "通道正常" if channel.ok else "通道异常" }}</span>
+</header>
+<div id="error" hidden></div>
+
+<main>
+  <section class="block">
+    <h2>通道 <span class="sub">她能不能收到消息、能不能发出来</span></h2>
+    <p class="note">{{ channel.detail }}</p>
+    <p class="note">
+      掉登录态时 NapCat 的 OneBot 服务<b>根本不监听</b>，页面上其他组件却全是绿的——
+      所以这一行要单独看。恢复办法：<code>ssh -p 2222 root@… 'cd /root/work-as-team &amp;&amp; bash scripts/qr-url.sh --refresh'</code>，
+      扫出来的码会落到仓库根的 <code>qr.png</code>。
+    </p>
+  </section>
+
+  <section class="block">
+    <h2>开关 <span class="sub">只读：改这里不生效，改动走 B 步（要二次确认）</span></h2>
+    <p class="note">「来源」有三种：<b>库</b>＝面板里改过、<b>env</b>＝容器环境变量、<b>默认</b>＝代码里那个数。
+      库优先、env 兜底——所以「库里改过」之后再改 <code>.env</code> 是不会生效的。</p>
+    <table>
+      <thead><tr><th>键</th><th>当前值</th><th>来源</th><th>出厂值</th><th>改完要重启吗</th><th>这是什么</th></tr></thead>
+      <tbody>
+      {% for s in switches %}
+        <tr>
+          <td><code>{{ s.key }}</code></td>
+          <td>{{ s.value if s.value != "" else "（空）" }}</td>
+          <td>{{ {"db": "库", "env": "env", "default": "默认"}.get(s.source, s.source) }}</td>
+          <td>{{ s.default if s.default != "" else "（空）" }}</td>
+          <td>{{ "要" if s.restart else "不用" }}</td>
+          <td>{{ s.note }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="note">白名单：私聊 <code id="wl-qq">{{ wl.qq|join("、") if wl.qq else "（空）" }}</code>
+      · 群 <code id="wl-group">{{ wl.groups|join("、") if wl.groups else "（空）" }}</code>
+      —— 改白名单只能在 QQ 私聊她说「白名单 加 qq 123456789」，每次改动都落一条审计。</p>
+  </section>
+
+  <section class="block" id="groups">
+    <h2>群设置 <span class="sub">哪些群能收到她发的图 / 语音；改一次就一直有效，直到你说关</span></h2>
+    <p class="note" id="master"></p>
+    <p class="note">这张表和 QQ 里「群图 开」「群语音 开」写的是<b>同一张表</b>：面板不是第二份真相。
+      没有列的群 = 两个都关（她只打字）。语音还有每日条数上限，默认 3 条。</p>
+    <table>
+      <thead><tr><th>群号</th><th>发图</th><th>语音</th><th>每天几条</th><th>今天已用</th><th>谁改的</th><th>什么时候</th><th>操作</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note" id="empty" hidden>还没有任何群开过。在 QQ 私聊她说「授权群 &lt;群号&gt;」拿短码，再到群里发「授权 &lt;短码&gt;」就能开。</p>
+  </section>
+
+  <section class="block">
+    <h2>最近事件 <span class="sub">读 <code>events</code> 表最新 {{ events|length }} 条；按钮与命令都在这儿留下痕迹</span></h2>
+    <table>
+      <thead><tr><th>时间</th><th>类型</th><th>任务</th><th>内容</th></tr></thead>
+      <tbody>
+      {% for ev in events %}
+        <tr>
+          <td>{{ ev.ts }}</td>
+          <td><code>{{ ev.kind }}</code></td>
+          <td>{{ ev.task_id if ev.task_id else "—" }}</td>
+          <td class="note">{{ ev.payload }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = (iso) => iso ? new Date(iso).toLocaleString("sv") : "—";
+
+function fail(e) {
+  const box = $("#error");
+  box.hidden = false;
+  box.textContent = e && e.message ? e.message : String(e);
+}
+
+async function post(body) {
+  const r = await fetch("api/groups", {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+  return data;
+}
+
+function rowHtml(g) {
+  const who = g.updated_by ? esc(g.updated_by) : "—";
+  return `<tr>
+    <td><code>${g.gid}</code></td>
+    <td>${g.images ? "开" : "关"}</td>
+    <td>${g.voice ? "开" : "关"}</td>
+    <td>${g.voice_daily}</td>
+    <td>${g.used_today} / ${g.voice_daily}</td>
+    <td>${who}</td>
+    <td>${fmt(g.updated_at)}</td>
+    <td class="ops">
+      <button data-gid="${g.gid}" data-field="images" data-value="${g.images ? 0 : 1}">${g.images ? "关图" : "开图"}</button>
+      <button data-gid="${g.gid}" data-field="voice" data-value="${g.voice ? 0 : 1}">${g.voice ? "关语音" : "开语音"}</button>
+    </td>
+  </tr>`;
+}
+
+async function load() {
+  const data = await (await fetch("api/groups")).json();
+  const rows = data.groups || [];
+  $("#rows").innerHTML = rows.map(rowHtml).join("");
+  $("#empty").hidden = rows.length > 0;
+  const m = data.master || {};
+  const label = {on: "强制开（环境变量）", off: "强制关（环境变量恢复默认）", follow: "跟随下面的表"};
+  $("#master").innerHTML = `总闸：发图 <b>${label[m.images] || "跟随下面的表"}</b> · 语音 <b>${label[m.voice] || "跟随下面的表"}</b>`
+    + (m.images === "follow" && m.voice === "follow" ? "" : "　（环境变量优先，它不空时这里的开关不生效）");
+}
+
+$("#rows").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-field]");
+  if (!btn) return;
+  try {
+    await post({
+      gid: Number(btn.dataset.gid),
+      [btn.dataset.field]: btn.dataset.value === "1",
+      actor: "panel",
+    });
+    await load();
+  } catch (e) { fail(e); }
+});
+
+load().catch(fail);
+</script>
+</body>
+</html>
