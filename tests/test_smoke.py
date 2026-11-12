@@ -823,7 +823,7 @@ def _paths():
     """路由表里可能混着 include_router 留下的占位对象（没有 .path），跳过它们。"""
     return {p for p in (getattr(r, "path", None) for r in fastapi_app.routes) if p}  # noqa: E402
 
-routes = {p for p in (getattr(r, "path", None) for r in fastapi_app.routes) if p}
+routes = _paths()
 for path in ("/api/task/{task_id}/approve", "/api/task/{task_id}/reject"):
     check(path in routes, f"审批接口 {path} 不在路由表里")
 check(
@@ -1345,7 +1345,7 @@ eval_src = Path(evalmod.__file__).read_text(encoding="utf-8")
 check("JOIN runs r ON r.task_id = t.id" in eval_src, "评测只统计至少跑过一个阶段的任务")
 check(hasattr(db, "set_human_effort"), "人工基线有录入入口（决策 C）")
 check(db.set_human_effort(0, minutes=None, cost_usd=None) is False, "两个字段都空时什么都不写")
-routes = {p for p in (getattr(r, "path", None) for r in fastapi_app.routes) if p}
+routes = _paths()
 for path in ("/api/eval", "/api/eval/pairs", "/api/eval/ab", "/api/run/{run_id}/human"):
     check(path in routes, f"路由 {path} 存在")
 print("ok  eval         汇总口径、盲标签、人工基线留空的口径都对")
@@ -6157,7 +6157,8 @@ _main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
 
 check("def installed()" in _bp_src and "_INSTALLED" in _bp_src,
       "存在性要算一次就缓存（_INSTALLED）——反复读 env 会让改 .env 变成半生效")
-check("def enabled()" in _bp_src and "_ENABLED" not in _bp_src,
+check("def enabled()" in _bp_src and "_ENABLED_CACHE" not in _bp_src
+      and "lru_cache" not in _bp_src,
       "运行开关不许缓存：写后要立刻生效，否则「点了停用还在回消息」")
 check('return default, "default"' in _bp_src and '"db"' in _bp_src and '"env"' in _bp_src,
       "开关清单要能说清值从哪来（库 / env / 出厂），否则看不出「改了为什么没生效」")
