@@ -52,6 +52,7 @@ desktop.ini
 brain/memory/journal/*.md
 !brain/memory/journal/.gitkeep
 napcat-qr.png
+qr.png
 
 # 收进来的图（用户发的东西）不留在仓库里：它是聊天素材，不是代码
 brain/inbox/
