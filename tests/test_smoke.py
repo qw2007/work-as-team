@@ -6186,5 +6186,25 @@ if failures:
     for f in failures:
         print(f"  - {f}")
     sys.exit(1)
+# --- /v1 契约的服务令牌门（2026-11-12） --------------------------------------
+# 只验「门是不是按令牌开的」，不发真实 HTTP：镜像里没有 httpx2，TestClient 用不了。
+_os = __import__("os")
+_v1 = __import__("app.api_v1", fromlist=["api_v1"])
+_saved = {k: _os.environ.pop(k, None) for k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV")}
+check(_v1.enabled() is False, "没配服务令牌时 /v1 整体不注册（不给无凭据的口子）")
+_os.environ["SERVICE_TOKEN"] = "tok-a"
+check(_v1.enabled() is True, "配了令牌才注册 /v1")
+from starlette.requests import Request as _Req  # noqa: E402
+_mk = lambda auth: _Req({"type": "http", "headers": [(b"authorization", auth.encode())]})  # noqa: E731
+check(_v1._authorised(_mk("Bearer tok-a")) is True, "带对令牌放行")
+check(_v1._authorised(_mk("Bearer tok-b")) is False, "带错令牌拒绝")
+check(_v1._authorised(_mk("")) is False, "没有 Authorization 头拒绝")
+_os.environ["SERVICE_TOKEN_PREV"] = "tok-old"
+check(_v1._authorised(_mk("Bearer tok-old")) is True, "轮换窗口里旧令牌仍可用")
+for _k, _val in _saved.items():
+    if _val is None:
+        _os.environ.pop(_k, None)
+    else:
+        _os.environ[_k] = _val
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
