@@ -6038,7 +6038,7 @@ check(_proto.get("verify") == {"name": "pytest-or-empty", "expect_exit": 0}
       and _eng.get("verify") == {"name": "pytest-or-empty", "expect_exit": 0},
       "验收：default 的 prototype 与 eng 也挂了出口验收")
 _argv_text = " ".join(cmdmod.get("pytest-or-empty")["argv"])
-check("compileall" in _argv_text,
+check(('syntax check src' in _argv_text) and ('compileall' not in _argv_text),
       "验收：pytest-or-empty 在「没收集到测试」时退化为 compileall，而不是直接通过")
 
 # ⑩ 信号保留：时间与行数两条规则是「或」。旧的已处理行要被删，未处理的必须留着。
