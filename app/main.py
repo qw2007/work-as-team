@@ -272,7 +272,8 @@ app = FastAPI(title="Work as Team", lifespan=lifespan)
 # 否则从页面关掉之后就再也点不回来了。
 if bot_panel.installed():
     app.include_router(bot_panel.router)
-    nav.register(nav.bot_item)
+    # 导航项跟页面同生同死：/bot 存在，导航里才有这一项（不是前端藏）。
+    nav.register(lambda: {'href': '/bot', 'label': 'Bot', 'order': 90} if bot_panel.installed() else None)
 
 
 def _actor(request: Request, claimed: str | None) -> str:

@@ -816,9 +816,14 @@ print("ok  files          文件块切得出来，越界路径被丢，落盘只
 # 审批接口存在，且路径没写错——一条 typo 的 route 在页面上只表现为「点了没反应」。
 from app.main import TaskIn  # noqa: E402
 from app.main import _template_rows
-from app.main import app as fastapi_app  # noqa: E402
+from app.main import app as fastapi_app
 
-routes = {r.path for r in fastapi_app.routes}
+
+def _paths():
+    """路由表里可能混着 include_router 留下的占位对象（没有 .path），跳过它们。"""
+    return {p for p in (getattr(r, "path", None) for r in fastapi_app.routes) if p}  # noqa: E402
+
+routes = {p for p in (getattr(r, "path", None) for r in fastapi_app.routes) if p}
 for path in ("/api/task/{task_id}/approve", "/api/task/{task_id}/reject"):
     check(path in routes, f"审批接口 {path} 不在路由表里")
 check(
@@ -1340,7 +1345,7 @@ eval_src = Path(evalmod.__file__).read_text(encoding="utf-8")
 check("JOIN runs r ON r.task_id = t.id" in eval_src, "评测只统计至少跑过一个阶段的任务")
 check(hasattr(db, "set_human_effort"), "人工基线有录入入口（决策 C）")
 check(db.set_human_effort(0, minutes=None, cost_usd=None) is False, "两个字段都空时什么都不写")
-routes = {r.path for r in fastapi_app.routes}
+routes = {p for p in (getattr(r, "path", None) for r in fastapi_app.routes) if p}
 for path in ("/api/eval", "/api/eval/pairs", "/api/eval/ab", "/api/run/{run_id}/human"):
     check(path in routes, f"路由 {path} 存在")
 print("ok  eval         汇总口径、盲标签、人工基线留空的口径都对")
@@ -1418,7 +1423,7 @@ check("budget_line" in worker.Worker().stats(), "worker 的状态里能看见当
 check("api_key" in inspect.signature(agent.run_stage).parameters, "run_stage 接受虚拟 Key")
 check("api_key" in inspect.signature(judge.review).parameters, "评审也要用任务自己的 Key")
 check("api_key" in inspect.signature(agent._chat).parameters, "底层调用接受虚拟 Key")
-check("/api/config" in {r.path for r in fastapi_app.routes}, "配置页的数据源还在")
+check("/api/config" in _paths(), "配置页的数据源还在")
 check(hasattr(keys, "ensure_team") and hasattr(keys, "revoke"), "团队额度与 Key 回收都有入口")
 
 # 网关说「钱不够」和「跑坏了」必须是两种结局：前者停在原地等钱，后者点红灯。
@@ -1479,9 +1484,9 @@ check("cron 0 2 * * *" in scheduler.describe("cron", "0 2 * * *", "Asia/Shanghai
 check("schedules" in db.TABLES, "schedules 表在健康检查的表名清单里")
 check("schedule_id" in inspect.signature(db.create_task).parameters,
       "任务能记下自己是哪条日程排出来的")
-check("/schedule" in {r.path for r in fastapi_app.routes}, "第 ⑧ 页有路由")
-check(any(r.path == "/api/schedules" for r in fastapi_app.routes), "日程的数据源在")
-check(any(r.path == "/api/schedules/{schedule_id}" and "PUT" in r.methods for r in fastapi_app.routes),
+check("/schedule" in _paths(), "第 ⑧ 页有路由")
+check(any(getattr(r, "path", None) == "/api/schedules" for r in fastapi_app.routes), "日程的数据源在")
+check(any(getattr(r, "path", None) == "/api/schedules/{schedule_id}" and "PUT" in r.methods for r in fastapi_app.routes),
       "日程能改（PUT），不是只能建")
 check("SCH" in {box.id for box in registry.BOXES}, "流程图的 SCH 盒子还在（它现在真有线程了）")
 
