@@ -6141,6 +6141,41 @@ check(_att_row is not None and _att_row[0] is None and _att_row[1] == "attempt"
       and _att_row[2] is True,
       "修复回合那一行的 layer 是 NULL、action=attempt、已标记处理（它不是任何一层的动作）")
 
+# ---------------------------------------------------------------- /bot 页面（A 步）
+# 这一节的判据故意写成「源码里有没有那句话」，而不是「跑起来对不对」：
+# 页面要登录与模板渲染才能验，而这里要钉住的是**边界**——
+# 存在性跟部署形态走、运行开关不缓存、写操作不在这一层。
+_root = Path(__file__).resolve().parent.parent
+_bp_src = (_root / "app" / "bot_panel.py").read_text(encoding="utf-8")
+_nav_src = (_root / "app" / "nav.py").read_text(encoding="utf-8")
+_main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
+
+check("def installed()" in _bp_src and "_INSTALLED" in _bp_src,
+      "存在性要算一次就缓存（_INSTALLED）——反复读 env 会让改 .env 变成半生效")
+check("def enabled()" in _bp_src and "_ENABLED" not in _bp_src,
+      "运行开关不许缓存：写后要立刻生效，否则「点了停用还在回消息」")
+check('return default, "default"' in _bp_src and '"db"' in _bp_src and '"env"' in _bp_src,
+      "开关清单要能说清值从哪来（库 / env / 出厂），否则看不出「改了为什么没生效」")
+check("find_spec" in _bp_src and "NAPCAT_API_URL" in _bp_src
+      and "find_spec" in _nav_src and "NAPCAT_API_URL" in _nav_src,
+      "bot 侧与面板侧的存在性判据必须同义（改一处要改另一处）")
+check("if bot_panel.installed():" in _main_src
+      and "app.include_router(bot_panel.router)" in _main_src
+      and "nav.register(nav.bot_item)" in _main_src,
+      "/bot 的路由与导航项都只在「装了 bot」时注册（没装就是 404，不是前端藏）")
+check('RedirectResponse("/bot#groups", status_code=302)' in _main_src,
+      "/groups 只留一个 302 到 /bot#groups（旧书签不断，真相只剩一处）")
+check(not (_root / "web" / "groups.html").exists(),
+      "web/groups.html 应该已经并进 bot.html 删掉——留着就是第二份真相")
+_pages = sorted((_root / "web").glob("*.html"))
+check(sum(p.read_text(encoding="utf-8").count("<nav") for p in _pages) == 1,
+      "全站只能有一个 <nav>（在 web/_nav.html 里）——手抄的每一处都会漂")
+check('include "_nav.html"' in (_root / "web" / "bot.html").read_text(encoding="utf-8"),
+      "/bot 也要走同一个导航机制，不能自己再写一遍")
+_db_src = (_root / "app" / "db.py").read_text(encoding="utf-8")
+check("def recent_events(" in _db_src and "since_id" in _db_src,
+      "events 要能按 id 增量读（C 步的总线靠这个游标续读）")
+
 if failures:
     for f in failures:
         print(f"  - {f}")

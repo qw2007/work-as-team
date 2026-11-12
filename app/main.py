@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, bot_chat, bot_media, bot_onebot, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, nav, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
+from . import auth, bot_chat, bot_media, bot_onebot, bot_panel, bot_segments, brain, competitions, contract, db, debounce, docs, gateway, group_gate, group_settings, group_state, gsv, intake, keys, kill, migrate, monitor, nav, notify, proactive, registry, sandbox, settings, submit as submitmod, tasks_entry, templates, whitelist
 from . import eval as evalmod
 from . import runtime as runtimemod  # P5.2 运行时探测：并行池的默认并发取它的推断
 from .config import get_settings
@@ -63,7 +63,7 @@ web = Jinja2Templates(directory=str(WEB_DIR))
 # 导航：机制在 app/nav.py，模板里只写 {% include "_nav.html" %}。
 # 注册成 Jinja 全局（而不是每个 TemplateResponse 都塞一遍 context），
 # 这样新增页面不会忘带导航项。
-web.env.globals["nav_items"] = nav.items()
+web.env.globals["nav_items"] = nav.items
 # nav.register(nav.bot_item)  # C 步：/bot 页面注册之后再放这一项，否则导航指向 404
 
 # 进程起来的时刻：调度线程的「第一次扫描还没发生」要用它区分「刚启动」和「卡死」。
@@ -264,6 +264,15 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Work as Team", lifespan=lifespan)
+
+# `/bot`：bot 自己的只读页面。**存在性只看部署形态**（`bot_panel.installed()`，
+# 启动算一次就缓存）——没装 bot 的部署里这一页是 404，不是「导航藏一项」：
+# 藏起来的东西 URL 还能直接进，404 才算真的不存在。
+# 运行开关（`BOT_ENABLED`）是另一层：它只让页面显示「已停用」，不能让页面消失，
+# 否则从页面关掉之后就再也点不回来了。
+if bot_panel.installed():
+    app.include_router(bot_panel.router)
+    nav.register(nav.bot_item)
 
 
 def _actor(request: Request, claimed: str | None) -> str:
@@ -2290,14 +2299,36 @@ class GroupSettingIn(BaseModel):
     actor: str = Field(..., min_length=1, description="谁改的（写进 group.setting 事件）")
 
 
-@app.get("/groups", response_class=HTMLResponse)
-def groups_page(request: Request):
-    """第 ⑥ 页：哪些群能收到她发的图 / 语音。
+@app.get("/bot", response_class=HTMLResponse)
+def bot_page(request: Request):
+    """Bot 的页面：通道状态、开关清单、群设置、最近事件。
 
-    只读 `group_settings` 一张表；环境变量那两个是**总闸**，页面顶部如实显示
-    （总闸一旦显式设了，这一页的开关就不生效——不显示就等于骗人）。
+    为什么要有这一页：bot 的开关原来一个都不在面板上（`/config` 只认
+    `app/settings.py` 那五个系统键），NapCat 掉登录态只能 SSH 看日志。
+    这一页只读——写操作（白名单、群设置、静音、重签）是 B 步的事，都要二次确认。
+
+    存在性由部署形态决定：没装 bot 的部署里 `app/bot_panel.py` 的 router 不会注册，
+    这里自然 404；`/groups` 是它的旧入口，见下一个函数。
     """
-    return web.TemplateResponse(request, "groups.html", {"version": get_settings().version})
+    state = bot_panel.state()
+    return web.TemplateResponse(request, "bot.html", {
+        "version": get_settings().version,
+        "enabled": state["enabled"],
+        "channel": _probe(_napcat),
+        "switches": state["switches"],
+        "wl": state.get("whitelist") or {},
+        "events": state["events"],
+    })
+
+
+@app.get("/groups")
+def groups_page():
+    """旧入口：群设置并进 `/bot` 了，这里只留一个 302。
+
+    用 302 不用 301：今天只有 GET，302 足够且不缓存，将来还能改主意。
+    锚点 `#groups` 让旧书签落在群设置那一段上，而不是页面顶部。
+    """
+    return RedirectResponse("/bot#groups", status_code=302)
 
 
 @app.get("/api/groups")
