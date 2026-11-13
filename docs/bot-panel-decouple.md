@@ -110,6 +110,17 @@ def health() -> dict              # 供主 /health 合并的组件
 
 验收：`grep -c '<nav' web/*.html` 只剩 1 处（`_nav.html` 自己）。
 
+**拆成独立容器之后（2026-11-13 定，取第 1 种）**：`/bot` 由 bot 容器自己渲染，**不再 include 面板的
+`_nav.html`**——那是面板的文件，跨容器读不到；也不要让 nginx 用 `sub_filter` 注入导航（脆，
+改一次模板就要调一次正则）。bot 自己维护一份极简导航：
+
+- 页面头部只放一个 **`← 面板`** 链接（指向 `/`）加页内锚点（`#channel`、`#groups`、`#events`）；
+- 全站的「同一张脸」靠**共享 `app.css` 的类名与配色**，不靠同一份 HTML——浏览器请求 `/app.css`
+  仍由面板提供，所以样式不会分叉；
+- 面板的 `nav_items()` 里仍然保留 `Bot` 这一项（`order 90`），它指向 `/bot`，被反代到 bot 容器。
+
+这样两边改样式/改页面布局互不阻塞，正好是「不涉及库时可以并行修改」的前提。
+
 ### 4.3 数据键名空间
 
 - `settings`：bot 只写 `BOT_*`（白名单已经这么做了：`BOT_ALLOWED_QQ`/`BOT_ALLOWED_GROUPS`）；
@@ -170,6 +181,42 @@ bot/
 
 验收：`grep -rn "from .bot\|import bot" app/` 在主系统模块里为空（`bot/` 自己可以有）；
 `python -c "import app.main"` 在 `BOT_ENABLED=0` 下通过。
+
+### 5.4 拆进程的五步（2026-11-13 追加，A/B/C 之后的目标形态）
+
+A/B/C 做完之后「代码归属」已经分开，但还在同一个进程里。要让两边**完全独立可用、且不碰库时能并行改**，
+还需要把 bot 变成独立容器。步 0 的端点清单在 [`v1-step0-plan.md`](v1-step0-plan.md)，这里是全貌：
+
+| 步 | 谁做 | 做什么 | 结束时的判据 |
+| --- | --- | --- | --- |
+| 0 | 面板线 | 补 `GET /v1/kills`、`POST /v1/events`、`POST /v1/bot/whitelist`、`POST /v1/bot/groups` + 契约文件 | 四个端点真机可用；`docs/v1-endpoints.json` 两边自检一致 |
+| 1 | 面板线 + 我 | bot 主入口挪成独立容器（`bot/` 包 + `python -m bot`），面板加反代 | 浏览器 `/bot` 由 bot 容器渲染；面板 `/` 各页与 bot 互不影响 |
+| 2 | 我 | NapCat 的 `httpClients.url` 直连 bot 容器 | 不经过面板也能收消息（这一步会掉登录态、要扫码） |
+| 3 | 我 | bot 去掉 `db` 依赖（先读侧后写侧），运行态挪 Redis/文件 | `grep -rn "from app import db\|from .. import db" bot/` 为空 |
+| 4 | 面板线 | 面板删掉对 `app.bot` 的 import，只经 `/v1` 交互 | `grep -rn "app\.bot" app/` 为空（除 `/v1/bot/state` 的探测） |
+
+**反代映射（步 1 的唯一配置项）**：
+
+```
+/bot            → bot:8010/bot
+/api/bot/       → bot:8010/api/bot/     # 页面自己的 XHR（state/switch/whitelist/mute/napcat-qr）
+```
+
+- `/app.css` **不由 bot 提供**，仍由面板给——共享外观靠这一个文件，不靠模板。
+- `/api/bot/onebot`（NapCat 上报）**不进反代**：步 2 之后 NapCat 直接打 bot 容器；现在它靠
+  `X-Bot-Token` 鉴权，暴露在公网也不可怕，但没有理由多开一个入口。
+- 导航按 §4.2 定下的**第 1 种**：bot 自己维护「← 面板」链接与页内锚点，面板 `nav_items()`
+  里保留 `Bot` 一项指向 `/bot`。
+
+**数据归属（步 3 之后的边界）**：
+
+| 数据 | 归谁 | bot 怎么拿 |
+| --- | --- | --- |
+| tasks / approvals / schedules / events / settings / group_settings | 面板（只有它能改 schema） | 只走 `/v1`，**不持数据库凭据** |
+| 群唤醒态、静默、连发窗口、去重键、事件游标 | bot | 自己的 Redis 前缀 |
+| 承诺账本、人格、记忆 | bot | 自己的文件 |
+
+「不持数据库凭据」是这套方案的安全绳：schema 一改，bot 拿到的是 404/400 而不是静默算错。
 
 ## 6. 验收清单（每步都要全绿）
 

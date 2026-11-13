@@ -192,3 +192,21 @@ curl -s -X POST http://127.0.0.1:8010/v1/bot/whitelist \
 3. `docs/v1-endpoints.json` 的自检是「两边跑同一条断言」还是各写一条；
 4. 有没有动到现有端点的响应（应该没有）；
 5. 预估的下一步（步 1 需要面板加一条 `/bot*` 反代，你那边要不要一起做）。
+
+## 9. 步 1 预告：反代与导航归属（2026-11-13 定）
+
+步 0 交付之后，步 1 要把 `/bot` 交给 bot 容器自己渲染。面板这边只需要一条反代，**不做模板注入**：
+
+```
+/bot            → bot:8010/bot
+/api/bot/       → bot:8010/api/bot/     # 页面自己的 XHR（state/switch/whitelist/mute/napcat-qr）
+```
+
+- **`/app.css` 仍由面板提供**，浏览器请求走 `/app.css`；bot 页面只引用这个路径，所以外观不会分叉。
+- **`/api/bot/onebot` 不进反代**：NapCat 上报在步 2 之后直连 bot 容器；现在也不缺这一个入口。
+- **导航按「第 1 种」**：bot 页面不再 `{% include "_nav.html" %}`，自己维护一个 `← 面板` 链接和
+  页内锚点（`#channel`、`#groups`、`#events`）；面板 `nav_items()` 里继续保留 `Bot` 一项（`order 90`），
+  指向 `/bot`，被反代转发。
+- 判据：步 1 结束时 `grep -c '<nav' web/*.html` 仍是 **1**（面板那一个），而 `/bot` 页面的 HTML
+  里没有面板的 `<nav>` 结构——两条同时成立才算真的分开，否则就是「看着分开了，其实还是同一次渲染」。
+
