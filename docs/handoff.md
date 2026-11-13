@@ -2829,6 +2829,54 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 `/health` 立刻 `degraded: ['napcat']`，签一张新码扫过之后才恢复。
 容器级重启才吃 `ACCOUNT` 那套快速登录 —— 这条别混。
 
+## C 步第三步：事件先落表、再派发（2026-11-13，`936657d` / `53efba8`）
+
+`app/bus.py` 是唯一的事件总线，两件事按固定顺序做：
+
+1. `db.add_event(kind, **payload)` 落库并提交 —— `events` 表是账本，重启后还在，
+   `/v1/events?since_id=` 就是「按游标重放」。
+2. 再同步派发给进程内订阅方 —— 只负责「不丢实时性」。**顺序不能反**：订阅方可能
+   立刻回读数据库，没提交就查不到，实时性与账本会打架而没人报错。
+3. 派发失败只记日志、不回滚事件 —— 事件是账，派发是通知。订阅方自己的 bug 不该
+   把发事件的人弄挂。
+
+生产者接了三处（都是「发出去那一刻才记」）：
+
+| 事件 | 哪里发 | payload |
+| --- | --- | --- |
+| `bot.message` | `app/bot/ingress.py` 过了白名单与去重之后 | `chat` / `msg_kind` / `qq` / `chars` |
+| `bot.reply` | 同上，每一段真的发出去之后 | `chat` / `chars` / `pieces` |
+| `bot.push` | `app/bot/task_push.py` 推送成功、早报发送成功 | `task_id` / `push_kind` / `chat`（早报另带 `rows`） |
+
+保留期：`bot.*` 属高频档，30 天（`app/event_retention.py`）。
+
+### 两个真机才看得见的坑
+
+- **`payload` 里不许有 `kind=`**：`publish(kind, **payload)` 的形参会与 payload 键撞车，
+  抛 `TypeError: publish() got multiple values for argument 'kind'`，而调用处都包了
+  `try/except` 只警告 → 事件被**静默吞掉**。冒烟跑早报那条路径时抓到的；现在断言里
+  钉住 `msg_kind=` / `push_kind=` 这两个名字。
+- **订阅方抛异常的堆栈会污染冒烟输出**：`log.warning(..., exc_info=True)` 是给生产用的，
+  冒烟里故意抛的那一下把 bus.log 临时换成静音对象（断言不变）。
+
+### 两条总线合成一条
+
+面板线在同一个工作树里也在写事件总线（`app/bus.py`，未提交），我先写了
+`app/bot/events.py`；两份同设计，留着就是两条总线。最后用主系统那份（生产者包括
+`worker`/`monitor`/`ingress`，总线本来就该在主系统），删掉 bot 侧那份，`ingress` 与
+`task_push` 改 `from .. import bus`。顺手把它的 logger 从模块名改成 `uvicorn.error`——
+模块名 logger 的 `warning` 会被吞，这条已经是第三次踩了。
+
+### 验收
+
+- 冒烟 **`PASS 1714 checks, 10 templates`**（顺序、异常隔离、logger、两处调用点、payload 命名、
+  三条行为 + 落库回读）。
+- 真机一条私聊（`X-Signature` 签名）→ 事件表立刻多两条：
+  `8754 bot.message {"chat": "private:100000000", "msg_kind": "private", "chars": 17}`、
+  `8755 bot.reply {"chat": "private:100000000", "chars": 26, "pieces": 1}`；
+  `/v1/events?since_id=8750` 能把它们原样读回来。
+
+
 ## 事件保留分两层：高频 30 天，审计证据 180 天（2026-11-12，`3f40777`）
 
 `events` 表原来没有任何出口：写得进、删不掉，跑一年就是第二个日志文件。按
