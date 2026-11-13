@@ -196,6 +196,15 @@ def v1_reject(task_id: int, request: Request, body: dict = Body(...)) -> dict:
 def v1_kill(request: Request, body: dict = Body(...)) -> dict:
     _need(request)
     from . import kill as killmod
+    from . import db as dbmod
+
+    if str(body.get("scope") or "task") == "task":
+        try:
+            target_id = int(body.get("target") or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="target 要是任务号")
+        if not dbmod.get_task(target_id):
+            raise HTTPException(status_code=404, detail=f"任务 {target_id} 不存在")
 
     return killmod.cancel(
         scope=str(body.get("scope") or "task"),
