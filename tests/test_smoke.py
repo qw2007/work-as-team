@@ -6754,4 +6754,7 @@ check(str(_env_bot.get("BOT_STANDALONE")) in ("1", "True", "true"),
       "独立容器里要 BOT_STANDALONE=1：不然页面 include 不到面板的导航模板")
 check("app:8010" in str(_env_bot.get("API_BASE_URL")),
       "bot 的 /v1 上游必须是 app：api_client 兜底的 127.0.0.1:8010 在 bot 容器里指它自己")
+_main_gate = (Path(__file__).resolve().parent.parent / "app/main.py").read_text(encoding="utf-8")
+check('request.url.path.startswith("/v1/")' in _main_gate,
+      "浏览器的身份闸要放行 /v1：bot 是另一台机器，没有 cookie；不放行会被 303 到登录页且看起来是 200")
 
