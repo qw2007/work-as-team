@@ -1906,7 +1906,7 @@ check(bot_onebot.parse_command("急停 3") == ("kill", ["3"]), "中文别名 急
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱太快")), fake,
                          actor="owner")
 check(_v1_posts[-1][0] == "/v1/kill" and _v1_posts[-1][1]["target"] == "70"
-      and fake.posts[-1][1]["scope"] == "task", "/kill 真的插旗子，作用域是 task")
+      and _v1_posts[-1][1]["scope"] == "task", "/kill 真的插旗子，作用域是 task")
 check("已急停 #70" in text, "/kill 回复里带上任务号")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                          actor="owner")
