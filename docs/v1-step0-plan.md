@@ -210,3 +210,33 @@ curl -s -X POST http://127.0.0.1:8010/v1/bot/whitelist \
 - 判据：步 1 结束时 `grep -c '<nav' web/*.html` 仍是 **1**（面板那一个），而 `/bot` 页面的 HTML
   里没有面板的 `<nav>` 结构——两条同时成立才算真的分开，否则就是「看着分开了，其实还是同一次渲染」。
 
+## 10. 面板线两个待定项的答复（2026-11-13 我这边定死）
+
+**① bot 容器的服务名与端口：`bot`，容器内 **8010**。**
+
+- 容器之间各听 8010 不冲突（app 也是 8010，但那是另一个网络命名空间）；宿主**不映射** bot 的 8010，
+  入口只有面板反代 → `http://bot:8010`。要调试就 `docker compose exec bot`，不开公网口。
+- 复用同一个镜像（`work-as-team-app`），只换 `command`：`uvicorn app.bot.serve:app --host 0.0.0.0 --port 8010`。
+- 步 1 期间 bot 容器仍带 `DATABASE_URL`（步 3 才摘），但**不再挂 `docker.sock`**（那个在 sandboxd 手里）。
+
+**② `/bot` 是完整 HTML，不是片段。**
+
+`web/bot.html` 第一行是 `<!doctype html>`，含 `<html lang="zh-CN">`、`<head>`（`<link rel="stylesheet" href="app.css">`）、
+`<body>`；`{% include "_nav.html" %}` 在 `<header>` 里。所以**反代直接透传，不需要加模板外壳**。
+
+由此有三条硬约束，写反代时一起做掉：
+
+1. **`/bot` 不带尾斜杠**：页面里的 `href="app.css"` 和 `fetch("api/bot/…")` 都是相对路径，
+   `/bot/` 会把它们解析成 `/bot/app.css`、`/bot/api/bot/…`。所以 `/bot/` 要 **301 到 `/bot`**。
+2. **`/app.css` 由面板出**（不在反代规则里），这样两边共用一份样式。
+3. **验收判据改一处**：现有 `_nav.html` 生成的标签是 `<nav>`，**没有 class**，所以别用 `class="nav"` 计数；
+   用「`/bot` 返回的 HTML 里 `<nav` 出现 **0** 次」。拆完 bot 页面自己的返回链接写成
+   `<a href="/">← 面板</a>`，不进 `<nav>` 元素。
+
+**③ 步 1 期间谁收消息（这条是我加的，防止「拆了门没开」）**
+
+bot 容器启动带 `BOT_INGRESS=0`：`/api/bot/onebot` **不注册**（回 404），NapCat 仍然上报给 `app`。
+步 2 才做两件事——把 NapCat 的 `httpClients.url` 指到 `http://bot:8010/api/bot/onebot`、
+`BOT_INGRESS=1`。这样步 1 只动「页面由谁渲染」，不动消息链路；真出问题，清空 `BOT_UPSTREAM` 就退回去。
+
+
