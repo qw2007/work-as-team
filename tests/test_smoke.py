@@ -6498,5 +6498,22 @@ check('"bus": _probe(_bus)' in _mn_src, "/health 要有一条 bus（否则订阅
 check("def _bus() -> dict" in _mn_src and "bus.stats()" in _mn_src, "bus 组件读的是 bus.stats()")
 check("不让累计失败把整页染红" in _mn_src, "failed 是累计值：只报数字，不让 /health 永久 degraded")
 
+# 数据面解耦的第一片：bot 有 /v1 客户端，页面读事件可切换数据源 -------------------------
+_ac_src = Path("app/bot/api_client.py").read_text(encoding="utf-8")
+check("class ApiError(Exception)" in _ac_src and "self.code = code" in _ac_src,
+      "ApiError 要带 code：404 与 401 必须能分开分支")
+check("TIMEOUT = 3.0" in _ac_src and "RETRIES = 1" in _ac_src,
+      "3 秒超时、1 次重试（与 /v1 契约一致）")
+check("if exc.code < 500:" in _ac_src and "raise ApiError(exc.code, detail) from None" in _ac_src,
+      "4xx 是结论、不重试；5xx 与网络才重试")
+check("SERVICE_TOKEN_PREV" in _ac_src and "Authorization" in _ac_src,
+      "令牌从 SERVICE_TOKEN 读，过渡窗口接受 SERVICE_TOKEN_PREV")
+_bp_src = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
+check("BOT_DATA_SOURCE" in _bp_src and 'source in ("v1", "auto")' in _bp_src,
+      "页面读事件要能切换 db / v1 / auto 三态")
+check("api_client.events(limit=limit)" in _bp_src and "list(reversed(rows))" in _bp_src,
+      "v1 返回正序，页面要倒过来（最近的在最上面）")
+check("退回直读库" in _bp_src, "auto 档失败要退回 db 并留一条 warning")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

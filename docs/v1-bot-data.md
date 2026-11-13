@@ -1,0 +1,74 @@
+# 数据面解耦：bot 停止直读库，改走 `/v1`
+
+状态：**第一片已上线**（`app/bot/api_client.py` + 页面读事件的 `BOT_DATA_SOURCE` 开关），
+其余按本文清单逐步迁。结构解耦已完成（见 [`bot-panel-decouple.md`](bot-panel-decouple.md)），
+这份只说**数据**。
+
+## 现状（2026-11-13 实测）
+
+bot 包内 10 个文件、38 处直读 `db.`，`/v1` 调用 0 处（除刚加的客户端）：
+
+| 文件 | 直读次数 | 读的是 |
+| --- | --- | --- |
+| `app/bot/bot_panel.py` | 7 | `settings`、`events`、白名单 |
+| `app/bot/group_settings.py` | 5 | `group_settings` 表 |
+| `app/bot/task_push.py` | 5 | 任务、交付物 |
+| `app/bot/tasks_entry.py` | 5 | 建任务、查任务、额度 |
+| `app/bot/whitelist.py` | 4 | 名单读写 |
+| `app/bot/bot_onebot.py` | 3 | 审批、口令 |
+| `app/bot/proactive.py` | 3 | 静音、名单 |
+| `app/bot/approval_remind.py` | 2 | 待审批任务 |
+| `app/bot/health.py` | 2 | `events` 里的 `bot.report` |
+| `app/bot/ingress.py` | 2 | 上报时间、事件 |
+
+## 客户端规矩（已写进 `app/bot/api_client.py`）
+
+1. 只用 `/v1`，新代码不许再写 `db.`；`ApiError.code` 用来分支（`404` 没有、`401` 令牌不对）。
+2. 3 秒超时、1 次重试；**4xx 是结论**，不重试。
+3. 令牌 `SERVICE_TOKEN`，过渡窗口接受 `SERVICE_TOKEN_PREV`；没配令牌时 `/v1` 整体不注册。
+
+## 缺口：主系统要先加的端点
+
+读侧（bot 现在直读，`/v1` 里没有）：
+
+| 需要 | 建议形状 | 谁在用 |
+| --- | --- | --- |
+| 开关与来源 | `GET /v1/bot/settings` → `{"items":[{"key","value","source":"db\|env\|default"}]}` | `/bot` 页、`state()` |
+| 白名单 | `GET /v1/bot/whitelist` → `{"qq":[…],"groups":[…],"sources":{…}}` | `/bot` 页、入站闸 |
+| 群设置 | `GET /v1/bot/groups` → `{"groups":[{"gid","images","voice","voice_daily","updated_by"}]}` | `/bot` 页、群闸 |
+
+写侧（B 步四个写口现在直接改库）：
+
+| 需要 | 建议形状 | 现在谁在写 |
+| --- | --- | --- |
+| 改开关 | `POST /v1/bot/settings` `{key, value, actor}` | `POST /api/bot/switch` |
+| 改白名单 | `POST /v1/bot/whitelist` `{list, action, number, actor}` | `POST /api/bot/whitelist` |
+| 改群设置 | `POST /v1/bot/groups` `{gid, images?, voice?, voice_daily?, actor}` | `POST /api/groups` |
+| 建任务 | `POST /v1/tasks` `{title, template, budget_usd, created_by}` → `{id, status}` | `tasks_entry.handle()` |
+| 取消任务 | `POST /v1/kill` **已有** | `kill.cancel` |
+
+另有两条要扩：`GET /v1/events` 加 `?kind=` 过滤（`health.report()` 只关心 `bot.report`），
+`GET /v1/tasks/{id}` 补 `created_by` 与 `docs`（`task_push` 发交付物要用）。
+
+## 必须先定口径的两件事
+
+1. **原子性**：`tasks_entry` 现在「建任务 + 写 `task.created` 事件」在**一个事务**里；
+   拆成两次 HTTP 后要明确「哪些写必须原子」。建议：主系统提供 `POST /v1/tasks` 时
+   顺手写事件，bot 不再自己写，避免半成功。
+2. **谁做决策**：额度（`BOT_TASK_DAILY` / 队列长度）现在在 bot 侧算。
+   改成 `/v1` 后建议由主系统在 `POST /v1/tasks` 里拒绝（`429` + `code:"daily_limit"`），
+   否则两处各算一次、口径一定会分叉。
+
+## 迁移顺序（每步都以「冒烟绿 + 双远端同步」为终点）
+
+1. **读侧**：`health.report()`、`bot_panel.recent_events()`（已完成，`BOT_DATA_SOURCE=auto` 时先走 `/v1`）。
+2. **只读页面**：开关/白名单/群设置三个读口。
+3. **写侧**：四个写口。写侧迁完才有资格叫「数据面解耦完成」。
+4. **任务路径**：`tasks_entry` / `task_push` / `approval_remind`（最后做，事务与额度口径都在这里）。
+5. 用 grep 收尾：`grep -rn "\bdb\." app/bot/ | grep -v api_client` 必须为空。
+
+## 为什么先只迁一片
+
+`BOT_DATA_SOURCE=db|v1|auto` 这个开关让每一步都能退回：`auto` 是迁移期的安全网
+（先试 `/v1`，失败退回直读并记 warning），`v1` 用来验收「这条真的只走接口了」。
+装不下的那天（比如 `/v1` 没注册）页面少一块，但 bot 不会因此瘫掉。
