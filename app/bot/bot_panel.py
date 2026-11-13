@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .. import auth, bus, db, settings
+from .. import auth, bus
 from . import whitelist
 
 log = logging.getLogger("uvicorn.error")
@@ -100,57 +100,36 @@ def enabled() -> bool:
 
 
 def _value(key: str, default: str) -> tuple[str, str]:
-    """(值, 来源)。来源只有三种：`db` / `env` / `default`，页面上要能看出来。"""
-    try:
-        row = db.get_setting(key)
-    except Exception:  # noqa: BLE001
-        row = None
-    if row and str(row.get("value") or "").strip():
-        return str(row["value"]), "db"
+    """(值, 来源)，来源只有三种：`db` / `env` / `default`，页面要能看出来。"""
+    remote = _settings_via_v1()
+    if key in remote:
+        return remote[key]
     env = (os.environ.get(key) or "").strip()
     if env:
         return env, "env"
     return default, "default"
 
-
 def _set_setting(key: str, value: str, actor: str) -> None:
-    """写开关：`v1`/`auto` 走 `POST /v1/bot/settings`，`db` 或兜底时写本地库。
+    """写开关：只走 `POST /v1/bot/settings`。
 
-    写是低频动作（页面上点一下），退回直读库不会像入站闸那样放大成热路径；
-    但 `v1` 档失败必须抛出去——「点了没生效却显示成功」比报错难查一万倍。
+    A4 之后 bot 不持库凭据；写失败必须抛（否则页面显示成功、实际没生效）。
     """
-    source = (os.environ.get("BOT_DATA_SOURCE") or "auto").strip().lower()
-    if source in ("v1", "auto"):
-        try:
-            from . import api_client
+    from . import api_client
 
-            api_client.post("/v1/bot/settings",
-                            {"key": key, "value": value, "actor": actor})
-            return
-        except Exception as exc:  # noqa: BLE001
-            if source == "v1":
-                raise
-            log.warning("改开关走 /v1 失败，退回直读库：%s: %s", type(exc).__name__, exc)
-    db.set_setting(key, value, actor=actor)
-
+    api_client.post("/v1/bot/settings", {"key": key, "value": value, "actor": actor})
 
 def _settings_via_v1() -> dict[str, tuple[str, str]]:
-    """开关的远端读口：`GET /v1/bot/settings` → `{key: (值, db|env|default)}`。
+    """返回远端开关快照：`GET /v1/bot/settings` → `{key: (值, db|env|default)}`。
 
-    来源在 `/v1` 那边是中文名（库/env/默认），页面只认 `db`/`env`/`default`，必须映射回来。
-    读不到返回空 dict = 退回本地读；`auto` 档失败记一条 warning，`v1` 档也退回本地（页面不该白屏）。
+    A4 之后没有「回库」这一档：读不到就是空 dict，页面显示 env/出厂值。
     """
-    source = (os.environ.get("BOT_DATA_SOURCE") or "auto").strip().lower()
-    if source not in ("v1", "auto"):
-        return {}
     try:
         from . import api_client
 
         data = api_client.get("/v1/bot/settings")
         items = data.get("items") or []
     except Exception as exc:  # noqa: BLE001
-        if source == "auto":
-            log.warning("读 /v1/bot/settings 失败，退回本地：%s", exc)
+        log.warning("读 /v1/bot/settings 失败：%s: %s", type(exc).__name__, exc)
         return {}
     mapped = {"库": "db", "env": "env", "默认": "default"}
     out: dict[str, tuple[str, str]] = {}
@@ -208,30 +187,15 @@ def whitelist_state() -> dict[str, Any]:
         return {"error": f"{type(exc).__name__}: {exc}"[:200]}
 
 
-def recent_events(limit: int = 20) -> list[dict[str, Any]]:
-    """最近的事件（按 id 倒序）。读不到不算错：页面少一块而已。
-
-    `BOT_DATA_SOURCE` 决定走哪条腿：`db`（默认，现状）/ `v1`（数据面解耦后）/
-    `auto`（先试 `/v1`，失败退回 `db` 并记一条 warning——迁移期的安全网）。
-    """
-    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
-    if source in ("v1", "auto"):
-        try:
-            from . import api_client
-
-            # `/v1/events` 按 id 正序（给订阅方追），页面要最近的在上
-            rows = api_client.events(limit=limit)
-            return list(reversed(rows))
-        except Exception as exc:  # noqa: BLE001
-            if source == "v1":
-                return [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
-            log.warning("读 /v1/events 失败，退回直读库：%s", exc)
+def recent_events(limit: int = 20) -> list[dict]:
+    """最近事件，只走 `GET /v1/events`（A4 之后 bot 不持库凭据）。"""
     try:
-        return db.recent_events(limit=limit)
+        from . import api_client
+
+        rows = api_client.events(limit=limit)
+        return list(reversed(rows))
     except Exception as exc:  # noqa: BLE001
         return [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
-
-
 def muted() -> bool:
     """现在是不是静音（读 `proactive.MUTE_KEY`）。Redis 连不上就当「没静音」。"""
     try:

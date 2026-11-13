@@ -13,7 +13,6 @@ import os
 import time
 import urllib.request
 
-from .. import db
 
 log = logging.getLogger("uvicorn.error")
 
@@ -65,36 +64,21 @@ def _ts_of(value):
 
 
 def report() -> dict:
-    """最后一次 QQ 上报是几点。
+    """最后一次 QQ 上报距今多久。
 
-    `napcat` 证明「NapCat 自己登录着」，这条证明「它真的把事件送到 app 了」——
-    两者会分叉：token 配错、上报地址写错时，NapCat 登录正常、app 一条也收不到。
+    只走 `/v1/events`：A4 之后 bot 不再持有数据库凭据，读不到就如实说读不到。
     """
-    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
-    last = None
-    if source in ("v1", "auto"):
-        try:
-            from . import api_client
+    try:
+        from . import api_client
 
-            rows = api_client.events(limit=500, kind="bot.report")
-            stamps = [_ts_of(r.get("ts")) for r in rows]
-            stamps = [t for t in stamps if t]
-            last = max(stamps) if stamps else None
-        except Exception as exc:  # noqa: BLE001
-            if source == "v1":
-                return {"ok": False, "detail": "查不到上报记录（/v1）：%s" % str(exc)[:120]}
-            log.warning("读 /v1/events 失败，退回直读库：%s", exc)
-    if last is None and source in ("db", "auto"):
-        try:
-            with db.get_pool().connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT max(ts) FROM events WHERE kind = 'bot.report'")
-                    row = cur.fetchone()
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "detail": "查不到上报记录：%s" % str(exc)[:120]}
-        last = row[0] if row else None
+        rows = api_client.events(limit=500, kind="bot.report")
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "读不到上报记录（/v1）：%s" % str(exc)[:120]}
+    stamps = [_ts_of(r.get("ts")) for r in rows]
+    stamps = [t for t in stamps if t]
+    last = max(stamps) if stamps else None
     if last is None:
-        return {"ok": True, "detail": "还没收到过上报（通道没开）"}
+        return {"ok": True, "detail": "还没收到过上报（通道没开过）"}
     age_h = (time.time() - last.timestamp()) / 3600.0
     limit = float(os.environ.get("BOT_REPORT_MAX_AGE_H") or 48)
     return {"ok": age_h <= limit, "detail": "最后一次上报 %.1f 小时前" % age_h}

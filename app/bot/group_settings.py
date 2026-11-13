@@ -18,6 +18,7 @@ import os
 import time
 
 from .. import bus, db
+from . import api_client
 from . import bot_chat
 
 CACHE_TTL_S = 300.0
@@ -35,27 +36,34 @@ def _truthy(name: str) -> bool | None:
     return raw in ("1", "true", "yes", "on")
 
 
-def _row_sql(gid: int) -> dict | None:
-    try:
-        with db.get_pool().connection(timeout=3.0) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT images, voice, voice_daily, updated_by, updated_at"
-                    " FROM group_settings WHERE gid = %s",
-                    (gid,),
-                )
-                row = cur.fetchone()
-    except Exception:  # noqa: BLE001 —— 读不到就当没配过（关），绝不因此让她不回话
-        return None
-    if row is None:
-        return None
-    return {
-        "images": bool(row[0]),
-        "voice": bool(row[1]),
-        "voice_daily": int(row[2] or VOICE_DAILY_DEFAULT),
-        "updated_by": row[3] or "",
-        "updated_at": row[4],
-    }
+_ROWS: dict = {"at": 0.0, "rows": {}}
+
+
+def _fetch_row(gid: int) -> dict | None:
+    """群设置从 `/v1/bot/groups` 取（缓存 CACHE_TTL_S 秒）。
+
+    A4 之后 bot 不持库凭据：读走面板的 `/v1`，写仍然落库（A4b 再定存储归属）。
+    读不到就继续用上一次的快照；从没读到过则「一律关」，和没有配置行时一致。
+    """
+    now = time.monotonic()
+    if not _ROWS["at"] or now - _ROWS["at"] >= CACHE_TTL_S:
+        _ROWS["at"] = now
+        try:
+            got = api_client.get("/v1/bot/groups")
+            rows = {}
+            for item in got.get("groups") or []:
+                rows[int(item["gid"])] = {
+                    "images": bool(item.get("images")),
+                    "voice": bool(item.get("voice")),
+                    "voice_daily": int(item.get("voice_daily") or VOICE_DAILY_DEFAULT),
+                    "updated_by": item.get("updated_by") or "",
+                    "updated_at": item.get("updated_at"),
+                }
+            _ROWS["rows"] = rows
+        except Exception as exc:  # noqa: BLE001
+            log.warning("读 /v1/bot/groups 失败，继续用上一次的群设置：%s: %s",
+                        type(exc).__name__, exc)
+    return _ROWS["rows"].get(int(gid))
 
 
 def row(gid) -> dict:
@@ -71,7 +79,7 @@ def row(gid) -> dict:
     hit = _CACHE.get(key)
     if hit and hit[0] > time.monotonic():
         return hit[1]
-    data = _row_sql(int(key)) or {
+    data = _fetch_row(int(key)) or {
         "images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
         "updated_by": "", "updated_at": None,
     }
@@ -117,7 +125,7 @@ def note_voice_sent(gid) -> None:
 def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
         voice_daily: int | None = None, actor: str = "", via: str = "") -> dict:
     """改设置。返回改完之后的整行（调用方拿它回话）。"""
-    current = _row_sql(gid) or {
+    current = _fetch_row(gid) or {
         "images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
         "updated_by": "", "updated_at": None,
     }
@@ -143,6 +151,7 @@ def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
                 (gid, new["images"], new["voice"], new["voice_daily"], actor),
             )
     _CACHE.pop(str(gid), None)
+    _ROWS["at"] = 0.0
     # 留痕：改配置不写账，等于以后查不出谁开的。
     try:
         bus.publish("group.setting", gid=gid, actor=actor, via=via, **new)
@@ -164,26 +173,29 @@ def master() -> dict:
 
 
 def all_rows() -> list[dict]:
-    """面板用：整张表 + 每个群今天用掉几条语音。读不到库就回空表（页面显示「没有」）。"""
+    """所有群设置（含今天语音用了几条）。只走 `/v1/bot/groups`。
+
+    A4 之后 bot 不持库凭据：一行都读不到就返回空表，页面显示「没有配置过」。
+    """
     try:
-        with db.get_pool().connection(timeout=3.0) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT gid, images, voice, voice_daily, updated_by, updated_at"
-                    " FROM group_settings ORDER BY updated_at DESC")
-                rows = cur.fetchall()
-    except Exception:  # noqa: BLE001
+        data = api_client.get("/v1/bot/groups")
+        rows = data.get("groups") or []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读 /v1/bot/groups 失败，群设置当作空表：%s: %s", type(exc).__name__, exc)
         return []
     out = []
-    for gid, images, voice, daily, who, when in rows:
-        data = {"gid": int(gid), "images": bool(images), "voice": bool(voice),
-                "voice_daily": int(daily or VOICE_DAILY_DEFAULT),
-                "updated_by": who or "", "updated_at": when.isoformat() if when else ""}
-        data["used_today"] = max(0, data["voice_daily"] - voice_quota_left(gid))
-        out.append(data)
+    for item in rows:
+        daily = int(item.get("voice_daily") or VOICE_DAILY_DEFAULT)
+        out.append({
+            "gid": int(item.get("gid")),
+            "images": bool(item.get("images")),
+            "voice": bool(item.get("voice")),
+            "voice_daily": daily,
+            "updated_by": item.get("updated_by") or "",
+            "updated_at": item.get("updated_at") or "",
+            "used_today": int(item.get("used_today") or 0),
+        })
     return out
-
-
 def describe(gid) -> str:
     data = row(gid)
     used = data["voice_daily"] - voice_quota_left(gid)

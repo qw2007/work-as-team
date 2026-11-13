@@ -19,7 +19,7 @@ import time
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from .. import auth, db
+from .. import auth
 from .. import bus
 from . import bot_chat, bot_media, bot_onebot, bot_segments, debounce, group_gate, group_settings, group_state, tasks_entry, whitelist
 
