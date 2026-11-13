@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import os
 
-import httpx
+import anyio
+import urllib.error
+import urllib.request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import RedirectResponse, Response
 
@@ -38,6 +40,16 @@ def matches(path: str) -> bool:
     return not path.startswith(EXCLUDE)
 
 
+def _fetch(method: str, url: str, headers: dict, body: bytes):
+    """一次同步转发。放线程里跑（urllib 是阻塞的，别把事件循环堵死）。"""
+    req = urllib.request.Request(url, data=body or None, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, list(resp.headers.items()), resp.read()
+    except urllib.error.HTTPError as exc:  # 上游的 4xx/5xx 是正常响应，不是代理失败
+        return exc.code, list(exc.headers.items()), exc.read()
+
+
 class BotProxyMiddleware(BaseHTTPMiddleware):
     """把命中的请求原样转给 bot 容器，响应原样回给浏览器。"""
 
@@ -56,9 +68,10 @@ class BotProxyMiddleware(BaseHTTPMiddleware):
         }
         body = await request.body()
         try:
-            async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
-                resp = await client.request(request.method, url, headers=headers, content=body or None)
-        except httpx.HTTPError as exc:
+            status, raw_headers, content = await anyio.to_thread.run_sync(
+                lambda: _fetch(request.method, url, headers, body)
+            )
+        except OSError as exc:
             # 上游挂了要说清楚是「谁的错」，别把 502 伪装成页面 500
             return Response(
                 content=f"bot 容器不可达（PANEL_BOT_UPSTREAM={upstream()}）：{exc}",
@@ -66,10 +79,10 @@ class BotProxyMiddleware(BaseHTTPMiddleware):
                 media_type="text/plain; charset=utf-8",
             )
         passthrough = {
-            k: v for k, v in resp.headers.items()
+            k: v for k, v in raw_headers
             if k.lower() not in ("content-length", "transfer-encoding", "connection", "content-encoding")
         }
-        return Response(content=resp.content, status_code=resp.status_code, headers=passthrough)
+        return Response(content=content, status_code=status, headers=passthrough)
 
 
 def install(app) -> None:
