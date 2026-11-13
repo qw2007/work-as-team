@@ -21,6 +21,7 @@ from __future__ import annotations
 import hmac
 import importlib.util
 import json
+import logging
 import os
 import re
 import secrets
@@ -35,6 +36,8 @@ from pydantic import BaseModel, Field
 
 from .. import auth, db, settings
 from . import whitelist
+
+log = logging.getLogger("uvicorn.error")
 
 #: 部署形态：只算一次。`None` 表示还没算过。
 _INSTALLED: bool | None = None
@@ -135,7 +138,23 @@ def whitelist_state() -> dict[str, Any]:
 
 
 def recent_events(limit: int = 20) -> list[dict[str, Any]]:
-    """最近的事件（`events` 表按 id 倒序）。读不到不算错：页面少一块而已。"""
+    """最近的事件（按 id 倒序）。读不到不算错：页面少一块而已。
+
+    `BOT_DATA_SOURCE` 决定走哪条腿：`db`（默认，现状）/ `v1`（数据面解耦后）/
+    `auto`（先试 `/v1`，失败退回 `db` 并记一条 warning——迁移期的安全网）。
+    """
+    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    if source in ("v1", "auto"):
+        try:
+            from . import api_client
+
+            # `/v1/events` 按 id 正序（给订阅方追），页面要最近的在上
+            rows = api_client.events(limit=limit)
+            return list(reversed(rows))
+        except Exception as exc:  # noqa: BLE001
+            if source == "v1":
+                return [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
+            log.warning("读 /v1/events 失败，退回直读库：%s", exc)
     try:
         return db.recent_events(limit=limit)
     except Exception as exc:  # noqa: BLE001
