@@ -23,7 +23,7 @@ import os
 import zipfile
 
 from .. import bus, db
-from . import bot_chat, bot_onebot, tasks_entry
+from . import bot_chat, bot_onebot, task_source, tasks_entry
 
 log = logging.getLogger("uvicorn.error")
 
@@ -147,7 +147,11 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
         raise ValueError(f"未知的任务推送类别：{kind!r}（只认 {', '.join(_KINDS)}）")
     try:
         row = task_source.one(task_id)
-    except Exception:  # noqa: BLE001 —— 读不到任务只是少一句推送
+    except Exception as exc:  # noqa: BLE001 —— 读不到任务只是少一句推送
+        # 别只 `return False`：静默吞掉的 NameError 让「推送一条都没发」这件事
+        # 在冒烟里表现为「某个列表是空的」，在真机上表现为「她突然不说话了」。
+        log.warning("读任务 #%s 失败，这条推送省略：%s: %s",
+                    task_id, type(exc).__name__, exc)
         return False
     if not row:
         return False
