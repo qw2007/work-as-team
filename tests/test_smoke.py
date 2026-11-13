@@ -6733,7 +6733,9 @@ for _item in _manifest:
     check(any(p == _p for _, p in _impl), f"契约清单里的 {_item['method']} {_p} 必须真的挂在应用上")
 # 批量文档口：一次回八份（bot 打交接 zip 用），缺的列在 missing、任务不存在才 404
 _old_guard = _v1._guard
+_old_get_task = _v1.db.get_task
 _v1._guard = lambda _r: None
+_v1.db.get_task = lambda _i: {"id": _i}   # 只在本块里造一个「存在的任务」，finally 还原
 _tmp_id = 999001
 _tdir = sandbox.task_dir(_tmp_id) / "docs"
 try:
@@ -6748,6 +6750,7 @@ finally:
     if _tdir.exists():
         _shutil.rmtree(_tdir.parent, ignore_errors=True)
     _v1._guard = _old_guard
+    _v1.db.get_task = _old_get_task
 
 check(len({p for _, p in _impl}) == len({i["path"] for i in _manifest}),
       "反过来也要成立：应用上多出来的 /v1 路径必须写进契约清单")
