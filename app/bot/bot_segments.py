@@ -35,7 +35,7 @@ IMAGE_ROOT = "/brain/inbox"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 # 表情名 -> id 的表放在 config/（bind-mount），改完立刻生效、连重启都不用。
-FACES_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-faces.json"
+FACES_PATH = Path(__file__).resolve().parents[2] / "config" / "bot-faces.json"
 
 _MARK = re.compile(
     r"\[\[\s*(表情|face|图片|img|图|sticker|引用|reply|语音|voice)\s*(?::([^\]]*))?\]\]",

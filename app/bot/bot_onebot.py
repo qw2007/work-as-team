@@ -466,7 +466,7 @@ def _awaiting() -> list[dict]:
     要登录，bot 手里只有 `X-Bot-Token`，问了也是 401 —— 第一版就是这么写的，
     真机上表现为「给短码却认不出」，看着像短码算错了，其实是列表根本没拿到。
     """
-    from . import db  # 局部导入：`db` 已 import 到本模块，这里只是标明用途
+    from .. import db
 
     try:
         return [r for r in db.waiting_tasks() if r.get("waiting_approval")]

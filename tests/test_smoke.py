@@ -65,13 +65,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import jinja2  # noqa: E402
-from app import (agent, bot_chat, bot_onebot, competitions, contract, db, dispatch, docs,
+from app import (agent, competitions, contract, db, dispatch, docs,
                  escalate, gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
                  planner, policies, prompts, registry, scheduler, sandbox,
-                 submit as submitmod, tasks_entry, templates, tools, worker)
+                 submit as submitmod, templates, tools, worker)
+from app.bot import bot_chat, bot_onebot, tasks_entry
 from app import approval_remind  # noqa: E402 —— B4：超时提醒
 from app import task_push  # noqa: E402 —— B2：任务进展推送
-from app.tasks_entry import approval_code  # noqa: E402
+from app.bot.tasks_entry import approval_code  # noqa: E402
 from app import eval as evalmod  # noqa: E402
 from app import main as mainmod  # noqa: E402 —— G/I 两节要问「配置页会显示什么」
 from app.contract import HOOKS, STATUSES, TIERS  # noqa: E402
@@ -89,7 +90,7 @@ _chat_client = None
 _chat_key = None
 _chat_quota_before = None
 try:
-    from app import bot_chat as _bot_chat  # noqa: E402  （下面几节都会用到它，这里只为记原值）
+    from app.bot import bot_chat as _bot_chat  # noqa: E402  （下面几节都会用到它，这里只为记原值）
 
     _chat_client = _bot_chat._client()
     _chat_key = _bot_chat._brain_key()
@@ -1209,7 +1210,7 @@ saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
                                         "ALERT_WEBHOOK_SECRET")}
 # QQ 白名单可能在库里（B5 之后落库），只清环境变量不足以复现「什么都没配」。
 # 这里把白名单临时置空，跑完还原——测的是 notify 的判断，不是库里的数据。
-import app.whitelist as _wl
+import app.bot.whitelist as _wl
 _saved_qqs = _wl.qqs
 _wl.qqs = lambda: []
 try:
@@ -1771,7 +1772,7 @@ print("ok  access       真 RSA 验签：好的认、换 aud 不认、过期不�
 
 # --- 22. OneBot 适配层（M2） ----------------------------------------------------
 # 纯函数 + 注入的假 api：不连 NapCat、不花钱。白名单是这里唯一的成本闸门。
-from app import bot_onebot  # noqa: E402
+from app.bot import bot_onebot  # noqa: E402
 
 
 def msg_event(*, kind="private", qq=10001, group=42, text="/status", at=False, self_id=999):
@@ -1930,7 +1931,7 @@ print("ok  bot          OneBot 事件解析、单账号白名单、/status /appr
 
 # --- 23. 聊天模式（M3.6） --------------------------------------------------------
 # 只测纯函数：分流闸门、切块、历史拼装、人格文件在不在。真调模型不在这里——那要花钱。
-from app import bot_chat  # noqa: E402
+from app.bot import bot_chat  # noqa: E402
 
 check(bot_onebot.is_command("/status") and bot_onebot.is_command("／批准 70"),
       "斜杠（半角/全角）开头的一定是命令")
@@ -2167,7 +2168,7 @@ print("ok  gate         两级口令：锁着只聊天，二级口令解锁命�
 
 # --- 23e. 大脑（M3.12）：接没接、接了就用它、它挂了退回老路 ---------------------------
 print("== 大脑（M3.12） ==")
-from app import brain  # noqa: E402  —— 只在这一节用，放前面会和下面的导入顺序打架
+from app.bot import brain  # noqa: E402  —— 只在这一节用，放前面会和下面的导入顺序打架
 _saved_brain = {k: os.environ.get(k) for k in ("BOT_BRAIN_URL", "BOT_BRAIN_TIMEOUT", "BOT_BRAIN_DAILY_MSGS")}
 for _k in _saved_brain:
     os.environ.pop(_k, None)
@@ -2217,7 +2218,7 @@ print("ok  brain        接没接说得清、接了就用它、它挂了退回�
 print("== 主动说话（M3.12） ==")
 from datetime import datetime as _pdt, timedelta as _ptd, timezone as _ptz  # noqa: E402
 
-from app import proactive  # noqa: E402
+from app.bot import proactive  # noqa: E402
 _cst = _ptz(_ptd(hours=8))
 _saved_pro = {k: os.environ.get(k) for k in
               ("BOT_PROACTIVE_DAILY", "BOT_ALLOWED_QQ", "NAPCAT_API_URL", "NAPCAT_TOKEN")}
@@ -2391,7 +2392,7 @@ print("ok  proactive    一天几条、22:00–08:00 闭嘴、静音说得出、
 
 # --- 群聊「醒着」状态（B 批 #6） ---------------------------------------------------
 # 醒多久写在人格包 group.awakeSeconds；状态本身在 Redis，按群记、自己过期。
-from app import group_state  # noqa: E402
+from app.bot import group_state  # noqa: E402
 
 _gs_persona = group_state.brain.persona
 _gs_client = bot_chat._client
@@ -2458,7 +2459,7 @@ print("ok  group-awake 醒多久从人格包读、按群记、Redis 不在就退
 
 # --- 群聊投递过滤（B 批 #7 骨架） ---------------------------------------------------
 # 不投递 = 不进历史、不花钱。这一节只测「判得对不对」，发送链路在 proactive/一人一句那几节。
-from app import group_gate  # noqa: E402
+from app.bot import group_gate  # noqa: E402
 
 _gg_brain = group_gate.brain.aliases
 _gg_match = group_gate.brain.alias_matches
@@ -2798,7 +2799,7 @@ print("ok  bot-opt      A1/A2/A3/B1/B2/B3/C3/C4")
 # ---------------------------------------------------------------- 消息段（M3.16）
 print("== 消息段 ==")
 
-from app import bot_segments  # noqa: E402
+from app.bot import bot_segments  # noqa: E402
 
 # 表情表用临时文件：不碰仓库里那份真表，免得测试改一次就影响线上的她用哪个表情。
 _faces_dir = tempfile.mkdtemp(prefix="smoke-faces-")
@@ -2929,7 +2930,7 @@ check("send_poke" in bot_onebot.__all__ and "poke_reply" in bot_onebot.__all__,
 # M3.18：被戳时让大脑自己想一句，**每一下都想**；一串超过 5 下就翻脸（「不理你了」）并静默，
 # 静默窗口一过自动解除。三条边界都要钉住：想得出来用它的话；想不出来/没额度落回固定句；
 # 超出上限要么回「不理你了」要么**一个字都不回**（None）。
-from app import bot_chat  # noqa: E402
+from app.bot import bot_chat  # noqa: E402
 
 _poke_test_ev = dict(_poke_ev, qq="999888777")          # 假号，别污染真号的水位
 _poke_chat = bot_chat.chat_key(_poke_test_ev)
@@ -3054,7 +3055,7 @@ print("ok  poke         戳一戳每下都想一句，连戳超过五下就「�
 # ---------------------------------------------------------------- 送图（M3.13）
 print("== 送图 ==")
 
-from app import bot_media  # noqa: E402
+from app.bot import bot_media  # noqa: E402
 
 # 一张 64×64 的 PNG 头部就够：`check()` 只认文件头，不解码像素。
 _png_head = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
@@ -3551,7 +3552,7 @@ print("ok  gsv         千夏音色：分档、开关、挂了改成打字（不
 # 这一节把「换」的那一步换成假的，只验形状与兜底（不联网）。
 print("== 引用（M3.22） ==")
 
-from app import bot_media as _bm_quote  # noqa: E402
+from app.bot import bot_media as _bm_quote  # noqa: E402
 
 _quote_event = {
     "post_type": "message",
@@ -4599,7 +4600,7 @@ if _pw.exists():
           "/ask 只认真正的布尔或 \"true\"——别让字符串 \"false\" 把活跃态打开")
     check("这个要口令解锁我才说" in _srv,
           "没解锁要明说「不要说系统细节」，否则她会去翻 /docs（那是软边界，但至少要拦一句）")
-    _bc = (Path(__file__).resolve().parents[1] / "app" / "bot_chat.py").read_text(encoding="utf-8")
+    _bc = (Path(__file__).resolve().parents[1] / "app/bot/bot_chat.py").read_text(encoding="utf-8")
     check("unlocked=bool(gate(chat))" in _bc,
           "reply() 要按会话的 gate 决定 unlocked——那是「活跃态」的唯一来源")
     check("DEFAULT_UNLOCK_MINUTES = 10" in _bc, "活跃态窗口默认 10 分钟")
@@ -4607,7 +4608,7 @@ if _pw.exists():
     print()
 
 # ---- 任务推送默认关（2026-11-03）：任务号/状态/花费是系统信息，不主动说 ------------
-_pa = Path(__file__).resolve().parents[1] / "app" / "proactive.py"
+_pa = Path(__file__).resolve().parents[1] / "app/bot/proactive.py"
 if _pa.exists():
     _p = _pa.read_text(encoding="utf-8")
     check("def tasks_enabled()" in _p, "任务推送要有独立开关（BOT_PROACTIVE_TASKS），别和每日条数混用")
@@ -4750,7 +4751,7 @@ check("created_by" in _inspect.signature(db.count_created_by).parameters,
       "限额要按 created_by 数，不能按全库数")
 
 _root = Path(__file__).resolve().parents[1]
-_te_src = (_root / "app" / "tasks_entry.py").read_text(encoding="utf-8")
+_te_src = (_root / "app/bot/tasks_entry.py").read_text(encoding="utf-8")
 check("wat:bot:newtask:offer:" in _te_src and "wat:bot:newtask:done:" in _te_src,
       "确认卡与幂等键的前缀要写死：两处手写的键名一定会漂")
 check("BOT_TASK_DAILY" in _te_src and "BOT_TASK_QUEUE_MAX" in _te_src
@@ -4873,8 +4874,8 @@ print()
 # 这一节的取舍：短码不存状态（由任务号 + 卡在哪个审批派生），所以断言它能从
 # 同一个输入稳定算出来；「引用」走的是文本里出现 #123，故用真 ev['text'] 试，
 # 不假装 ev['quotes'] 里是原文（那里只有 message_id）。
-_src_b4 = (Path(__file__).resolve().parents[1] / "app" / "bot_onebot.py").read_text(encoding="utf-8")
-_te_src = (Path(__file__).resolve().parents[1] / "app" / "tasks_entry.py").read_text(encoding="utf-8")
+_src_b4 = (Path(__file__).resolve().parents[1] / "app/bot/bot_onebot.py").read_text(encoding="utf-8")
+_te_src = (Path(__file__).resolve().parents[1] / "app/bot/tasks_entry.py").read_text(encoding="utf-8")
 _ar = Path(__file__).resolve().parents[1] / "app" / "approval_remind.py"
 _ar_src = _ar.read_text(encoding="utf-8") if _ar.exists() else ""
 
@@ -5172,7 +5173,7 @@ check("**不改**" in _src_agents_b3 and "不代发" in _src_agents_b3,
       "改简报/改预算/重跑一律告诉他怎么做，不代发")
 check("这个要口令解锁我才说" in _src_agents_b3,
       "没解锁时任务细节同样属于系统内容——要接上活跃态那条规矩")
-_askable = (_root_b2 / "app" / "bot_onebot.py").read_text(encoding="utf-8")
+_askable = (_root_b2 / "app/bot/bot_onebot.py").read_text(encoding="utf-8")
 check("_ASKABLE" in _askable and '"tasks"' in _askable,
       "「任务 411 怎么样了」不能当成命令：那个词要进 _ASKABLE")
 check(bot_onebot.is_command("任务 411 怎么样了") is False,
@@ -5189,15 +5190,15 @@ print()
 
 # ---------------------------------------------------------------- 群设置：开图 / 开语音
 print("群设置：授权在 QQ 里一次做完，开关落库、一直生效（不靠改 .env 重建）")
-from app import group_settings  # noqa: E402
-from app import bot_chat as _bc_gs  # noqa: E402
+from app.bot import group_settings  # noqa: E402
+from app.bot import bot_chat as _bc_gs  # noqa: E402
 
 _sql_gs = (_root_b2 / "db" / "migrations" / "004_group_settings.sql").read_text(encoding="utf-8")
 check("group_settings" in _sql_gs and "gid" in _sql_gs, "群设置要有表（gid 为主键）")
 check("images" in _sql_gs and "voice" in _sql_gs, "表里图与语音各一列")
 check("DEFAULT false" in _sql_gs, "没有行/没写过 = 关，默认拒绝")
 
-_src_gs = (_root_b2 / "app" / "group_settings.py").read_text(encoding="utf-8")
+_src_gs = (_root_b2 / "app/bot/group_settings.py").read_text(encoding="utf-8")
 check("BOT_GROUP_IMAGES" in _src_gs and "BOT_GROUP_VOICE" in _src_gs,
       "环境变量退成总闸（设 0 时表里写开也不发）")
 check("db.add_event(\"group.setting\"" in _src_gs, "改设置要留痕：写 group.setting 事件")
@@ -5229,7 +5230,7 @@ finally:
         else:
             os.environ[_k] = _v
 
-_src_b1c = (_root_b2 / "app" / "bot_onebot.py").read_text(encoding="utf-8")
+_src_b1c = (_root_b2 / "app/bot/bot_onebot.py").read_text(encoding="utf-8")
 check('"群图": "groupimage"' in _src_b1c and '"群语音": "groupvoice"' in _src_b1c,
       "QQ 里能直接说「群图 / 群语音」")
 check('"groupimage", "groupvoice", "grant"' in _src_b1c, "改群设置算写命令（要解锁、要去重）")
@@ -5516,7 +5517,7 @@ finally:
 print("== B5 交付文件（任务跑完把八份交接文档打成一个 zip 发私聊）==")
 from app import task_push as _tp5  # noqa: E402
 
-_bo5 = _io3.open(_R / "app/bot_onebot.py", encoding="utf-8").read()
+_bo5 = _io3.open(_R / "app/bot/bot_onebot.py", encoding="utf-8").read()
 _pt5 = _io3.open(_R / "app/task_push.py", encoding="utf-8").read()
 _db5 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
 
@@ -5596,7 +5597,7 @@ print("== 连发合并（防抖，2026-11-10）==")
 # 对方一句话没说完就发下一条时，别一句答一遍——真机上「答三遍、每遍只看自己那句」
 # 就是被当成「记不住上一句」的那次。这里验数值、验能并、验该排除的排除。
 import asyncio as _aio2  # noqa: E402
-import app.debounce as _db  # noqa: E402
+import app.bot.debounce as _db  # noqa: E402
 
 _saved_batch = {k: os.environ.get(k) for k in ("BOT_BATCH_SILENCE", "BOT_BATCH_MAX")}
 try:
@@ -5665,7 +5666,7 @@ print("ok  debounce    连发合并：窗口数值、两句并成一段、群里
 
 
 print("== 分条（她自己断句，2026-11-10）==")
-from app import bot_chat as _bc2  # noqa: E402
+from app.bot import bot_chat as _bc2  # noqa: E402
 
 check(_bc2.split("先说结论[[分条]]再说理由") == ["先说结论", "再说理由"],
       "写了 [[分条]] 就按句切，切完的每一段都不带标记")
@@ -5686,8 +5687,8 @@ print("ok  split       她自己断条：最多三条、多的并回去、间隔
 
 
 print("== 表情卡片（第一批十张纯字 + 第二批三张模板）==")
-from app import stickers as _st  # noqa: E402
-from app import bot_segments as _bs2  # noqa: E402
+from app.bot import stickers as _st  # noqa: E402
+from app.bot import bot_segments as _bs2  # noqa: E402
 
 _cat = _st.load()
 check(len(_cat) == 13, f"清单里十三张卡片（实际 {len(_cat)}）")
@@ -5714,7 +5715,7 @@ check(_st.resolve("今天上班好累") is None, "低于阈值不认——宁可
 _seg = _st.segment(_st.resolve("摸鱼"))
 check(_seg["type"] == "image" and _seg["data"]["file"].startswith("base64://"),
       "段是 image + base64，不写容器路径")
-_png_src = _io3.open(_R / "app/stickers.py", encoding="utf-8").read()
+_png_src = _io3.open(_R / "app/bot/stickers.py", encoding="utf-8").read()
 check("sub_type" in _png_src and "gif" in _png_src.lower(), "gif 要带 sub_type: 1（QQ 那边才当动图）")
 
 _built, _rest, _drop = _bs2.build({"kind": "private", "qq": "1"}, "行吧[[图:摸鱼]]", "http://x")
@@ -5725,8 +5726,8 @@ check(not any(s["type"] == "image" for s in _built2) and _drop2 == 1,
       "认不出的名字不计段，但算一次丢弃（好数得出来）")
 check(_bs2.MAX_STICKERS == 1, "一条回复最多一张卡片：它是语气，不是内容")
 
-_brain_src = _io3.open(_R / "app/brain.py", encoding="utf-8").read()
-_chat_src = _io3.open(_R / "app/bot_chat.py", encoding="utf-8").read()
+_brain_src = _io3.open(_R / "app/bot/brain.py", encoding="utf-8").read()
+_chat_src = _io3.open(_R / "app/bot/bot_chat.py", encoding="utf-8").read()
 _srv_src = _io3.open(_R / "brain/server.mjs", encoding="utf-8").read()
 check("stickers: list[str] | None = None" in _brain_src and 'payload["stickers"]' in _brain_src,
       "app 把清单带进 body（brain 读不到 config）")
@@ -5741,7 +5742,7 @@ check(len(_idx) == len(_cat) and "摸鱼" in "".join(_idx), "索引是给人看�
 # --- 白名单可编辑：库优先、env 兜底，改它要私聊 + 一级口令 --------------------
 # 这一节全部用打桩：真库不该因为跑一次冒烟就多两行白名单。
 from app import settings as settingsmod  # noqa: E402
-from app import whitelist as wl  # noqa: E402 —— 白名单的唯一读写口
+from app.bot import whitelist as wl  # noqa: E402 —— 白名单的唯一读写口
 
 check(wl._split(" 1, 2 2 ,,3 ") == ["1", "2", "3"], "白名单拆分去重（逗号或空白都认）")
 for _bad_value in ("12", "1a23", "1234567890123", ""):
@@ -6151,7 +6152,7 @@ check(_att_row is not None and _att_row[0] is None and _att_row[1] == "attempt"
 # 页面要登录与模板渲染才能验，而这里要钉住的是**边界**——
 # 存在性跟部署形态走、运行开关不缓存、写操作不在这一层。
 _root = Path(__file__).resolve().parent.parent
-_bp_src = (_root / "app" / "bot_panel.py").read_text(encoding="utf-8")
+_bp_src = (_root / "app/bot/bot_panel.py").read_text(encoding="utf-8")
 _nav_src = (_root / "app" / "nav.py").read_text(encoding="utf-8")
 _main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
 
@@ -6204,7 +6205,7 @@ check('src="api/bot/napcat-qr"' in _page_src and "qr_age" in _page_src,
 
 # ---- B 步：四个写口（2026-11-13）-------------------------------------------
 # 钉的是「边界与形状」，不是「点下去对不对」：写口的真机验收在 VPS 上做。
-_bp = __import__("app.bot_panel", fromlist=["bot_panel"])
+_bp = __import__("app.bot.bot_panel", fromlist=["bot_panel"])
 for _path in ('"/api/bot/switch"', '"/api/bot/whitelist"', '"/api/bot/mute"',
               '"/api/bot/napcat-restart/ask"', '"/api/bot/napcat-restart"'):
     check(f'@router.post({_path})' in _bp_src, f"B 步要有写口 {_path}")
@@ -6331,7 +6332,7 @@ check(True, "带令牌时门放行")
 for _k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV"):
     _os.environ.pop(_k, None)
 # 没有 bot 的部署：installed() 必须是 False（/bot 才 404） ----------------------
-_bp = __import__("app.bot_panel", fromlist=["bot_panel"])
+_bp = __import__("app.bot.bot_panel", fromlist=["bot_panel"])
 _saved_ch = {k: _os.environ.pop(k, None) for k in ("NAPCAT_API_URL", "NAPCAT_WS_URL")}
 _bp._reset_for_tests()
 check(_bp.installed() is False, "清掉 NAPCAT_* 之后 installed() 为 False（/bot 会 404）")

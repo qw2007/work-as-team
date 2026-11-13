@@ -33,7 +33,8 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import auth, db, settings, whitelist
+from .. import auth, db, settings
+from . import whitelist
 
 #: 部署形态：只算一次。`None` 表示还没算过。
 _INSTALLED: bool | None = None
@@ -77,7 +78,7 @@ def installed() -> bool:
     """
     global _INSTALLED
     if _INSTALLED is None:
-        has_module = importlib.util.find_spec("app.bot_onebot") is not None
+        has_module = importlib.util.find_spec("app.bot.bot_onebot") is not None
         has_channel = bool(os.environ.get("NAPCAT_API_URL") or os.environ.get("NAPCAT_WS_URL"))
         _INSTALLED = has_module and has_channel
     return bool(_INSTALLED)

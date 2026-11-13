@@ -29,8 +29,9 @@ from pathlib import Path
 
 import redis
 
-from . import agent, bot_onebot, bot_segments, brain, stickers as sticker_lib
-from .config import get_settings
+from .. import agent
+from . import bot_onebot, bot_segments, brain, stickers as sticker_lib
+from ..config import get_settings
 
 log = logging.getLogger("uvicorn.error")
 
@@ -46,7 +47,7 @@ def is_failure(text: str) -> bool:
 
 
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
-PERSONA_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-persona.md"
+PERSONA_PATH = Path(__file__).resolve().parents[2] / "config" / "bot-persona.md"
 HISTORY_TURNS = 8                  # 留几轮（一问一答算两轮）
 GROUP_TURNS = 5                    # 群聊只留 5 轮：人多嘴杂，8 轮容易把别人说的话串进来
 HISTORY_TTL = 30 * 60              # 闲置半小时就忘
@@ -80,7 +81,7 @@ DEFAULT_TRIGGERS = ("执行",)
 # 2026-11-03 从 30 缩到 10：这个窗口现在**同时**是「能发命令」和「能谈系统/项目」的活跃态。
 # 用户定的规矩是系统内容只在活跃态里可谈，所以窗口越短越稳；代价是发命令要更勤地重新发口令。
 DEFAULT_UNLOCK_MINUTES = 10
-TRIGGERS_PATH = Path(__file__).resolve().parent.parent / "config" / "bot-triggers.json"
+TRIGGERS_PATH = Path(__file__).resolve().parents[2] / "config" / "bot-triggers.json"
 
 # 会改状态的命令：这些才需要防连发。读命令（/status、/tasks、/task、/schedules）不拦。
 WRITE_CMDS = bot_onebot.WRITE_COMMANDS  # 清单只有一份，在 bot_onebot 里（群分权也用它）

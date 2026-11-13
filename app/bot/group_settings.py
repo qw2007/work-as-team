@@ -17,7 +17,8 @@ import datetime
 import os
 import time
 
-from . import bot_chat, db
+from .. import db
+from . import bot_chat
 
 CACHE_TTL_S = 300.0
 GRANT_TTL_S = int(os.environ.get("BOT_GRANT_TTL") or 600)

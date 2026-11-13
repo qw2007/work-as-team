@@ -52,7 +52,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agent, commands, competitions, db, dispatch, docs, escalate, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, tasks_entry, templates
+from . import agent, commands, competitions, db, dispatch, docs, escalate, gates, judge, keys, kill, notes, planner, policies, registry, sandbox, task_push, templates
+from .bot import tasks_entry
 from .contract import StageIO
 
 # 用 uvicorn 的 logger，不是偷懒：`docker compose logs` 里出现的东西是 uvicorn

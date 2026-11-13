@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import re
 
-from . import db, settings
+from .. import db, settings
 
 log = logging.getLogger(__name__)
 

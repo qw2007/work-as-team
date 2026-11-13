@@ -23,7 +23,8 @@ import os
 import re
 import secrets
 
-from . import bot_chat, bot_onebot, db, templates
+from .. import db, templates
+from . import bot_chat, bot_onebot
 
 # 三条闸的默认值。都能用环境变量压过，理由和别处一样：运维半夜要放宽时
 # 不该改镜像。
