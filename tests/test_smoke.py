@@ -6299,5 +6299,37 @@ for _k, _val in _saved_ch.items():
     if _val is not None:
         _os.environ[_k] = _val
 _bp._reset_for_tests()
+# /v1 写端点的转发语义（2026-11-13）：把参数映射定死，别让 /v1 与 /api 走偏 ----------
+_os.environ["SERVICE_TOKEN"] = "tok-a"
+_mm = __import__("app.main", fromlist=["main"])
+_got = {}
+_orig_resolve = _mm._resolve
+_mm._resolve = lambda tid, body, *, status, kind, note: (_got.update(tid=tid, status=status, kind=kind) or {"ok": True})
+try:
+    _v1.v1_approve(42, _mk("Bearer tok-a"), {"actor": "smoke"})
+    check(_got.get("tid") == 42 and _got.get("status") == "queued" and _got.get("kind") == "approve",
+          "/v1 approve 转发成 queued/approve")
+    _v1.v1_reject(43, _mk("Bearer tok-a"), {"actor": "smoke"})
+    check(_got.get("tid") == 43 and _got.get("status") == "failed" and _got.get("kind") == "reject",
+          "/v1 reject 转发成 failed/reject")
+finally:
+    _mm._resolve = _orig_resolve
+_km = __import__("app.kill", fromlist=["kill"])
+_orig_cancel = _km.cancel
+_km.cancel = lambda **kw: (_got.update(kill=kw) or {"ok": True})
+try:
+    _v1._v1_db = None
+    _dbm = __import__("app.db", fromlist=["db"])
+    _orig_get = _dbm.get_task
+    _dbm.get_task = lambda tid: {"id": tid, "status": "queued"}
+    try:
+        _v1.v1_kill(_mk("Bearer tok-a"), {"scope": "task", "target": 7, "actor": "smoke", "reason": "probe"})
+        check((_got.get("kill") or {}).get("scope") == "task" and (_got.get("kill") or {}).get("target") == 7,
+              "/v1 kill 转发成 kill.cancel(scope/target)")
+    finally:
+        _dbm.get_task = _orig_get
+finally:
+    _km.cancel = _orig_cancel
+    _os.environ.pop("SERVICE_TOKEN", None)
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
