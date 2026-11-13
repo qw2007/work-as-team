@@ -6583,7 +6583,7 @@ _payload = _v1.task_payload({
     "decisions": [],
 })
 check([d["name"] for d in _payload["docs"]] == ["README.md"],
-      "/v1 任务详情只把 document 类产物列进 docs")
+      "/v1 任务详情只把八份交接文档（白名单）列进 docs，阶段自述文档不算交付物")
 check(_payload["docs"][0]["chars"] == 3,
       "docs 里给字符数，不给正文（正文走文件口）")
 check(len(_payload["artifacts"]) == 2,
