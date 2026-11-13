@@ -6764,6 +6764,13 @@ check("INGRESS" in _srv_src and "if INGRESS:" in _srv_src,
       "入站口要能被 BOT_INGRESS 关掉：步 1 只换渲染，不换收消息的进程")
 check("import worker" not in _srv_src and "worker.start" not in _srv_src,
       "bot 容器不许起 worker / tick：两个进程会各推一遍同样的消息")
+# 称呼红线：不许叫「爸爸/妈妈/主人」——规矩在纪律里、扣分在裁判里，两处都得有
+_agents = (_R / "brain/AGENTS.md").read_text(encoding="utf-8")
+_appr = (_R / "brain/persona/appraisal.md").read_text(encoding="utf-8")
+check("爸爸" in _agents and "主人" in _agents,
+      "AGENTS.md 的红线要写明：不许把任何人叫成爸爸/妈妈/主人")
+check("爸爸" in _appr and "讨厌的事" in _appr,
+      "appraisal.md 里要把「被要求改口」记成扣分的讨厌的事，光写纪律她不会觉得那是减分项")
 _pg_src = (_R / "app/bot/pages.py").read_text(encoding="utf-8")
 check("STANDALONE" in _pg_src and '"standalone": STANDALONE' in _pg_src,
       "页面要告诉模板自己是不是独立渲染（BOT_STANDALONE）")
