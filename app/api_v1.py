@@ -286,5 +286,14 @@ def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
     if not key:
         raise HTTPException(status_code=400, detail="缺 key")
     actor = str(body.get("actor") or "service")
-    result = settingsmod.set_value(key, str(body.get("value") or ""), actor=actor)
+    value = str(body.get("value") or "")
+    try:
+        if key in getattr(settingsmod, "WHITELIST", ()):  # 面板自己的运行开关
+            result = settingsmod.set_value(key, value, actor=actor)
+        elif key.startswith("BOT_"):  # bot 的运行开关：键名空间归 bot，写口仍走这张表
+            result = db.set_setting(key, value, actor=actor)
+        else:
+            raise HTTPException(status_code=400, detail=f"{key} 不在可写名单里")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "key": key, "source": settingsmod.source(key), "changed": result}
