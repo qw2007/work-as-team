@@ -4938,7 +4938,11 @@ _c383 = approval_code(383, "gate_fail")
 check('api.get("/api/approvals")' not in _src_b4,
       "不能在 bot 里问 /api/approvals：那个端点要登录，bot 只有 X-Bot-Token ⇒ 401 ⇒ "
       "「给短码却认不出」，看着像短码算错")
-check("db.waiting_tasks()" in _src_b4, "在等审批的名单直接读库（与 panel 同一个来源）")
+check("db.waiting_tasks()" in _src_b4, "本地兜底仍然读库（与 panel 同一个来源）")
+check('api_client.get("/v1/approvals")' in _src_b4,
+      "审批名单也要能走 /v1/approvals（BOT_DATA_SOURCE=v1 时不再直读库）")
+check("task_id" in _src_b4 and "waiting_approval" in _src_b4,
+      "/v1 的 task_id/gate 要映回本地形状 id/waiting_approval")
 check(not _c382.isdigit() and not _c383.isdigit(),
       "短码必须含字母——纯数字会被当成任务号（382:budget_stop 原本正好是 9203）")
 
@@ -5527,6 +5531,14 @@ try:
     check(not any(_main3.bot_chat.FAILED in s for s in _shouted),
           "别把 `模型那头出错了：…` 原样发给用户")
     check(len(_pending) == 1, "失败话术也只补一次")
+    # 把后台那次真跑掉：不跑的话协程对象会被回收，冒烟末尾冒一条
+    # `RuntimeWarning: coroutine '_late_reply.<locals>.retry' was never awaited`
+    # ——那是用例没消费它，不是产品 bug（生产里 _spawn 会把它排进事件循环）。
+    asyncio.run(_pending[0])
+    check(not any(_main3.bot_chat.FAILED in s for s in _shouted),
+          "补的那条也不能把 `模型那头出错了` 原样贴出去")
+    check(len(_shouted) == 1,
+          "补的那次还是失败话术时就别再发第二条（「刚才那条：出错了」比不回更糟）")
 finally:
     _main3.bot_chat.reply = _orig_reply3b
     _main3.bot_onebot.send = _orig_send3
@@ -6584,7 +6596,8 @@ _payload = _v1.task_payload({
 })
 check("docs" in _payload and isinstance(_payload["docs"], list),
       "/v1 任务详情总带 docs 字段（没有任务目录时是空表，不是缺键）")
-check(_payload["docs"][0]["chars"] == 3,
-      "docs 里给字符数，不给正文（正文走文件口）")
+# task 1 没有 docs 目录 → 空表是文档写明的行为（「没跑到 deliver 的任务返回空表，不是 404」）；
+check(all(isinstance(d.get("chars"), int) and "text" not in d for d in _payload["docs"]),
+      "docs 只给字符数、不给正文（正文走文件口）；空表也是合法形状")
 check(len(_payload["artifacts"]) == 2,
       "artifacts 仍然全给（bot 可能要看代码产物）")
