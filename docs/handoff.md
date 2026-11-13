@@ -2829,6 +2829,31 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 `/health` 立刻 `degraded: ['napcat']`，签一张新码扫过之后才恢复。
 容器级重启才吃 `ACCOUNT` 那套快速登录 —— 这条别混。
 
+## 步 2 上线：入站口与主动说话都归 bot 容器（2026-11-13，`aa40f69`）
+
+从这一步起，NapCat 的 HTTP 上报**不再进 app**，入站处理、回复、主动说话全在 `bot` 容器里；
+app 退成「面板 + worker + 备份/告警」的进程。
+
+| 项 | 值 |
+| --- | --- |
+| NapCat 上报地址 | `network.httpClients[0].url` = `http://bot:8010/api/bot/onebot` |
+| 配置文件位置 | named volume `work-as-team_napcat-config` → 宿主 `/data/docker/volumes/work-as-team_napcat-config/_data/onebot11_100000001.json`（**不在仓库里**，`ls napcat/config/` 是空的） |
+| 改前备份 | `/root/onebot11-backup-20261113-2333*.json`（回滚＝扣回来 + `restart napcat` + 重扫码） |
+| bot 容器 | `BOT_INGRESS=1`（提供 `/api/bot/onebot`）、`BOT_TICK=1`（自己起 `bot-tick` 线程，60 秒一轮，先等 10 秒） |
+| app 容器 | `BOT_TICK=0`（`app/monitor.py` 先问 `bot.tick_enabled()`；不拆的部署要设 1，否则没人 tick） |
+
+真机读数（2026-11-13 23:36，签名上报 `POST http://bot:8010/api/bot/onebot`）：
+
+- `POST -> 200 {"ok":true,"handled":true,"mode":"chat","buffered":true}`
+- NapCat 出站 `发送 -> 私聊 (100000000) 还是我，妲霏雨。要验的就是这个吧。`
+- `events` 最后两条：`11432 bot.message {"chat":"private:100000000","msg_kind":"private","chars":23}`、`11433 bot.reply {"chars":17,"pieces":1}`
+- app 日志里 `api/bot/onebot` 计数 **0**（上报确实不再进 app）
+
+两个只在切的时候才会遇到的坑：
+
+1. **`X-Signature` 是 HMAC-SHA1，不是 SHA256**（`app/auth.py:signature_ok` 里写死 `sha1=`）。自己写探针时用 sha256 会得到 `401 Unauthorized`，看起来像「令牌不对」，其实算法不对。
+2. **改完 NapCat 配置必须重启 NapCat，重启就掉登录态**：整机重启也一样。签码用 `bash scripts/qr-url.sh --refresh --png`（等新图的 mtime 变了才拷，别睡固定秒数）。
+
 ## 数据面解耦：读侧三片 + 建任务（2026-11-13，`2b0cfb4`／`613085e`／`85fe406`／`c5750e5`／`475edb6`）
 
 `BOT_DATA_SOURCE=db|v1|auto` 是三条腿的开关：`db`（默认，现状）、`v1`（只剩 `/v1`）、
