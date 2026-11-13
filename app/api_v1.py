@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from . import db
 from . import settings as settingsmod
 from .docs import NAMES as _DOC_NAMES
+from . import sandbox
 from . import templates
 
 router = APIRouter(prefix="/v1")
@@ -100,6 +101,29 @@ def tasks(request: Request, status: str | None = None, limit: int = 20) -> JSONR
 _HANDOFF_DOCS = frozenset(_DOC_NAMES.values())
 
 
+def _handoff_docs(task_id: int | None) -> list[dict]:
+    """八份交接文档：直接数 `docs/` 目录里的**文件**（不放宽到阶段自述文档）。
+
+    为什么不从 `artifacts` 里挑：deliver 的 `docs.render()` 把文件写进
+    `<task_dir>/docs/`，那不是任何阶段的 rw 挂载目录，所以没进 artifacts
+    （实测 1119 的 44 条 artifacts 里一个交接文档都没有）。数目录才是真实状态。
+    """
+    if not task_id:
+        return []
+    try:
+        root = sandbox.task_dir(task_id) / "docs"
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for name in sorted(_HANDOFF_DOCS):
+        path = root / name
+        try:
+            out.append({"name": name, "chars": len(path.read_text(encoding="utf-8"))})
+        except OSError:
+            continue
+    return out
+
+
 def task_payload(detail: dict) -> dict:
     """把 `db.task_detail()` 的嵌套结构翻成 /v1 的形状（纯函数，可单测）。"""
     task = dict(detail["task"])
@@ -110,12 +134,7 @@ def task_payload(detail: dict) -> dict:
             "artifacts": detail.get("artifacts") or [],
             # 交付物（八份交接文档）：bot 的 task_push 直接把任务终态的文件发出去，
             # 所以这里给「名字 + 字符数」，不给正文——正文单独走文件/下载口。
-            "docs": [
-                {"name": a.get("name"), "chars": len(a.get("text") or "")}
-                for a in (detail.get("artifacts") or [])
-                if a.get("kind") == "document"
-                and (a.get("name") or "").split("/")[-1] in _HANDOFF_DOCS
-            ],
+            "docs": _handoff_docs(task.get("id")),
             "gates": detail.get("gates") or [],
             "decisions": detail.get("decisions") or [],
     }

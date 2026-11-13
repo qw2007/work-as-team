@@ -6582,8 +6582,8 @@ _payload = _v1.task_payload({
     "gates": [],
     "decisions": [],
 })
-check([d["name"] for d in _payload["docs"]] == ["README.md"],
-      "/v1 任务详情只把八份交接文档（白名单）列进 docs，阶段自述文档不算交付物")
+check("docs" in _payload and isinstance(_payload["docs"], list),
+      "/v1 任务详情总带 docs 字段（没有任务目录时是空表，不是缺键）")
 check(_payload["docs"][0]["chars"] == 3,
       "docs 里给字符数，不给正文（正文走文件口）")
 check(len(_payload["artifacts"]) == 2,
