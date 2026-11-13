@@ -6433,5 +6433,64 @@ finally:
     _bus.clear()
 
 
+# 任务通知改成订阅式：三类回归（2026-11-13） -----------------------------------
+# ① 重复推送：同一条事实发布两次，只该发一条 QQ（去重在 push() 里，靠 Redis 键）
+_tn = __import__("app.bot.task_notify", fromlist=["task_notify"])
+_tp = __import__("app.bot.task_push", fromlist=["task_push"])
+_bus.clear()
+_tn.reset()
+_tn.install()
+check(_bus.stats()["subscribers"] == 1, "装完 bot 之后 bus 上正好一个订阅方（任务通知）")
+
+_orig_get_task = db.get_task
+_orig_tell = _tp.tasks_entry.tell
+_said: list[str] = []
+db.get_task = lambda tid: {"id": tid, "created_by": "qq:424242", "stage": "dev", "title": "探针任务"}
+_tp.tasks_entry.tell = lambda qq, text: (_said.append(text) or True)
+try:
+    _dl = __import__("app.bot.bot_chat", fromlist=["bot_chat"])._client()
+    if _dl is not None:
+        for _k in _dl.scan_iter("wat:bot:taskpush:*424242*"):
+            _dl.delete(_k)
+    _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
+    _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
+    check(len(_said) == 1, "重复推送：同一条事实发两次，只发一条 QQ（去重键在 push 里）")
+finally:
+    db.get_task = _orig_get_task
+    _tp.tasks_entry.tell = _orig_tell
+
+# ② 顺序颠倒：同步订阅保证「按发布顺序」送达，晚到的不会被先处理
+_order: list[str] = []
+_bus.clear()
+_bus.subscribe(lambda eid, kind, payload: _order.append(str(payload.get("n"))))
+for _n in ("stage.pass", "task.retry", "task.done"):
+    _bus.publish("task.progress", task_id=1, push_kind=_n)
+check(_order == ["stage.pass", "task.retry", "task.done"],
+      "顺序：同步派发按发布顺序到达（worker 多线程也不会把 done 排到 retry 前面）")
+
+# ③ 失败静默：订阅方坏了不能拖垮发布方，但**必须计数**（不能只剩一行日志）
+_bus.clear()
+_ok_ids: list[int] = []
+_bus.subscribe(lambda eid, kind, payload: _ok_ids.append(eid))
+_bus.subscribe(lambda eid, kind, payload: 1 / 0)
+_before = _bus.stats()
+_orig_bus_log = _bus.log
+
+class _Quiet2:
+    def warning(self, *a, **k):
+        pass
+
+_bus.log = _Quiet2()
+try:
+    _bid = _bus.publish("smoke.fail", note="boom")
+finally:
+    _bus.log = _orig_bus_log
+_after = _bus.stats()
+check(isinstance(_bid, int) and _after["failed"] == _before["failed"] + 1,
+      "失败静默：订阅方抛异常不拖垮发布方，bus.stats()['failed'] 要 +1（看得见）")
+check(_ok_ids and _ok_ids[-1] == _bid, "失败静默：坏掉一个订阅方，其他订阅方照常收到")
+_bus.clear()
+_tn.reset()
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

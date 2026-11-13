@@ -137,13 +137,6 @@ def panel_link(task_id: int) -> str:
     return tasks_entry.panel_link(task_id)
 
 
-def push_task(task_id: int, kind: str, **kwargs) -> None:
-    """任务进展推给建任务的人（`task_push.push` 的薄壳）。"""
-    from . import task_push
-
-    task_push.push(task_id, kind, **kwargs)
-
-
 def remind_approvals(**kwargs) -> list[dict]:
     """审批等太久的提醒（`approval_remind.remind` 的薄壳）。"""
     from . import approval_remind
@@ -157,10 +150,13 @@ def install(app, nav_module) -> None:
     只做两件事：注册路由（`/api/bot/*`、`/bot`、`/groups`）、给导航加一项。
     页面模板由本包自己的 `Jinja2Templates` 渲染，主系统不需要把模板环境传进来。
     """
-    from . import bot_panel, ingress, pages
+    from . import bot_panel, ingress, pages, task_notify
 
     if not installed():
         return
+    # 订阅方在装路由之前注册：worker 随时可能发布 task.progress，
+    # 晚一步注册就会漏掉启动那一瞬间的通知（幂等，重复调用只注册一次）。
+    task_notify.install()
     app.include_router(bot_panel.router)
     app.include_router(ingress.router)
     app.include_router(pages.router)
