@@ -223,7 +223,7 @@ def v1_resume(cancel_id: int, request: Request, body: dict = Body(...)) -> dict:
     return killmod.resume(cancel_id, actor=str(body.get("actor") or "service"))
 
 @router.get("/events")
-def events(request: Request, since_id: int | None = None, limit: int = 50) -> dict:
+def events(request: Request, since_id: int | None = None, limit: int = 50, kind: str | None = None) -> dict:
     """给 bot 的事件流：订阅方自己记游标，按 id 去重。
 
     `since_id` 是「只要比它新的」。返回按 id **正序**（旧→新），因为订阅方是从头往后追；
@@ -231,6 +231,60 @@ def events(request: Request, since_id: int | None = None, limit: int = 50) -> di
     """
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    rows = db.recent_events(limit=limit, since_id=since_id)
+    rows = db.recent_events(limit=max(limit, 1) * 5 if kind else limit, since_id=since_id)
+    if kind:
+        rows = [r for r in rows if r.get("kind") == kind][: max(limit, 1)]
     rows.reverse()
     return {"events": rows, "next_since_id": (rows[-1]["id"] if rows else since_id)}
+
+# --- bot 需要的读口与开关写口（2026-11-13，对应 docs/v1-bot-data.md） -------------
+# 只搬「bot 现在直读库」的那几样：开关、白名单、群设置。写口先只搬「改开关」——
+# 另外三个写口（白名单、群设置、建任务）牵到额度口径与事务边界，见文档 §「必须先定口径」。
+
+def _bot_mod(name: str):
+    """bot 的模块在 `app/bot/` 下；没装 bot 时这里会 ImportError，由端点转 404。"""
+    from .bot import __dict__ as _ns  # noqa: F401  # 只为触发包存在性检查
+    import importlib
+
+    return importlib.import_module(f"app.bot.{name}")
+
+
+@router.get("/bot/settings")
+def bot_settings(request: Request) -> dict:
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    return {"items": settingsmod.snapshot()}
+
+
+@router.get("/bot/whitelist")
+def bot_whitelist(request: Request) -> dict:
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    try:
+        wl = _bot_mod("whitelist")
+    except ModuleNotFoundError:
+        raise HTTPException(status_code=404, detail="bot_not_installed")
+    return {"qq": wl.qqs(), "groups": wl.groups(), "state": wl.state()}
+
+
+@router.get("/bot/groups")
+def bot_groups(request: Request) -> dict:
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    try:
+        gs = _bot_mod("group_settings")
+    except ModuleNotFoundError:
+        raise HTTPException(status_code=404, detail="bot_not_installed")
+    return {"groups": gs.all_rows()}
+
+
+@router.post("/bot/settings")
+def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    key = str(body.get("key") or "").strip()
+    if not key:
+        raise HTTPException(status_code=400, detail="缺 key")
+    actor = str(body.get("actor") or "service")
+    result = settingsmod.set_value(key, str(body.get("value") or ""), actor=actor)
+    return {"ok": True, "key": key, "source": settingsmod.source(key), "changed": result}
