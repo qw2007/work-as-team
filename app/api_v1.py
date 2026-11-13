@@ -138,7 +138,7 @@ def approvals(request: Request) -> JSONResponse:
 def bot_state(request: Request) -> JSONResponse:
     _guard(request)
     try:
-        from . import bot_panel
+        from .bot import bot_panel
     except ImportError:
         raise HTTPException(status_code=404, detail="bot_not_installed") from None
     if not bot_panel.installed():

@@ -34,7 +34,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import bot_onebot, db, whitelist
+from . import db
+from .bot import bot_onebot, whitelist
 
 TELEGRAM_TIMEOUT_S = 10.0
 # webhook 也走 10 秒：告警要的是「尽快到人手里」，卡住比发不出去更糟。

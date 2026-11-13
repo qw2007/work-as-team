@@ -38,7 +38,8 @@ import time
 from datetime import datetime, timezone
 
 from . import db
-from . import escalate as escalate_mod, escalate, keys, notify, proactive
+from . import escalate as escalate_mod, escalate, keys, notify
+from .bot import proactive
 
 log = logging.getLogger("uvicorn.error")
 

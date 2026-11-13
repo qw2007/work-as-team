@@ -20,7 +20,7 @@ from pathlib import Path
 
 log = logging.getLogger("uvicorn.error")
 
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 CATALOG = CONFIG_DIR / "stickers.json"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 MAX_PER_REPLY = 1          # 一条回复最多一张图：图是语气，不是内容

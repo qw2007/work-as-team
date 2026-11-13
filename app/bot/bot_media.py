@@ -30,8 +30,8 @@ import urllib.request
 
 import redis
 
-from . import file_text
-from .config import get_settings
+from .. import file_text
+from ..config import get_settings
 
 log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没有 handler，info 会被吞
 
@@ -495,7 +495,7 @@ def speak(text: str) -> bytes:
     没配 `GSV_URL` 时才走微软音色（那时没有「千夏这把嗓子」这回事）。
     两条最后都过 brain 压 silk。
     """
-    from . import gsv, tts
+    from .. import gsv, tts
 
     base = _brain_base()
     if not base:

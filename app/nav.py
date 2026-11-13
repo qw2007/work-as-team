@@ -60,7 +60,7 @@ def bot_installed() -> bool:
 
     运行开关（`BOT_ENABLED`）是另一层：它决定「现在开不开」，不影响这一项是否存在。
     """
-    if importlib.util.find_spec("app.bot_onebot") is None:
+    if importlib.util.find_spec("app.bot.bot_onebot") is None:
         return False
     return bool(os.environ.get("NAPCAT_API_URL") or os.environ.get("NAPCAT_WS_URL"))
 
