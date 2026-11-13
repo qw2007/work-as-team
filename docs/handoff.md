@@ -2859,3 +2859,58 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 - `python -m app.event_retention --dry-run` → `干跑：会删 0 条`（库还年轻，全在保留期内）
 - 冒烟 `PASS 1661 checks, 10 templates`
 - 宿主 `/etc/cron.d/wat-prune-events`：`30 4 * * * root cd /root/work-as-team && bash scripts/prune-events.sh >> /var/log/wat-prune-events.log 2>&1`
+
+## C 步第二步：主系统按名字找 bot，不装就没有这一页（2026-11-13，`811988c` / `599c2ad`）
+
+第一步只把文件挪进包（`77b3705`）；这一步把**谁拥有什么**理顺：主系统不再在源码里
+写死 bot 的模块路径，bot 反过来也不能再被主系统 `from .bot import ...` 直连。
+
+新增与搬家：
+
+| 文件 | 干什么 | 为什么单独一个 |
+| --- | --- | --- |
+| `app/optional.py` | `bot()` 用 `importlib` 按名字加载，失败返回 None（不缓存） | 删掉 `app/bot/` 之后主系统一行 import 都不用改 |
+| `app/bot/health.py` | `napcat()` / `report()` 两条探针 | 它们读 bot 的端点与事件，跟主系统没关系 |
+| `app/bot/pages.py` | `GET /bot` 与 `GET /groups`（302 到 `/bot#groups`） | 页面模板由 bot 包自己的 `Jinja2Templates` 渲染 |
+| `app/bot/ingress.py` | 整个 `/api/bot/onebot`（验签→白名单→口令→群聊→戳→防抖→分条→回复） | 413 行，是 bot 的入口，不是主系统的路由 |
+| `app/bot/approval_remind.py`、`app/bot/task_push.py` | 审批超时提醒、任务进展推送 | 两者整份都是 bot 语义，之前留在主系统里 |
+
+`app/bot/__init__.py` 的 `install(app, nav)` 一次挂三组路由 + 一条导航项；
+主系统用到的薄接口都在这里：`state()` / `tick()` / `whitelist_qqs()` / `send_qq()` /
+`tell()` / `panel_link()` / `push_task()` / `remind_approvals()` / `probes()`。
+`main.py`、`api_v1.py`、`monitor.py`、`notify.py`、`worker.py` 全部改成 `optional.bot()`，
+`worker.py` 的九处推送收成一个本地 `_push()`（没装 bot 就跳过，推送是锦上添花，
+不能把流水线弄挂）。
+
+**三个只有真机才炸的洞**（都在同一次部署里，冒烟一条都没抓住）：
+
+1. `ingress.py` 少了 `re`、`base64`、`random`——搬过来时它们是 `main.py` 的 import。
+   第一个 500 是 `NameError: name 're' is not defined`（`_GRANT_RE` 在模块级编译）。
+2. 少了 `log`（本项目的约定是 `logging.getLogger("uvicorn.error")`，root 没有 handler，
+   info 会被吞）——`NameError: name 'log' is not defined`，出现在「这一轮没答上来，
+   先回一句」那条告警上，只有真出错时才走到。
+3. `_LAST_REPORT` 在 `_mark_report()` 里 `global` 声明，但模块级没有初值——
+   **上报一进来就 500**。冒烟走的是 `bot_onebot` 的函数，不经过这条 HTTP 入口。
+
+教训与上一次 ingest 相同：**搬模块时，函数体看得见，模块级的「借来的东西」看不见**。
+以后再搬，先按「这个文件用到的所有全局名字」扫一遍，而不是只跑语法检查。
+
+**验证（VPS `203.0.113.10`，`599c2ad`）**：
+
+- `docker compose build --no-cache app` + `up -d --force-recreate app` → `Up (healthy)`
+- 冒烟 `PASS 1703 checks, 10 templates`；`tests/e2e_sandbox.py` → `PASS 6 个阶段的挂载矩阵都与声明一致`
+- `/bot` 200（22 467 字节，15 个开关、二维码块、导航 `Bot` 出现 1 次）
+- `/groups` → **302** `Location: /bot#groups`（不再是一页，只剩一个真相）
+- `/api/bot/state` 200（6 848 字节）；`/v1/bot/state` 401 → 面板线要的 `SERVICE_TOKEN` 照旧
+- **没装 bot 的样子**：`NAPCAT_API_URL=` / `NAPCAT_WS_URL=` 时 `installed()` 为假，
+  `/bot` 不在路由表里（404），导航也不加那一项
+- 一条真上报（带 `X-Signature`）→ `{"ok":true,"handled":true,"mode":"chat","buffered":true}`；
+  这一轮因为 NapCat 掉线，回复没送出去（`/health` 里 `napcat` degraded），与本次改动无关
+
+**还有一个坑值得记**：这版 FastAPI 的 `include_router` 在 `app.routes` 里塞的是
+`_IncludedRouter`（**没有 `.path`**），所以「用 `{r.path for r in app.routes}` 判断路由在不在」
+会得到 `[]` 这种假阴性——冒烟里所有这类判断都得走 `getattr(r, "path", None)` 过滤
+（`_paths()` 就是为此加的）。
+
+下一步（C 步第三步）是事件：`app/bot/events.py` 的 `publish(kind, payload)` 先写 `events`
+表再派发进程内订阅，`/v1/events` 作跨进程兜底；`task_push` 与 `notify` 的叫法逐步改成事件驱动。
