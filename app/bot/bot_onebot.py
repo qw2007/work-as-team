@@ -774,7 +774,12 @@ def answer(ev: dict, api, *, actor: str) -> str:
         task_id, waiting, why = _pick(api, ev, args)
         if task_id is None:
             return why
-        task = (api.get(f"/api/task/{task_id}").get("task") or {})
+        try:
+            task = (api.get(f"/api/task/{task_id}").get("task") or {})
+        except Exception as exc:  # noqa: BLE001 - 号码打错不该抛到上层，回一句话就行
+            if "404" in str(exc):
+                return f"没有任务 #{task_id}。"
+            return f"读不到 #{task_id}：{str(exc)[:160]}"
         waiting = waiting or task.get("waiting_approval")
         if not waiting:
             return f"任务 #{task_id} 当前不在等审批（{task.get('status')}），没东西可批。"
