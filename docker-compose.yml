@@ -461,6 +461,9 @@ services:
       # 页面里的二维码走 sandboxd；它自己握 docker.sock，这个容器不握。
       SANDBOX_URL: http://sandboxd:8091
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      # `/v1` 的主系统在哪。api_client 的兜底是 `127.0.0.1:8010`，
+      # 那在 app 容器里是「自己」，在 bot 容器里却是 bot 自己——必须写服务名。
+      API_BASE_URL: ${API_BASE_URL:-http://app:8010}
       # ---- 这批必须与 app 的 BOT_* 一致（冒烟有一条漂移检查）----
       BOT_TOKEN: ${BOT_TOKEN:-}
       NAPCAT_REPORT_TOKEN: ${NAPCAT_REPORT_TOKEN:-}

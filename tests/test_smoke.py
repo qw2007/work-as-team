@@ -6752,4 +6752,6 @@ check(str(_env_bot.get("BOT_INGRESS")) in ("0", "False", "false"),
       "步 1 期间 BOT_INGRESS 必须是 0：NapCat 仍上报给 app，不能有两个进程各答一次")
 check(str(_env_bot.get("BOT_STANDALONE")) in ("1", "True", "true"),
       "独立容器里要 BOT_STANDALONE=1：不然页面 include 不到面板的导航模板")
+check("app:8010" in str(_env_bot.get("API_BASE_URL")),
+      "bot 的 /v1 上游必须是 app：api_client 兜底的 127.0.0.1:8010 在 bot 容器里指它自己")
 
