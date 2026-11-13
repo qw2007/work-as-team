@@ -19,6 +19,10 @@ import time
 
 from .. import bus, db
 from . import api_client
+
+import logging
+
+log = logging.getLogger("uvicorn.error")
 from . import bot_chat
 
 CACHE_TTL_S = 300.0

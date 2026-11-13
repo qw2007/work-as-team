@@ -28,7 +28,7 @@ import time
 from .. import bus, db
 from . import api_client
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("uvicorn.error")
 
 KEY_QQ = "BOT_ALLOWED_QQ"
 KEY_GROUPS = "BOT_ALLOWED_GROUPS"
