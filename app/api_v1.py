@@ -213,26 +213,70 @@ def approvals(request: Request) -> JSONResponse:
     )
 
 
+def _bot_http(method: str, path: str, body: dict | None = None, timeout: float = 3.0):
+    """把 `/v1/bot/*` 转给 bot 容器（路 B：app 不持有任何 bot 领域逻辑）。
+
+    返回 `(status, payload)`；连不上/超时一律 502 `bot_unreachable`。写操作不重试。
+    带 `X-Bot-Token`，bot 才信任 body 里的 `actor`。
+    """
+    from . import bot_proxy
+    base = bot_proxy.upstream()
+    if not base:
+        return 503, {"code": "bot_unconfigured", "message": "面板没配 PANEL_BOT_UPSTREAM"}
+    url = base.rstrip("/") + path
+    data = None if body is None else jsonmod.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Content-Type", "application/json")
+    token = os.environ.get("BOT_TOKEN") or ""
+    if token:
+        req.add_header("X-Bot-Token", token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            return resp.status, (jsonmod.loads(raw) if raw.strip() else {})
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            payload = jsonmod.loads(raw) if raw.strip() else {}
+        except ValueError:
+            payload = {"detail": raw}
+        return exc.code, payload
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 502, {"code": "bot_unreachable", "message": f"{method} {path} 打不通 bot"}
+
+
+def _bot_status_code(code: int, payload: dict) -> JSONResponse:
+    """bot 状态码 → `/v1` 状态码与 `code` 词表；200 原样透传成功体。"""
+    if code == 200:
+        return JSONResponse(payload)
+    detail = payload.get("detail") if isinstance(payload, dict) else None
+    mapping = {400: "bad_value", 401: "unauthorized", 503: "not_ready", 502: "bot_unreachable"}
+    if code == 400 and isinstance(detail, str):
+        if "不认识的键" in detail:
+            mapping[400] = "bad_key"
+        elif "不像一个 QQ 号" in detail or "5–12 位" in detail:
+            mapping[400] = "bad_number"
+    out = {"code": payload.get("code") or mapping.get(code, "bot_error")}
+    if detail:
+        out["detail"] = detail
+    return JSONResponse(status_code=code, content=out)
+
+
 @router.get("/bot/state")
 def bot_state(request: Request) -> JSONResponse:
     _guard(request)
-    try:
-        from . import optional
-    except ImportError:
-        raise HTTPException(status_code=404, detail="bot_not_installed") from None
-    bot = optional.bot()
-    if bot is None or not bot.installed():
-        raise HTTPException(status_code=404, detail="bot_not_installed")
-    state = bot.state()
-    state["switches"] = [
-        {**row, "source": settingsmod.source(row["key"])} for row in state.get("switches") or []
-    ]
-    return JSONResponse(state)
+    code, payload = _bot_http("GET", "/api/bot/state")
+    return _bot_status_code(code, payload if isinstance(payload, dict) else {})
 
 
 # --- 写端点（2026-11-13） ---------------------------------------------------
 # 复用页面那条路：`main._resolve` 已经把「改状态 + 写 decisions + 记事件」做完，
 # 这里只负责「令牌门 + 参数形状」。不在模块顶层 import main —— 那条边是环。
+
+import json as jsonmod
+import os
+import urllib.error
+import urllib.request
 
 from fastapi import Body  # noqa: E402
 
@@ -407,8 +451,9 @@ def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
     try:
         if key in getattr(settingsmod, "WHITELIST", ()):  # 面板自己的运行开关
             result = settingsmod.set_value(key, value, actor=actor)
-        elif key in _bot_switch_keys():  # bot 的运行开关：**显式白名单**，不按前缀
-            result = db.set_setting(key, value, actor=actor)
+        elif key.startswith("BOT_"):  # 交给 bot 自己判白名单，app 不复制一份
+            code, payload = _bot_http("POST", "/api/bot/switch", {"key": key, "value": value, "actor": actor})
+            return _bot_status_code(code, payload if isinstance(payload, dict) else {})
         else:
             raise HTTPException(status_code=400, detail=f"{key} 不在可写名单里")
     except ValueError as exc:
@@ -544,13 +589,11 @@ def v1_bot_whitelist_write(request: Request, body: dict = Body(...)) -> JSONResp
         return JSONResponse(status_code=400, content={"code": "bad_number", "message": "number 要 5–12 位数字"})
     if not actor:
         return JSONResponse(status_code=400, content={"code": "bad_actor", "message": "缺 actor"})
-    if action == "add":
-        wl.add(kind, number, actor)
-    else:
-        wl.remove(kind, number, actor, caller=actor)
-    from . import bus as busmod
-    busmod.publish("whitelist.change", action=action, list=kind, number=number, actor=actor)
-    return {"qq": wl.qqs(), "groups": wl.groups(), "source": wl.state()}
+    code, payload = _bot_http(
+        "POST", "/api/bot/whitelist",
+        {"list": kind, "action": action, "number": number, "actor": actor},
+    )
+    return _bot_status_code(code, payload if isinstance(payload, dict) else {})
 
 
 @router.post("/bot/groups")
