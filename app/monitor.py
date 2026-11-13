@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 
 from . import db
 from . import escalate as escalate_mod, escalate, keys, notify
-from .bot import proactive
+from . import optional
 
 log = logging.getLogger("uvicorn.error")
 
@@ -343,7 +343,9 @@ class Monitor:
             # 每轮扫一遍任务的地方。单独 try：说一句话失败不该算「监控坏了」，
             # 更不能让监控线程退出。
             try:
-                proactive.tick()
+                _bot = optional.bot()
+                if _bot is not None:
+                    _bot.tick()
             except Exception as exc:  # noqa: BLE001
                 log.warning("主动说话这一轮失败：%s: %s", type(exc).__name__, exc)
             self._stop.wait(self._interval)

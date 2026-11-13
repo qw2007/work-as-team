@@ -70,8 +70,8 @@ from app import (agent, competitions, contract, db, dispatch, docs,
                  planner, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, templates, tools, worker)
 from app.bot import bot_chat, bot_onebot, tasks_entry
-from app import approval_remind  # noqa: E402 —— B4：超时提醒
-from app import task_push  # noqa: E402 —— B2：任务进展推送
+from app.bot import approval_remind  # noqa: E402 —— B4：超时提醒
+from app.bot import task_push  # noqa: E402 —— B2：任务进展推送
 from app.bot.tasks_entry import approval_code  # noqa: E402
 from app import eval as evalmod  # noqa: E402
 from app import main as mainmod  # noqa: E402 —— G/I 两节要问「配置页会显示什么」
@@ -4876,7 +4876,7 @@ print()
 # 不假装 ev['quotes'] 里是原文（那里只有 message_id）。
 _src_b4 = (Path(__file__).resolve().parents[1] / "app/bot/bot_onebot.py").read_text(encoding="utf-8")
 _te_src = (Path(__file__).resolve().parents[1] / "app/bot/tasks_entry.py").read_text(encoding="utf-8")
-_ar = Path(__file__).resolve().parents[1] / "app" / "approval_remind.py"
+_ar = Path(__file__).resolve().parents[1] / "app" / "bot" / "approval_remind.py"
 _ar_src = _ar.read_text(encoding="utf-8") if _ar.exists() else ""
 
 check("def approval_code(" in _te_src, "短码要有唯一出处（tasks_entry.approval_code）")
@@ -4888,7 +4888,7 @@ check(len(approval_code(7, "x")) == 4, "短码是 4 位，人在群里打得不�
 check("短码" in bot_onebot.HELP and "引用" in bot_onebot.HELP,
       "HELP 里要写清「可以给短码、也可以引用那条提醒」")
 check("def _pick(" in _src_b4, "把「批哪个」抽成一个函数，别在 approve/reject 两处各写一遍")
-check("approval_remind" in (Path(__file__).resolve().parents[1] / "scripts" / "approval-remind.sh").read_text(encoding="utf-8"),
+check("app.bot.approval_remind" in (Path(__file__).resolve().parents[1] / "scripts" / "approval-remind.sh").read_text(encoding="utf-8"),
       "提醒要有宿主入口脚本")
 check("STALE_HOURS" in _ar_src and "or 48" in _ar_src,
       "48 小时才提醒：人没看手机不等于不同意")
@@ -5019,7 +5019,7 @@ check("if left > 0" in _src_retry, "没钱就不该自动重试——重试用�
 check("kill.stop_reason" in _src_retry, "急停之后不许自动重试")
 check("attempt=attempt" in _src_retry, "最终失败那条推送要带上第几次，否则会被去重键吞掉")
 check("task.retry" in task_push._KINDS, "推送类别里要有 task.retry，否则 push 直接抛 ValueError")
-_src_push = (Path(__file__).resolve().parents[1] / "app" / "task_push.py").read_text(encoding="utf-8")
+_src_push = (Path(__file__).resolve().parents[1] / "app" / "bot" / "task_push.py").read_text(encoding="utf-8")
 check('f":r{attempt}"' in _src_push, "去重键要含第几次，否则第二次（真正的失败）推不出去")
 
 _old_cnt = db.count_events
@@ -5040,7 +5040,7 @@ print()
 # 这一节只验「什么时候推、推给谁、推几条」，不验措辞——措辞改起来比断言快，
 # 焊死正文等于每改一句话都要改测试。
 _root_b2 = Path(__file__).resolve().parents[1]
-_src_b2 = (_root_b2 / "app" / "task_push.py").read_text(encoding="utf-8")
+_src_b2 = (_root_b2 / "app" / "bot" / "task_push.py").read_text(encoding="utf-8")
 _src_worker_b2 = (_root_b2 / "app" / "worker.py").read_text(encoding="utf-8")
 
 check(all(f'"{k}"' in _src_b2 for k in ("stage.pass", "stage.fail", "await.approval",
@@ -5061,9 +5061,9 @@ check("夜里还攒了" in _src_b2,
       "被静默压掉的条目不丢：下一次真推时一句话带过")
 check("if next_stage is not None:" in _src_worker_b2,
       "最后一阶段不单独推「阶段过了」——紧跟着就是 task.done")
-for _site in ('task_push.push(task_id, "stage.pass"', 'task_push.push(task_id, "await.approval"',
-              'task_push.push(task_id, "stage.fail"', 'task_push.push(task_id, "task.done"',
-              'task_push.push(task_id, "task.failed"'):
+for _site in ('_push(task_id, "stage.pass"', '_push(task_id, "await.approval"',
+              '_push(task_id, "stage.fail"', '_push(task_id, "task.done"',
+              '_push(task_id, "task.failed"'):
     check(_site in _src_worker_b2, f"worker 要在正确的位置调 {_site.split(', ')[1]}")
 
 
@@ -5515,10 +5515,10 @@ finally:
     _main3._spawn = _orig_spawn3
 
 print("== B5 交付文件（任务跑完把八份交接文档打成一个 zip 发私聊）==")
-from app import task_push as _tp5  # noqa: E402
+from app.bot import task_push as _tp5  # noqa: E402
 
 _bo5 = _io3.open(_R / "app/bot/bot_onebot.py", encoding="utf-8").read()
-_pt5 = _io3.open(_R / "app/task_push.py", encoding="utf-8").read()
+_pt5 = _io3.open(_R / "app/bot/task_push.py", encoding="utf-8").read()
 _db5 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
 
 check("def upload_file(" in _bo5 and "upload_private_file" in _bo5 and "base64://" in _bo5,
@@ -5557,16 +5557,16 @@ finally:
     _tp5.bot_onebot.upload_file = _orig_up5
 
 
-from app import task_push as _tp_m  # noqa: E402
+from app.bot import task_push as _tp_m  # noqa: E402
 
 print("== B2 早间摘要（夜里攒的，早上一条）==")
-_pt2 = _io3.open(_R / "app/task_push.py", encoding="utf-8").read()
+_pt2 = _io3.open(_R / "app/bot/task_push.py", encoding="utf-8").read()
 _db2 = _io3.open(_R / "app/db.py", encoding="utf-8").read()
 
 check("def morning(" in _pt2 and "def morning_rows(" in _pt2, "有早间摘要：查库 + 发一条")
 check("def tasks_since(" in _db2 and "make_interval(hours => %s)" in _db2,
       "db.tasks_since 按小时窗口查，不写死「昨天」")
-check('if __name__ == "__main__"' in _pt2 and "--morning" in _pt2, "能用 `python -m app.task_push --morning` 跑")
+check('if __name__ == "__main__"' in _pt2 and "--morning" in _pt2, "能用 `python -m app.bot.task_push --morning` 跑")
 check("MORNING_MAX_LINES" in _pt2, "每人最多几行是参数，不是魔法数")
 
 _orig_since2 = _tp_m.db.tasks_since
