@@ -115,9 +115,13 @@ def _value(key: str, default: str) -> tuple[str, str]:
 
 def switches() -> list[dict[str, Any]]:
     """给页面用的开关清单，逐项带来源。"""
+    remote = _settings_via_v1()
     out = []
     for item in SWITCHES:
-        value, source = _value(item["key"], item["default"])
+        if item["key"] in remote:
+            value, source = remote[item["key"]]
+        else:
+            value, source = _value(item["key"], item["default"])
         out.append({
             "key": item["key"],
             "value": value,

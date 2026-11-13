@@ -6538,5 +6538,20 @@ check(_pf.exists() and "compileall" in _pf.read_text(encoding="utf-8"),
 check("smoke-locked.sh" in _pf.read_text(encoding="utf-8"), "--full 要能接冒烟")
 check(Path("docs/v1-tasks-contract.md").exists(), "建任务契约文档要在（两边照它写）")
 
+# 数据面第四片：建任务走 /v1，额度归主系统 -----------------------------------------------
+_te = Path("app/bot/tasks_entry.py").read_text(encoding="utf-8")
+check('api_client.post("/v1/tasks"' in _te, "建任务要走 POST /v1/tasks")
+check("count_created_by" not in _te and "queue_depth" not in _te,
+      "bot 不再自己算额度/队列（额度与事务在主系统一个事务里）")
+check("daily_limit" in _te and "queue_full" in _te and "budget_cap" in _te,
+      "四个错误码都要翻成人话")
+check("def _create_refusal(" in _te and "code == 401" in _te,
+      "401/404/网络要分开说，别都报成「建任务失败」")
+_bp4 = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
+check("def _settings_via_v1(" in _bp4 and '"库": "db"' in _bp4,
+      "开关读口走 /v1，来源要从中文名映回 db/env/default")
+_init = Path("app/bot/__init__.py").read_text(encoding="utf-8")
+check('api_client.get("/v1/bot/groups")' in _init, "群设置读口要走 /v1/bot/groups")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
