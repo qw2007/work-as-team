@@ -559,9 +559,9 @@ def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONRespons
     from . import bus as busmod
     busmod.publish("group.setting", gid=gid, images=images, voice=voice,
                    voice_daily=daily, actor=actor, via=via)
-    row = gs.row(gid) or {}
+    row = gs.row(int(gid)) or {}
     return {
-        "gid": str(row.get("gid")),
+        "gid": gid,
         "images": row.get("images"),
         "voice": row.get("voice"),
         "voice_daily": row.get("voice_daily"),
