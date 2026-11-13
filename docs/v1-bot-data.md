@@ -1,7 +1,7 @@
 # 数据面解耦：bot 停止直读库，改走 `/v1`
 
-状态：**第一片已上线**（`app/bot/api_client.py` + 页面读事件的 `BOT_DATA_SOURCE` 开关），
-其余按本文清单逐步迁。结构解耦已完成（见 [`bot-panel-decouple.md`](bot-panel-decouple.md)），
+状态：**前两片已上线**（`app/bot/api_client.py`、页面读事件、上报新鲜度），
+其余按本文清单逐步迁。`BOT_DATA_SOURCE=db|v1|auto` 三档在真机上都验过。结构解耦已完成（见 [`bot-panel-decouple.md`](bot-panel-decouple.md)），
 这份只说**数据**。
 
 ## 现状（2026-11-13 实测）
@@ -61,7 +61,8 @@ bot 包内 10 个文件、38 处直读 `db.`，`/v1` 调用 0 处（除刚加的
 
 ## 迁移顺序（每步都以「冒烟绿 + 双远端同步」为终点）
 
-1. **读侧**：`health.report()`、`bot_panel.recent_events()`（已完成，`BOT_DATA_SOURCE=auto` 时先走 `/v1`）。
+1. **读侧**：`bot_panel.recent_events()`（`2b0cfb4`）、`health.report()`（`613085e`）——已完成。
+   两处的 `auto` 档都是「先 `/v1`，失败退回直读并记 warning」；真机三档读数一致。
 2. **只读页面**：开关/白名单/群设置三个读口。
 3. **写侧**：四个写口。写侧迁完才有资格叫「数据面解耦完成」。
 4. **任务路径**：`tasks_entry` / `task_push` / `approval_remind`（最后做，事务与额度口径都在这里）。
