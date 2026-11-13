@@ -1,0 +1,196 @@
+[
+  {
+    "method": "GET",
+    "path": "/v1/health",
+    "required": [],
+    "response_keys": [
+      "status",
+      "degraded",
+      "version"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tasks",
+    "required": [],
+    "response_keys": [
+      "tasks"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tasks/{task_id}",
+    "required": [],
+    "response_keys": [
+      "task",
+      "docs",
+      "events",
+      "gates",
+      "decisions"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tasks/{task_id}/docs/{name}",
+    "required": [],
+    "response_keys": []
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tasks",
+    "required": [
+      "title"
+    ],
+    "response_keys": [
+      "id",
+      "status",
+      "created_by"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/approvals",
+    "required": [],
+    "response_keys": [
+      "approvals"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tasks/{task_id}/approve",
+    "required": [],
+    "response_keys": [
+      "ok"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tasks/{task_id}/reject",
+    "required": [],
+    "response_keys": [
+      "ok"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/kills",
+    "required": [],
+    "response_keys": [
+      "kills"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/kill",
+    "required": [
+      "scope",
+      "target"
+    ],
+    "response_keys": [
+      "cancel_id",
+      "stopped"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/kill/{cancel_id}/resume",
+    "required": [],
+    "response_keys": [
+      "changed"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/events",
+    "required": [],
+    "response_keys": [
+      "events",
+      "next_since_id"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/events",
+    "required": [
+      "kind",
+      "payload"
+    ],
+    "response_keys": [
+      "id"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/bot/state",
+    "required": [],
+    "response_keys": [
+      "switches"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/bot/settings",
+    "required": [],
+    "response_keys": [
+      "settings"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/bot/whitelist",
+    "required": [],
+    "response_keys": [
+      "qq",
+      "groups",
+      "state"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/bot/whitelist",
+    "required": [
+      "action",
+      "list",
+      "number",
+      "actor"
+    ],
+    "response_keys": [
+      "qq",
+      "groups",
+      "source"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/bot/groups",
+    "required": [],
+    "response_keys": [
+      "groups"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/bot/groups",
+    "required": [
+      "gid",
+      "actor"
+    ],
+    "response_keys": [
+      "gid",
+      "images",
+      "voice",
+      "voice_daily"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/bot/settings",
+    "required": [
+      "key",
+      "value"
+    ],
+    "response_keys": [
+      "ok"
+    ]
+  }
+]

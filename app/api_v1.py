@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 
 from fastapi import APIRouter, HTTPException, Request
@@ -141,6 +142,16 @@ def _handoff_docs(task_id: int | None) -> list[dict]:
         except OSError:
             continue
     return out
+
+
+def _iso(value):
+    """datetime → ISO8601 字符串；None 原样回去（契约里 null 有意义）。"""
+    if value is None:
+        return None
+    try:
+        return value.isoformat()
+    except AttributeError:
+        return str(value)
 
 
 def task_payload(detail: dict) -> dict:
@@ -429,3 +440,113 @@ def task_doc(request: Request, task_id: int, name: str) -> PlainTextResponse:
         return PlainTextResponse(path.read_text(encoding="utf-8"))
     except OSError:
         raise HTTPException(status_code=404, detail="doc_not_found") from None
+
+@router.get("/kills")
+def v1_kills(request: Request, active: int = 1, limit: int = 20) -> dict:
+    """急停清单（bot 的 /resume 靠它拿 cancel_id）。"""
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    n = max(1, min(int(limit), 200))
+    rows = db.active_cancels() if int(active) else db.recent_cancels(n)
+    out = []
+    for r in rows[:n]:
+        item = dict(r)
+        item["active"] = item.get("ended_at") is None
+        item["resumed_at"] = item.get("ended_at")
+        out.append({
+            "id": int(item["id"]),
+            "scope": item.get("scope"),
+            "target": item.get("target"),
+            "reason": item.get("reason") or "",
+            "actor": item.get("actor") or "",
+            "created_at": _iso(item.get("created_at")),
+            "active": item["active"],
+            "resumed_at": _iso(item["resumed_at"]),
+        })
+    return {"kills": out}
+
+
+@router.post("/events")
+def v1_add_event(request: Request, body: dict = Body(...)) -> JSONResponse:
+    """写一条事件（bot 拆出去以后唯一的写口）。走 bus.publish，进程内订阅方也收得到。"""
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    kind = str(body.get("kind") or "").strip()
+    payload = body.get("payload")
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={"code": "bad_payload", "message": "payload 必须是对象"})
+    if not (kind.startswith("bot.") or kind.startswith("group.") or kind.startswith("whitelist.")):
+        return JSONResponse(status_code=400, content={"code": "bad_kind", "message": "只接受 bot./group./whitelist. 前缀"})
+    if "kind" in payload:
+        return JSONResponse(status_code=400, content={"code": "bad_payload", "message": "payload 里不许有 kind"})
+    from . import bus as busmod
+    event_id = busmod.publish(kind, **payload)
+    return JSONResponse(status_code=201, content={"id": event_id})
+
+
+@router.post("/bot/whitelist")
+def v1_bot_whitelist_write(request: Request, body: dict = Body(...)) -> JSONResponse:
+    """白名单写口。只验形状，「不能删自己」这类业务规则留在 bot。"""
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    try:
+        wl = _bot_mod("whitelist")
+    except ModuleNotFoundError:
+        return JSONResponse(status_code=404, content={"code": "bot_not_installed", "message": "没装 bot"})
+    action = str(body.get("action") or "")
+    kind = str(body.get("list") or "")
+    number = str(body.get("number") or "")
+    actor = str(body.get("actor") or "")
+    if action not in ("add", "remove"):
+        return JSONResponse(status_code=400, content={"code": "bad_action", "message": "action 只认 add/remove"})
+    if kind not in ("qq", "group"):
+        return JSONResponse(status_code=400, content={"code": "bad_list", "message": "list 只认 qq/group"})
+    if not re.match(r"^\d{5,12}$", number):
+        return JSONResponse(status_code=400, content={"code": "bad_number", "message": "number 要 5–12 位数字"})
+    if not actor:
+        return JSONResponse(status_code=400, content={"code": "bad_actor", "message": "缺 actor"})
+    if action == "add":
+        wl.add(kind, number, actor)
+    else:
+        wl.remove(kind, number, actor, caller=actor)
+    from . import bus as busmod
+    busmod.publish("whitelist.change", action=action, list=kind, number=number, actor=actor)
+    return {"qq": wl.qqs(), "groups": wl.groups(), "source": wl.state()}
+
+
+@router.post("/bot/groups")
+def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONResponse:
+    """群设置写口：只改传了的字段。"""
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    try:
+        gs = _bot_mod("group_settings")
+    except ModuleNotFoundError:
+        return JSONResponse(status_code=404, content={"code": "bot_not_installed", "message": "没装 bot"})
+    gid = str(body.get("gid") or "")
+    if not re.match(r"^\d{5,12}$", gid):
+        return JSONResponse(status_code=400, content={"code": "bad_gid", "message": "gid 要 5–12 位数字"})
+    images = body.get("images")
+    voice = body.get("voice")
+    daily = body.get("voice_daily")
+    if images is not None and not isinstance(images, bool):
+        return JSONResponse(status_code=400, content={"code": "bad_value", "message": "images 必须是布尔"})
+    if voice is not None and not isinstance(voice, bool):
+        return JSONResponse(status_code=400, content={"code": "bad_value", "message": "voice 必须是布尔"})
+    if daily is not None and (not isinstance(daily, int) or isinstance(daily, bool) or not 0 <= daily <= 99):
+        return JSONResponse(status_code=400, content={"code": "bad_value", "message": "voice_daily 要是 0–99 的整数"})
+    actor = str(body.get("actor") or "service")
+    via = str(body.get("via") or "bot")
+    gs.set(int(gid), images=images, voice=voice, voice_daily=daily, actor=actor)
+    from . import bus as busmod
+    busmod.publish("group.setting", gid=gid, images=images, voice=voice,
+                   voice_daily=daily, actor=actor, via=via)
+    row = gs.row(int(gid))
+    return {
+        "gid": str(row.get("gid")),
+        "images": row.get("images"),
+        "voice": row.get("voice"),
+        "voice_daily": row.get("voice_daily"),
+        "updated_by": row.get("updated_by"),
+        "updated_at": _iso(row.get("updated_at")),
+    }
