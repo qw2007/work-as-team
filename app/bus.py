@@ -24,6 +24,9 @@ log = logging.getLogger("uvicorn.error")
 #: 进程内订阅方。签名 `(event_id, kind, payload)`；返回值忽略。
 _SUBSCRIBERS: list[Callable[[int, str, dict], None]] = []
 
+#: 计数（给 /health 与冒烟看）：派发失败不能只留在日志里。
+_STATS = {"published": 0, "delivered": 0, "failed": 0}
+
 
 def subscribe(fn: Callable[[int, str, dict], None]) -> None:
     if fn not in _SUBSCRIBERS:
@@ -43,9 +46,17 @@ def clear() -> None:
 def publish(kind: str, **payload) -> int:
     """落一条事件并派发。返回事件 id（订阅方的天然游标）。"""
     event_id = db.add_event(kind, **payload)
+    _STATS["published"] += 1
     for fn in list(_SUBSCRIBERS):
         try:
             fn(event_id, kind, dict(payload))
+            _STATS["delivered"] += 1
         except Exception:  # noqa: BLE001
+            _STATS["failed"] += 1
             log.warning("事件订阅方处理 %s 失败", kind, exc_info=True)
     return event_id
+
+
+def stats() -> dict:
+    """发布/送达/失败的累计。`failed` 长期不为 0 就说明订阅方在坏。"""
+    return dict(_STATS, subscribers=len(_SUBSCRIBERS))

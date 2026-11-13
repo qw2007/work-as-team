@@ -68,9 +68,18 @@ def _push(task_id: int, kind: str, **kwargs) -> None:
     没装 bot 的部署里没有收件人，这条推送直接跳过——推送是锦上添花，
     不能因为「没装 bot」把流水线本身弄挂。
     """
-    bot = optional.bot()
-    if bot is not None:
-        bot.push_task(task_id, kind, **kwargs)
+    payload = {"task_id": int(task_id), "push_kind": str(kind)}
+    for name in ("stage", "note", "attempt"):
+        if kwargs.get(name) not in (None, ""):
+            payload[name] = kwargs[name]
+    # 订阅式（2026-11-13）：worker 只陈述事实，发不发、怎么发归 bot 的订阅方
+    # （`app/bot/task_notify.py`）。没装 bot 时这条只是账本里多一条事件。
+    try:
+        from . import bus
+
+        bus.publish("task.progress", **payload)
+    except Exception:  # noqa: BLE001 —— 推送是锦上添花，不能把流水线弄挂
+        log.warning("task.progress 落库失败（任务照常跑）", exc_info=True)
 
 IDLE_SLEEP_S = 2.0
 
