@@ -1,0 +1,68 @@
+"""bot 的两条健康探针（`/health` 里叫 `napcat` 与 `bot`）。
+
+为什么这两条必须属于 bot 而不是主系统：它们的判据完全是 QQ 通道的语义
+（`get_login_info` 的 retcode、最后一次 OneBot 上报的时间），主系统只需要
+知道「有个组件叫 napcat」——名字与探测逻辑跟着 bot 走，拆包后一起消失。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.request
+
+from .. import db
+
+
+def napcat() -> dict:
+    """QQ 通道到底能不能收消息。
+
+    为什么必须单独一条：NapCat 掉登录态时，它的 OneBot HTTP 服务**根本不监听**，
+    app 的 /health 却照样是 ok（依赖都在），容器 `Up`、`docker compose ps` 也漂亮。
+    结果就是「bot 不理人」永远不会被发现——2026-10-26、10-28、10-30 三次重启都这样。
+
+    判据只看 `get_login_info` 的 retcode 与 user_id：能返回这两个值才叫登录着。
+    """
+    base = (os.environ.get("NAPCAT_API_URL") or "").strip()
+    if not base:
+        return {"ok": True, "detail": "没配 NAPCAT_API_URL（QQ 通道没开，不算故障）"}
+    token = os.environ.get("NAPCAT_TOKEN") or ""
+    req = urllib.request.Request(
+        base.rstrip("/") + "/get_login_info",
+        headers={"Authorization": "Bearer " + token} if token else {})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": (
+            "连不上/没登录（%s: %s）。恢复：ssh -N -L 6099:127.0.0.1:6099 开 WebUI 扫码，"
+            "或从 `docker compose logs napcat | grep 二维码解码URL` 取那张码"
+            % (type(exc).__name__, str(exc)[:120]))}
+    info = data.get("data") or {}
+    if int(data.get("retcode") or 0) != 0 or not info.get("user_id"):
+        return {"ok": False, "detail": "NapCat 说没登录：retcode=%s %s" % (
+            data.get("retcode"), str(data.get("message") or "")[:100])}
+    return {"ok": True, "detail": "已登录 %s（%s）" % (
+        info.get("user_id"), info.get("nickname") or "")}
+
+
+def report() -> dict:
+    """最后一次 QQ 上报是几点。
+
+    `napcat` 证明「NapCat 自己登录着」，这条证明「它真的把事件送到 app 了」——
+    两者会分叉：token 配错、上报地址写错时，NapCat 登录正常、app 一条也收不到。
+    """
+    try:
+        with db.get_pool().connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT max(ts) FROM events WHERE kind = 'bot.report'")
+                row = cur.fetchone()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": "查不到上报记录：%s" % str(exc)[:120]}
+    last = row[0] if row else None
+    if last is None:
+        return {"ok": True, "detail": "还没收到过上报（通道没开）"}
+    age_h = (time.time() - last.timestamp()) / 3600.0
+    limit = float(os.environ.get("BOT_REPORT_MAX_AGE_H") or 48)
+    return {"ok": age_h <= limit, "detail": "最后一次上报 %.1f 小时前" % age_h}

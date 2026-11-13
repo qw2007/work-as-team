@@ -138,12 +138,13 @@ def approvals(request: Request) -> JSONResponse:
 def bot_state(request: Request) -> JSONResponse:
     _guard(request)
     try:
-        from .bot import bot_panel
+        from . import optional
     except ImportError:
         raise HTTPException(status_code=404, detail="bot_not_installed") from None
-    if not bot_panel.installed():
+    bot = optional.bot()
+    if bot is None or not bot.installed():
         raise HTTPException(status_code=404, detail="bot_not_installed")
-    state = bot_panel.state()
+    state = bot.state()
     state["switches"] = [
         {**row, "source": settingsmod.source(row["key"])} for row in state.get("switches") or []
     ]

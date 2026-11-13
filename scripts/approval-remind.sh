@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.." || exit 2
 LOG="${APPROVAL_REMIND_LOG:-/var/log/wat-approval-remind.log}"
 {
   echo "=== $(date -Is) 提醒检查 ==="
-  docker compose run --rm -T --no-deps app python -m app.approval_remind </dev/null
+  docker compose run --rm -T --no-deps app python -m app.bot.approval_remind </dev/null
 } >>"$LOG" 2>&1

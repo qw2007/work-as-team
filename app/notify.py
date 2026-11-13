@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 
 from . import db
-from .bot import bot_onebot, whitelist
+from . import optional
 
 TELEGRAM_TIMEOUT_S = 10.0
 # webhook 也走 10 秒：告警要的是「尽快到人手里」，卡住比发不出去更糟。
@@ -58,7 +58,8 @@ def _qq_target() -> str:
     告警不该反过来打破那条纪律（一次告警在群里 @ 你，和广告没区别）。
     `ponytail:` 不按人轮换也不看在线状态，多号需求出现时再说。
     """
-    qqs = whitelist.qqs()
+    bot = optional.bot()
+    qqs = bot.whitelist_qqs() if bot is not None else []
     return qqs[0] if qqs else ""
 
 
@@ -251,12 +252,10 @@ def _post_qq(text: str) -> tuple[str, str]:
     retcode≠0」报错，自己写一份就会把「没发出去」记成 `sent`，而那正是这张表最没用的一种谎。
     """
     try:
-        bot_onebot.send(
-            os.environ["NAPCAT_API_URL"],
-            os.environ.get("NAPCAT_TOKEN", ""),
-            {"kind": "private", "qq": _qq_target(), "group": ""},
-            text[:TEXT_LIMIT],
-        )
+        bot = optional.bot()
+        if bot is None:
+            return "skipped", "没装 bot"
+        bot.send_qq(_qq_target(), text[:TEXT_LIMIT])
     except Exception as exc:  # noqa: BLE001 —— 投递失败只写一行，不影响告警成立
         return "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
     return "sent", "NapCat retcode 0"

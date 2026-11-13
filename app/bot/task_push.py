@@ -22,8 +22,8 @@ import logging
 import os
 import zipfile
 
-from .bot import bot_chat, bot_onebot, tasks_entry
-from . import db
+from .. import db
+from . import bot_chat, bot_onebot, tasks_entry
 
 log = logging.getLogger("uvicorn.error")
 
@@ -171,7 +171,7 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
     text = _text(row, kind, stage, note) + "\n" + tasks_entry.panel_link(task_id)
 
     if kind not in _TERMINAL:
-        from .bot import proactive
+        from . import proactive
 
         try:
             sleep = proactive.quiet() or proactive.muted()
