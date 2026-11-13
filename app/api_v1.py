@@ -145,6 +145,13 @@ def _handoff_docs(task_id: int | None) -> list[dict]:
     return out
 
 
+def _bot_import(name: str):
+    """按名字导入 `app.bot.*`。不存在的模块照原样抛 ModuleNotFoundError，端点用它转 404。"""
+    import importlib
+
+    return importlib.import_module(f"app.bot.{name}")
+
+
 def _iso(value):
     """datetime → ISO8601 字符串；None 原样回去（契约里 null 有意义）。"""
     if value is None:
@@ -501,7 +508,7 @@ def v1_bot_whitelist_write(request: Request, body: dict = Body(...)) -> JSONResp
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
     try:
-        wl = _bot_mod("whitelist")
+        wl = _bot_import("whitelist")
     except ModuleNotFoundError:
         return JSONResponse(status_code=404, content={"code": "bot_not_installed", "message": "没装 bot"})
     action = str(body.get("action") or "")
@@ -531,7 +538,7 @@ def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONRespons
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
     try:
-        gs = _bot_mod("group_settings")
+        gs = _bot_import("group_settings")
     except ModuleNotFoundError:
         return JSONResponse(status_code=404, content={"code": "bot_not_installed", "message": "没装 bot"})
     gid = str(body.get("gid") or "")
