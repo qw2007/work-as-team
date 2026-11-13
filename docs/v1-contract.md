@@ -11,6 +11,7 @@
 | GET | `/v1/tasks` | 任务列表（`since_hours` 可选） | — | `tasks` |
 | GET | `/v1/tasks/{id}` | 任务详情（含 `docs` 与最近 20 条 `events`） | — | `task` `docs` `events` `gates` `decisions` |
 | GET | `/v1/tasks/{id}/docs/{name}` | 一份交接文档正文（text/plain，只认八份） | — | — |
+| GET | `/v1/tasks/{id}/docs` | 一次回八份交接文档 `{task_id, docs:{name:text}, missing:[…]}`；任务不存在 404 `task_not_found` | — | — |
 | POST | `/v1/tasks` | 建任务（额度/队列/预算同一事务） | `title` | `id` `status` `created_by` |
 | GET | `/v1/approvals` | 等审批的任务 | — | `approvals` |
 | POST | `/v1/tasks/{id}/approve` \| `/reject` | 审批 | — | `ok` |
@@ -53,6 +54,7 @@
 | --- | --- |
 | 2026-11-13 | 首版：`/v1` 只读（health/tasks/approvals/events/bot.*） |
 | 2026-11-13 | `POST /v1/tasks`、`/v1/tasks/{id}` 的 `docs`/`events`、`/v1/tasks/{id}/docs/{name}`、`since_hours` |
+| 2026-11-13 | `GET /v1/tasks/{id}/docs` 批量口（给 bot 的交接 zip 用） |
 | 2026-11-13 | 步 0：`GET /v1/kills`、`POST /v1/events`、`POST /v1/bot/whitelist`、`POST /v1/bot/groups` |
 
 ## 4. 机器可读清单

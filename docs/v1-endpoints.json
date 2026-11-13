@@ -31,6 +31,16 @@
   },
   {
     "method": "GET",
+    "path": "/v1/tasks/{task_id}/docs",
+    "required": [],
+    "response_keys": [
+      "task_id",
+      "docs",
+      "missing"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/tasks/{task_id}/docs/{name}",
     "required": [],
     "response_keys": []
