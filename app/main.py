@@ -315,6 +315,12 @@ async def access_gate(request: Request, call_next):
     """
     if auth.public(request.url.path):
         return await call_next(request)
+    # `/v1/*` 自带鉴权（`Authorization: Bearer <SERVICE_TOKEN>`，见 app/api_v1.py），
+    # 不能再套一层「浏览器身份」：bot 拆成独立容器之后它就是另一台机器——
+    # 没有 cookie、也没有 Access 来的身份，套上去只会被 303 到 /login，
+    # 客户端拿到的是登录页 HTML 并当作 200 —— 这比 401 难查得多。
+    if request.url.path == "/v1" or request.url.path.startswith("/v1/"):
+        return await call_next(request)
     if auth.identify(request) is None:
         if request.url.path.startswith("/api/"):
             return JSONResponse({"detail": "未登录"}, status_code=401)
