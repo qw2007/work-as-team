@@ -3020,3 +3020,44 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 
 下一步（C 步第三步）是事件：`app/bot/events.py` 的 `publish(kind, payload)` 先写 `events`
 表再派发进程内订阅，`/v1/events` 作跨进程兜底；`task_push` 与 `notify` 的叫法逐步改成事件驱动。
+
+## 审批与急停改走 /v1，事件统一从总线发（2026-11-13，`0e16dc5`／`7498e02`／`0435526`）
+
+数据面这块，读侧先搬完了（开关、群设置、审批名单、事件查询），这一轮把**动作**也搬过去：
+
+| 她说的 | 原来打哪 | 现在打哪 | 字段 |
+| --- | --- | --- | --- |
+| `/approve`、`/reject` | `POST /api/task/{id}/approve|reject`（页面口） | `POST /v1/tasks/{id}/approve|reject` | `{actor, note}`（页面口叫 `reason`） |
+| `/kill` | `POST /api/kill` | `POST /v1/kill` | `{scope, target, actor, reason}` |
+| `/resume` | `POST /api/kill/{cancel_id}/resume` | `POST /v1/kill/{cancel_id}/resume` | `{actor}` |
+| 超时提醒的名单 | `db.waiting_tasks()` | `GET /v1/approvals` | `task_id/gate/asked_at` 映回本地形状 |
+
+失败不再把 `HTTP 409: ...` 原样丢给她：`_v1_error()` 取 `ApiError.code`，回一句
+「批准没成功：409：任务 1 不在等待审批状态（可能已经处理过）」。
+
+**两件做不完的事，说清楚**：
+
+- `/resume` 还得先知道 `cancel_id`，而「列出活动急停」**没有** `/v1` 端点——
+  这一步仍走页面口 `GET /api/kill`（已注释），等面板线补 `GET /v1/kills`。
+- **白名单的读口没有改**。入站闸（每条消息都要问「这个人/这个群在不在名单里」）跑在
+  app 的事件循环里，从里面再回头打一次自己的 `/v1` 会把响应等成超时（单进程单循环，
+  这一步是同步 `urllib`），热路径上不能这么改。要真搬到对面，得先让 bot 单独跑一个
+  进程，或者把这次调用挪进线程（`asyncio.to_thread`）——两件都还没做。
+
+**六处写入改走总线**（kind 名字一个不改）：`bot.switch`、`bot.mute`、
+`bot.napcat.restart`、`group.setting`、`bot.report`、`whitelist.change`。
+`bus.publish(kind, **payload)` 内部就是先 `db.add_event` 拿 id、再同步派发；
+`payload` 里不许出现 `kind` 键（会撞成 `TypeError: got multiple values for argument`，
+而且以前被调用处的 `except` 吞成一行 warning——这就是那次「一条事件都没落表」）。
+
+**真机读数**（`203.0.113.10`，`7498e02`）：
+
+- `api_client.post("/v1/tasks/1/approve")` → `ApiError 409 任务 1 不在等待审批状态`
+  （端点可达、契约对；没真批，免得烧钱）
+- `/approve 999999` → `没有任务 #999999。`（这一版顺手修的：以前 404 会抛成异常）
+- `/resume 999999` → `没有生效中的急停指向 #999999。`
+- `POST /api/bot/mute` → 200，`events` 多一条 `bot.mute {on:false, actor:"wang.qian"}`，
+  进程内 `/health` 的 bus 组件读作 `发布 1 / 送达 1 / 派发失败 0，订阅方 1 个`
+- 冒烟 `PASS 1751 checks, 10 templates`（`[smoke] 退出码 0`，走的是 `smoke-locked.sh`）
+
+（`/health` 里 `napcat` 仍是 degraded——容器重启后没扫码，与本次改动无关。）
