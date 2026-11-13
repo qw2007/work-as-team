@@ -6797,8 +6797,18 @@ _SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "DATABASE_URL", "REDIS_URL",
 _shared_keys = {k for k in _env_app if k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED}
 _missing = sorted(_shared_keys - set(_env_bot))
 check(not _missing, f"bot 服务缺了与 app 同源的这些变量（两边会各说各话）：{_missing}")
-check(str(_env_bot.get("BOT_INGRESS")) in ("0", "False", "false"),
-      "步 1 期间 BOT_INGRESS 必须是 0：NapCat 仍上报给 app，不能有两个进程各答一次")
+check(str(_env_bot.get("BOT_INGRESS")) in ("1", "True", "true"),
+      "步 2 之后 BOT_INGRESS 必须是 1：NapCat 上报给 bot 容器了")
+check(str(_env_app.get("BOT_TICK")) in ("0", "False", "false"),
+      "app 不该再轮询主动说话（BOT_TICK=0）：两个进程各推一遍是这一步最容易犯的错")
+check(str(_env_bot.get("BOT_TICK")) in ("1", "True", "true"),
+      "收消息的那个进程要自己 tick（bot 的 BOT_TICK=1）")
+_srv_tick = (_R / "app/bot/serve.py").read_text(encoding="utf-8")
+check("def start_tick(" in _srv_tick and "_STOP = start_tick()" in _srv_tick,
+      "bot 入口要自己起主动说话线程，否则步 2 之后没人 tick")
+_mon_src = (_R / "app/monitor.py").read_text(encoding="utf-8")
+check("_bot.tick_enabled()" in _mon_src,
+      "app 的监控线程要先问 bot 现在是不是它说话（所有权跟着入站口走）")
 check(str(_env_bot.get("BOT_STANDALONE")) in ("1", "True", "true"),
       "独立容器里要 BOT_STANDALONE=1：不然页面 include 不到面板的导航模板")
 check("app:8010" in str(_env_bot.get("API_BASE_URL")),

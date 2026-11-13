@@ -15,13 +15,18 @@
 - `BOT_STANDALONE=1`：页面用 bot 自己的极简导航（一个「← 面板」链接），
   不 include 面板的 `_nav.html`——反代之后那份模板这个容器读不到。
 
-不装 `worker`、不装 `/v1`、不起 `proactive.tick()`：它们留在主系统，
-否则两个进程会各推一遍同样的消息。
+不装 `worker`、不装 `/v1`：它们留在主系统。
+
+**主动说话（`proactive.tick()`）跟着入站口走**：谁在收消息，谁就在说话。步 1 期间
+`BOT_INGRESS=0`，tick 留在 app 的监控线程里；步 2 把入站口指过来之后，这里自己起
+一个 60 秒的线程（`BOT_TICK=0` 可关），app 那份同时被 `BOT_TICK=0` 关掉——
+**两个进程各推一遍**是这一步最容易犯的错。
 """
 
 from __future__ import annotations
 
 import os
+import threading
 
 from fastapi import FastAPI
 
@@ -29,6 +34,41 @@ from . import bot_panel, health, ingress, pages
 
 #: 入站口要不要开。默认开（跟 app 一致），拆开的容器里显式设 0。
 INGRESS = (os.environ.get("BOT_INGRESS") or "1").strip().lower() not in {"0", "false", "no", "off"}
+
+#: 主动说话要不要轮询。跟着入站口走：收消息的进程才说话。
+TICK = (os.environ.get("BOT_TICK") or "1").strip().lower() not in {"0", "false", "no", "off"}
+TICK_SECONDS = float(os.environ.get("BOT_TICK_SECONDS") or 60)
+
+
+def _tick_loop(stop: threading.Event) -> None:
+    """每 60 秒问一句「有没有刚落地、还没说过的任务」。
+
+    先用 `Event.wait` 睡 10 秒再跑第一轮：容器刚起来时数据库/Redis 可能还没就绪，
+    上来就扫会留下一条毫无意义的告警（跟 app 监控线程同样的理由）。
+    """
+    from . import proactive  # 延迟导入：页面容器不需要它
+
+    if stop.wait(10.0):
+        return
+    while not stop.is_set():
+        try:
+            proactive.tick()
+        except Exception as exc:  # noqa: BLE001 —— 一轮失败不该让线程退出
+            import logging
+
+            logging.getLogger("uvicorn.error").warning(
+                "主动说话这一轮失败：%s: %s", type(exc).__name__, exc)
+        if stop.wait(TICK_SECONDS):
+            return
+
+
+def start_tick() -> threading.Event | None:
+    """起主动说话线程（幂等）。返回 stop 事件，调用方不用时必须能停。"""
+    if not (INGRESS and TICK):
+        return None
+    stop = threading.Event()
+    threading.Thread(target=_tick_loop, args=(stop,), name="bot-tick", daemon=True).start()
+    return stop
 
 
 def create_app() -> FastAPI:
@@ -69,3 +109,4 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+_STOP = start_tick()

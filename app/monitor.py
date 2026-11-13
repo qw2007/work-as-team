@@ -344,7 +344,8 @@ class Monitor:
             # 更不能让监控线程退出。
             try:
                 _bot = optional.bot()
-                if _bot is not None:
+                # 谁收消息谁说话：步 2 之后入站口在 bot 容器，app 拿到 BOT_TICK=0。
+                if _bot is not None and _bot.tick_enabled():
                     _bot.tick()
             except Exception as exc:  # noqa: BLE001
                 log.warning("主动说话这一轮失败：%s: %s", type(exc).__name__, exc)

@@ -349,6 +349,8 @@ services:
       # 两个填 0 = 关掉，退回「一条消息答一次」。
       BOT_BATCH_SILENCE: ${BOT_BATCH_SILENCE:-5}
       BOT_BATCH_MAX: ${BOT_BATCH_MAX:-20}
+      # 谁收消息谁说话：步 2 之后入站口在 bot 容器，app 不再轮询主动说话
+      BOT_TICK: "0"
       # M3.11 两级口令：一级口令只在 `.env`，二级口令在 config/bot-triggers.json。
       # 这个文件不用 env_file 兜底，少一行容器里就读不到。
       BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
@@ -497,7 +499,9 @@ services:
       GSV_TOKEN: ${GSV_TOKEN:-}
       # ---- 与 app 的差别就在这两行 ----
       BOT_STANDALONE: "1"   # 页面用「← 面板」一个链接，不 include 面板导航
-      BOT_INGRESS: "0"      # 步 1 不收消息；步 2 改成 1 并把 NapCat 指过来
+      # 步 2：NapCat 的 httpClients.url 指到这里，入站口与主动说话一起搬过来。
+      BOT_INGRESS: "1"
+      BOT_TICK: "1"
     volumes:
       # config 要可写：二级口令词表、表情清单都在这里。
       - ./config:/srv/config
