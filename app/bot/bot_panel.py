@@ -113,13 +113,34 @@ def _value(key: str, default: str) -> tuple[str, str]:
     return default, "default"
 
 
+def _set_setting(key: str, value: str, actor: str) -> None:
+    """写开关：`v1`/`auto` 走 `POST /v1/bot/settings`，`db` 或兜底时写本地库。
+
+    写是低频动作（页面上点一下），退回直读库不会像入站闸那样放大成热路径；
+    但 `v1` 档失败必须抛出去——「点了没生效却显示成功」比报错难查一万倍。
+    """
+    source = (os.environ.get("BOT_DATA_SOURCE") or "auto").strip().lower()
+    if source in ("v1", "auto"):
+        try:
+            from . import api_client
+
+            api_client.post("/v1/bot/settings",
+                            {"key": key, "value": value, "actor": actor})
+            return
+        except Exception as exc:  # noqa: BLE001
+            if source == "v1":
+                raise
+            log.warning("改开关走 /v1 失败，退回直读库：%s: %s", type(exc).__name__, exc)
+    db.set_setting(key, value, actor=actor)
+
+
 def _settings_via_v1() -> dict[str, tuple[str, str]]:
     """开关的远端读口：`GET /v1/bot/settings` → `{key: (值, db|env|default)}`。
 
     来源在 `/v1` 那边是中文名（库/env/默认），页面只认 `db`/`env`/`default`，必须映射回来。
     读不到返回空 dict = 退回本地读；`auto` 档失败记一条 warning，`v1` 档也退回本地（页面不该白屏）。
     """
-    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    source = (os.environ.get("BOT_DATA_SOURCE") or "auto").strip().lower()
     if source not in ("v1", "auto"):
         return {}
     try:
@@ -351,7 +372,7 @@ def api_switch(body: SwitchIn, request: Request) -> dict[str, Any]:
     actor = _actor_of(request, body.actor)
     value = _clean_switch(body.key, body.value)
     before, _src = _value(body.key, "")
-    db.set_setting(body.key, value, actor=actor)
+    _set_setting(body.key, value, actor)
     try:
         bus.publish("bot.switch", key=body.key, before=before, after=value, actor=actor)
     except Exception:  # noqa: BLE001 — 记账失败不回滚开关

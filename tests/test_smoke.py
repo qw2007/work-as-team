@@ -5641,6 +5641,50 @@ finally:
     _tp_m.tasks_entry.tell = _orig_tell2
 
 
+print("== 任务取数口（/v1 优先，可退回直读库，2026-11-13）==")
+from app.bot import task_source as _ts  # noqa: E402
+
+_ts_src = _io3.open(_R / "app/bot/task_source.py", encoding="utf-8").read()
+_pr5 = _io3.open(_R / "app/bot/proactive.py", encoding="utf-8").read()
+_bp5 = _io3.open(_R / "app/bot/bot_panel.py", encoding="utf-8").read()
+
+check('SOURCES = ("auto", "v1", "db")' in _ts_src, "取数口只认 auto/v1/db 三种数据源")
+check("raise exc" in _ts_src, "v1 模式失败不许悄悄退回直读库（要抛给调用方）")
+check(all(("def %s(" % _n) in _ts_src for _n in ("recent", "since", "detail", "one")),
+      "四个读口都在：最近任务 / 时间窗口 / 详情 / 主行")
+check("task_source.detail(" in _pt5 and "task_source.one(" in _pt5 and "task_source.since(" in _pt5,
+      "推送的三处读口走取数口，不再直读库")
+check("task_source.recent(limit=10)" in _pr5, "主动说话的任务源也走取数口")
+check(_pt5.count("db.") == 1 and "db.task_docs(" in _pt5,
+      "task_push 里只剩交接文档一处直读（等 /v1 批量文档口落地再搬）")
+check("def _set_setting(" in _bp5 and "_set_setting(body.key, value, actor)" in _bp5,
+      "改开关走 _set_setting：v1/auto 走 /v1，v1 档失败要抛（不能点了没生效还显示成功）")
+
+_saved_src = os.environ.get("BOT_DATA_SOURCE")
+_orig_tasks = api_client.tasks
+_orig_recent_ts = db.recent_tasks
+try:
+    os.environ["BOT_DATA_SOURCE"] = "v1"
+    api_client.tasks = lambda status=None, limit=20, since_hours=None: [{"id": 1, "via": "v1"}]
+    check(_ts.recent(limit=3)[0]["via"] == "v1", "v1 档真的走 /v1")
+    api_client.tasks = lambda *a, **kw: (_ for _ in ()).throw(api_client.ApiError(500, "boom"))
+    try:
+        _ts.recent(limit=3)
+        check(False, "v1 档失败必须抛出来")
+    except api_client.ApiError:
+        check(True, "v1 档失败必须抛出来（不然「已经解耦」是句没人验证的话）")
+    os.environ["BOT_DATA_SOURCE"] = "auto"
+    db.recent_tasks = lambda limit=10, **kw: [{"id": 2, "via": "db"}]
+    check(_ts.recent(limit=3)[0]["via"] == "db", "auto 档读不到 /v1 时退回直读库")
+finally:
+    api_client.tasks = _orig_tasks
+    db.recent_tasks = _orig_recent_ts
+    if _saved_src is None:
+        os.environ.pop("BOT_DATA_SOURCE", None)
+    else:
+        os.environ["BOT_DATA_SOURCE"] = _saved_src
+
+
 print("== 连发合并（防抖，2026-11-10）==")
 # 对方一句话没说完就发下一条时，别一句答一遍——真机上「答三遍、每遍只看自己那句」
 # 就是被当成「记不住上一句」的那次。这里验数值、验能并、验该排除的排除。

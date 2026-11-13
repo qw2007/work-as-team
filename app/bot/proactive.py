@@ -1,7 +1,8 @@
 """主动说话：只在真有内容时说，一天说得完，夜里闭嘴。
 
 两类来源，**共用同一套闸**（每天条数、免打扰时段、`/mute`）：
-- 任务落地：`db.recent_tasks()` 里刚变成 done/failed 的那些；
+- 任务落地：`task_source.recent()`（`/v1/tasks`，`BOT_DATA_SOURCE=db` 时可退直读库）里
+  刚变成 done/failed 的那些；
 - 到点的承诺：`brain` 那本 `memory/promises.jsonl` 里 `due_at` 过了的（`GET /promises?due=1`），
   兑现完 `POST /promise-done` 标记——追问也只问一次。
 
@@ -26,7 +27,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .. import db
-from . import bot_chat, bot_onebot, bot_segments, brain, whitelist
+from . import bot_chat, bot_onebot, bot_segments, brain, task_source, whitelist
 
 log = logging.getLogger("wat.proactive")
 
@@ -348,7 +349,7 @@ def tasks_enabled() -> bool:
 def tick() -> dict:
     """扫一遍最近的任务，把「刚落地的、还没说过的」说出去。监控线程每轮调一次。"""
     try:
-        tasks = db.recent_tasks(limit=10)
+        tasks = task_source.recent(limit=10)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
 
