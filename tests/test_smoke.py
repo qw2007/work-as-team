@@ -6290,5 +6290,14 @@ _v1._need(_mk("Bearer tok-a"))
 check(True, "带令牌时门放行")
 for _k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV"):
     _os.environ.pop(_k, None)
+# 没有 bot 的部署：installed() 必须是 False（/bot 才 404） ----------------------
+_bp = __import__("app.bot_panel", fromlist=["bot_panel"])
+_saved_ch = {k: _os.environ.pop(k, None) for k in ("NAPCAT_API_URL", "NAPCAT_WS_URL")}
+_bp._reset_for_tests()
+check(_bp.installed() is False, "清掉 NAPCAT_* 之后 installed() 为 False（/bot 会 404）")
+for _k, _val in _saved_ch.items():
+    if _val is not None:
+        _os.environ[_k] = _val
+_bp._reset_for_tests()
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
