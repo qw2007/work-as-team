@@ -1877,6 +1877,11 @@ class FakeApi:
         return {"ok": True}
 
 
+# 审批/急停现在走 /v1（SERVICE_TOKEN），不再打页面口——记下来，别被静默吞掉
+_v1_posts = []
+_old_v1_post = bot_onebot.api_client.post
+bot_onebot.api_client.post = lambda path, body: (
+    _v1_posts.append((path, body)) or {"ok": True, "stopped": 1, "cancel_id": 21})
 fake = FakeApi()
 text = bot_onebot.answer(ev, fake, actor="wang.qian")
 check("状态 ok" in text and "在等审批 2" in text, "/status 回健康、队列与 worker 三行")
@@ -1884,8 +1889,9 @@ check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/tasks")), fake,
                         actor="wang.qian") == "队列是空的。", "没有任务时 /tasks 说明白是空的")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve 70 看着行")), fake,
                          actor="wang.qian")
-check(fake.posts and fake.posts[-1][0] == "/api/task/70/approve"
-      and fake.posts[-1][1]["actor"] == "wang.qian", "/approve 真的调了审批接口，actor 是配置名")
+check(_v1_posts and _v1_posts[-1][0] == "/v1/tasks/70/approve"
+      and _v1_posts[-1][1]["actor"] == "wang.qian"
+      and _v1_posts[-1][1].get("note"), "/approve 真的调了审批接口，actor 是配置名")
 check("已批准 #70" in text, "/approve 回复里带上任务号")
 _old_wait0 = db.waiting_tasks
 db.waiting_tasks = lambda timeout=3.0: []
@@ -1899,15 +1905,16 @@ finally:
 check(bot_onebot.parse_command("急停 3") == ("kill", ["3"]), "中文别名 急停 → kill")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱太快")), fake,
                          actor="wang.qian")
-check(fake.posts[-1][0] == "/api/kill" and fake.posts[-1][1]["target"] == "70"
+check(_v1_posts[-1][0] == "/v1/kill" and _v1_posts[-1][1]["target"] == "70"
       and fake.posts[-1][1]["scope"] == "task", "/kill 真的插旗子，作用域是 task")
 check("已急停 #70" in text, "/kill 回复里带上任务号")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 70")), fake,
                          actor="wang.qian")
-check(fake.posts[-1][0] == "/api/kill/21/resume", "/resume 按任务号找到旗子再撤销")
+check(_v1_posts[-1][0] == "/v1/kill/21/resume", "/resume 按任务号找到旗子再撤销")
 check("已恢复旗子 #21" in text, "/resume 回复里带上旗子号")
 check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/resume 99")), fake,
                         actor="wang.qian") == "没有生效中的急停指向 #99。", "没有旗子时说明白")
+bot_onebot.api_client.post = _old_v1_post
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/schedules")), fake,
                          actor="wang.qian")
 check("#2 nightly · 暂停" in text and "#3 hourly · 开" in text, "/schedules 列出开关与名字")
@@ -4979,6 +4986,8 @@ class _FakeRedis4:
         return True
 
 
+_old_remind_v1 = os.environ.get("BOT_REMIND_VIA_V1")
+os.environ["BOT_REMIND_VIA_V1"] = "0"  # 冒烟别真去 /v1/approvals 催 299 条
 _sent4 = []
 _old_client4 = bot_chat._client
 bot_chat._client = lambda: _redis4
@@ -5005,6 +5014,10 @@ try:
 finally:
     db.waiting_tasks = old_rows
     bot_chat._client = _old_client4
+    if _old_remind_v1 is None:
+        os.environ.pop("BOT_REMIND_VIA_V1", None)
+    else:
+        os.environ["BOT_REMIND_VIA_V1"] = _old_remind_v1
 
 print("ok  b4        审批短码、引用直接批、48 小时提醒一次（且绝不替人驳回）")
 print()
@@ -6615,3 +6628,21 @@ check(_v1._HANDOFF_DOCS == frozenset(docs_mod.NAMES.values()),
       "文档正文口只认八份交接文档（与 docs.NAMES 同一张名单）")
 check("goal.md" not in _v1._HANDOFF_DOCS,
       "阶段自述文档（goal.md/design.md）不算交付物，不能从 /v1 取")
+
+# --- 审批/急停走 /v1、事件统一走总线（2026-11-13） ---
+_botdir = Path(__file__).resolve().parents[1] / "app" / "bot"
+_b1 = (_botdir / "bot_onebot.py").read_text(encoding="utf-8")
+check('api_client.post(f"/v1/tasks/{task_id}/{cmd}"' in _b1,
+      "批准/驳回要打 /v1/tasks/{id}/approve|reject（页面口留给面板）")
+check('api_client.post("/v1/kill"' in _b1 and 'api_client.post(f"/v1/kill/{cancel_id}/resume"' in _b1,
+      "急停与恢复都走 /v1/kill")
+check('"note": reason' in _b1,
+      "v1 那边字段叫 note（页面口叫 reason）")
+_rem = (_botdir / "approval_remind.py").read_text(encoding="utf-8")
+check('api_client.get("/v1/approvals")' in _rem and "BOT_REMIND_VIA_V1" in _rem,
+      "提醒名单走 /v1/approvals，且留一个开关让冒烟不去真催")
+_add_events = sorted(p.name for p in _botdir.glob("*.py") if "db.add_event(" in p.read_text(encoding="utf-8"))
+check(not _add_events, f"bot 包里不许再直写 db.add_event（走 bus.publish）：{_add_events}")
+_pub = {p.name for p in _botdir.glob("*.py") if "bus.publish(" in p.read_text(encoding="utf-8")}
+check({"bot_panel.py", "group_settings.py", "ingress.py", "whitelist.py"} <= _pub,
+      f"四处写入方都要经过总线：{sorted(_pub)}")

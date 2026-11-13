@@ -24,6 +24,8 @@ import re
 import urllib.error
 import urllib.request
 
+from . import api_client
+
 log = logging.getLogger("uvicorn.error")
 
 HELP = (
@@ -569,6 +571,19 @@ def _toggle(args: list[str]) -> bool:
     return True
 
 
+def _v1_error(exc: Exception) -> str:
+    """把主系统的错误翻成一句能直接发给她看的话。
+
+    `api_client.ApiError` 带 `code`（`daily_limit`/`conflict` 之类），
+    `RuntimeError` 是网络层——两种都别把 traceback 丢给用户。
+    """
+    code = getattr(exc, "code", None)
+    detail = getattr(exc, "detail", None) or str(exc)
+    if code:
+        return f"{code}：{detail}"[:200]
+    return str(exc)[:200]
+
+
 def answer(ev: dict, api, *, actor: str) -> str:
     """事件 → 回给 QQ 的文本。`api.get(path)` / `api.post(path, body)` 返回 dict。"""
     if not ev["text"] and ev.get("media"):
@@ -765,8 +780,12 @@ def answer(ev: dict, api, *, actor: str) -> str:
             return f"任务 #{task_id} 当前不在等审批（{task.get('status')}），没东西可批。"
         tail = [a for a in args[1:] if a.strip()]
         reason = " ".join(tail).strip() or ("bot 批准" if cmd == "approve" else "bot 驳回")
-        api.post(f"/api/task/{task_id}/{'approve' if cmd == 'approve' else 'reject'}",
-                 {"actor": actor, "reason": reason})
+        # 走 /v1：审批是主系统的决定，字段名在那边叫 note（原来页面口叫 reason）
+        try:
+            api_client.post(f"/v1/tasks/{task_id}/{cmd}", {"actor": actor, "note": reason})
+        except Exception as exc:  # noqa: BLE001 - 主系统拒了就把话带回去
+            verb = "批准" if cmd == "approve" else "驳回"
+            return f"{verb}没成功：{_v1_error(exc)}"
         verb = "批准" if cmd == "approve" else "驳回"
         return f"已{verb} #{task_id}（{waiting}）。"
 
@@ -776,8 +795,8 @@ def answer(ev: dict, api, *, actor: str) -> str:
         task_id = args[0]
         reason = " ".join(args[1:]).strip() or "bot 急停"
         try:
-            result = api.post("/api/kill", {"scope": "task", "target": task_id,
-                                            "actor": actor, "reason": reason})
+            result = api_client.post("/v1/kill", {"scope": "task", "target": task_id,
+                                                 "actor": actor, "reason": reason})
         except Exception as exc:  # noqa: BLE001 - 回复里报错，不要 500
             return f"急停失败：{str(exc)[:200]}"
         return (f"已急停 #{task_id}：{result.get('stopped', 0)} 个排队任务立刻停下"
@@ -796,7 +815,8 @@ def answer(ev: dict, api, *, actor: str) -> str:
             return f"没有生效中的急停指向 #{task_id}。"
         cancel_id = hits[-1].get("id")
         try:
-            result = api.post(f"/api/kill/{cancel_id}/resume", {"actor": actor, "reason": "bot 恢复"})
+            # 没有「列出活动急停」的 /v1 端点（清单仍走页面口），恢复本身走 /v1
+            result = api_client.post(f"/v1/kill/{cancel_id}/resume", {"actor": actor})
         except Exception as exc:  # noqa: BLE001
             return f"恢复失败：{str(exc)[:200]}"
         return f"已恢复旗子 #{cancel_id}：{result.get('back', 0)} 个任务回到队列。"

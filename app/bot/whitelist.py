@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import re
 
-from .. import db, settings
+from .. import bus, db, settings
 
 log = logging.getLogger(__name__)
 
@@ -152,7 +152,7 @@ def remove(kind: str, value: str, actor: str, caller: str = "") -> str:
 
 def _audit(key: str, number: str, action: str, before: list[str], after: list[str], actor: str) -> None:
     try:
-        db.add_event(
+        bus.publish(
             "whitelist.change",
             box="BOT",
             list="qq" if key == KEY_QQ else "group",

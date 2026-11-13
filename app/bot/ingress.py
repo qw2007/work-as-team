@@ -461,6 +461,6 @@ def _mark_report() -> None:
         return
     _LAST_REPORT = now
     try:
-        db.add_event("bot.report", box=None)
+        bus.publish("bot.report", box=None)
     except Exception:  # noqa: BLE001
         pass
