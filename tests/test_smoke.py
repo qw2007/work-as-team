@@ -6824,4 +6824,16 @@ if failures:
     for f in failures:
         print(f"  - {f}")
     sys.exit(1)
+# ---- B3：交接文档走一次批量口，bot 包里零 db. ------------------------------
+_tp_src = (_R / "app/bot/task_push.py").read_text(encoding="utf-8")
+_ac_src = (_R / "app/bot/api_client.py").read_text(encoding="utf-8")
+check("api_client.task_docs(" in _tp_src and 'db.task_docs' not in _tp_src,
+      "交接文档要走 /v1 批量口：zip 一次取全，别一份一份打八个请求")
+check("def task_docs(" in _ac_src and "/docs" in _ac_src,
+      "api_client 要有 task_docs（GET /v1/tasks/{id}/docs）")
+check("db." not in _tp_src,
+      "task_push 里不该再有 db. —— 批量口落地之后，它读任务只走 /v1")
+check('exc.code == 404' in _tp_src,
+      "404 是「这个任务不归我发」，不是重试；缺文档走 missing 不算错误")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
