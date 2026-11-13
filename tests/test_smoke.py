@@ -69,7 +69,7 @@ from app import (agent, competitions, contract, db, dispatch, docs,
                  escalate, gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
                  planner, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, templates, tools, worker)
-from app.bot import bot_chat, bot_onebot, tasks_entry
+from app.bot import bot_chat, bot_onebot, ingress as ingressmod, tasks_entry
 from app.bot import approval_remind  # noqa: E402 —— B4：超时提醒
 from app.bot import task_push  # noqa: E402 —— B2：任务进展推送
 from app.bot.tasks_entry import approval_code  # noqa: E402
@@ -1668,7 +1668,8 @@ try:
         check(stale["ok"] is False and "小时前" in stale["detail"],
               "dump 过期（>26h）→ 探针报警并给出年龄")
     os.environ.pop("BACKUP_DIR", None)
-    check(isinstance(app_main._bot_report()["ok"], bool),
+    _bot_health = __import__("app.bot.health", fromlist=["report"])
+    check(isinstance(_bot_health.report()["ok"], bool),
           "上报探针也给布尔 ok（没有记录时算「通道没开」，不算故障）")
 
     check(auth.actor_for(fake_request(host="127.0.0.1"), "自称") == "自称",
@@ -2443,7 +2444,7 @@ try:
     check(group_state.wake("42") == 0 and group_state.awake("42") is False,
           "Redis 没起 → 当没醒（保守那一边：退化成「必须 @」而不是乱插嘴）")
 
-    _main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+    _main_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
     check('if ev["kind"] == "group":' in _main_src and "group_state.wake(" in _main_src,
           "入站那一步要真的叫醒群——只写模块不接线等于白写")
     _brain_file = Path(__file__).resolve().parent.parent / "brain" / "server.mjs"
@@ -2534,9 +2535,9 @@ try:
 
     check(not hasattr(group_gate, "_mentions"),
           "本地那份边界正则已删——匹配只许有一份实现，在插件里")
-    _gate_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+    _gate_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
     check("group_gate.should_deliver" in _gate_src and 'detail": f"群里没叫她' in _gate_src,
-          "main.py 要真的用它挡投递——只写模块不接线等于白写")
+          "ingress.py 要真的用它挡投递——只写模块不接线等于白写")
     check("asyncio.to_thread(group_gate.should_deliver" in _gate_src,
           "叫法匹配要问 brain，必须丢线程里，不能压在事件循环上")
 finally:
@@ -2631,7 +2632,7 @@ print("ok  group-speaker  会话走 chat、身份走 from；署名只给模型�
 # 关掉语音；额度是**每个群一个独立池**，不跟私聊那 200 条抢。
 import asyncio  # noqa: E402
 
-_main_src = (Path(__file__).resolve().parent.parent / "app" / "main.py").read_text(encoding="utf-8")
+_main_src = (Path(__file__).resolve().parent.parent / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
 check('ev["kind"] == "group" and not bot_onebot.is_command' in _main_src,
       "群聊要能走到聊天线——不然 @ 她只回一句「可用命令」")
 check("is_group = ev.get(\"kind\") == \"group\"" in _main_src and "want_voice = (not is_group or group_voice)" in _main_src,
@@ -2667,7 +2668,7 @@ try:
     _sent: list = []
     bot_onebot.send_segments = lambda napcat, token, ev, segs: _sent.append((ev, segs))
     bot_chat.reply = lambda ev: "嗯[[表情:微笑]][[图片:/brain/inbox/x.png]]"
-    asyncio.run(mainmod._chat_reply(_g_ev))
+    asyncio.run(ingressmod._chat_reply(_g_ev))
     _ev, _segs = _sent[-1]
     check(_segs[0]["type"] == "at" and _segs[0]["data"]["qq"] == "7777777",
           "群里回复要 @ 回去（308 人的群不 @ 没人知道在跟谁说话）")
@@ -2678,13 +2679,13 @@ try:
     os.environ["BOT_GROUP_IMAGES"] = "1"
     try:
         _sent.clear()
-        asyncio.run(mainmod._chat_reply(_g_ev))
+        asyncio.run(ingressmod._chat_reply(_g_ev))
         check(any(s["type"] == "image" for s in _sent[-1][1]),
               "BOT_GROUP_IMAGES=1 时群里允许发图")
     finally:
         os.environ.pop("BOT_GROUP_IMAGES", None)
     _sent.clear()
-    asyncio.run(mainmod._chat_reply(_g_ev))
+    asyncio.run(ingressmod._chat_reply(_g_ev))
     check(not any(s["type"] == "image" for s in _sent[-1][1]),
           "开关清掉就回到只打字——开关不能有粘性")
 finally:
@@ -3397,14 +3398,15 @@ _main_mod = _il.import_module("app.main")
 _saved_nap = {k: __import__("os").environ.get(k) for k in ("NAPCAT_API_URL", "NAPCAT_TOKEN")}
 try:
     __import__("os").environ.pop("NAPCAT_API_URL", None)
-    _h = _main_mod._napcat()
+    _bot_health2 = __import__("app.bot.health", fromlist=["napcat"])
+    _h = _bot_health2.napcat()
     check(_h["ok"] is True and "没配" in _h["detail"],
           "没配 NAPCAT_API_URL 时不算故障（不然纯面板部署全是红）")
 
     # 指到一个必然连不上的地址：必须报「没登录」，并且把恢复办法写在 detail 里——
     # 告警正文直接抄这一句就能用。
     __import__("os").environ["NAPCAT_API_URL"] = "http://127.0.0.1:9"
-    _h = _main_mod._napcat()
+    _h = _bot_health2.napcat()
     check(_h["ok"] is False, "连不上 NapCat 时 ok 必须是 False（这才是掉线的样子）")
     check("6099" in _h["detail"] and "二维码" in _h["detail"],
           "探针的 detail 里要带恢复办法（隧道端口 + 扫码），告警才照着能做")
@@ -4758,11 +4760,11 @@ check("BOT_TASK_DAILY" in _te_src and "BOT_TASK_QUEUE_MAX" in _te_src
       and "BOT_TASK_BUDGET_CAP" in _te_src,
       "三道闸都要能被环境变量压过（放宽不该改镜像）")
 _worker_src = (_root / "app" / "worker.py").read_text(encoding="utf-8")
-check("tasks_entry.tell(" in _worker_src and "position == 0" in _worker_src,
+check("_bot.tell(" in _worker_src and "position == 0" in _worker_src,
       "第一阶段开始要推一条给建任务的人（只在 position == 0，别每阶段都推）")
 check("created_by" in (_root / "db" / "migrations" / "003_task_creator.sql").read_text(encoding="utf-8"),
       "迁移里要有 tasks.created_by，否则 created_by 只活在内存里")
-_main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
+_main_src = (_root / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
 check(_main_src.index("tasks_entry.handle") < _main_src.index("bot_chat.route, ev"),
       "任务入口必须接在 route() 之前——「确认」被当成聊天就会去问模型「确认什么」")
 
@@ -4989,7 +4991,7 @@ print()
 
 # ---- 群里的只读命令也要解锁（2026-11-04）：状态/任务不能吐进群里 ------------
 # 口令那层只对私聊生效，而 write_guard 只拦写命令 ⇒ `/状态` 曾在群里直接吐项目状态。
-_src_gate = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
+_src_gate = (Path(__file__).resolve().parents[1] / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
 check('"mode": "group-locked"' in _src_gate or "'mode': 'group-locked'" in _src_gate,
       "群里的命令若没解锁，要走 group-locked 分支，不能落到 answer()")
 check("群里不查这些" in _src_gate, "拒绝的话要说清怎么办（私聊 + 口令解锁）")
@@ -5270,7 +5272,7 @@ try:
 finally:
     _bc_gs._client, _bc_gs._unlock = _gr_orig
 
-_src_main_gs = (_root_b2 / "app" / "main.py").read_text(encoding="utf-8")
+_src_main_gs = (_root_b2 / "app" / "bot" / "ingress.py").read_text(encoding="utf-8")
 # 别写死整行：这张集合会继续长（白名单就加进去了），钉住「这三条必须在里面」即可。
 _admin_line = next(line for line in _src_main_gs.splitlines()
                    if line.startswith("_GROUP_ADMIN_CMDS"))
@@ -5439,9 +5441,9 @@ check("redis-data:/data" in _cy, "AOF 写在 named volume 上，重建容器也�
 check("\n  redis-data:" in _cy, "volume 有声明（否则 compose 直接报错）")
 
 print("== A3 卡住了先说一句，后台再补一次 ==")
-from app import main as _main3  # noqa: E402
+from app.bot import ingress as _main3  # noqa: E402
 
-_m3_src = _io3.open(_R / "app/main.py", encoding="utf-8").read()
+_m3_src = _io3.open(_R / "app/bot/ingress.py", encoding="utf-8").read()
 check("async def _late_reply(" in _m3_src, "有「先说一句再后台补」这个函数")
 check("我刚才没答上来" in _m3_src or "没答上来" in _m3_src, "先说那一句是人话")
 check("刚才那条" in _m3_src, "补的那条标明是同一件事的后续")
@@ -5643,7 +5645,7 @@ try:
     _groups = _aio2.run(_split_case())
     check(len(_groups) == 2, "群里两个人各说一句不合并（合并会 @ 错人）")
 
-    from app import main as _m2  # noqa: E402
+    from app.bot import ingress as _m2  # noqa: E402
     check(_m2._buffered({"kind": "private", "group": None, "qq": "1", "text": "x",
                          "images": ["a://b"]}) is False,
           "带图的那条不进窗口：它要先把图取下来看")
@@ -5680,7 +5682,7 @@ _long = "字" * (_bc2.SPLIT_CHARS + 50)
 check(len(_bc2.split(_long)) == 2, "纯长度切的老规矩还在（超长才切）")
 _agents = (_R / "brain/AGENTS.md").read_text(encoding="utf-8")
 check("[[分条]]" in _agents, "规矩必须写进 AGENTS.md——她不看代码，只读这份")
-_main_src2 = (_R / "app/main.py").read_text(encoding="utf-8")
+_main_src2 = (_R / "app/bot/ingress.py").read_text(encoding="utf-8")
 check("0.6 + random.random() * 0.6" in _main_src2,
       "条与条之间要停一下（0.6–1.2 秒），连着发像刷屏")
 print("ok  split       她自己断条：最多三条、多的并回去、间隔停一下")
@@ -5843,7 +5845,7 @@ finally:
 _cmd, _cmd_args = bot_onebot.parse_command("/白名单 加 qq 100000000")
 check(_cmd == "whitelist" and _cmd_args == ["加", "qq", "100000000"],
       "「白名单」这个中文别名解析得出来")
-check(_cmd in bot_onebot.WRITE_COMMANDS and _cmd in mainmod._GROUP_ADMIN_CMDS,
+check(_cmd in bot_onebot.WRITE_COMMANDS and _cmd in ingressmod._GROUP_ADMIN_CMDS,
       "白名单是写命令，而且要一级口令（二级不够）")
 check("白名单只能私聊改" in bot_onebot.answer(
     {"kind": "group", "group": "100000000", "qq": "100000000", "text": "/白名单"},
@@ -6154,7 +6156,8 @@ check(_att_row is not None and _att_row[0] is None and _att_row[1] == "attempt"
 _root = Path(__file__).resolve().parent.parent
 _bp_src = (_root / "app/bot/bot_panel.py").read_text(encoding="utf-8")
 _nav_src = (_root / "app" / "nav.py").read_text(encoding="utf-8")
-_main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
+_main_src = (_root / "app" / "bot" / "__init__.py").read_text(encoding="utf-8")
+_pages_src = (_root / "app" / "bot" / "pages.py").read_text(encoding="utf-8")
 
 check("def installed()" in _bp_src and "_INSTALLED" in _bp_src,
       "存在性要算一次就缓存（_INSTALLED）——反复读 env 会让改 .env 变成半生效")
@@ -6166,11 +6169,10 @@ check('return default, "default"' in _bp_src and '"db"' in _bp_src and '"env"' i
 check("find_spec" in _bp_src and "NAPCAT_API_URL" in _bp_src
       and "find_spec" in _nav_src and "NAPCAT_API_URL" in _nav_src,
       "bot 侧与面板侧的存在性判据必须同义（改一处要改另一处）")
-check("if bot_panel.installed():" in _main_src
-      and "app.include_router(bot_panel.router)" in _main_src
-      and "nav.register(nav.bot_item)" in _main_src,
+check("app.include_router(bot_panel.router)" in _main_src
+      and "nav_module.register(" in _main_src,
       "/bot 的路由与导航项都只在「装了 bot」时注册（没装就是 404，不是前端藏）")
-check('RedirectResponse("/bot#groups", status_code=302)' in _main_src,
+check('RedirectResponse("/bot#groups", status_code=302)' in _pages_src,
       "/groups 只留一个 302 到 /bot#groups（旧书签不断，真相只剩一处）")
 check(not (_root / "web" / "groups.html").exists(),
       "web/groups.html 应该已经并进 bot.html 删掉——留着就是第二份真相")

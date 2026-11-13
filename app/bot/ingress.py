@@ -8,16 +8,25 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
+import random
+import re
 import time
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import auth, db
 from . import bot_chat, bot_media, bot_onebot, bot_segments, debounce, group_gate, group_settings, group_state, tasks_entry, whitelist
+
+# 跟 monitor/worker 一路：root 没有 handler，info 会被吞。
+log = logging.getLogger("uvicorn.error")
+
+# 上一次上报的时间戳（秒）。健康探针靠它算「多久没动静」。
+_LAST_REPORT = 0.0
 
 router = APIRouter()
 
