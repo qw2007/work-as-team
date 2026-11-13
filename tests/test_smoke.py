@@ -6492,5 +6492,11 @@ check(_ok_ids and _ok_ids[-1] == _bid, "失败静默：坏掉一个订阅方，�
 _bus.clear()
 _tn.reset()
 
+# 旁路订阅：/health 把总线计数摆出来（不参与决策） ---------------------------------
+_mn_src = (Path("app/main.py")).read_text(encoding="utf-8")
+check('"bus": _probe(_bus)' in _mn_src, "/health 要有一条 bus（否则订阅方坏了没人看得见）")
+check("def _bus() -> dict" in _mn_src and "bus.stats()" in _mn_src, "bus 组件读的是 bus.stats()")
+check("不让累计失败把整页染红" in _mn_src, "failed 是累计值：只报数字，不让 /health 永久 degraded")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

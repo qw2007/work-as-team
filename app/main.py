@@ -560,6 +560,25 @@ def _sandbox() -> dict:
         return {"ok": False, "detail": f"{exc}——`docker compose ps sandboxd` 看一眼，它死了任务就全都跑不动"}
     return {"ok": True, "detail": "在（镜像 %s，宿主根 %s）" % (info.get("agent_image"), info.get("host_root"))}
 
+def _bus() -> dict:
+    """事件总线的派发计数（旁路订阅，不参与任何决策）。
+
+    为什么要一条：订阅方坏了只会打一行 warning，应用照常跑——这正是「失败静默」。
+    `failed` 长期不为 0 说明订阅方在坏；它**不让 /health 变红**（累计值一旦非 0
+    会永久 degraded），只把数字摆出来。
+    """
+    from . import bus
+
+    try:
+        s = bus.stats()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": f"读不到总线计数：{type(exc).__name__}: {exc}"}
+    return {"ok": True,
+            "detail": "发布 %s / 送达 %s / 派发失败 %s，订阅方 %s 个"
+                      % (s.get("published"), s.get("delivered"),
+                         s.get("failed"), s.get("subscribers"))}
+
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -587,6 +606,8 @@ def health() -> dict:
         "intake": _probe(_intake),
         # 沙箱执行器：它死了所有任务阶段都会失败，但 app 自己活着
         "sandbox": _probe(_sandbox),
+    # 事件总线：只报计数，不让累计失败把整页染红
+    "bus": _probe(_bus),
     }
     # bot 的组件由它自己报（`napcat`：登录态、`bot`：最后一次上报）——
     # 名字与探测逻辑都跟着 bot 走，没装 bot 时 `/health` 里就没有这两条。
