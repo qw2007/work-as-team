@@ -2306,7 +2306,7 @@ if bot_chat._client() is not None:
     _old_seen = _client.get(proactive.SEEN_TASK_KEY)
     _tasks = [{"id": 901, "title": "冒烟任务", "status": "done", "spent_usd": 0.0,
                "updated_at": "2026-10-27T12:00:00"}]
-    _orig_recent, _orig_announce = proactive.db.recent_tasks, proactive.announce
+    _orig_recent, _orig_announce = proactive.task_source.recent, proactive.announce
     _orig_promises = proactive.brain.promises
     _saved_tasks_on = os.environ.get("BOT_PROACTIVE_TASKS")
     _said = []
@@ -2314,21 +2314,21 @@ if bot_chat._client() is not None:
         os.environ["BOT_PROACTIVE_TASKS"] = "1"  # 这一节测的是「任务落地怎么说」，开关得先开
         proactive.brain.promises = lambda due=True, timeout=None: []  # 别让真账本插进任务那条测试
         _client.delete(proactive.SEEN_TASK_KEY)
-        proactive.db.recent_tasks = lambda limit=10: list(_tasks)
+        proactive.task_source.recent = lambda limit=10: list(_tasks)
         proactive.announce = lambda kind, task: _said.append((kind, task["id"])) or {"sent": True}
         check(proactive.tick()["sent"] == 0, "第一次扫只记水位，不把历史任务一口气补发")
-        proactive.db.recent_tasks = lambda limit=10: list(_tasks) + [
+        proactive.task_source.recent = lambda limit=10: list(_tasks) + [
             {"id": 902, "title": "新任务", "status": "done", "spent_usd": 0.0,
              "updated_at": "2026-10-27T12:05:00"}]
         _tick = proactive.tick()
         check(_tick["sent"] == 1 and _said == [("跑完", 902)],
               "只把水位之后那条说出去，已经说过的不重复")
-        proactive.db.recent_tasks = lambda limit=10: list(_tasks) + [
+        proactive.task_source.recent = lambda limit=10: list(_tasks) + [
             {"id": 902, "title": "新任务", "status": "running", "spent_usd": 0.0,
              "updated_at": "2026-10-27T12:06:00"}]
         check(proactive.tick()["sent"] == 0, "还没跑完的任务不说话（说了就是催）")
     finally:
-        proactive.db.recent_tasks = _orig_recent
+        proactive.task_source.recent = _orig_recent
         proactive.announce = _orig_announce
         proactive.brain.promises = _orig_promises
         if _saved_tasks_on is None:
@@ -5246,10 +5246,10 @@ check("_CACHE.pop" in _src_gs, "写之后要删缓存，否则改完 5 分钟内
 
 # 环境变量三态：留空才听库里的，填 0 一律关（应急全关）。
 _gs_row = {"images": True, "voice": True, "voice_daily": 3, "updated_by": "t", "updated_at": None}
-_gs_orig_row = group_settings._row_sql
+_gs_orig_row = group_settings._fetch_row
 _gs_orig_env = {k: os.environ.get(k) for k in ("BOT_GROUP_IMAGES", "BOT_GROUP_VOICE")}
 try:
-    group_settings._row_sql = lambda gid: dict(_gs_row)
+    group_settings._fetch_row = lambda gid: dict(_gs_row)
     group_settings._CACHE.clear()
     os.environ.pop("BOT_GROUP_IMAGES", None)
     os.environ.pop("BOT_GROUP_VOICE", None)
@@ -5257,12 +5257,12 @@ try:
     os.environ["BOT_GROUP_IMAGES"] = "0"
     check(group_settings.images_allowed(42) is False, "总闸设 0 时，表里写开也不发")
     os.environ["BOT_GROUP_IMAGES"] = "1"
-    group_settings._row_sql = lambda gid: {**_gs_row, "images": False}
+    group_settings._fetch_row = lambda gid: {**_gs_row, "images": False}
     group_settings._CACHE.clear()
     check(group_settings.images_allowed(42) is True, "总闸设 1 时所有群都开（不再看表）")
     os.environ.pop("BOT_GROUP_IMAGES", None)
 finally:
-    group_settings._row_sql = _gs_orig_row
+    group_settings._fetch_row = _gs_orig_row
     group_settings._CACHE.clear()
     for _k, _v in _gs_orig_env.items():
         if _v is None:
