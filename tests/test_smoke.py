@@ -6515,5 +6515,13 @@ check("api_client.events(limit=limit)" in _bp_src and "list(reversed(rows))" in 
       "v1 返回正序，页面要倒过来（最近的在最上面）")
 check("退回直读库" in _bp_src, "auto 档失败要退回 db 并留一条 warning")
 
+# 数据面第二片：health.report 也能按数据源选腿 -------------------------------------------
+_hsrc = Path("app/bot/health.py").read_text(encoding="utf-8")
+check('source in ("v1", "auto")' in _hsrc and 'kind="bot.report"' in _hsrc,
+      "上报新鲜度要能走 /v1（先在客户端按 kind 筛）")
+check("def _ts_of(value)" in _hsrc and "fromisoformat" in _hsrc,
+      "/v1 给的 ts 是字符串、库给的是 datetime，两种都要认")
+check("read /v1/events 失败，退回直读库" in _hsrc, "auto 档失败要退回并留 warning")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
