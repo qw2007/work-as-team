@@ -316,6 +316,14 @@ def _actor_of(request: Request, claimed: str) -> str:
     只把 `PermissionError` 翻成 401，免得页面拿到一个 500 看不懂。
     """
     try:
+        ident = auth.identify(request)
+    except Exception:  # noqa: BLE001 —— 身份解析失败照旧走下面的 401
+        ident = None
+    # 面板转发（带 X-Bot-Token）时信任它给的名字：令牌说明它是自己人，
+    # 而「谁点的」只有面板知道。没有这一条，面板的写口在审计里会全变成 bot。
+    if ident is not None and getattr(ident, "kind", "") == "bot" and (claimed or "").strip():
+        return claimed.strip()[:64]
+    try:
         return auth.actor_for(request, claimed)
     except PermissionError as exc:
         raise HTTPException(401, str(exc)) from exc
