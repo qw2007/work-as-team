@@ -2829,6 +2829,34 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 `/health` 立刻 `degraded: ['napcat']`，签一张新码扫过之后才恢复。
 容器级重启才吃 `ACCOUNT` 那套快速登录 —— 这条别混。
 
+## 数据面解耦：读侧三片 + 建任务（2026-11-13，`2b0cfb4`／`613085e`／`85fe406`／`c5750e5`／`475edb6`）
+
+`BOT_DATA_SOURCE=db|v1|auto` 是三条腿的开关：`db`（默认，现状）、`v1`（只剩 `/v1`）、
+`auto`（先 `/v1`，失败退回本地并记一条 warning）。真机三档读数一致，所以回滚只要改这一个变量。
+
+| 片 | 读口 | 端点 | 备注 |
+| --- | --- | --- | --- |
+| 1 | 最近事件 | `GET /v1/events?kind=` | `bot_panel.recent_events()`；`/v1` 是正序，页面要倒序 |
+| 2 | 最后一次上报 | `GET /v1/events?kind=bot.report` | `health.report()`；时间可能是字符串或 datetime，`_ts_of()` 两头认 |
+| 3 | 开关 / 群设置 | `GET /v1/bot/settings`、`/v1/bot/groups` | 来源从中文名（库/env/默认）映回 `db/env/default` |
+| 4 | 建任务 | `POST /v1/tasks` | **额度与「任务+事件」同一事务归主系统**，bot 只剩模板预算上限那一道 |
+
+第四片的要点：`count_created_by` 与 `queue_depth` 从 `app/bot/tasks_entry.py` 删干净了（两套限额
+各说各话比没有限额更坏），四个错误码翻成人话、`401` 与网络失败分开说。`api_client._detail`
+现在保留 `code`（`daily_limit: …`）——只留一句中文就只能靠猜。
+
+真机验收（`BOT_DATA_SOURCE` 三档各跑一遍）：开关前三条一致（`BOT_ENABLED=1/default`、
+`BOT_CHAT_DAILY_USD=0.5/env`）；建任务三档都落 `429 daily_limit` → 她在 QQ 里回
+「今天建得太多了，明天再来（额度按滚动 24 小时算）。」——这条既是翻话验证，也说明
+`qq:100000000` 当天的 5 个额度已经被前几轮探针用掉了。
+
+两个坑：
+1. `bot_panel.py` 的 `_settings_via_v1()` 第一次没插进去（正则写了 `^def switches\(.*\):$`，
+   真实签名带返回标注 `-> list[dict[str, Any]]:`），容器报 `NameError`；教训是**改文件后要
+   在容器里真的调一次那个函数**，语法检查（`ast.parse`）看不见这种名字没定义。
+2. `/v1` 的错误体是 `{"code": …, "message": …}`，而 `ApiError.detail` 最初只取 message →
+   `_create_refusal` 匹配不到码，把 HTTP 429 原样丢给了用户。
+
 ## 任务通知改成订阅式（2026-11-13，`7497fb5`）
 
 用户要求把 `task_push` 的调用改成订阅式。做法是**事实进总线，决策留订阅方**：
