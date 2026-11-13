@@ -6647,3 +6647,18 @@ check(not _add_events, f"bot 包里不许再直写 db.add_event（走 bus.publis
 _pub = {p.name for p in _botdir.glob("*.py") if "bus.publish(" in p.read_text(encoding="utf-8")}
 check({"bot_panel.py", "group_settings.py", "ingress.py", "whitelist.py"} <= _pub,
       f"四处写入方都要经过总线：{sorted(_pub)}")
+
+
+# --- /v1 契约：机器可读清单必须与实现逐条一致（契约漂移靠这条抓） ---
+import json as _json
+_manifest = _json.loads((_R / "docs/v1-endpoints.json").read_text(encoding="utf-8"))
+_impl = {(m, p) for m, p in (
+    (route.methods and next(iter(route.methods)), getattr(route, "path", ""))
+    for route in fastapi_app.routes
+    if getattr(route, "path", "").startswith("/v1/")
+)}
+for _item in _manifest:
+    _p = _item["path"]
+    check(any(p == _p for _, p in _impl), f"契约清单里的 {_item['method']} {_p} 必须真的挂在应用上")
+check(len({p for _, p in _impl}) == len({i["path"] for i in _manifest}),
+      "反过来也要成立：应用上多出来的 /v1 路径必须写进契约清单")
