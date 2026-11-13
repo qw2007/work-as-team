@@ -6415,7 +6415,19 @@ try:
     _boom: list[int] = []
     _bus.subscribe(lambda eid, kind, payload: _boom.append(eid))
     _bus.subscribe(lambda eid, kind, payload: 1 / 0)
-    _eid2 = _bus.publish("smoke.bus", note="boom")
+
+    class _Quiet:
+        """故意抛异常那一下会把堆栈打进 stderr，这里只静音日志本身。"""
+
+        def warning(self, *a, **k):
+            pass
+
+    _orig_bus_log = _bus.log
+    _bus.log = _Quiet()
+    try:
+        _eid2 = _bus.publish("smoke.bus", note="boom")
+    finally:
+        _bus.log = _orig_bus_log
     check(isinstance(_eid2, int) and _eid2 in _boom, "一个订阅方抛异常，其他订阅方照常收到")
 finally:
     _bus.clear()
