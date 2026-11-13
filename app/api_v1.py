@@ -237,7 +237,29 @@ def events(request: Request, since_id: int | None = None, limit: int = 50, kind:
     rows.reverse()
     return {"events": rows, "next_since_id": (rows[-1]["id"] if rows else since_id)}
 
-# --- bot 需要的读口与开关写口（2026-11-13，对应 docs/v1-bot-data.md） -------------
+# --- bot 需要的读口与开关写口
+
+def _bot_switch_keys() -> set[str]:
+    """bot 允许通过 `/v1` 改的开关：**只认 `bot_panel.SWITCHES` 里登记过的键**。
+
+    为什么不按 `BOT_` 前缀：`BOT_ADMIN_PASSPHRASE`（一级口令）、`BOT_ALLOWED_QQ/GROUPS`
+    （白名单）也在这个前缀下，前缀匹配等于「拿到服务令牌就能改门禁」。按前缀的做法
+    还会随以后新增的键继续漏——白名单只能靠列举，不能靠规则猜。
+    """
+    try:
+        panel = _bot_mod("bot_panel")
+    except ModuleNotFoundError:
+        return set()
+    keys: set[str] = set()
+    for group in getattr(panel, "SWITCHES", ()) or ():
+        for item in group or ():
+            k = (item or {}).get("key")
+            if k:
+                keys.add(str(k))
+    enabled_key = getattr(panel, "ENABLED_KEY", None)
+    if enabled_key:
+        keys.add(str(enabled_key))
+    return keys（2026-11-13，对应 docs/v1-bot-data.md） -------------
 # 只搬「bot 现在直读库」的那几样：开关、白名单、群设置。写口先只搬「改开关」——
 # 另外三个写口（白名单、群设置、建任务）牵到额度口径与事务边界，见文档 §「必须先定口径」。
 
@@ -290,7 +312,7 @@ def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
     try:
         if key in getattr(settingsmod, "WHITELIST", ()):  # 面板自己的运行开关
             result = settingsmod.set_value(key, value, actor=actor)
-        elif key.startswith("BOT_"):  # bot 的运行开关：键名空间归 bot，写口仍走这张表
+        elif key in _bot_switch_keys():  # bot 的运行开关：**显式白名单**，不按前缀
             result = db.set_setting(key, value, actor=actor)
         else:
             raise HTTPException(status_code=400, detail=f"{key} 不在可写名单里")
