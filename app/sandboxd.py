@@ -175,7 +175,7 @@ NAPCAT_QR_PATH = os.environ.get("NAPCAT_QR_PATH", "/app/napcat/cache/qrcode.png"
 def _untar_first(data: bytes) -> bytes:
     """从 `get_archive` 回来的 tar 里取第一个普通文件的内容。
 
-    为什么不用 `exec_run(["cat", ...])`：那等于给 sandboxd 开了一个「在别的容器里执行
+    为什么不用「在容器里执行一条命令」那个接口：那等于给 sandboxd 开了一个「在别的容器里执行
     任意命令」的口子——而这里只需要读一个已知路径的文件。`get_archive` 是 docker API 的
     只读接口，拿不到执行能力。
     """

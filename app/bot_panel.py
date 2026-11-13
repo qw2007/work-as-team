@@ -158,7 +158,7 @@ def napcat_qr() -> tuple[bytes | None, float, str]:
     """去 sandboxd 要一张 NapCat 登录二维码（不回落到 app 自己握套接字）。
 
     为什么要绕这一下：登录二维码在 NapCat 容器的 `/app/napcat/cache/qrcode.png`，
-    而 `app` 在 `sandboxd` 上线后已经不挂 `docker.sock` 了。把读一张图的活交给
+    而 `app` 在 `sandboxd` 上线后已经不挂那个套接字了。把读一张图的活交给
     sandboxd（那边本来就有 docker API），比为了让 app 能 `docker cp` 而把宿主 root
     还给「跑模型输出」的进程划算得多。
 
