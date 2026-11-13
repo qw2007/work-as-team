@@ -6385,55 +6385,41 @@ _ev = _v1.events(_mk("Bearer tok-a"), None, 3)
 check(isinstance(_ev.get("events"), list) and len(_ev["events"]) <= 3, "/v1/events 按 limit 截断")
 check(all(a["id"] <= b["id"] for a, b in zip(_ev["events"], _ev["events"][1:])), "/v1/events 按 id 正序（订阅方从头追）")
 _os.environ.pop("SERVICE_TOKEN", None)
-# 事件总线（C 步第三步）：先落表再派发 -----------------------------------------
-_evm = __import__("app.bot.events", fromlist=["events"])
-_ev_src = (Path("app/bot/events.py")).read_text(encoding="utf-8")
-check("def publish(kind: str, **payload) -> int" in _ev_src and "db.add_event(" in _ev_src,
-      "publish 落库要走 db.add_event（表是唯一真相，进程内只是快路径）")
-check(_ev_src.index("db.add_event(") < _ev_src.index("for kinds, fn in"),
-      "先落表再派发：订阅者可能立刻回读，没提交就查不到")
-check("except Exception as exc:" in _ev_src and "log.warning(" in _ev_src,
-      "订阅者抛异常不能把发事件的人弄挂（只警告）")
-check(_evm.MODE in ("inproc", "poll") and set(_evm.state()) == {"mode", "subscribers"},
-      "state() 报后端与订阅者数")
+# 事件总线（C 步第三步）：先落表，再派发 ----------------------------------------
+_bus_src = (Path("app/bus.py")).read_text(encoding="utf-8")
+check("db.add_event(" in _bus_src and _bus_src.index("db.add_event(") < _bus_src.index("for fn in list(_SUBSCRIBERS)"),
+      "先落表再派发：订阅方可能立刻回读，没提交就查不到（顺序写反会静默丢实时性）")
+check("except Exception:" in _bus_src and "log.warning(" in _bus_src,
+      "订阅方抛异常不能把发事件的人弄挂（只记日志）")
+check('getLogger("uvicorn.error")' in _bus_src,
+      "总线日志要用 uvicorn.error：模块名 logger 的 warning 会被吞")
 _ing_src = (Path("app/bot/ingress.py")).read_text(encoding="utf-8")
-check(_ing_src.count("events.publish(") >= 2, "进来与回出去各落一条事件（bot.message / bot.reply）")
+check(_ing_src.count("bus.publish(") >= 2, "进来与回出去各落一条事件（bot.message / bot.reply）")
 _tp_src = (Path("app/bot/task_push.py")).read_text(encoding="utf-8")
-check(_tp_src.count("events.publish(\"bot.push\"") >= 2, "任务推送与早报也落事件（bot.push）")
+check(_tp_src.count('bus.publish("bot.push"') >= 2, "任务推送与早报也落事件（bot.push）")
 check("msg_kind=" in _ing_src and "push_kind=" in _tp_src,
-      "payload 里不许再用 kind=：会撞 publish(kind=...) 的形参，被吞成静默丢事件")
+      "payload 里不许再叫 kind=：撞 publish(kind=...) 的形参会被 try/except 吞成静默丢事件")
+check("from .. import bus" in _ing_src, "bot 侧统一用主系统的 app.bus（别再养第二个总线）")
 
-_seen: list[tuple] = []
-_evm.reset()
-_evm.subscribe(lambda kind, eid, payload: _seen.append((kind, eid, payload)), ("smoke.",))
-_eid = _evm.publish("smoke.bus", note="hi")
-check(isinstance(_eid, int) and _eid > 0, "publish 返回事件 id（就是 /v1/events 的游标）")
-check(len(_seen) == 1 and _seen[0][0] == "smoke.bus" and _seen[0][1] == _eid,
-      "订阅者拿到 kind 与同一个 id")
-check(_seen[0][2].get("note") == "hi", "payload 原样传给订阅者")
-_row = db.recent_events(5)
-check(any(r["id"] == _eid and r["kind"] == "smoke.bus" for r in _row),
-      "订阅者回读数据库能查到刚提交的那条（顺序对了才成立）")
-_evm.reset()
-_boom: list[int] = []
-_evm.subscribe(lambda kind, eid, payload: _boom.append(eid), ("smoke.",))
-_evm.subscribe(lambda kind, eid, payload: 1 / 0, ("smoke.",))
-_eid2 = _evm.publish("smoke.bus", note="boom")
-check(isinstance(_eid2, int) and _boom == [_eid2], "一个订阅者抛异常，其他订阅者照常收到")
-_evm.reset()
-check(_evm.state()["subscribers"] == 0, "reset() 之后订阅者清零（测试不留尾巴）")
-
-# 事件总线：先落表、再派发（2026-11-13） --------------------------------------
 _bus = __import__("app.bus", fromlist=["bus"])
 _bus.clear()
-_got_ev = []
+_got_ev: list[tuple] = []
 _bus.subscribe(lambda eid, kind, payload: _got_ev.append((eid, kind, payload)))
-_eid = _bus.publish("smoke.bus", note="hello")
-check(isinstance(_eid, int) and _eid > 0, "publish 返回事件 id（订阅方的游标）")
-check(_got_ev and _got_ev[-1][1] == "smoke.bus" and _got_ev[-1][2].get("note") == "hello",
-      "订阅方拿到同一条事件与 payload")
-_seen = [r for r in __import__("app.db", fromlist=["db"]).recent_events(5) if r["kind"] == "smoke.bus"]
-check(bool(_seen) and _seen[0]["id"] == _eid, "事件真的落表了（不只是派发）")
-_bus.clear()
+try:
+    _eid = _bus.publish("smoke.bus", note="hello")
+    check(isinstance(_eid, int) and _eid > 0, "publish 返回事件 id（订阅方的游标）")
+    check(_got_ev and _got_ev[-1][0] == _eid and _got_ev[-1][1] == "smoke.bus" and _got_ev[-1][2].get("note") == "hello",
+          "订阅方拿到同一条事件与 payload")
+    _seen = [r for r in db.recent_events(5) if r["kind"] == "smoke.bus"]
+    check(bool(_seen) and _seen[0]["id"] == _eid, "事件真的落表了（不只是派发）")
+    _boom: list[int] = []
+    _bus.subscribe(lambda eid, kind, payload: _boom.append(eid))
+    _bus.subscribe(lambda eid, kind, payload: 1 / 0)
+    _eid2 = _bus.publish("smoke.bus", note="boom")
+    check(isinstance(_eid2, int) and _eid2 in _boom, "一个订阅方抛异常，其他订阅方照常收到")
+finally:
+    _bus.clear()
+
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

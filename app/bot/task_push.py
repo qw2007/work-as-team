@@ -22,8 +22,8 @@ import logging
 import os
 import zipfile
 
-from .. import db
-from . import bot_chat, bot_onebot, events, tasks_entry
+from .. import bus, db
+from . import bot_chat, bot_onebot, tasks_entry
 
 log = logging.getLogger("uvicorn.error")
 
@@ -202,7 +202,7 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
         # 事件总线（C 步第三步）：推成功也落一条，面板与将来的实时订阅者据此计数。
         # 落库失败不影响已经发出去的那条消息——只警告。
         try:
-            events.publish("bot.push", task_id=int(task_id), push_kind=str(kind),
+            bus.publish("bot.push", task_id=int(task_id), push_kind=str(kind),
                            chat=str(created_by), stage=str(stage or ""))
         except Exception:  # noqa: BLE001
             log.warning("bot.push 落库失败（消息已发）", exc_info=True)
@@ -256,7 +256,7 @@ def morning(dry: bool = False, hours: int | None = None) -> list[dict]:
         sent = tasks_entry.tell(who, body)
         if sent:
             try:
-                events.publish("bot.push", task_id=0, push_kind="task.morning",
+                bus.publish("bot.push", task_id=0, push_kind="task.morning",
                                chat=str(who), rows=len(rows))
             except Exception:  # noqa: BLE001
                 log.warning("bot.push 落库失败（早报已发）", exc_info=True)

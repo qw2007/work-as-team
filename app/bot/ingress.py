@@ -20,7 +20,8 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import auth, db
-from . import bot_chat, bot_media, bot_onebot, bot_segments, debounce, events, group_gate, group_settings, group_state, tasks_entry, whitelist
+from .. import bus
+from . import bot_chat, bot_media, bot_onebot, bot_segments, debounce, group_gate, group_settings, group_state, tasks_entry, whitelist
 
 # 跟 monitor/worker 一路：root 没有 handler，info 会被吞。
 log = logging.getLogger("uvicorn.error")
@@ -84,7 +85,7 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 先落表再派发，订阅者（将来的实时面板）立刻回读也查得到；`bot.` 前缀按保留策略
     # 只留 30 天（`app/event_retention.py`），不会把库里堆满。
     try:
-        events.publish("bot.message", chat=bot_chat.chat_key(ev),
+        bus.publish("bot.message", chat=bot_chat.chat_key(ev),
                        msg_kind=ev["kind"], qq=str(ev.get("qq") or ""),
                        chars=len(ev.get("text") or ""))
     except Exception:  # noqa: BLE001
@@ -439,7 +440,7 @@ async def _chat_reply(ev: dict, action: str = "chat", says: str = "") -> None:
         # 回出去的那一刻也留一条（谁收到、多长），与 journal 是两件事：
         # journal 记内容，事件表记「发生过一次投递」。
         try:
-            events.publish("bot.reply", chat=bot_chat.chat_key(ev),
+            bus.publish("bot.reply", chat=bot_chat.chat_key(ev),
                            chars=len(piece or ""), pieces=len(pieces))
         except Exception:  # noqa: BLE001
             log.warning("bot.reply 落库失败（回消息照常）", exc_info=True)
