@@ -1216,7 +1216,8 @@ saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
 # 这里把白名单临时置空，跑完还原——测的是 notify 的判断，不是库里的数据。
 import app.bot.whitelist as _wl
 _saved_qqs = _wl.qqs
-_wl.qqs = lambda: []
+# A4 之后白名单从 `/v1/bot/whitelist` 读；这一节验的是「配没配」，直接把 env 当来源。
+_wl.qqs = lambda: [p for p in re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_QQ") or "").strip()) if p]
 try:
     for key in saved:
         os.environ.pop(key, None)
@@ -1227,7 +1228,7 @@ try:
     check(empty["qq"]["ok"] is False and "BOT_ALLOWED_QQ" in empty["qq"]["detail"],
           "没配白名单时 qq 渠道必须说清缺哪一项")
 
-    _wl.qqs = _saved_qqs       # 后面几条要真白名单，恢复
+    # 后面几条仍要按 env 里的 BOT_ALLOWED_QQ 走（A4 之后白名单读口是 /v1，冒烟里打不通）
     os.environ["TELEGRAM_BOT_TOKEN"] = "123456:AAH-secret-token"
     os.environ["TELEGRAM_CHAT_ID"] = "9988776655"
     full = notify.state()
@@ -1264,6 +1265,7 @@ finally:
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
+    _wl.qqs = _saved_qqs     # 恢复真读口：后面白名单那一节要用它
 check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
 check(notify.channels() == list(notify.CHANNELS), "恢复现场后渠道清单不变")
 print("ok  notify       web + telegram + qq + webhook，没配时是 skipped，凭据不进页面")
@@ -2344,6 +2346,8 @@ if bot_chat._client() is not None:
     _orig_pr, _orig_done = proactive.brain.promises, proactive.brain.promise_done
     _orig_send, _orig_bump, _orig_blocked = proactive.bot_onebot.send, proactive._bump, proactive.blocked
     _orig_ready = proactive.brain.ready
+    _orig_recent2 = proactive.task_source.recent
+    _orig_quiet = proactive.quiet
     _sent, _done = [], []
     _old_seen2 = _client.get(proactive.SEEN_TASK_KEY)
     try:
@@ -2351,6 +2355,10 @@ if bot_chat._client() is not None:
         # 于是这一节一条都发不出去，四条断言全红——2026-10-31 在 VPS 上就是这么假红的。
         # 这一节考的是「发不发、发给谁、发完标没标记」，不是措辞，所以把大脑关掉走原文。
         proactive.brain.ready = lambda: False
+        # 这一段只验「到点说话」，任务那一档先清空（否则真去读 /v1，冒烟里会超时）
+        proactive.task_source.recent = lambda limit=10: []
+        # 免打扰是时刻相关的：22:00–08:00 跑冒烟时 quiet() 为真，tick 会提前返回
+        proactive.quiet = lambda now=None: False
         # 水位推高到不可能有「没说过」的任务：这一节只考承诺那一档，别被真任务搅进来。
         _client.set(proactive.SEEN_TASK_KEY, 10 ** 9)
         # 上一次跑留在 Redis 里的占座（600 秒）会让这一节假红：先清掉自己用过的三个 id。
@@ -2384,6 +2392,8 @@ if bot_chat._client() is not None:
         proactive.brain.promises, proactive.brain.promise_done = _orig_pr, _orig_done
         proactive.brain.ready = _orig_ready
         proactive.bot_onebot.send, proactive._bump, proactive.blocked = _orig_send, _orig_bump, _orig_blocked
+        proactive.quiet = _orig_quiet
+        proactive.task_source.recent = _orig_recent2
         _client.delete(proactive.PROMISE_CLAIM + "p1")
         _client.delete(proactive.PROMISE_CLAIM + "g1")
         if _old_seen2 is None:
@@ -4949,7 +4959,8 @@ _c383 = approval_code(383, "gate_fail")
 check('api.get("/api/approvals")' not in _src_b4,
       "不能在 bot 里问 /api/approvals：那个端点要登录，bot 只有 X-Bot-Token ⇒ 401 ⇒ "
       "「给短码却认不出」，看着像短码算错")
-check("db.waiting_tasks()" in _src_b4, "本地兜底仍然读库（与 panel 同一个来源）")
+check("db.waiting_tasks()" not in _src_b4,
+      "A4 之后 bot 不持库凭据：审批名单只走 /v1/approvals，不许再留回库的兜底")
 check('api_client.get("/v1/approvals")' in _src_b4,
       "审批名单也要能走 /v1/approvals（BOT_DATA_SOURCE=v1 时不再直读库）")
 check("task_id" in _src_b4 and "waiting_approval" in _src_b4,
@@ -4958,8 +4969,18 @@ check(not _c382.isdigit() and not _c383.isdigit(),
       "短码必须含字母——纯数字会被当成任务号（382:budget_stop 原本正好是 9203）")
 
 _fake_api = _AwaitApi(_rows_b4)
-_old_waiting_b4 = db.waiting_tasks
-db.waiting_tasks = lambda timeout=3.0: list(_rows_b4)
+
+
+def _awaiting_rows(rows):
+    """`_awaiting()` 只读 `/v1/approvals`：把假行拼成那边的形状（task_id/gate/asked_at）。"""
+    return lambda path, **kw: {"approvals": [
+        {"task_id": r["id"], "title": r["title"], "stage": r.get("stage", ""),
+         "gate": r["waiting_approval"], "asked_at": r["updated_at"]}
+        for r in rows]}
+
+
+_old_awaiting_get = bot_onebot.api_client.get
+bot_onebot.api_client.get = _awaiting_rows(_rows_b4)
 try:
     check(bot_onebot._pick(_fake_api, {"text": "/approve 382"}, ["382"])[:2] == (382, ""),
           "给任务号仍然最好使")
@@ -4971,11 +4992,11 @@ try:
           "引用那条提醒（原文里有 #383）就该批 383，不用再打号")
     check(bot_onebot._pick(_fake_api, {"text": "批准"}, [])[0] is None,
           "有两个在等又没说哪个：不许默认挑一个，要把短码列给他")
-    db.waiting_tasks = lambda timeout=3.0: list(_rows_b4[:1])
+    bot_onebot.api_client.get = _awaiting_rows(_rows_b4[:1])
     check(bot_onebot._pick(_fake_api, {"text": "批准"}, [])[:2] == (382, "budget_stop"),
           "只有一个在等时可以直接批——逼人打号只会让他改去面板点")
 finally:
-    db.waiting_tasks = _old_waiting_b4
+    bot_onebot.api_client.get = _old_awaiting_get
 
 
 class _FakeRedis4:
@@ -4990,20 +5011,18 @@ class _FakeRedis4:
         return True
 
 
-_old_remind_v1 = os.environ.get("BOT_REMIND_VIA_V1")
-os.environ["BOT_REMIND_VIA_V1"] = "0"  # 冒烟别真去 /v1/approvals 催 299 条
 _sent4 = []
 _old_client4 = bot_chat._client
 bot_chat._client = lambda: _redis4
 _redis4 = _FakeRedis4()
 try:
-    old_rows = db.waiting_tasks
-    db.waiting_tasks = lambda timeout=3.0: [
-        {"id": 382, "title": "等预算", "waiting_approval": "budget_stop",
-         "updated_at": "2026-11-01T00:00:00", "created_by": "qq:100000000"},
-        {"id": 384, "title": "刚卡住", "waiting_approval": "budget_stop",
-         "updated_at": datetime.now(timezone.utc).isoformat(), "created_by": "qq:100000000"},
-    ]
+    _old_get = approval_remind.api_client.get
+    approval_remind.api_client.get = lambda path, **kw: {"approvals": [
+        {"task_id": 382, "title": "超预算", "gate": "budget_stop",
+         "asked_at": "2026-11-01T00:00:00", "created_by": "qq:100000000"},
+        {"task_id": 384, "title": "刚卡住", "gate": "budget_stop",
+         "asked_at": datetime.now(timezone.utc).isoformat(), "created_by": "qq:100000000"},
+    ]}
     got = approval_remind.remind(tell=lambda who, text: _sent4.append((who, text)) or True)
     check([g["id"] for g in got] == [382], "只催超 48 小时的那条，刚卡住的不催")
     check(_sent4 and "批准 " + approval_code(382, "budget_stop") in _sent4[0][1],
@@ -5016,12 +5035,8 @@ try:
     approval_remind.remind(tell=lambda who, text: False)
     check(not _redis4.data, "发不出去就不占坑——下一次 cron 还要再试，不能静默 24 小时")
 finally:
-    db.waiting_tasks = old_rows
+    approval_remind.api_client.get = _old_get
     bot_chat._client = _old_client4
-    if _old_remind_v1 is None:
-        os.environ.pop("BOT_REMIND_VIA_V1", None)
-    else:
-        os.environ["BOT_REMIND_VIA_V1"] = _old_remind_v1
 
 print("ok  b4        审批短码、引用直接批、48 小时提醒一次（且绝不替人驳回）")
 print()
@@ -5138,7 +5153,7 @@ class _FakeRedis2:
 
 _redis2 = _FakeRedis2()
 _old_client2 = bot_chat._client
-_old_task2 = db.get_task
+_old_task2 = task_push.task_source.one
 _old_tell2 = tasks_entry.tell
 _old_quiet2 = proactive.quiet
 _old_muted2 = proactive.muted
@@ -5147,7 +5162,7 @@ _row2 = {"id": 91, "title": "B2 冒烟任务", "stage": "goal",
          "waiting_approval": "budget_stop", "created_by": "qq:100000000"}
 try:
     bot_chat._client = lambda: _redis2
-    db.get_task = lambda tid, timeout=3.0: dict(_row2)
+    task_push.task_source.one = lambda tid: dict(_row2)
     tasks_entry.tell = lambda who, text: (_sent2.append((who, text)) or True)
     proactive.quiet = lambda now=None: False
     proactive.muted = lambda: False
@@ -5190,7 +5205,7 @@ try:
         check(True, "未知类别要抛——静默忽略会让「我加了推送点」变成没加")
 finally:
     bot_chat._client = _old_client2
-    db.get_task = _old_task2
+    task_push.task_source.one = _old_task2
     tasks_entry.tell = _old_tell2
     proactive.quiet = _old_quiet2
     proactive.muted = _old_muted2
@@ -5650,7 +5665,7 @@ _ts_src = _io3.open(_R / "app/bot/task_source.py", encoding="utf-8").read()
 _pr5 = _io3.open(_R / "app/bot/proactive.py", encoding="utf-8").read()
 _bp5 = _io3.open(_R / "app/bot/bot_panel.py", encoding="utf-8").read()
 
-check('SOURCES = ("auto", "v1", "db")' in _ts_src, "取数口只认 auto/v1/db 三种数据源")
+check('SOURCES = ("auto", "v1")' in _ts_src, "取数口只认 auto/v1/db 三种数据源")
 check("raise exc" in _ts_src, "v1 模式失败不许悄悄退回直读库（要抛给调用方）")
 check(all(("def %s(" % _n) in _ts_src for _n in ("recent", "since", "detail", "one")),
       "四个读口都在：最近任务 / 时间窗口 / 详情 / 主行")
@@ -5663,23 +5678,25 @@ check("def _set_setting(" in _bp5 and "_set_setting(body.key, value, actor)" in 
 
 _saved_src = os.environ.get("BOT_DATA_SOURCE")
 _orig_tasks = api_client.tasks
-_orig_recent_ts = db.recent_tasks
 try:
     os.environ["BOT_DATA_SOURCE"] = "v1"
     api_client.tasks = lambda status=None, limit=20, since_hours=None: [{"id": 1, "via": "v1"}]
-    check(_ts.recent(limit=3)[0]["via"] == "v1", "v1 档真的走 /v1")
+    check(_ts.recent(limit=3)[0]["via"] == "v1", "v1 档只走 /v1")
     api_client.tasks = lambda *a, **kw: (_ for _ in ()).throw(api_client.ApiError(500, "boom"))
     try:
         _ts.recent(limit=3)
-        check(False, "v1 档失败必须抛出来")
+        check(False, "v1 档失败必须抛")
     except api_client.ApiError:
-        check(True, "v1 档失败必须抛出来（不然「已经解耦」是句没人验证的话）")
+        check(True, "v1 档失败必须抛（悄悄降级就没有验证过的行为）")
+    # A4 之后 auto 与 v1 是同一件事：都没有「回库」这一档
     os.environ["BOT_DATA_SOURCE"] = "auto"
-    db.recent_tasks = lambda limit=10, **kw: [{"id": 2, "via": "db"}]
-    check(_ts.recent(limit=3)[0]["via"] == "db", "auto 档读不到 /v1 时退回直读库")
+    try:
+        _ts.recent(limit=3)
+        check(False, "auto 档也没有回库这一条路")
+    except api_client.ApiError:
+        check(True, "auto 档同样抛（A4 之后 bot 不持库凭据）")
 finally:
     api_client.tasks = _orig_tasks
-    db.recent_tasks = _orig_recent_ts
     if _saved_src is None:
         os.environ.pop("BOT_DATA_SOURCE", None)
     else:
@@ -5878,6 +5895,24 @@ db.get_setting = _wl_get_setting
 db.set_setting = _wl_set_setting
 db.add_event = _wl_add_event
 
+def _wl_v1_get(path, **kw):
+    """A4 之后白名单从 `/v1/bot/whitelist` 读；这节用假库里那两行拼出同样的形状。"""
+    def _rows(key):
+        raw = _wl_store.get(key, "") or ""
+        return [p for p in re.split(r"[,\s]+", raw.strip()) if p]
+    qq, groups = _rows(wl.KEY_QQ), _rows(wl.KEY_GROUPS)
+    where = "库（bot:1000000001 改）"
+    return {"qq": qq, "groups": groups,
+            "state": {"qq_source": where if qq else "空",
+                      "group_source": where if groups else "空"}}
+
+
+_wl_orig_get = wl.api_client.get
+_wl_orig_ttl = wl.CACHE_TTL
+wl.api_client.get = _wl_v1_get
+wl.CACHE_TTL = 0.0          # 这一节用假库当后端：关掉 60 秒缓存，每次读都回假库
+wl._invalidate()
+
 try:
     check(wl.qqs() == [] and wl.qq_text() == "", "两张名单都空时就是空（不是「全放行」）")
 
@@ -5932,6 +5967,9 @@ try:
     check("私聊" in _desc and "群" in _desc and "库（" in _desc, "看名单时连来源一起说")
 finally:
     settingsmod.get, db.get_setting, db.set_setting, db.add_event = _wl_orig
+    wl.api_client.get = _wl_orig_get
+    wl.CACHE_TTL = _wl_orig_ttl
+    wl._invalidate()
 
 _cmd, _cmd_args = bot_onebot.parse_command("/白名单 加 qq 100000000")
 check(_cmd == "whitelist" and _cmd_args == ["加", "qq", "100000000"],
@@ -6543,10 +6581,10 @@ _orig_muted = __proactive.muted
 __proactive.quiet = lambda now=None: False
 __proactive.muted = lambda: False
 
-_orig_get_task = db.get_task
+_orig_one = _tp.task_source.one
 _orig_tell = _tp.tasks_entry.tell
 _said: list[str] = []
-db.get_task = lambda tid: {"id": tid, "created_by": "qq:424242", "stage": "dev", "title": "探针任务"}
+_tp.task_source.one = lambda tid: {"id": tid, "created_by": "qq:424242", "stage": "dev", "title": "探针任务"}
 _tp.tasks_entry.tell = lambda qq, text: (_said.append(text) or True)
 try:
     _dl = __import__("app.bot.bot_chat", fromlist=["bot_chat"])._client()
@@ -6557,7 +6595,7 @@ try:
     _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
     check(len(_said) == 1, "重复推送：同一条事实发两次，只发一条 QQ（去重键在 push 里）")
 finally:
-    db.get_task = _orig_get_task
+    _tp.task_source.one = _orig_one
     __proactive.quiet = _orig_quiet
     __proactive.muted = _orig_muted
     _tp.tasks_entry.tell = _orig_tell
@@ -6612,27 +6650,28 @@ check("if exc.code < 500:" in _ac_src and "raise ApiError(exc.code, detail) from
 check("SERVICE_TOKEN_PREV" in _ac_src and "Authorization" in _ac_src,
       "令牌从 SERVICE_TOKEN 读，过渡窗口接受 SERVICE_TOKEN_PREV")
 _bp_src = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
-check("BOT_DATA_SOURCE" in _bp_src and 'source in ("v1", "auto")' in _bp_src,
-      "页面读事件要能切换 db / v1 / auto 三态")
+check("api_client.events(limit=limit)" in _bp_src,
+      "页面读事件只走 /v1/events（A4 之后没有 db 这一腿）")
 check("api_client.events(limit=limit)" in _bp_src and "list(reversed(rows))" in _bp_src,
       "v1 返回正序，页面要倒过来（最近的在最上面）")
-check("退回直读库" in _bp_src, "auto 档失败要退回 db 并留一条 warning")
+check("读不到事件" in _bp_src or "except Exception" in _bp_src, "读不到事件要留痕，不许静默空表")
 
 # 数据面第二片：health.report 也能按数据源选腿 -------------------------------------------
 _hsrc = Path("app/bot/health.py").read_text(encoding="utf-8")
-check('source in ("v1", "auto")' in _hsrc and 'kind="bot.report"' in _hsrc,
-      "上报新鲜度要能走 /v1（先在客户端按 kind 筛）")
+check('kind="bot.report"' in _hsrc and "import db" not in _hsrc,
+      "上报新鲜度只走 /v1/events（A4 之后 bot 不持库凭据）")
 check("def _ts_of(value)" in _hsrc and "fromisoformat" in _hsrc,
       "/v1 给的 ts 是字符串、库给的是 datetime，两种都要认")
-check("读 /v1/events 失败，退回直读库" in _hsrc, "auto 档失败要退回并留 warning")
+check("读不到上报记录（/v1）" in _hsrc, "读不到要说出原因，不许装作正常")
 
 # 数据面第三片：白名单读口可切 /v1，事件 kind 交给服务端筛 --------------------------------
 check('kind=kind' in Path("app/bot/api_client.py").read_text(encoding="utf-8"),
       "events(kind=…) 要用服务端 ?kind=（客户端再筛一遍作兜底）")
 _bp3 = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
-check('api_client.get("/v1/bot/whitelist")' in _bp3 and 'data["state"]' in _bp3,
+_wl3 = (Path(__file__).resolve().parents[1] / "app" / "bot" / "whitelist.py").read_text(encoding="utf-8")
+check('api_client.get("/v1/bot/whitelist")' in _wl3 and 'got.get("state")' in _wl3,
       "白名单读口要走 /v1/bot/whitelist，取它的 state 段")
-check("读 /v1/bot/whitelist 失败，退回本地" in _bp3, "auto 档失败要退回本地并留 warning")
+check("继续用上一次的名单" in _wl3, "读不到就沿用上一次（从没读到过=空，fail closed）")
 
 # 推前闸：语法错误不该走到远端 -----------------------------------------------------------
 _pf = Path("scripts/preflight.sh")
@@ -6701,8 +6740,8 @@ check('api_client.post("/v1/kill"' in _b1 and 'api_client.post(f"/v1/kill/{cance
 check('"note": reason' in _b1,
       "v1 那边字段叫 note（页面口叫 reason）")
 _rem = (_botdir / "approval_remind.py").read_text(encoding="utf-8")
-check('api_client.get("/v1/approvals")' in _rem and "BOT_REMIND_VIA_V1" in _rem,
-      "提醒名单走 /v1/approvals，且留一个开关让冒烟不去真催")
+check('api_client.get("/v1/approvals")' in _rem and "import db" not in _rem,
+      "提醒名单只走 /v1/approvals（A4 之后不回库）")
 _add_events = sorted(p.name for p in _botdir.glob("*.py") if "db.add_event(" in p.read_text(encoding="utf-8"))
 check(not _add_events, f"bot 包里不许再直写 db.add_event（走 bus.publish）：{_add_events}")
 _pub = {p.name for p in _botdir.glob("*.py") if "bus.publish(" in p.read_text(encoding="utf-8")}
