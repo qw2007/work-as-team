@@ -6400,6 +6400,8 @@ _ing_src = (Path("app/bot/ingress.py")).read_text(encoding="utf-8")
 check(_ing_src.count("events.publish(") >= 2, "进来与回出去各落一条事件（bot.message / bot.reply）")
 _tp_src = (Path("app/bot/task_push.py")).read_text(encoding="utf-8")
 check(_tp_src.count("events.publish(\"bot.push\"") >= 2, "任务推送与早报也落事件（bot.push）")
+check("msg_kind=" in _ing_src and "push_kind=" in _tp_src,
+      "payload 里不许再用 kind=：会撞 publish(kind=...) 的形参，被吞成静默丢事件")
 
 _seen: list[tuple] = []
 _evm.reset()
@@ -6421,5 +6423,17 @@ check(isinstance(_eid2, int) and _boom == [_eid2], "一个订阅者抛异常，�
 _evm.reset()
 check(_evm.state()["subscribers"] == 0, "reset() 之后订阅者清零（测试不留尾巴）")
 
+# 事件总线：先落表、再派发（2026-11-13） --------------------------------------
+_bus = __import__("app.bus", fromlist=["bus"])
+_bus.clear()
+_got_ev = []
+_bus.subscribe(lambda eid, kind, payload: _got_ev.append((eid, kind, payload)))
+_eid = _bus.publish("smoke.bus", note="hello")
+check(isinstance(_eid, int) and _eid > 0, "publish 返回事件 id（订阅方的游标）")
+check(_got_ev and _got_ev[-1][1] == "smoke.bus" and _got_ev[-1][2].get("note") == "hello",
+      "订阅方拿到同一条事件与 payload")
+_seen = [r for r in __import__("app.db", fromlist=["db"]).recent_events(5) if r["kind"] == "smoke.bus"]
+check(bool(_seen) and _seen[0]["id"] == _eid, "事件真的落表了（不只是派发）")
+_bus.clear()
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

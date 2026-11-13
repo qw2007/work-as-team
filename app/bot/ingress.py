@@ -84,8 +84,9 @@ async def api_bot_onebot(request: Request, event: dict = Body(...)):
     # 先落表再派发，订阅者（将来的实时面板）立刻回读也查得到；`bot.` 前缀按保留策略
     # 只留 30 天（`app/event_retention.py`），不会把库里堆满。
     try:
-        events.publish("bot.message", chat=bot_chat.chat_key(ev), kind=ev["kind"],
-                       qq=str(ev.get("qq") or ""), chars=len(ev.get("text") or ""))
+        events.publish("bot.message", chat=bot_chat.chat_key(ev),
+                       msg_kind=ev["kind"], qq=str(ev.get("qq") or ""),
+                       chars=len(ev.get("text") or ""))
     except Exception:  # noqa: BLE001
         log.warning("bot.message 落库失败（消息照常处理）", exc_info=True)
 
