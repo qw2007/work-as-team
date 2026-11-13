@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -22,6 +23,12 @@ WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
 web = Jinja2Templates(directory=str(WEB_DIR))
 web.env.globals["nav_items"] = nav.items
+
+#: 拆成独立容器之后（`app/bot/serve.py`），页面里不能再 include 面板的
+#: `_nav.html`：那份模板在面板的镜像里，这个容器读不到。改成模板自己判断，
+#: 这样同一份 `web/bot.html` 在两种部署下都对——不拆时用面板导航，
+#: 拆了以后用「← 面板」一个链接（见 `docs/bot-panel-decouple.md` §4.2 第 1 种）。
+STANDALONE = (os.environ.get("BOT_STANDALONE") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 router = APIRouter()
 
@@ -49,6 +56,7 @@ def bot_page(request: Request):
             qr_age = int(max(0.0, time.time() - mtime))
     return web.TemplateResponse(request, "bot.html", {
         "version": get_settings().version,
+        "standalone": STANDALONE,
         "enabled": state["enabled"],
         "muted": bool(state.get("muted")),
         "channel": channel,

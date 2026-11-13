@@ -9,7 +9,9 @@
 <body>
 <header>
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
-{% include "_nav.html" %}
+{# 拆成独立容器以后（BOT_STANDALONE=1），这份模板读不到面板的 _nav.html：
+   它只带一个返回面板的链接。没拆时仍然用面板导航，全站一个 <nav>。 #}
+{% if standalone %}<a class="standalone-nav" href="/">← 面板</a>{% else %}{% include "_nav.html" %}{% endif %}
   <span id="summary">{{ "Bot 在" if enabled else "Bot 已停用" }}</span>
   <span id="pulse" class="{{ "live" if channel.ok else "stale" }}">{{ "通道正常" if channel.ok else "通道异常" }}</span>
 </header>

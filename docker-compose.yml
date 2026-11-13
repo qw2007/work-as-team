@@ -427,6 +427,97 @@ services:
       retries: 5
       start_period: 20s
 
+  # 步 1（拆进程）：bot 自己的容器。镜像与 app 同一个，只换 command——
+  # 页面 `/bot` 与 `/api/bot/*` 由它渲染；主系统里同一个 router 继续存在，
+  # 不接反代时行为与今天完全一样（兜底，不是第二份实现）。
+  #
+  # 三个刻意的选择：
+  # 1. **不挂 docker.sock**：读二维码走 sandboxd 的只读端点（`/napcat-qr`）。
+  # 2. **不给 ports**：入口只有面板的反代 `http://bot:8010`，不开宿主端口。
+  # 3. **`BOT_INGRESS=0`**：步 1 期间 NapCat 仍上报给 `app`，这个容器不该再收
+  #    一遍消息（否则同一条被两个进程各答一次）。步 2 把 NapCat 的
+  #    `httpClients.url` 指过来时才置 1。见 `docs/v1-step0-plan.md` §10。
+  bot:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    profiles: ["bot"]
+    command: ["uvicorn", "app.bot.serve:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1"]
+    environment:
+      # 步 1 仍带库连接（步 3 才摘）；REDIS 是连发窗口、去重键、口令闸的载体。
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
+      REDIS_URL: redis://redis:6379/0
+      APP_VERSION: ${APP_VERSION:-0.1.0-d1}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-}
+      SERVICE_TOKEN_PREV: ${SERVICE_TOKEN_PREV:-}
+      # 页面里的二维码走 sandboxd；它自己握 docker.sock，这个容器不握。
+      SANDBOX_URL: http://sandboxd:8091
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      # ---- 这批必须与 app 的 BOT_* 一致（冒烟有一条漂移检查）----
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      NAPCAT_REPORT_TOKEN: ${NAPCAT_REPORT_TOKEN:-}
+      NAPCAT_API_URL: ${NAPCAT_API_URL:-http://napcat:3000}
+      NAPCAT_TOKEN: ${NAPCAT_TOKEN:-}
+      BOT_ACTOR: ${BOT_ACTOR:-}
+      BOT_ALLOWED_QQ: ${BOT_ALLOWED_QQ:-}
+      BOT_ALLOWED_GROUPS: ${BOT_ALLOWED_GROUPS:-}
+      BOT_OPERATOR_GROUPS: ${BOT_OPERATOR_GROUPS:-}
+      BOT_CHAT_DAILY_USD: ${BOT_CHAT_DAILY_USD:-0.5}
+      BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-5}
+      BOT_GROUP_IMAGES: ${BOT_GROUP_IMAGES:-}
+      BOT_GROUP_VOICE: ${BOT_GROUP_VOICE:-}
+      BOT_GRANT_TTL: ${BOT_GRANT_TTL:-600}
+      BOT_GROUP_TURNS: ${BOT_GROUP_TURNS:-5}
+      BOT_DUP_SECONDS: ${BOT_DUP_SECONDS:-5}
+      BOT_BATCH_SILENCE: ${BOT_BATCH_SILENCE:-5}
+      BOT_BATCH_MAX: ${BOT_BATCH_MAX:-20}
+      BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
+      BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-10}
+      BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
+      BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
+      BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-}
+      BOT_PROACTIVE_TASKS: ${BOT_PROACTIVE_TASKS:-}
+      BOT_POKE_MAX: ${BOT_POKE_MAX:-5}
+      BOT_POKE_WINDOW_SECONDS: ${BOT_POKE_WINDOW_SECONDS:-120}
+      STT_URL: ${STT_URL:-http://stt:8070}
+      BOT_VOICE_MAX_CHARS: ${BOT_VOICE_MAX_CHARS:-25}
+      GSV_URL: ${GSV_URL:-}
+      GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
+      GSV_TOKEN: ${GSV_TOKEN:-}
+      # ---- 与 app 的差别就在这两行 ----
+      BOT_STANDALONE: "1"   # 页面用「← 面板」一个链接，不 include 面板导航
+      BOT_INGRESS: "0"      # 步 1 不收消息；步 2 改成 1 并把 NapCat 指过来
+    volumes:
+      # config 要可写：二级口令词表、表情清单都在这里。
+      - ./config:/srv/config
+      # `/backup` 要能回答「最近一份是哪个」；与 app 同一份只读挂载。
+      - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
+    mem_limit: 384m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sandboxd:
+        condition: service_started
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request as u,sys;
+          sys.exit(0 if u.urlopen('http://127.0.0.1:8010/health',timeout=3).status==200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
   # M2（QQ bot）：NapCat = 一个跑在容器里的 QQ 客户端 ＋ OneBot v11 HTTP API。
   # 为什么是 NapCat 而不是官方机器人平台：官方个人 robot 群聊权限要审核，
   # 而这里只要「一个自己的群、一个专用小号」。封号风险由用户自担（README 写明）。

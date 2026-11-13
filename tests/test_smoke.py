@@ -6662,3 +6662,44 @@ for _item in _manifest:
     check(any(p == _p for _, p in _impl), f"契约清单里的 {_item['method']} {_p} 必须真的挂在应用上")
 check(len({p for _, p in _impl}) == len({i["path"] for i in _manifest}),
       "反过来也要成立：应用上多出来的 /v1 路径必须写进契约清单")
+
+
+# --- 步 1：bot 自己的容器入口，以及它和 app 的两处差别 ---
+_srv = _R / "app/bot/serve.py"
+check(_srv.exists(), "app/bot/serve.py 必须存在（容器入口是 uvicorn app.bot.serve:app）")
+_srv_src = _srv.read_text(encoding="utf-8")
+check("INGRESS" in _srv_src and "if INGRESS:" in _srv_src,
+      "入站口要能被 BOT_INGRESS 关掉：步 1 只换渲染，不换收消息的进程")
+check("worker" not in _srv_src,
+      "bot 容器不许起 worker / tick：两个进程会各推一遍同样的消息")
+_pg_src = (_R / "app/bot/pages.py").read_text(encoding="utf-8")
+check("STANDALONE" in _pg_src and '"standalone": STANDALONE' in _pg_src,
+      "页面要告诉模板自己是不是独立渲染（BOT_STANDALONE）")
+_bt_src = (_R / "web/bot.html").read_text(encoding="utf-8")
+check("{% if standalone %}" in _bt_src and 'href="/"' in _bt_src,
+      "独立渲染时页面用「← 面板」一个链接，不 include 面板导航")
+check('{% include "_nav.html" %}' in _bt_src,
+      "同一份模板在没拆的部署里仍要 include 面板导航")
+
+_compose = __import__("yaml").safe_load((_R / "docker-compose.yml").read_text(encoding="utf-8"))
+_services = _compose["services"]
+_bot_svc = _services.get("bot")
+check(_bot_svc is not None, "compose 里要有 bot 服务（步 1 的第二个进程）")
+check("app.bot.serve:app" in " ".join(_bot_svc.get("command") or []),
+      "bot 服务的 command 必须是 uvicorn app.bot.serve:app")
+check(not _bot_svc.get("ports"),
+      "bot 不开宿主端口：入口只有面板的反代 http://bot:8010")
+check(not any("docker.sock" in str(v) for v in (_bot_svc.get("volumes") or [])),
+      "bot 容器不许挂 docker.sock（读二维码走 sandboxd 的只读端点）")
+_env_app = _services["app"].get("environment") or {}
+_env_bot = _bot_svc.get("environment") or {}
+_SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "DATABASE_URL", "REDIS_URL",
+           "SANDBOX_URL", "SANDBOX_TOKEN", "STT_URL", "GSV_URL", "GSV_TOKEN"}
+_shared_keys = {k for k in _env_app if k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED}
+_missing = sorted(_shared_keys - set(_env_bot))
+check(not _missing, f"bot 服务缺了与 app 同源的这些变量（两边会各说各话）：{_missing}")
+check(str(_env_bot.get("BOT_INGRESS")) in ("0", "False", "false"),
+      "步 1 期间 BOT_INGRESS 必须是 0：NapCat 仍上报给 app，不能有两个进程各答一次")
+check(str(_env_bot.get("BOT_STANDALONE")) in ("1", "True", "true"),
+      "独立容器里要 BOT_STANDALONE=1：不然页面 include 不到面板的导航模板")
+
