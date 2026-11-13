@@ -6842,4 +6842,7 @@ _bp_src = (_R / "app/bot/bot_panel.py").read_text(encoding="utf-8")
 check('@router.post("/api/bot/groups")' in _bp_src and "group_settings.set(" in _bp_src,
       "群设置要有 bot 侧的写口：面板 /v1 转发过来，规则只实现一份")
 
+check('getattr(ident, "kind", "") == "bot"' in _bp_src,
+      "面板带 X-Bot-Token 转发时，审计要记它给的名字（否则全变成 bot）")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
