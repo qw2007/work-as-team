@@ -2829,6 +2829,35 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 `/health` 立刻 `degraded: ['napcat']`，签一张新码扫过之后才恢复。
 容器级重启才吃 `ACCOUNT` 那套快速登录 —— 这条别混。
 
+## 任务通知改成订阅式（2026-11-13，`7497fb5`）
+
+用户要求把 `task_push` 的调用改成订阅式。做法是**事实进总线，决策留订阅方**：
+
+| 位置 | 之前 | 现在 |
+| --- | --- | --- |
+| `app/worker.py` 的 `_push()` | `optional.bot().push_task(...)` | `bus.publish("task.progress", task_id/push_kind/stage/note/attempt)` |
+| `app/bot/task_notify.py`（新） | 不存在 | 订阅 `task.progress` → `task_push.push(...)` |
+| `app/bot/task_push.push()` | 被直接调用 | 不变：去重键、免打扰攒批、`sent` 之后才发 handoff 全留在这里 |
+| `app/bot/__init__.py` | 有 `push_task()` 薄接口 | 删掉；`install()` 里注册订阅方（幂等） |
+
+为什么决策不搬进总线：`push()` 里有三件「要判断」的事——Redis 去重键（同任务同阶段同类别只发一次）、
+夜里 22:00–08:00 攒批、`sent` 才发交付文件。这些是决策；总线只该承载事实。
+
+同步订阅：`bus.publish` 在 worker 线程里同步派发，所以消息顺序与事件顺序一致，
+「跑完了」不会排到「重试」前面。
+
+### 三类回归（用户指定）
+
+1. **重复推送**：同一条事实发布两次 → 只发一条 QQ（靠 `push()` 的 Redis 去重键）。
+2. **顺序颠倒**：同步派发按发布顺序到达。
+3. **失败静默**：订阅方抛异常不拖垮发布方——但 `bus.stats()["failed"]` 必须 +1，
+   并且 `/health` 有 `bus` 组件把 发布/送达/失败/订阅方数 摆出来（累计失败不把整页染红）。
+
+真机：发布一条 `task.progress` → NapCat 日志 `任务 #1576「订阅式推送真机验收」的 dev 阶段过了`，
+事件 8889，`stats published 2 / delivered 2 / failed 0`；探针任务已 `cancelled`（`cancel_id 10`）。
+冒烟 **`PASS 1722`**（用新加的 `scripts/smoke-locked.sh` 跑的，输出里能看到锁的起止时间）。
+
+
 ## C 步第三步：事件先落表、再派发（2026-11-13，`936657d` / `53efba8`）
 
 `app/bus.py` 是唯一的事件总线，两件事按固定顺序做：
@@ -2925,7 +2954,8 @@ A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`�
 
 `app/bot/__init__.py` 的 `install(app, nav)` 一次挂三组路由 + 一条导航项；
 主系统用到的薄接口都在这里：`state()` / `tick()` / `whitelist_qqs()` / `send_qq()` /
-`tell()` / `panel_link()` / `push_task()` / `remind_approvals()` / `probes()`。
+`tell()` / `panel_link()` / `remind_approvals()` / `probes()`（`push_task()` 在 2026-11-13
+改成订阅式后已删除：`worker` 只发 `task.progress` 事件，发不发由 bot 的订阅方决定）。
 `main.py`、`api_v1.py`、`monitor.py`、`notify.py`、`worker.py` 全部改成 `optional.bot()`，
 `worker.py` 的九处推送收成一个本地 `_push()`（没装 bot 就跳过，推送是锦上添花，
 不能把流水线弄挂）。
