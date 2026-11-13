@@ -340,9 +340,7 @@ def v1_create_task(request: Request, body: dict = Body(...)) -> JSONResponse:
     if not title:
         raise HTTPException(status_code=400, detail="缺 title")
     template = str(body.get("template") or "default")
-    try:
-        templates.load(template)
-    except Exception:  # noqa: BLE001
+    if template not in templates.list_templates():
         return JSONResponse(status_code=400, content={"code": "unknown_template", "message": f"没有模板 {template}"})
     actor = str(body.get("created_by") or body.get("actor") or "service")
     try:
