@@ -69,6 +69,10 @@ from app import (agent, competitions, contract, db, dispatch, docs,
                  escalate, gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
                  planner, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, templates, tools, worker)
+
+# 冒烟里一律直读库：`/v1` 在这台机器上是活的（app 与冒烟同容器），
+# 各节用 `db.xxx = lambda …` 打的桩会被真实数据绕过、断言随机红。
+os.environ["BOT_DATA_SOURCE"] = "db"
 from app.bot import api_client, bot_chat, bot_onebot, ingress as ingressmod, tasks_entry
 from app.bot import approval_remind  # noqa: E402 —— B4：超时提醒
 from app.bot import task_push  # noqa: E402 —— B2：任务进展推送
@@ -6218,7 +6222,9 @@ check('RedirectResponse("/bot#groups", status_code=302)' in _pages_src,
       "/groups 只留一个 302 到 /bot#groups（旧书签不断，真相只剩一处）")
 check(not (_root / "web" / "groups.html").exists(),
       "web/groups.html 应该已经并进 bot.html 删掉——留着就是第二份真相")
-_pages = sorted((_root / "web").glob("*.html"))
+# bot.html 是两分支模板：拆成独立容器时只留「← 面板」链接，未拆时 include 面板的 _nav.html。
+# 它里面的 "<nav" 只是 include 路径的文本，渲染结果不产生 nav（/bot 实测 0），所以计数只看面板页面。
+_pages = [p for p in sorted((_root / "web").glob("*.html")) if p.name != "bot.html"]
 check(sum(p.read_text(encoding="utf-8").count("<nav") for p in _pages) == 1,
       "全站只能有一个 <nav>（在 web/_nav.html 里）——手抄的每一处都会漂")
 check('include "_nav.html"' in (_root / "web" / "bot.html").read_text(encoding="utf-8"),
