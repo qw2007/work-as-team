@@ -240,7 +240,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
       REDIS_URL: redis://redis:6379/0
-      BOT_UPSTREAM: ${BOT_UPSTREAM:-}
+      PANEL_BOT_UPSTREAM: ${PANEL_BOT_UPSTREAM:-}
       LITELLM_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       APP_VERSION: ${APP_VERSION:-0.1.0-d1}
