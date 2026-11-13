@@ -432,6 +432,29 @@ def _ask_restart_code() -> str:
     return code
 
 
+class GroupIn(BaseModel):
+    gid: int = Field(..., ge=10000, description="群号")
+    images: bool | None = Field(None, description="能不能发图；不传=不改这一项")
+    voice: bool | None = Field(None, description="能不能发语音；不传=不改这一项")
+    voice_daily: int | None = Field(None, ge=1, le=50, description="这个群每天最多几条语音")
+    actor: str = Field("", description="谁改的")
+
+
+@router.post("/api/bot/groups")
+def api_groups(body: GroupIn, request: Request) -> dict[str, Any]:
+    """改某个群的发图/语音设置（`/v1/bot/groups` 的转发目标）。
+
+    真活儿在 `app/bot/group_settings.py`：upsert + `voice_daily` 的边界 + 事件
+    `group.setting`（`via="panel"` 与 `via="bot:group"` 分得开）。这里不复制判断。
+    """
+    actor = _actor_of(request, body.actor)
+    from . import group_settings
+
+    row = group_settings.set(body.gid, images=body.images, voice=body.voice,
+                             voice_daily=body.voice_daily, actor=actor, via="panel")
+    return {"ok": True, "group": row}
+
+
 @router.post("/api/bot/napcat-restart/ask")
 def api_restart_ask() -> dict[str, Any]:
     """第一步：要一个确认码。页面把它显示出来，让人打字交回来——防误点。"""

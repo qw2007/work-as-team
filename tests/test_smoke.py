@@ -6837,4 +6837,9 @@ check("db." not in _tp_src,
 check('exc.code == 404' in _tp_src,
       "404 是「这个任务不归我发」，不是重试；缺文档走 missing 不算错误")
 
+# ---- B2：面板要有个一致的转发目标（/api/bot/groups）------------------------
+_bp_src = (_R / "app/bot/bot_panel.py").read_text(encoding="utf-8")
+check('@router.post("/api/bot/groups")' in _bp_src and "group_settings.set(" in _bp_src,
+      "群设置要有 bot 侧的写口：面板 /v1 转发过来，规则只实现一份")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
