@@ -273,6 +273,11 @@ app = FastAPI(title="Work as Team", lifespan=lifespan)
 if api_v1.enabled():
     # /v1：给程序与 bot 的版本化只读契约；没配服务令牌就整体不注册。
     app.include_router(api_v1.router)
+
+# 步 1：`/bot` 与 `/api/bot/*` 交给 bot 容器（`BOT_UPSTREAM` 为空时完全不生效）
+from . import bot_proxy  # noqa: E402
+
+bot_proxy.install(app)
 def _optional_bot():
     """按名字找 bot 包；找不到就当这个部署没装 bot。
 
