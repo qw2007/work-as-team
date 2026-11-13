@@ -6276,5 +6276,19 @@ if failures:
     for f in failures:
         print(f"  - {f}")
     sys.exit(1)
+# /v1 写端点：路由在、门也在（2026-11-13） -----------------------------------
+_v1_paths = {getattr(r, "path", "") for r in _v1.router.routes}
+for _want in ("/v1/tasks/{task_id}/approve", "/v1/tasks/{task_id}/reject", "/v1/kill", "/v1/kill/{cancel_id}/resume"):
+    check(_want in _v1_paths, f"/v1 写端点 {_want} 已注册")
+_os.environ["SERVICE_TOKEN"] = "tok-a"
+try:
+    _v1._need(_mk(""))
+    check(False, "/v1 写端点的门要拦没令牌的调用")
+except Exception as _e:  # noqa: BLE001
+    check(getattr(_e, "status_code", None) == 401, "/v1 写端点的门要拦没令牌的调用（401）")
+_v1._need(_mk("Bearer tok-a"))
+check(True, "带令牌时门放行")
+for _k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV"):
+    _os.environ.pop(_k, None)
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
