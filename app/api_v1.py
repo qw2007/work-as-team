@@ -477,7 +477,7 @@ def v1_kills(request: Request, active: int = 1, limit: int = 20) -> dict:
             "target": item.get("target"),
             "reason": item.get("reason") or "",
             "actor": item.get("actor") or "",
-            "created_at": _iso(item.get("created_at")),
+            "created_at": _iso(item.get("ts")),
             "active": item["active"],
             "resumed_at": _iso(item["resumed_at"]),
         })
@@ -559,7 +559,7 @@ def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONRespons
     from . import bus as busmod
     busmod.publish("group.setting", gid=gid, images=images, voice=voice,
                    voice_daily=daily, actor=actor, via=via)
-    row = gs.row(int(gid))
+    row = gs.row(gid) or {}
     return {
         "gid": str(row.get("gid")),
         "images": row.get("images"),
