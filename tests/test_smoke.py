@@ -6331,5 +6331,16 @@ try:
 finally:
     _km.cancel = _orig_cancel
     _os.environ.pop("SERVICE_TOKEN", None)
+# /v1/events：订阅方自己记游标（2026-11-13） ---------------------------------
+_os.environ["SERVICE_TOKEN"] = "tok-a"
+try:
+    _v1.events(_mk(""), None, 5)
+    check(False, "/v1/events 也要令牌")
+except Exception as _e:  # noqa: BLE001
+    check(getattr(_e, "status_code", None) == 401, "/v1/events 也要令牌（401）")
+_ev = _v1.events(_mk("Bearer tok-a"), None, 3)
+check(isinstance(_ev.get("events"), list) and len(_ev["events"]) <= 3, "/v1/events 按 limit 截断")
+check(all(a["id"] <= b["id"] for a, b in zip(_ev["events"], _ev["events"][1:])), "/v1/events 按 id 正序（订阅方从头追）")
+_os.environ.pop("SERVICE_TOKEN", None)
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

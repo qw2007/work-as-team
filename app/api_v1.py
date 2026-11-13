@@ -220,3 +220,16 @@ def v1_resume(cancel_id: int, request: Request, body: dict = Body(...)) -> dict:
     from . import kill as killmod
 
     return killmod.resume(cancel_id, actor=str(body.get("actor") or "service"))
+
+@router.get("/events")
+def events(request: Request, since_id: int | None = None, limit: int = 50) -> dict:
+    """给 bot 的事件流：订阅方自己记游标，按 id 去重。
+
+    `since_id` 是「只要比它新的」。返回按 id **正序**（旧→新），因为订阅方是从头往后追；
+    页面上那些倒序列表走 `/api/*`，两边方向不同是刻意的。
+    """
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    rows = db.recent_events(limit=limit, since_id=since_id)
+    rows.reverse()
+    return {"events": rows, "next_since_id": (rows[-1]["id"] if rows else since_id)}
