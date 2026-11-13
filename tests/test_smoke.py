@@ -5578,20 +5578,22 @@ check('send_handoff(task_id, created_by)' in _pt5 and 'kind == "task.done"' in _
       "只在 done 且文字那条发出去之后才发文件")
 check("BOT_TASK_FILES" in _pt5, "发文件能被一个开关关掉")
 
-_orig_docs5 = _tp5.db.task_docs
+_orig_docs5 = _tp5.api_client.task_docs
 _orig_up5 = _tp5.bot_onebot.upload_file
 _got5 = []
-_tp5.db.task_docs = lambda task_id, **kw: [
-    {"kind": "DOC1", "name": "project-charter.md", "content": "# 章程\n"},
-    {"kind": "DOC8", "name": "termination.md", "content": "# 终止\n"},
-]
+# 批量口给的是 {名字: 正文} + missing（B3 之后 task_push 里没有 db 了）
+_tp5.api_client.task_docs = lambda task_id, **kw: {
+    "task_id": task_id,
+    "docs": {"project-charter.md": "# 章程\n", "termination.md": "# 终止\n"},
+    "missing": [],
+}
 _tp5.bot_onebot.upload_file = lambda napcat, token, qq, data, name: _got5.append((qq, name, len(data)))
 try:
     import zipfile as _zf5
     _z = _tp5.handoff_zip(7)
     check(_z is not None and _z[1] == "task-7-handoff.zip", "zip 名字带任务号")
     _names = _zf5.ZipFile(_io3.BytesIO(_z[0])).namelist()
-    check(_names == ["DOC1-project-charter.md", "DOC8-termination.md"], "zip 里是「kind-文件名」")
+    check(_names == ["project-charter.md", "termination.md"], "zip 里就是八份文档的原名")
     check(_tp5.send_handoff(7, "qq:100000000") is True, "发起人是 qq 才发")
     check(_got5 and _got5[0][0] == "100000000" and _got5[0][1] == "task-7-handoff.zip",
           "发到发起人私聊，名字对")
@@ -5601,7 +5603,7 @@ try:
     check(_tp5.send_handoff(7, "qq:100000000") is False, "关掉之后真的不发")
 finally:
     os.environ.pop("BOT_TASK_FILES", None)
-    _tp5.db.task_docs = _orig_docs5
+    _tp5.api_client.task_docs = _orig_docs5
     _tp5.bot_onebot.upload_file = _orig_up5
 
 
@@ -5655,8 +5657,7 @@ check(all(("def %s(" % _n) in _ts_src for _n in ("recent", "since", "detail", "o
 check("task_source.detail(" in _pt5 and "task_source.one(" in _pt5 and "task_source.since(" in _pt5,
       "推送的三处读口走取数口，不再直读库")
 check("task_source.recent(limit=10)" in _pr5, "主动说话的任务源也走取数口")
-check(_pt5.count("db.") == 1 and "db.task_docs(" in _pt5,
-      "task_push 里只剩交接文档一处直读（等 /v1 批量文档口落地再搬）")
+check("db." not in _pt5, "B3 之后 task_push 里零 db.")
 check("def _set_setting(" in _bp5 and "_set_setting(body.key, value, actor)" in _bp5,
       "改开关走 _set_setting：v1/auto 走 /v1，v1 档失败要抛（不能点了没生效还显示成功）")
 
