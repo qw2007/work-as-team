@@ -129,6 +129,16 @@ def tasks(status: str | None = None, limit: int = 20,
     return [r for r in rows if isinstance(r, dict)]
 
 
+def task_docs(task_id: int) -> dict:
+    """一次取八份交接文档（`GET /v1/tasks/{id}/docs`）。
+
+    返回 `{"task_id":…, "docs": {名字: 正文}, "missing": [缺的名字]}`。
+    **缺文档不是错误**（deliver 没跑完就是这样），只有任务号不存在才 404 →
+    调用方按 `ApiError.code == 404` 处理成「这个任务不归我发」，不要重试。
+    """
+    return get(f"/v1/tasks/{int(task_id)}/docs")
+
+
 def task(task_id: int) -> dict:
     """单任务详情。返回 `{"task": …, "artifacts": …, "gates": …, "decisions": …}`。"""
     return get(f"/v1/tasks/{int(task_id)}")

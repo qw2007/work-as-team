@@ -22,8 +22,8 @@ import logging
 import os
 import zipfile
 
-from .. import bus, db
-from . import bot_chat, bot_onebot, task_source, tasks_entry
+from .. import bus
+from . import api_client, bot_chat, bot_onebot, task_source, tasks_entry
 
 log = logging.getLogger("uvicorn.error")
 
@@ -102,21 +102,37 @@ def files_enabled() -> bool:
 
 
 def handoff_zip(task_id: int) -> tuple[bytes, str] | None:
-    """八份交接文档打成一个 zip。没有文档就返回 None（不是错误：任务可能刚跑完还没渲染）。"""
+    """八份交接文档打成一个 zip（走 `/v1` 批量口，主系统一次给全）。
+
+    四种情况都不是错误、都返回 None：任务号不存在（404，说明这个任务不归我发）、
+    `docs` 是空的（deliver 还没跑完）、超过大小上限、接口连不上。
+    **发文件是锦上添花，不能把推送弄崩。**
+    """
     try:
-        rows = db.task_docs(task_id)
-    except Exception as exc:  # noqa: BLE001 —— 发文件的附加动作不该把推送弄崩
+        got = api_client.task_docs(task_id)
+    except api_client.ApiError as exc:
+        if exc.code == 404:
+            log.info("交接文档：任务 #%s 不存在（%s），不发", task_id, exc.detail)
+        else:
+            log.warning("读交接文档失败：#%s %s: %s", task_id, exc.code, exc.detail)
+        return None
+    except Exception as exc:  # noqa: BLE001 —— 附加动作不该把推送弄崩
         log.warning("读交接文档失败：#%s %s: %s", task_id, type(exc).__name__, exc)
         return None
-    if not rows:
+    docs = got.get("docs") or {}
+    if not docs:
+        log.info("交接文档：#%s 还没有渲染出来的文档，这次不发", task_id)
         return None
+    missing = got.get("missing") or []
+    if missing:
+        log.info("交接文档：#%s 缺 %s（不是错误）", task_id, "、".join(str(m) for m in missing))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for row in rows:
-            zf.writestr(f"{row['kind']}-{row['name']}", row.get("content") or "")
+        for name, text in docs.items():
+            zf.writestr(str(name), text or "")
     data = buf.getvalue()
     if len(data) > FILES_MAX_BYTES:
-        log.warning("交接文档 zip 太大（%d 字节），不发了：#%s", len(data), task_id)
+        log.warning("交接文档 zip 太大 %d 字节，这次不发：#%s", len(data), task_id)
         return None
     return data, f"task-{task_id}-handoff.zip"
 
