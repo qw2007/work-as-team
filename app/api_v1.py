@@ -154,6 +154,12 @@ def task_payload(detail: dict) -> dict:
             # 交付物（八份交接文档）：bot 的 task_push 直接把任务终态的文件发出去，
             # 所以这里给「名字 + 字符数」，不给正文——正文单独走文件/下载口。
             "docs": _handoff_docs(task.get("id")),
+            # 最近 ≤20 条事件：bot 要能说「它卡在哪一步」，但不该一次拖走整条流水。
+            "events": [
+                {"id": e.get("id"), "kind": e.get("kind"), "ts": e.get("ts"),
+                 "payload": e.get("payload")}
+                for e in (detail.get("events") or [])[-20:]
+            ],
             "gates": detail.get("gates") or [],
             "decisions": detail.get("decisions") or [],
     }
