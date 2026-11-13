@@ -466,40 +466,29 @@ def _code(task_id, waiting: str) -> str:
 
 
 def _awaiting() -> list[dict]:
-    """在等人做决定的任务。
+    """在等的审批名单，只走 `/v1/approvals`。
 
-    数据来源按 `BOT_DATA_SOURCE` 选：`db`（现状）、`v1`（只走 `/v1/approvals`）、
-    `auto`（先 `/v1`，失败退回本地读并记一条 warning）。
-
-    历史坑：`/api/approvals` 那个端点要登录，bot 手里只有 `X-Bot-Token`，问了就是 401——
-    真机表现是「给短码却认不出」，看着像短码算错，其实是列表没拿到。`/v1` 走 `SERVICE_TOKEN`，
-    所以这条坑到这一层才算真修掉。
+    A4 之后 bot 不持库凭据，读不到就返回空（命令会回「没有在等的」，
+    比抛一堆栈给用户看强）。字段换回调用方认识的形状。
     """
-    from .. import db
-
-    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
-    if source in ("v1", "auto"):
-        try:
-            from . import api_client
-
-            rows = api_client.get("/v1/approvals").get("approvals") or []
-            # `/v1` 的字段名是 task_id/gate，本地形状是 id/waiting_approval——
-            # 按本地形状给出去，调用方（短码、列表）不用知道数据从哪来。
-            return [{"id": int(r["task_id"]), "title": r.get("title", ""),
-                     "stage": r.get("stage", ""),
-                     "waiting_approval": r.get("gate") or "",
-                     "updated_at": r.get("asked_at")}
-                    for r in rows if r.get("gate")]
-        except Exception as exc:  # noqa: BLE001
-            if source == "v1":
-                log.warning("读 /v1/approvals 失败：%s", exc)
-                return []
-            log.warning("读 /v1/approvals 失败，退回本地读：%s", exc)
     try:
-        return [r for r in db.waiting_tasks() if r.get("waiting_approval")]
-    except Exception:  # noqa: BLE001 - 读不到就当没有，回复里会说清楚
-        return []
+        from . import api_client
 
+        rows = api_client.get("/v1/approvals").get("approvals") or []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读 /v1/approvals 失败：%s: %s", type(exc).__name__, exc)
+        return []
+    return [
+        {
+            "id": int(r["task_id"]),
+            "title": r.get("title", ""),
+            "stage": r.get("stage", ""),
+            "waiting_approval": r.get("gate") or "",
+            "updated_at": r.get("asked_at"),
+        }
+        for r in rows
+        if r.get("gate")
+    ]
 
 def _pick(api, ev: dict, args: list[str]) -> tuple[int | None, str, str]:
     """把人的一句话变成「要批哪个任务」。

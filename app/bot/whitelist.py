@@ -23,7 +23,10 @@ from __future__ import annotations
 import logging
 import re
 
-from .. import bus, db, settings
+import time
+
+from .. import bus, db
+from . import api_client
 
 log = logging.getLogger(__name__)
 
@@ -47,17 +50,52 @@ def _split(raw: str) -> list[str]:
     return out
 
 
-def _read(key: str) -> list[str]:
-    """库 → env → 空。`settings.get` 已经做了「读库失败退回 env」，这里只管拆分。
+CACHE_TTL = 60.0
+_SNAP: dict = {"at": 0.0, "qq": [], "groups": [], "qq_source": "", "group_source": ""}
 
-    读库炸了也不许升级成「她谁都不理」：`settings.get` 内部吞掉异常后回 env，
-    真连 env 都没有才返回空——那说明这台机器本来就没配。
+
+def _split_lines(values) -> list[str]:
+    out: list[str] = []
+    for value in values or []:
+        for piece in _split(str(value)):
+            if piece not in out:
+                out.append(piece)
+    return out
+
+
+def _snapshot() -> dict:
+    """名单快照，`GET /v1/bot/whitelist`，缓存 60 秒。
+
+    入站闸每句话都要读它：不缓存就是每条消息一次 HTTP；缓存 60 秒意味着
+    「刚加的人」最多晚一分钟能说话——比每条消息多 2ms 划算。
+    读不到就继续用上一次的名单（从来没读到过则空 = 谁都不放行，fail closed）。
     """
+    now = time.monotonic()
+    if _SNAP["at"] and now - _SNAP["at"] < CACHE_TTL:
+        return _SNAP
+    _SNAP["at"] = now
     try:
-        return _split(settings.get(key) or "")
-    except Exception as exc:  # noqa: BLE001 —— 白名单读不出来时宁可保守地空，也不要抛到消息线程
-        log.warning("白名单读不出来（%s）：%s: %s", key, type(exc).__name__, exc)
-        return []
+        got = api_client.get("/v1/bot/whitelist")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读 /v1/bot/whitelist 失败，继续用上一次的名单：%s: %s",
+                    type(exc).__name__, exc)
+        return _SNAP
+    state = got.get("state") or {}
+    _SNAP["qq"] = _split_lines(got.get("qq"))
+    _SNAP["groups"] = _split_lines(got.get("groups"))
+    _SNAP["qq_source"] = str(state.get("qq_source") or "")
+    _SNAP["group_source"] = str(state.get("group_source") or "")
+    return _SNAP
+
+
+def _invalidate() -> None:
+    _SNAP["at"] = 0.0
+
+
+def _read(key: str) -> list[str]:
+    """读名单：只从 `/v1/bot/whitelist` 的快照里取，不再摸库。"""
+    snap = _snapshot()
+    return list(snap["qq"] if key == KEY_QQ else snap["groups"])
 
 
 def qqs() -> list[str]:
@@ -78,14 +116,10 @@ def group_text() -> str:
 
 
 def _source(key: str) -> str:
-    """这一行现在是从哪来的：库 / env / 空。只给 `/白名单` 的回复看。"""
-    try:
-        row = db.get_setting(key)
-    except Exception:  # noqa: BLE001
-        row = None
-    if row and str(row.get("value") or "").strip():
-        return f"库（{row.get('updated_by') or '?'} 改）"
-    return "env" if (settings.get(key) or "").strip() else "空"
+    """这个名字是从哪来的：库（谁改的）/ env / 空。只给 `/白名单` 的回复用。"""
+    snap = _snapshot()
+    text = snap["qq_source"] if key == KEY_QQ else snap["group_source"]
+    return text or "空"
 
 
 def describe() -> str:
@@ -110,7 +144,9 @@ def _norm(value: str) -> str:
 
 
 def _write(key: str, rows: list[str], actor: str) -> None:
+    # A4a：读已经全走 /v1，写还落库（存储搬家是 A4b，要单独定一次口径）。
     db.set_setting(key, ",".join(rows), actor=actor)
+    _invalidate()
 
 
 def add(kind: str, value: str, actor: str) -> str:

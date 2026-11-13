@@ -26,7 +26,6 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from .. import db
 from . import bot_chat, bot_onebot, bot_segments, brain, task_source, whitelist
 
 log = logging.getLogger("wat.proactive")
