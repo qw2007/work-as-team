@@ -83,6 +83,18 @@ def groups_state() -> dict:
     """群设置的全部行 + 出厂上限（面板那张表要显示的东西）。"""
     from . import group_settings
 
+    import os
+
+    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    if source in ("v1", "auto"):
+        try:
+            from . import api_client
+
+            data = api_client.get("/v1/bot/groups")
+            return {"groups": data.get("groups") or [], "master": group_settings.master()}
+        except Exception:  # noqa: BLE001
+            if source == "v1":
+                return {"groups": [], "master": group_settings.master()}
     return {"groups": group_settings.all_rows(), "master": group_settings.master()}
 
 

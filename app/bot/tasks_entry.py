@@ -209,18 +209,36 @@ def _template_or_error(name: str) -> tuple[dict | None, str]:
 
 def _refusals(actor: str, budget: float) -> str:
     """三道闸。按「先看得到的、再问库」的顺序问，挡在创建之前。"""
-    depth = db.queue_depth()
-    queued = sum(v for k, v in depth.items() if k in ("queued",))
-    running = sum(v for k, v in depth.items() if k == "running")
-    if queued >= QUEUE_MAX:
-        return f"队列里已经排了 {queued} 个（上限 {QUEUE_MAX}），等它们跑完再建——现在建只会排更久。"
+    # 额度与队列改由主系统在 `POST /v1/tasks` 里算（一个事务里做完，见 docs/v1-tasks-contract.md）。
+    # 这里只留「看模板就知道」的那一道：预算上限来自模板本身，不查库。
     if budget > BUDGET_CAP:
         return (f"这个模板的预算上限是 ${budget:.2f}，超过我这边能批的 ${BUDGET_CAP:.2f}。"
                 "要跑请去面板手动建，或者改小一点。")
-    used = db.count_created_by(actor, hours=24)
-    if used >= DAILY_LIMIT:
-        return f"你 24 小时内已经建了 {used} 个（上限 {DAILY_LIMIT}）。明天再来，或者先让它们跑完。"
     return ""
+
+
+_REFUSALS = {
+    "daily_limit": "今天建得太多了，明天再来（额度按滚动 24 小时算）",
+    "queue_full": "队列排满了，等它们跑完一批再建",
+    "budget_cap": "预算超过单任务上限，改小一点",
+    "unknown_template": "没有这个模板",
+}
+
+
+def _create_refusal(exc: Exception) -> str:
+    """把 `/v1` 的错误码翻成人话。4xx 是结论，5xx/网络是暂时失败——两种说法要分开。"""
+    code = getattr(exc, "code", 0)
+    detail = str(getattr(exc, "detail", "") or exc)
+    for key, line in _REFUSALS.items():
+        if key in detail or key == detail:
+            return line + "。"
+    if code == 401:
+        return "服务令牌不对，任务没建成（这是我的内部问题，已经记在日志里）。"
+    if code == 404:
+        return "主系统还没有 `/v1/tasks`，这次没建（等它上线）。"
+    if code:
+        return f"主系统拒绝了这次建任务（HTTP {code}）：{detail[:120]}"
+    return f"连不上主系统，这次没建：{detail[:120]}"
 
 
 def _create(ev: dict, title: str, template: str, *, via: str) -> str:
@@ -244,24 +262,18 @@ def _create(ev: dict, title: str, template: str, *, via: str) -> str:
     if blocked:
         return blocked
 
-    task = db.create_task(
-        title,
-        brief=title,
-        template=doc["id"],
-        stage=stages[0]["id"],
-        budget_usd=budget,
-        created_by=actor,
-    )
+    try:
+        from . import api_client
+
+        payload = {"title": title, "template": doc["id"],
+                   "budget_usd": budget, "created_by": actor}
+        data = api_client.post("/v1/tasks", payload)
+    except Exception as exc:  # noqa: BLE001
+        return _create_refusal(exc)
+    task = data.get("task") or {}
+    if not task.get("id"):
+        return f"主系统没给回任务号（{str(data)[:120]}），这次没建。"
     _remember_created(chat, title, task["id"])
-    db.add_event(
-        "task.created",
-        task_id=task["id"],
-        actor=actor,
-        title=title,
-        template=doc["id"],
-        stage=stages[0]["id"],
-        via=via,
-    )
     return (f"任务 #{task['id']} 已排队（{doc['id']}，预算上限 ${budget:.2f}）\n"
             f"看进度：{panel_link(task['id'])}")
 
