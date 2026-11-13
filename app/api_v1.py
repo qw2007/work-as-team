@@ -96,23 +96,33 @@ def tasks(request: Request, status: str | None = None, limit: int = 20) -> JSONR
     )
 
 
+def task_payload(detail: dict) -> dict:
+    """把 `db.task_detail()` 的嵌套结构翻成 /v1 的形状（纯函数，可单测）。"""
+    task = dict(detail["task"])
+    task["spent_usd"] = _money(task.get("spent_usd"))
+    task["budget_usd"] = _money(task.get("budget_usd"))
+    return {
+            "task": task,
+            "artifacts": detail.get("artifacts") or [],
+            # 交付物（八份交接文档）：bot 的 task_push 直接把任务终态的文件发出去，
+            # 所以这里给「名字 + 字符数」，不给正文——正文单独走文件/下载口。
+            "docs": [
+                {"name": a.get("name"), "chars": len(a.get("text") or "")}
+                for a in (detail.get("artifacts") or [])
+                if a.get("kind") == "document"
+            ],
+            "gates": detail.get("gates") or [],
+            "decisions": detail.get("decisions") or [],
+    }
+
+
 @router.get("/tasks/{task_id}")
 def task_detail(request: Request, task_id: int) -> JSONResponse:
     _guard(request)
     detail = db.task_detail(task_id)
     if not detail:
         raise HTTPException(status_code=404, detail="task_not_found")
-    task = dict(detail["task"])
-    task["spent_usd"] = _money(task.get("spent_usd"))
-    task["budget_usd"] = _money(task.get("budget_usd"))
-    return JSONResponse(
-        {
-            "task": task,
-            "artifacts": detail.get("artifacts") or [],
-            "gates": detail.get("gates") or [],
-            "decisions": detail.get("decisions") or [],
-        }
-    )
+    return JSONResponse(task_payload(detail))
 
 
 @router.get("/approvals")

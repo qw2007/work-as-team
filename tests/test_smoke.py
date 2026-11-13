@@ -6571,3 +6571,20 @@ check('api_client.get("/v1/bot/groups")' in _init, "群设置读口要走 /v1/bo
 
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
+
+# --- /v1 任务详情带 docs（bot 的 task_push 靠它发交付物） ---
+_payload = _v1.task_payload({
+    "task": {"id": 1, "status": "done", "spent_usd": "0.01", "budget_usd": "1"},
+    "artifacts": [
+        {"kind": "document", "name": "README.md", "text": "abc"},
+        {"kind": "file", "name": "src/hello.py", "text": "print(1)"},
+    ],
+    "gates": [],
+    "decisions": [],
+})
+check([d["name"] for d in _payload["docs"]] == ["README.md"],
+      "/v1 任务详情只把 document 类产物列进 docs")
+check(_payload["docs"][0]["chars"] == 3,
+      "docs 里给字符数，不给正文（正文走文件口）")
+check(len(_payload["artifacts"]) == 2,
+      "artifacts 仍然全给（bot 可能要看代码产物）")
