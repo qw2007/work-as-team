@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import importlib
 import re
 import secrets
 
@@ -232,6 +233,16 @@ from fastapi import Body  # noqa: E402
 def _need(request: Request) -> None:
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
+
+
+def _bot_mod(name: str):
+    """取 bot 包里的一个模块；没装 bot 时调用方按 `ModuleNotFoundError` 回 404。
+
+    3e9584d 重写开关白名单时把这个 helper 一起删了，但 `bot/state`、`bot/whitelist`、
+    `bot/groups` 三处（现在加上步 0 的写口是五处）还在调它 → 全部 500。
+    恢复成原实现：只做 import，不加缓存（模块本身在 `sys.modules` 里）。
+    """
+    return importlib.import_module(f"app.bot.{name}")
 
 
 @router.post("/tasks/{task_id}/approve")
