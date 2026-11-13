@@ -252,7 +252,7 @@ def _bot_status_code(code: int, payload: dict) -> JSONResponse:
     detail = payload.get("detail") if isinstance(payload, dict) else None
     mapping = {400: "bad_value", 401: "unauthorized", 503: "not_ready", 502: "bot_unreachable"}
     if code == 400 and isinstance(detail, str):
-        if "不认识的键" in detail:
+        if "不认识的键" in detail or "不认识这个键" in detail:
             mapping[400] = "bad_key"
         elif "不像一个 QQ 号" in detail or "5–12 位" in detail:
             mapping[400] = "bad_number"
