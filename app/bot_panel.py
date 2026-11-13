@@ -7,26 +7,33 @@
    有的算「没装」）。没装时 `/bot` 就该 404，不是前端藏一项。
 2. **运行开关 = `BOT_ENABLED`**：settings 优先、env 兜底，写完立即失效缓存
    （不沿用 `group_settings` 的 300 秒 TTL：「点了停用还在回消息」比「不生效」更伤人）。
-3. **只读**：这一层一个写口都没有。可写（白名单、群设置、静音、重签）是 B 步的事，
-   每一处都要二次确认，见文书 §4「B 步」。
+3. **写口只有四个**（B 步）：白名单、开关、静音、重签。四条规矩一样：
+   ① 每次写都落一条 `events`（谁、改了什么、改前改后）；② 写完立刻生效——不许留
+   300 秒那种 TTL；③ 参数只收白名单里那几种形状，别的直接 400；
+   ④ **重签是一次性的**：要先拿到 6 位确认码，码只能用一次、三分钟过期，
+   因为那一步会让 QQ 掉线。
 
 页面本身（`web/bot.html`）只管渲染，不自己判断「装没装」。
 """
 
 from __future__ import annotations
 
+import hmac
 import importlib.util
 import json
 import os
+import re
+import secrets
 import time
 import urllib.error
 import urllib.request
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
-from . import db, settings, whitelist
+from . import auth, db, settings, whitelist
 
 #: 部署形态：只算一次。`None` 表示还没算过。
 _INSTALLED: bool | None = None
@@ -134,11 +141,22 @@ def recent_events(limit: int = 20) -> list[dict[str, Any]]:
         return [{"error": f"{type(exc).__name__}: {exc}"[:200]}]
 
 
+def muted() -> bool:
+    """现在是不是静音（读 `proactive.MUTE_KEY`）。Redis 连不上就当「没静音」。"""
+    try:
+        from . import proactive  # 延后导入：proactive 会拉起 bot_chat，链路很长
+
+        return bool(proactive.muted())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def state() -> dict[str, Any]:
     """`GET /api/bot/state` 的全部内容：一次给齐，前端不再逐个问。"""
     return {
         "installed": installed(),
         "enabled": enabled(),
+        "muted": muted(),
         "switches": switches(),
         "whitelist": whitelist_state(),
         "events": recent_events(),
@@ -189,6 +207,182 @@ def napcat_qr() -> tuple[bytes | None, float, str]:
     if not png.startswith(b"\x89PNG"):
         return None, 0.0, "sandboxd 给回来的不是 PNG（NapCat 那边可能还没生成码）"
     return png, mtime, ""
+
+
+# ---------------------------------------------------------------- 写口（B 步）
+
+#: 开关取值只收两类：`BOT_ENABLED` 认布尔词，「其它键」认数字（空 = 回退到 env/出厂）。
+_NUM = re.compile(r"^\d+(\.\d+)?$")
+_TRUTHY = {"1", "true", "on", "yes", "开"}
+_FALSY = {"0", "false", "off", "no", "关"}
+_SWITCH_KEYS = {item["key"] for item in SWITCHES}
+
+
+def _actor_of(request: Request, claimed: str) -> str:
+    """面板写口的身份：认证过就以认证身份为准，没登录直接 401。
+
+    与 `main._actor` 同一个判据（那边是 `auth.actor_for` 的薄壳）——这里不重复实现，
+    只把 `PermissionError` 翻成 401，免得页面拿到一个 500 看不懂。
+    """
+    try:
+        return auth.actor_for(request, claimed)
+    except PermissionError as exc:
+        raise HTTPException(401, str(exc)) from exc
+
+
+def _clean_switch(key: str, value: str) -> str:
+    """校验并归一化一个开关值。空串是合法的——意思是「回退到 env / 出厂」。"""
+    if key not in _SWITCH_KEYS:
+        raise HTTPException(400, f"不认识这个键：{key}（只收页面清单里的 {len(SWITCHES)} 个）")
+    raw = (value or "").strip()
+    if raw == "":
+        return ""
+    if key == ENABLED_KEY:
+        low = raw.lower()
+        if low in _TRUTHY:
+            return "1"
+        if low in _FALSY:
+            return "0"
+        raise HTTPException(400, "总开关只认 1/0（或 true/false、开/关）")
+    if not _NUM.match(raw):
+        raise HTTPException(400, f"{key} 只收数字（现在是 {raw!r}）；清空=回退到 env/出厂")
+    return raw
+
+
+class SwitchIn(BaseModel):
+    key: str = Field(..., description="SWITCHES 里的键")
+    value: str = Field("", description="新值；空串=回退到 env/出厂")
+    actor: str = Field("", description="谁改的（本机才作数，其余以认证身份为准）")
+
+
+class WhitelistIn(BaseModel):
+    list: str = Field("qq", description="qq 或 group")
+    action: str = Field(..., description="add 或 remove")
+    number: str = Field(..., description="5–12 位数字")
+    actor: str = Field("", description="谁改的")
+
+
+class MuteIn(BaseModel):
+    on: bool = Field(..., description="true=闭嘴上锁，false=解开")
+    actor: str = Field("", description="谁改的")
+
+
+class RestartConfirmIn(BaseModel):
+    code: str = Field(..., min_length=4, max_length=12, description="先取码再交回来")
+    actor: str = Field("", description="谁点的")
+
+
+@router.post("/api/bot/switch")
+def api_switch(body: SwitchIn, request: Request) -> dict[str, Any]:
+    """改一个 bot 开关。库优先、env 兜底——所以写库之后 `.env` 就不作数了。
+
+    完全不缓存：`enabled()` 每次现读，改完这一下对下一个请求就生效。
+    """
+    actor = _actor_of(request, body.actor)
+    value = _clean_switch(body.key, body.value)
+    before, _src = _value(body.key, "")
+    db.set_setting(body.key, value, actor=actor)
+    try:
+        db.add_event("bot.switch", key=body.key, before=before, after=value, actor=actor)
+    except Exception:  # noqa: BLE001 — 记账失败不回滚开关
+        pass
+    return {"ok": True, "key": body.key, "value": value, "switches": switches(), "enabled": enabled()}
+
+
+@router.post("/api/bot/whitelist")
+def api_whitelist(body: WhitelistIn, request: Request) -> dict[str, Any]:
+    """加 / 删一个号。真活儿全在 `app/whitelist.py`——它自己写 `whitelist.change` 审计，
+    那三条拒绝（删自己、清空私聊、号不在名单）也都在那边，这里不复制一遍。"""
+    actor = _actor_of(request, body.actor)
+    kind = "qq" if (body.list or "").strip().lower() in {"qq", "私聊", "private"} else "group"
+    action = (body.action or "").strip().lower()
+    try:
+        if action in {"add", "加", "添加"}:
+            detail = whitelist.add(kind, body.number, actor)
+        elif action in {"remove", "del", "删", "删除", "去掉"}:
+            detail = whitelist.remove(kind, body.number, actor)
+        else:
+            raise HTTPException(400, f"action 只认 add / remove（收到 {body.action!r}）")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"ok": True, "detail": detail, "whitelist": whitelist_state()}
+
+
+@router.post("/api/bot/mute")
+def api_mute(body: MuteIn, request: Request) -> dict[str, Any]:
+    """静音开关。写失败要报错（503），不能假装关上了——那是最容易骗到自己的地方。"""
+    actor = _actor_of(request, body.actor)
+    from . import proactive
+
+    if not proactive.set_muted(bool(body.on)):
+        raise HTTPException(503, "Redis 没连上，静音没改成功（她可能还会开口）")
+    try:
+        db.add_event("bot.mute", on=bool(body.on), actor=actor)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "muted": muted()}
+
+
+#: 重签确认码：只活 3 分钟、用一次就烧掉。存在 Redis 里而不是表里——
+#: 它是一次性的短命令牌，不该进任何「配置」的语义。
+RESTART_CODE_KEY = "wat:bot:panel:restart-code"
+RESTART_CODE_TTL = 180
+
+
+def _ask_restart_code() -> str:
+    """签发一次性确认码。Redis 不可用时直接 503：宁可不重启，也不要「点一下就掉线」。"""
+    from . import bot_chat
+
+    client = bot_chat._client()
+    if client is None:
+        raise HTTPException(503, "Redis 没连上，签发不了确认码（重启会让 QQ 掉线，不能盲点）")
+    code = secrets.token_hex(3).upper()
+    client.set(RESTART_CODE_KEY, code, ex=RESTART_CODE_TTL)
+    return code
+
+
+@router.post("/api/bot/napcat-restart/ask")
+def api_restart_ask() -> dict[str, Any]:
+    """第一步：要一个确认码。页面把它显示出来，让人打字交回来——防误点。"""
+    code = _ask_restart_code()
+    return {"ok": True, "code": code, "expires_in": RESTART_CODE_TTL}
+
+
+@router.post("/api/bot/napcat-restart")
+def api_restart(body: RestartConfirmIn, request: Request) -> dict[str, Any]:
+    """第二步：核销确认码再重启 NapCat。
+
+    为什么必须二次确认：重启 = 立刻掉线，要重新扫码才能收发。这条不该一键生效。
+    确认码只是**防误点**，不是安全边界——安全边界是面板的登录门与 `SANDBOX_TOKEN`。
+    """
+    actor = _actor_of(request, body.actor)
+    from . import bot_chat
+
+    client = bot_chat._client()
+    if client is None:
+        raise HTTPException(503, "Redis 没连上，核销不了确认码")
+    stored = client.get(RESTART_CODE_KEY)
+    stored = stored.decode() if isinstance(stored, bytes) else (stored or "")
+    if not stored or not hmac.compare_digest(str(stored), body.code.strip().upper()):
+        raise HTTPException(400, "确认码不对或已过期（要在三分钟内、且只能用一次）")
+    client.delete(RESTART_CODE_KEY)
+
+    base = (os.environ.get("SANDBOX_URL") or "http://sandboxd:8091").rstrip("/")
+    token = os.environ.get("SANDBOX_TOKEN") or ""
+    req = urllib.request.Request(base + "/napcat-restart", data=b"{}", method="POST",
+                                 headers={"X-Sandbox-Token": token} if token else {})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(502, f"sandboxd 拒绝重启（HTTP {exc.code}）：{exc.read()[:200]!r}") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"连不上 sandboxd（{type(exc).__name__}: {str(exc)[:120]}）") from exc
+    try:
+        db.add_event("bot.napcat.restart", actor=actor, sandbox=data.get("status", ""))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "detail": "已让 NapCat 重启：它起来后会签一张新码，本页刷新即可看到", **data}
 
 
 @router.get("/api/bot/napcat-qr")

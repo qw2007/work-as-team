@@ -2328,6 +2328,7 @@ def bot_page(request: Request):
     return web.TemplateResponse(request, "bot.html", {
         "version": get_settings().version,
         "enabled": state["enabled"],
+        "muted": bool(state.get("muted")),
         "channel": channel,
         "qr_age": qr_age,
         "switches": state["switches"],

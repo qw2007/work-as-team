@@ -16,7 +16,8 @@ app 能让我做的事只有一件，而且参数被这里限死：
 - 挂载：只能是 `<宿主工作区根>/task-<id>/<目录名>`，目录名只认裸名（不许 `/`、`..`），
   模式只认 `rw`/`ro` —— 于是**就算 app 被骗了，它也拿不到工作区以外的任何路径**；
 - 资源：4g / 1.5 vCPU / 512 pids、`network_disabled=True` 写死在这里；
-- 不做的事：`exec`、`build`、`pull`、`rm` 别的容器、读别的容器日志 —— 一个都没有实现。
+- 改状态：只有一件事——重启 NapCat 那个固定名字的容器（重签二维码必须重启；误点在 app 那层用一次性码挡）。除此之外不 exec、不 build、不 pull、
+  不 rm 别的容器、不读别的容器日志。
 
 宿主路径靠「问自己」得到（同一套理论见 `app/sandbox.py` 顶部注释）：这个容器自己
 就挂着 `./workspaces`，守护进程告诉我们的 `Mounts.Source` 就是宿主要的名字。
@@ -50,6 +51,7 @@ NANO_CPUS = 1_500_000_000
 PIDS_LIMIT = 512
 MAX_TIMEOUT = 600
 DEFAULT_TIMEOUT = 120
+RESTART_TIMEOUT = 30  # 重启 NapCat 的优雅退出窗口（秒）
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 _lock = threading.Lock()
@@ -213,6 +215,19 @@ def _mtime_of(stat) -> float:
         return 0.0
 
 
+def restart_napcat() -> dict:
+    """重启 NapCat（**唯一**一个改状态的活）。
+
+    为什么这个能力放在这儿：重签二维码必须重启 NapCat（旧码不会自己刷新），而 `app`
+    已经没有套接字了。这里能做的仍然只有一个固定名字的容器——不能删、不能停别人、
+    不能改配置。误点风险在 app 那层用一次性确认码挡（`/api/bot/napcat-restart`）。
+    """
+    container = client().containers.get(NAPCAT_CONTAINER)
+    container.restart(timeout=RESTART_TIMEOUT)
+    container.reload()
+    return {"container": NAPCAT_CONTAINER, "status": container.status}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "wat-sandboxd/1"
 
@@ -277,11 +292,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(png)
 
     def do_POST(self):  # noqa: N802
-        if self.path != "/run":
-            self._send(404, {"ok": False, "detail": "只有 /health 与 /run"})
+        if self.path not in {"/run", "/napcat-restart"}:
+            self._send(404, {"ok": False, "detail": "只有 /health、/napcat-qr、/run 与 /napcat-restart"})
             return
         if TOKEN and self.headers.get("X-Sandbox-Token", "") != TOKEN:
             self._send(403, {"ok": False, "detail": "token 不对"})
+            return
+        if self.path == "/napcat-restart":
+            try:
+                data = restart_napcat()
+            except Exception as exc:  # noqa: BLE001
+                self._send(502, {"ok": False, "detail": f"{type(exc).__name__}: {exc}"})
+                return
+            self._send(200, {"ok": True, **data})
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")
