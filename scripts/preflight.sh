@@ -16,14 +16,7 @@ if [ -z "$PY" ]; then
   exit 2
 fi
 
-echo "[preflight] 语法检查：app/ tests/ packages/persona/"
-if ! "$PY" -m compileall -q app tests packages/persona/src packages/persona/api.mjs 2>/dev/null; then
-  # compileall 对 .mjs 会报「不是 Python 文件」，只查 .py
-  if ! "$PY" -m compileall -q app tests; then
-    echo "[preflight] 语法错误——先修，别推" >&2
-    exit 1
-  fi
-fi
+echo "[preflight] 语法检查：app/ tests/"
 "$PY" -m compileall -q app tests || { echo "[preflight] 语法错误——先修，别推" >&2; exit 1; }
 
 echo "[preflight] 语法 OK"
