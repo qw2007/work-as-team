@@ -8,11 +8,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 import urllib.request
 
 from .. import db
+
+log = logging.getLogger("uvicorn.error")
 
 
 def napcat() -> dict:
@@ -47,20 +50,49 @@ def napcat() -> dict:
         info.get("user_id"), info.get("nickname") or "")}
 
 
+def _ts_of(value):
+    """`events.ts` 从 `/v1` 过来是字符串；库里直读是 datetime。两种都认。"""
+    if value is None:
+        return None
+    if hasattr(value, "timestamp"):
+        return value
+    try:
+        from datetime import datetime
+
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def report() -> dict:
     """最后一次 QQ 上报是几点。
 
     `napcat` 证明「NapCat 自己登录着」，这条证明「它真的把事件送到 app 了」——
     两者会分叉：token 配错、上报地址写错时，NapCat 登录正常、app 一条也收不到。
     """
-    try:
-        with db.get_pool().connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT max(ts) FROM events WHERE kind = 'bot.report'")
-                row = cur.fetchone()
-    except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "detail": "查不到上报记录：%s" % str(exc)[:120]}
-    last = row[0] if row else None
+    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    last = None
+    if source in ("v1", "auto"):
+        try:
+            from . import api_client
+
+            rows = api_client.events(limit=500, kind="bot.report")
+            stamps = [_ts_of(r.get("ts")) for r in rows]
+            stamps = [t for t in stamps if t]
+            last = max(stamps) if stamps else None
+        except Exception as exc:  # noqa: BLE001
+            if source == "v1":
+                return {"ok": False, "detail": "查不到上报记录（/v1）：%s" % str(exc)[:120]}
+            log.warning("读 /v1/events 失败，退回直读库：%s", exc)
+    if last is None and source in ("db", "auto"):
+        try:
+            with db.get_pool().connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT max(ts) FROM events WHERE kind = 'bot.report'")
+                    row = cur.fetchone()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "detail": "查不到上报记录：%s" % str(exc)[:120]}
+        last = row[0] if row else None
     if last is None:
         return {"ok": True, "detail": "还没收到过上报（通道没开）"}
     age_h = (time.time() - last.timestamp()) / 3600.0

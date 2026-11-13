@@ -98,11 +98,18 @@ def post(path: str, body: dict) -> dict:
 
 # —— 已有端点的小包装（只包 bot 真会用的那几个） -------------------------------------
 
-def events(since_id: int | None = None, limit: int = 50) -> list[dict]:
-    """事件按 id **正序**（`/v1/events` 的约定：订阅方从头往后追）。"""
+def events(since_id: int | None = None, limit: int = 50,
+           kind: str | None = None) -> list[dict]:
+    """事件按 id **正序**（`/v1/events` 的约定：订阅方从头往后追）。
+
+    `kind` 是**客户端过滤**：`/v1/events` 还没收 `?kind=`（见 docs/v1-bot-data.md 的缺口清单）。
+    所以要看某一类事件时，`limit` 要给够——筛的是这一页，不是整张表。
+    """
     data = get("/v1/events", since_id=since_id, limit=limit)
-    rows = data.get("events") or []
-    return [r for r in rows if isinstance(r, dict)]
+    rows = [r for r in (data.get("events") or []) if isinstance(r, dict)]
+    if kind:
+        rows = [r for r in rows if r.get("kind") == kind]
+    return rows
 
 
 def bot_state() -> dict:
