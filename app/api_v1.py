@@ -15,11 +15,12 @@ import os
 import secrets
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import db
 from . import settings as settingsmod
 from .docs import NAMES as _DOC_NAMES
+from datetime import datetime, timedelta, timezone
 from . import sandbox
 from . import templates
 
@@ -75,9 +76,14 @@ def health(request: Request) -> JSONResponse:
 
 
 @router.get("/tasks")
-def tasks(request: Request, status: str | None = None, limit: int = 20) -> JSONResponse:
+def tasks(request: Request, status: str | None = None, limit: int = 20,
+          since_hours: int | None = None) -> JSONResponse:
     _guard(request)
+    # `since_hours` 不传 = 与老行为完全一致（最近 limit 条）；传了才按时间窗口过滤。
     rows = db.recent_tasks(limit=max(1, min(int(limit), 100)))
+    if since_hours is not None:
+        hours = max(1, min(int(since_hours), 24 * 30))
+        rows = [r for r in rows if _within_hours(r.get("updated_at"), hours)]
     if status:
         rows = [r for r in rows if r.get("status") == status]
     return JSONResponse(
@@ -99,6 +105,19 @@ def tasks(request: Request, status: str | None = None, limit: int = 20) -> JSONR
 
 
 _HANDOFF_DOCS = frozenset(_DOC_NAMES.values())
+
+
+def _within_hours(value, hours: int) -> bool:
+    """`updated_at` 这类值可能是 ISO 字符串、datetime 或 None。判不清就当「不在窗口内」。"""
+    if not value:
+        return False
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp >= datetime.now(timezone.utc) - timedelta(hours=hours)
 
 
 def _handoff_docs(task_id: int | None) -> list[dict]:
@@ -392,3 +411,15 @@ def v1_create_task(request: Request, body: dict = Body(...)) -> JSONResponse:
         status = 429 if exc.code in ("daily_limit", "queue_full") else 400
         return JSONResponse(status_code=status, content={"code": exc.code, "message": exc.message})
     return JSONResponse(status_code=201, content={"id": task["id"], "status": task["status"], "created_by": task["created_by"]})
+
+@router.get("/tasks/{task_id}/docs/{name}")
+def task_doc(request: Request, task_id: int, name: str) -> PlainTextResponse:
+    """一份交接文档的正文（text/plain）。`name` 只认那八份，其余一律 404。"""
+    _guard(request)
+    if name not in _HANDOFF_DOCS:
+        raise HTTPException(status_code=404, detail="doc_not_found")
+    try:
+        path = sandbox.task_dir(task_id) / "docs" / name
+        return PlainTextResponse(path.read_text(encoding="utf-8"))
+    except OSError:
+        raise HTTPException(status_code=404, detail="doc_not_found") from None
