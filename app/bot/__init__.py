@@ -34,6 +34,15 @@ def enabled() -> bool:
     return bot_panel.enabled()
 
 
+def tick_enabled() -> bool:
+    """主动说话归谁：**收消息的那个进程**。
+
+    步 2 之后 NapCat 上报给 bot 容器，app 拿 `BOT_TICK=0` 就不再轮询；
+    不拆的部署（没有 bot 容器）保持默认 1，行为与以前一样。
+    """
+    return (os.environ.get("BOT_TICK") or "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
 def probes() -> dict:
     """主系统 `/health` 里属于 bot 的组件（名字 → 无参函数）。"""
     from . import health
