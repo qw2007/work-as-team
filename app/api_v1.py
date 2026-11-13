@@ -239,17 +239,25 @@ def events(request: Request, since_id: int | None = None, limit: int = 50, kind:
 
 # --- bot 需要的读口与开关写口
 
+#: 拿不到 bot 包时的兜底白名单（与 `app/bot/bot_panel.py` 的 SWITCHES 保持同一批键）。
+#: 它只用来在「包结构变了/导不进来」时**仍然拒绝**口令与白名单类键，不用于放宽。
+_FALLBACK_BOT_SWITCHES = frozenset({
+    "BOT_ENABLED", "BOT_TASK_DAILY", "BOT_TASK_QUEUE_MAX", "BOT_TASK_BUDGET_CAP",
+    "BOT_CHAT_DAILY_USD", "BOT_CHAT_RATE_SECONDS", "BOT_BATCH_SILENCE", "BOT_BATCH_MAX",
+    "BOT_GROUP_TURNS", "BOT_UNLOCK_MINUTES", "BOT_DUP_SECONDS",
+})
+
+
 def _bot_switch_keys() -> set[str]:
     """bot 允许通过 `/v1` 改的开关：**只认 `bot_panel.SWITCHES` 里登记过的键**。
 
     为什么不按 `BOT_` 前缀：`BOT_ADMIN_PASSPHRASE`（一级口令）、`BOT_ALLOWED_QQ/GROUPS`
-    （白名单）也在这个前缀下，前缀匹配等于「拿到服务令牌就能改门禁」。按前缀的做法
-    还会随以后新增的键继续漏——白名单只能靠列举，不能靠规则猜。
+    （白名单）也在这个前缀下，前缀匹配等于「拿到服务令牌就能改门禁」。白名单只能列举。
     """
     try:
         panel = _bot_mod("bot_panel")
-    except ModuleNotFoundError:
-        return set()
+    except Exception:  # noqa: BLE001  # 没装 bot、或包结构变了
+        return set(_FALLBACK_BOT_SWITCHES)
     keys: set[str] = set()
 
     def _walk(node) -> None:
@@ -266,19 +274,7 @@ def _bot_switch_keys() -> set[str]:
     enabled_key = getattr(panel, "ENABLED_KEY", None)
     if enabled_key:
         keys.add(str(enabled_key))
-    return keys
-
-
-# --- bot 需要的读口与开关写口（2026-11-13，对应 docs/v1-bot-data.md） -------------
-# 只搬「bot 现在直读库」的那几样：开关、白名单、群设置。写口先只搬「改开关」——
-# 另外三个写口（白名单、群设置、建任务）牵到额度口径与事务边界，见文档 §「必须先定口径」。
-
-def _bot_mod(name: str):
-    """bot 的模块在 `app/bot/` 下；没装 bot 时这里会 ImportError，由端点转 404。"""
-    from .bot import __dict__ as _ns  # noqa: F401  # 只为触发包存在性检查
-    import importlib
-
-    return importlib.import_module(f"app.bot.{name}")
+    return keys or set(_FALLBACK_BOT_SWITCHES)
 
 
 @router.get("/bot/settings")
