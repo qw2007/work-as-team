@@ -5236,7 +5236,8 @@ check("DEFAULT false" in _sql_gs, "没有行/没写过 = 关，默认拒绝")
 _src_gs = (_root_b2 / "app/bot/group_settings.py").read_text(encoding="utf-8")
 check("BOT_GROUP_IMAGES" in _src_gs and "BOT_GROUP_VOICE" in _src_gs,
       "环境变量退成总闸（设 0 时表里写开也不发）")
-check("db.add_event(\"group.setting\"" in _src_gs, "改设置要留痕：写 group.setting 事件")
+check("bus.publish(\"group.setting\"" in _src_gs,
+      "改设置要留痕：经总线发 group.setting 事件（先落库再派发）")
 check("_CACHE.pop" in _src_gs, "写之后要删缓存，否则改完 5 分钟内不生效")
 
 # 环境变量三态：留空才听库里的，填 0 一律关（应急全关）。
