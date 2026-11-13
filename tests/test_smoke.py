@@ -6523,5 +6523,13 @@ check("def _ts_of(value)" in _hsrc and "fromisoformat" in _hsrc,
       "/v1 给的 ts 是字符串、库给的是 datetime，两种都要认")
 check("read /v1/events 失败，退回直读库" in _hsrc, "auto 档失败要退回并留 warning")
 
+# 数据面第三片：白名单读口可切 /v1，事件 kind 交给服务端筛 --------------------------------
+check('kind=kind' in Path("app/bot/api_client.py").read_text(encoding="utf-8"),
+      "events(kind=…) 要用服务端 ?kind=（客户端再筛一遍作兜底）")
+_bp3 = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
+check('api_client.get("/v1/bot/whitelist")' in _bp3 and 'data["state"]' in _bp3,
+      "白名单读口要走 /v1/bot/whitelist，取它的 state 段")
+check("读 /v1/bot/whitelist 失败，退回本地" in _bp3, "auto 档失败要退回本地并留 warning")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 

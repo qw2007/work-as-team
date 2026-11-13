@@ -102,12 +102,13 @@ def events(since_id: int | None = None, limit: int = 50,
            kind: str | None = None) -> list[dict]:
     """事件按 id **正序**（`/v1/events` 的约定：订阅方从头往后追）。
 
-    `kind` 是**客户端过滤**：`/v1/events` 还没收 `?kind=`（见 docs/v1-bot-data.md 的缺口清单）。
-    所以要看某一类事件时，`limit` 要给够——筛的是这一页，不是整张表。
+    `kind` 交给服务端的 `?kind=`（`db06955f` 起支持），客户端再筛一遍兜底老版本。
     """
-    data = get("/v1/events", since_id=since_id, limit=limit)
+    data = get("/v1/events", since_id=since_id, limit=limit, kind=kind)
     rows = [r for r in (data.get("events") or []) if isinstance(r, dict)]
     if kind:
+        # 服务端（`db06955f`）已经支持 ?kind=；这里再筛一遍是兜底：
+        # 老版本主系统会忽略这个参数，直接返回全量。
         rows = [r for r in rows if r.get("kind") == kind]
     return rows
 
