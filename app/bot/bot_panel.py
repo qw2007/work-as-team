@@ -113,6 +113,35 @@ def _value(key: str, default: str) -> tuple[str, str]:
     return default, "default"
 
 
+def _settings_via_v1() -> dict[str, tuple[str, str]]:
+    """开关的远端读口：`GET /v1/bot/settings` → `{key: (值, db|env|default)}`。
+
+    来源在 `/v1` 那边是中文名（库/env/默认），页面只认 `db`/`env`/`default`，必须映射回来。
+    读不到返回空 dict = 退回本地读；`auto` 档失败记一条 warning，`v1` 档也退回本地（页面不该白屏）。
+    """
+    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    if source not in ("v1", "auto"):
+        return {}
+    try:
+        from . import api_client
+
+        data = api_client.get("/v1/bot/settings")
+        items = data.get("items") or []
+    except Exception as exc:  # noqa: BLE001
+        if source == "auto":
+            log.warning("读 /v1/bot/settings 失败，退回本地：%s", exc)
+        return {}
+    mapped = {"库": "db", "env": "env", "默认": "default"}
+    out: dict[str, tuple[str, str]] = {}
+    for row in items:
+        key = str((row or {}).get("key") or "")
+        if not key:
+            continue
+        out[key] = (str(row.get("value") or ""),
+                    mapped.get(str(row.get("source") or ""), "default"))
+    return out
+
+
 def switches() -> list[dict[str, Any]]:
     """给页面用的开关清单，逐项带来源。"""
     remote = _settings_via_v1()
