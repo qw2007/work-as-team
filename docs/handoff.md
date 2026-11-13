@@ -2738,6 +2738,47 @@ journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用
 - 冒烟新增两条：脚本必须写状态戳（`stamp unconfigured` 与 `"state": state`）、
   `/health` 必须有 `offsite` 组件。
 
+## B 步：`/bot` 终于能改了（2026-11-13，`969eab2`）
+
+A 步那页只读，改白名单要进 QQ、改开关要 SSH、重签要上机器。这一轮补上四个写口，
+每一个都遵守同一套规矩：**落一条 `events`、写完立刻生效、参数只收白名单里的形状**。
+
+| 端点 | 收什么 | 拒绝什么 | 怎么记账 |
+|---|---|---|---|
+| `POST /api/bot/switch` | `key`＋`value`（空串=回退 env/出厂） | 不在页面清单里的键 400；数字键给非数字 400 | `bot.switch`（before/after/actor） |
+| `POST /api/bot/whitelist` | `list`(qq/group)＋`action`＋`number` | 全交给 `app/whitelist.py`：删自己、清空私聊、号不在名单 | `whitelist.change`（那边本来就有） |
+| `POST /api/bot/mute` | `on` | Redis 写不进 → **503**，绝不假装关上了 | `bot.mute` |
+| `POST /api/bot/napcat-restart/ask` → `POST /api/bot/napcat-restart` | 先取 6 位码，再交回来 | 码错/过期 400；码用一次就删 | `bot.napcat.restart` |
+
+**为什么重签要两步**：那一下会让 QQ 立刻掉线、必须重新扫码。确认码存在 Redis（`wat:bot:panel:restart-code`，
+180 秒、`hmac.compare_digest` 比对、比对通过立刻 `delete`）。要写清它的性质：
+**确认码是防误点，不是安全边界**——安全边界是面板的登录门（`auth.actor_for`，没登录 401）
+与 sandboxd 的 `SANDBOX_TOKEN`。
+
+**sandboxd 因此多了唯一一个改状态的能力**：`POST /napcat-restart`，只重启那个固定名字的容器，
+不接受请求里给的容器名，不能删/停/改别的容器。这是「二维码必须重启才刷新」与
+「app 不再握套接字」两件事夹出来的最小解。
+
+真机读数（VPS，容器内 loopback 身份所以 `actor` 用请求体里那个 `probe`）：
+
+```
+switch  BOT_POKE_MAX=6 → 200 value 6 source db
+        清空         → 200 value 5 source env      （库为空就退回 env，符合 settings.get）
+        非法键 PATH   → 400 不认识这个键：PATH（只收页面清单里的 15 个）
+        非法值 abc    → 400 BOT_POKE_MAX 只收数字
+whitelist 加 1000000099 → 200 加好了…现在是 100000000、100000001、1000000099
+          删 1000000099 → 200 删掉了…现在是 100000000、100000001
+          号码 12      → 400 这不像一个 QQ 号或群号：'12'（要 5–12 位数字）
+mute     on → {'ok': True, 'muted': True}；off → {'ok': True, 'muted': False}
+restart  ask → {'ok': True, 'code': '0F872A', 'expires_in': 180}
+         错码 → 400 确认码不对或已过期
+冒烟     PASS 1703 checks, 10 templates
+```
+
+`events` 里确实留了痕（`select kind, payload->>'actor' …` 六条：`bot.switch`×2、`whitelist.change`×2、`bot.mute`×2）。
+
+**这一轮没做的**：真按“正确码”重启一次。原因是代价——那会让 QQ 掉线、要你再扫一次码；
+接口到「码对不对」这一步已经验完，最后那一下留给真正需要重签的时候。
 ## 掉线时页面直接把二维码画出来（2026-11-13，`70e159e`）
 
 A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`」。用户要的是**在页面上看到码**，
