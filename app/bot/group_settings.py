@@ -17,7 +17,7 @@ import datetime
 import os
 import time
 
-from .. import db
+from .. import bus, db
 from . import bot_chat
 
 CACHE_TTL_S = 300.0
@@ -145,7 +145,7 @@ def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
     _CACHE.pop(str(gid), None)
     # 留痕：改配置不写账，等于以后查不出谁开的。
     try:
-        db.add_event("group.setting", gid=gid, actor=actor, via=via, **new)
+        bus.publish("group.setting", gid=gid, actor=actor, via=via, **new)
     except Exception:  # noqa: BLE001 —— 账写不进去也要让设置生效，但要让它出现在日志里
         import logging
 

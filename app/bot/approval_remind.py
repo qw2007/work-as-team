@@ -17,7 +17,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from .. import db
+from .. import api_client, db
 from . import bot_chat, tasks_entry
 
 log = logging.getLogger("wat.approval_remind")
@@ -43,6 +43,34 @@ def stale(rows, hours: float | None = None) -> list[dict]:
     return [r for r in rows if age_hours(r.get("updated_at")) >= limit]
 
 
+def _waiting() -> list[dict]:
+    """待审批名单：走 `/v1/approvals`，失败退回直接读库。
+
+    `/v1` 的字段是 `task_id/gate/asked_at`，库里是 `id/waiting_approval/updated_at`，
+    这里换回调用方认识的形状。它是独立进程（`docker compose run`）里跑的，
+    不在事件循环里，所以自打 HTTP 不会死锁。
+    """
+    if (os.environ.get("BOT_REMIND_VIA_V1") or "1").strip() != "1":
+        return db.waiting_tasks()
+    try:
+        data = api_client.get("/v1/approvals")
+        rows = data.get("approvals") or []
+        return [
+            {
+                "id": int(r.get("task_id")),
+                "title": r.get("title") or "",
+                "created_by": r.get("created_by") or "",
+                "waiting_approval": r.get("gate") or "",
+                "updated_at": r.get("asked_at") or r.get("updated_at"),
+            }
+            for r in rows
+            if r.get("task_id") is not None
+        ]
+    except Exception as exc:  # noqa: BLE001 - 主系统没起来也得能提醒
+        log.warning("待审批名单读 /v1 失败，退回直接读库：%s", exc)
+        return db.waiting_tasks()
+
+
 def _text(row: dict, hours: float) -> str:
     code = tasks_entry.approval_code(row["id"], row.get("waiting_approval") or "")
     return (
@@ -58,7 +86,7 @@ def _text(row: dict, hours: float) -> str:
 def remind(*, hours: float | None = None, tell=None) -> list[dict]:
     """返回这一轮真发出去的提醒（`[{"id":…, "ok":…}]`），给日志和冒烟看。"""
     send = tasks_entry.tell if tell is None else tell
-    rows = stale(db.waiting_tasks(), hours)
+    rows = stale(_waiting(), hours)
     if not rows:
         return []
     client = bot_chat._client()

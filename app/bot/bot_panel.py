@@ -34,7 +34,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .. import auth, db, settings
+from .. import auth, bus, db, settings
 from . import whitelist
 
 log = logging.getLogger("uvicorn.error")
@@ -353,7 +353,7 @@ def api_switch(body: SwitchIn, request: Request) -> dict[str, Any]:
     before, _src = _value(body.key, "")
     db.set_setting(body.key, value, actor=actor)
     try:
-        db.add_event("bot.switch", key=body.key, before=before, after=value, actor=actor)
+        bus.publish("bot.switch", key=body.key, before=before, after=value, actor=actor)
     except Exception:  # noqa: BLE001 — 记账失败不回滚开关
         pass
     return {"ok": True, "key": body.key, "value": value, "switches": switches(), "enabled": enabled()}
@@ -387,7 +387,7 @@ def api_mute(body: MuteIn, request: Request) -> dict[str, Any]:
     if not proactive.set_muted(bool(body.on)):
         raise HTTPException(503, "Redis 没连上，静音没改成功（她可能还会开口）")
     try:
-        db.add_event("bot.mute", on=bool(body.on), actor=actor)
+        bus.publish("bot.mute", on=bool(body.on), actor=actor)
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "muted": muted()}
@@ -449,7 +449,7 @@ def api_restart(body: RestartConfirmIn, request: Request) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"连不上 sandboxd（{type(exc).__name__}: {str(exc)[:120]}）") from exc
     try:
-        db.add_event("bot.napcat.restart", actor=actor, sandbox=data.get("status", ""))
+        bus.publish("bot.napcat.restart", actor=actor, sandbox=data.get("status", ""))
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True, "detail": "已让 NapCat 重启：它起来后会签一张新码，本页刷新即可看到", **data}
