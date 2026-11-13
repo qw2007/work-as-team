@@ -259,7 +259,10 @@ def _bot_switch_keys() -> set[str]:
     enabled_key = getattr(panel, "ENABLED_KEY", None)
     if enabled_key:
         keys.add(str(enabled_key))
-    return keys（2026-11-13，对应 docs/v1-bot-data.md） -------------
+    return keys
+
+
+# --- bot 需要的读口与开关写口（2026-11-13，对应 docs/v1-bot-data.md） -------------
 # 只搬「bot 现在直读库」的那几样：开关、白名单、群设置。写口先只搬「改开关」——
 # 另外三个写口（白名单、群设置、建任务）牵到额度口径与事务边界，见文档 §「必须先定口径」。
 
