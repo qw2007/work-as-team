@@ -148,3 +148,66 @@ def bot_state(request: Request) -> JSONResponse:
         {**row, "source": settingsmod.source(row["key"])} for row in state.get("switches") or []
     ]
     return JSONResponse(state)
+
+
+# --- 写端点（2026-11-13） ---------------------------------------------------
+# 复用页面那条路：`main._resolve` 已经把「改状态 + 写 decisions + 记事件」做完，
+# 这里只负责「令牌门 + 参数形状」。不在模块顶层 import main —— 那条边是环。
+
+from fastapi import Body  # noqa: E402
+
+
+def _need(request: Request) -> None:
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+
+
+@router.post("/tasks/{task_id}/approve")
+def v1_approve(task_id: int, request: Request, body: dict = Body(...)) -> dict:
+    _need(request)
+    from . import main as mainmod
+
+    actor = str(body.get("actor") or "service")
+    return mainmod._resolve(
+        task_id,
+        mainmod.ApproveIn(actor=actor, note=str(body.get("note") or "")),
+        status="queued",
+        kind="approve",
+        note=str(body.get("note") or "approve via /v1"),
+    )
+
+
+@router.post("/tasks/{task_id}/reject")
+def v1_reject(task_id: int, request: Request, body: dict = Body(...)) -> dict:
+    _need(request)
+    from . import main as mainmod
+
+    actor = str(body.get("actor") or "service")
+    return mainmod._resolve(
+        task_id,
+        mainmod.ApproveIn(actor=actor, note=str(body.get("note") or "")),
+        status="failed",
+        kind="reject",
+        note=str(body.get("note") or "reject via /v1"),
+    )
+
+
+@router.post("/kill")
+def v1_kill(request: Request, body: dict = Body(...)) -> dict:
+    _need(request)
+    from . import kill as killmod
+
+    return killmod.cancel(
+        scope=str(body.get("scope") or "task"),
+        target=body.get("target"),
+        actor=str(body.get("actor") or "service"),
+        reason=str(body.get("reason") or ""),
+    )
+
+
+@router.post("/kill/{cancel_id}/resume")
+def v1_resume(cancel_id: int, request: Request, body: dict = Body(...)) -> dict:
+    _need(request)
+    from . import kill as killmod
+
+    return killmod.resume(cancel_id, actor=str(body.get("actor") or "service"))

@@ -205,3 +205,17 @@ publish(kind: str, payload: dict) -> int | None   # 先落 events 拿到 id，�
 - 30 天：`bot.*`、`group.*`、`llm.*`、`stage.tool`（量大、可重放）。
 - 180 天：`stage.pass`、`stage.fail`、`stage.verify`、`decision`、`policy`、`planner.plan`、`task.depends.abandoned`（这些是「为什么这么判」的证据，页面与复盘都要用）。
 - payload 上限 2 KB：**超了截断并写 `payload_truncated: true`**，不要静默丢弃——否则页面会显示半截证据却看不出来。`stage.verify` 的输出尾巴单独保留（它是失败理由的唯一来源）。
+
+## 补记（2026-11-13）：`/api` 的「只认 cookie」有一条例外
+
+`app/auth.py:48` 的 `LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}` 把回环地址当成**没有身份层**：
+命令行、`scripts/`、worker 自己调 `/api/*` 都不带 cookie 也能过。
+
+所以「`/api` 只认 cookie」的准确说法是：**外部只认 cookie，本机回环不认任何凭据**。
+这带来两个后果：
+
+1. 「bot 走 `/v1`」在当前形态下是**契约选择**，不是安全强制——bot 与 app 同机时，它走 `/api` 也能过。
+   等 bot 拆到别的容器/机器（C 步），这条才变成硬约束。
+2. 反过来说，`/v1` 的令牌门不是给回环用的，它挡的是「将来跑在别处、或者被转发出去」的调用。
+   所以 `/v1` 的验收要在**非回环**路径上做（或至少断言「不带令牌 401」在 127.0.0.1 上也成立——
+   实测是成立的：`/v1` 与 `/api` 是两条独立中间件，回环白名单只挂在 `/api` 那条）。
