@@ -18,9 +18,13 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
 import urllib.error
 import urllib.request
+
+log = logging.getLogger("uvicorn.error")
 
 HELP = (
     "可用命令：\n"
@@ -462,12 +466,33 @@ def _code(task_id, waiting: str) -> str:
 def _awaiting() -> list[dict]:
     """在等人做决定的任务。
 
-    直接读库（`db.waiting_tasks()`），**不走 `/api/approvals`**：那个端点和面板一样
-    要登录，bot 手里只有 `X-Bot-Token`，问了也是 401 —— 第一版就是这么写的，
-    真机上表现为「给短码却认不出」，看着像短码算错了，其实是列表根本没拿到。
+    数据来源按 `BOT_DATA_SOURCE` 选：`db`（现状）、`v1`（只走 `/v1/approvals`）、
+    `auto`（先 `/v1`，失败退回本地读并记一条 warning）。
+
+    历史坑：`/api/approvals` 那个端点要登录，bot 手里只有 `X-Bot-Token`，问了就是 401——
+    真机表现是「给短码却认不出」，看着像短码算错，其实是列表没拿到。`/v1` 走 `SERVICE_TOKEN`，
+    所以这条坑到这一层才算真修掉。
     """
     from .. import db
 
+    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    if source in ("v1", "auto"):
+        try:
+            from . import api_client
+
+            rows = api_client.get("/v1/approvals").get("approvals") or []
+            # `/v1` 的字段名是 task_id/gate，本地形状是 id/waiting_approval——
+            # 按本地形状给出去，调用方（短码、列表）不用知道数据从哪来。
+            return [{"id": int(r["task_id"]), "title": r.get("title", ""),
+                     "stage": r.get("stage", ""),
+                     "waiting_approval": r.get("gate") or "",
+                     "updated_at": r.get("asked_at")}
+                    for r in rows if r.get("gate")]
+        except Exception as exc:  # noqa: BLE001
+            if source == "v1":
+                log.warning("读 /v1/approvals 失败：%s", exc)
+                return []
+            log.warning("读 /v1/approvals 失败，退回本地读：%s", exc)
     try:
         return [r for r in db.waiting_tasks() if r.get("waiting_approval")]
     except Exception:  # noqa: BLE001 - 读不到就当没有，回复里会说清楚

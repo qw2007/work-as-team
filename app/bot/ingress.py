@@ -339,6 +339,10 @@ async def _late_reply(ev: dict, napcat: str, token: str) -> None:
             return
         if not text or text == "。":
             return
+        if bot_chat.is_failure(text):
+            # 补的那次也只是把「模型那头出错了」再拿回来一遍——那不是补上了，别发。
+            log.warning("后台补的那次还是失败话术，这条消息就到此为止")
+            return
         try:
             await asyncio.to_thread(
                 bot_onebot.send, napcat, token, ev, "刚才那条：\n" + bot_segments.strip(text))
