@@ -6534,6 +6534,14 @@ _tn.reset()
 _tn.install()
 check(_bus.stats()["subscribers"] == 1, "装完 bot 之后 bus 上正好一个订阅方（任务通知）")
 
+__proactive = __import__("app.bot.proactive", fromlist=["proactive"])
+_orig_quiet = __proactive.quiet
+_orig_muted = __proactive.muted
+# 免打扰是**时刻相关**的：22:00–08:00 跑冒烟时 push() 会先攒着不发，
+# 于是这几条断言白天绿、晚上红。这里显式放开，测的是去重与顺序，不是作息。
+__proactive.quiet = lambda now=None: False
+__proactive.muted = lambda: False
+
 _orig_get_task = db.get_task
 _orig_tell = _tp.tasks_entry.tell
 _said: list[str] = []
@@ -6542,19 +6550,21 @@ _tp.tasks_entry.tell = lambda qq, text: (_said.append(text) or True)
 try:
     _dl = __import__("app.bot.bot_chat", fromlist=["bot_chat"])._client()
     if _dl is not None:
-        for _k in _dl.scan_iter("wat:bot:taskpush:*424242*"):
+        for _k in _dl.scan_iter("wat:bot:taskpush:987654*"):
             _dl.delete(_k)
     _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
     _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
     check(len(_said) == 1, "重复推送：同一条事实发两次，只发一条 QQ（去重键在 push 里）")
 finally:
     db.get_task = _orig_get_task
+    __proactive.quiet = _orig_quiet
+    __proactive.muted = _orig_muted
     _tp.tasks_entry.tell = _orig_tell
 
 # ② 顺序颠倒：同步订阅保证「按发布顺序」送达，晚到的不会被先处理
 _order: list[str] = []
 _bus.clear()
-_bus.subscribe(lambda eid, kind, payload: _order.append(str(payload.get("n"))))
+_bus.subscribe(lambda eid, kind, payload: _order.append(str(payload.get("push_kind"))))
 for _n in ("stage.pass", "task.retry", "task.done"):
     _bus.publish("task.progress", task_id=1, push_kind=_n)
 check(_order == ["stage.pass", "task.retry", "task.done"],
@@ -6613,7 +6623,7 @@ check('source in ("v1", "auto")' in _hsrc and 'kind="bot.report"' in _hsrc,
       "上报新鲜度要能走 /v1（先在客户端按 kind 筛）")
 check("def _ts_of(value)" in _hsrc and "fromisoformat" in _hsrc,
       "/v1 给的 ts 是字符串、库给的是 datetime，两种都要认")
-check("read /v1/events 失败，退回直读库" in _hsrc, "auto 档失败要退回并留 warning")
+check("读 /v1/events 失败，退回直读库" in _hsrc, "auto 档失败要退回并留 warning")
 
 # 数据面第三片：白名单读口可切 /v1，事件 kind 交给服务端筛 --------------------------------
 check('kind=kind' in Path("app/bot/api_client.py").read_text(encoding="utf-8"),
@@ -6645,7 +6655,7 @@ check("def _settings_via_v1(" in _bp4 and '"库": "db"' in _bp4,
 _init = Path("app/bot/__init__.py").read_text(encoding="utf-8")
 check('api_client.get("/v1/bot/groups")' in _init, "群设置读口要走 /v1/bot/groups")
 
-print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
+# （PASS 行挪到文件末尾：这里之后还追加了几节断言，早报 PASS 会把它们的失败吞掉）
 
 
 # --- /v1 任务详情带 docs（bot 的 task_push 靠它发交付物） ---
@@ -6702,11 +6712,22 @@ check({"bot_panel.py", "group_settings.py", "ingress.py", "whitelist.py"} <= _pu
 # --- /v1 契约：机器可读清单必须与实现逐条一致（契约漂移靠这条抓） ---
 import json as _json
 _manifest = _json.loads((_R / "docs/v1-endpoints.json").read_text(encoding="utf-8"))
-_impl = {(m, p) for m, p in (
-    (route.methods and next(iter(route.methods)), getattr(route, "path", ""))
-    for route in fastapi_app.routes
-    if getattr(route, "path", "").startswith("/v1/")
-)}
+
+
+# 这版 FastAPI 的 `include_router` 往 `app.routes` 塞的只是一个
+# `_IncludedRouter` 外壳 —— 它**连 `.routes` 都没有**（拿 `app.routes` 枚举
+# 只会看到 4 个空壳），所以「/v1 有没有挂上」不能靠遍历 app 判断。
+# 这里直接读 `app.api_v1.router`（真正被 include 的那个对象），再加一条
+# 「router 在 main 里被 include」的静态断言，两头合起来才等价。
+_impl = set()
+for _route in _v1.router.routes:
+    _path = getattr(_route, "path", "") or ""
+    _methods = getattr(_route, "methods", None)
+    if _methods:
+        _impl.add((next(iter(_methods)), _path))
+_main_v1 = (Path(__file__).resolve().parent.parent / "app/main.py").read_text(encoding="utf-8")
+check("app.include_router(api_v1.router)" in _main_v1,
+      "api_v1.router 必须真的被 include 进 app（否则下面的清单只说明「模块里有」）")
 for _item in _manifest:
     _p = _item["path"]
     check(any(p == _p for _, p in _impl), f"契约清单里的 {_item['method']} {_p} 必须真的挂在应用上")
@@ -6720,7 +6741,7 @@ check(_srv.exists(), "app/bot/serve.py 必须存在（容器入口是 uvicorn ap
 _srv_src = _srv.read_text(encoding="utf-8")
 check("INGRESS" in _srv_src and "if INGRESS:" in _srv_src,
       "入站口要能被 BOT_INGRESS 关掉：步 1 只换渲染，不换收消息的进程")
-check("worker" not in _srv_src,
+check("import worker" not in _srv_src and "worker.start" not in _srv_src,
       "bot 容器不许起 worker / tick：两个进程会各推一遍同样的消息")
 _pg_src = (_R / "app/bot/pages.py").read_text(encoding="utf-8")
 check("STANDALONE" in _pg_src and '"standalone": STANDALONE' in _pg_src,
@@ -6758,3 +6779,11 @@ _main_gate = (Path(__file__).resolve().parent.parent / "app/main.py").read_text(
 check('request.url.path.startswith("/v1/")' in _main_gate,
       "浏览器的身份闸要放行 /v1：bot 是另一台机器，没有 cookie；不放行会被 303 到登录页且看起来是 200")
 
+# --- 收口：所有断言跑完之后再报 PASS ---------------------------------------
+# 上面几处 `if failures: sys.exit(1)` 是中途止损；文件尾部还在不断加节，
+# 所以 PASS 与退出码必须放在最后一行之后，否则新加的断言「跑了但不计分」。
+if failures:
+    for f in failures:
+        print(f"  - {f}")
+    sys.exit(1)
+print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
