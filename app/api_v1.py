@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from . import db
 from . import settings as settingsmod
+from . import templates
 
 router = APIRouter(prefix="/v1")
 
@@ -325,3 +326,37 @@ def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "key": key, "source": settingsmod.source(key), "changed": result}
+
+@router.post("/tasks")
+def v1_create_task(request: Request, body: dict = Body(...)) -> JSONResponse:
+    """建任务（bot 的 `tasks_entry` 走这条）。
+
+    额度/队列/预算上限都在 `db.create_task_with_event` 的同一事务里判，这里只做
+    「参数形状 + 错误码翻译」——契约见 `docs/v1-tasks-contract.md`。
+    """
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    title = str(body.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="缺 title")
+    template = str(body.get("template") or "default")
+    try:
+        templates.load(template)
+    except Exception:  # noqa: BLE001
+        return JSONResponse(status_code=400, content={"code": "unknown_template", "message": f"没有模板 {template}"})
+    actor = str(body.get("created_by") or body.get("actor") or "service")
+    try:
+        task = db.create_task_with_event(
+            title=title,
+            brief=str(body.get("brief") or ""),
+            template=template,
+            budget_usd=float(body.get("budget_usd") or 0.0),
+            created_by=actor,
+            daily_limit=settingsmod.as_int("BOT_TASK_DAILY", 5),
+            queue_max=settingsmod.as_int("BOT_TASK_QUEUE_MAX", 20),
+            budget_cap=settingsmod.as_float("BOT_TASK_BUDGET_CAP", 25.0),
+        )
+    except db.TaskCreateError as exc:
+        status = 429 if exc.code in ("daily_limit", "queue_full") else 400
+        return JSONResponse(status_code=status, content={"code": exc.code, "message": exc.message})
+    return JSONResponse(status_code=201, content={"id": task["id"], "status": task["status"], "created_by": task["created_by"]})

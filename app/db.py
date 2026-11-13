@@ -2355,3 +2355,75 @@ def prune_signals(keep_days: int = 30, keep_rows: int = 5000, timeout: float = 5
                 (days, rows),
             )
             return cur.rowcount
+
+
+class TaskCreateError(Exception):
+    """建任务被拒。`code` 是契约里固定的那四个之一（见 docs/v1-tasks-contract.md）。"""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def create_task_with_event(
+    *,
+    title: str,
+    brief: str = "",
+    template: str = "default",
+    budget_usd: float = 0.0,
+    created_by: str = "",
+    daily_limit: int | None = None,
+    queue_max: int | None = None,
+    budget_cap: float | None = None,
+    event_kind: str = "task.created",
+    timeout: float = 5.0,
+) -> dict:
+    """建任务 + 写事件，**一个事务**。额度与队列长度也在同一个事务里算。
+
+    为什么要一次拿同一个连接：`create_task` 与 `add_event` 各自 `get_pool().connection()`，
+    串起来就是两次提交——中间崩一次就出现「有任务没事件」或「有事件没任务」，而额度
+    判断建在计数之上，两次提交之间还能被别的请求插进来。三个毛病都只有同一个事务能治。
+
+    拒绝用 `TaskCreateError`（带契约里的 code），不返回 None：
+    `429 daily_limit` / `429 queue_full` / `400 budget_cap`。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            if daily_limit is not None and created_by:
+                cur.execute(
+                    "SELECT count(*) FROM tasks WHERE created_by = %s"
+                    " AND created_at > now() - interval '24 hours'",
+                    (created_by,),
+                )
+                if cur.fetchone()[0] >= int(daily_limit):
+                    raise TaskCreateError("daily_limit", f"{created_by} 24 小时内建的任务已达上限 {daily_limit}")
+            if queue_max is not None:
+                cur.execute("SELECT count(*) FROM tasks WHERE status = 'queued'")
+                if cur.fetchone()[0] >= int(queue_max):
+                    raise TaskCreateError("queue_full", f"队列里已有 {queue_max} 个待跑任务")
+            if budget_cap is not None and float(budget_usd) > float(budget_cap):
+                raise TaskCreateError(
+                    "budget_cap", f"预算 {budget_usd} 超过单任务上限 {budget_cap}"
+                )
+            cur.execute(
+                """
+                INSERT INTO tasks (title, brief, template, status, budget_usd, created_by)
+                VALUES (%s, %s, %s, 'queued', %s, %s)
+                RETURNING id, stage
+                """,
+                (title, brief, template, budget_usd, created_by),
+            )
+            task_id, stage = cur.fetchone()
+            cur.execute(
+                "INSERT INTO events (task_id, kind, payload) VALUES (%s, %s, %s)",
+                (task_id, event_kind, Jsonb({"title": title, "template": template, "created_by": created_by})),
+            )
+    return {
+        "id": task_id,
+        "title": title,
+        "stage": stage,
+        "status": "queued",
+        "budget_usd": float(budget_usd),
+        "created_by": created_by,
+    }
