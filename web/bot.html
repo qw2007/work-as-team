@@ -33,17 +33,27 @@
     {% endif %}
     <p class="note">
       掉登录态时 NapCat 的 OneBot 服务<b>根本不监听</b>，页面上其他组件却全是绿的——
-      所以这一行要单独看。要换号或重新登录：<code>ssh -p 2222 root@… 'cd /root/work-as-team &amp;&amp; bash scripts/qr-url.sh --refresh'</code>
-      （重启才会签新码，旧码不会自己刷新）。
+      所以这一行要单独看。重启才会签新码，旧码不会自己刷新。
+    </p>
+    <p>主动开口：
+      <b>{{ "静音中（她不会主动找你，但你说话她还是答）" if muted else "正常（到点会主动说话）" }}</b>
+      <button id="mute">{{ "取消静音" if muted else "静音" }}</button>
+    </p>
+    <p>重签登录：<button id="restart-ask">取确认码</button>
+      <span id="restart-note" class="note"></span></p>
+    <p id="restart-box" hidden>
+      <input id="restart-code" size="8" placeholder="6 位码">
+      <button id="restart-go">确认重启 NapCat</button>
+      <span class="note">重启会<b>立刻掉线</b>，要重新扫码才能收发。码三分钟有效、只能用一次。</span>
     </p>
   </section>
 
   <section class="block">
-    <h2>开关 <span class="sub">只读：改这里不生效，改动走 B 步（要二次确认）</span></h2>
+    <h2>开关 <span class="sub">改完立刻生效（写库优先于 .env）；清空 = 回退到 .env / 出厂值</span></h2>
     <p class="note">「来源」有三种：<b>库</b>＝面板里改过、<b>env</b>＝容器环境变量、<b>默认</b>＝代码里那个数。
       库优先、env 兜底——所以「库里改过」之后再改 <code>.env</code> 是不会生效的。</p>
     <table>
-      <thead><tr><th>键</th><th>当前值</th><th>来源</th><th>出厂值</th><th>改完要重启吗</th><th>这是什么</th></tr></thead>
+      <thead><tr><th>键</th><th>当前值</th><th>来源</th><th>出厂值</th><th>改完要重启吗</th><th>这是什么</th><th>改</th></tr></thead>
       <tbody>
       {% for s in switches %}
         <tr>
@@ -53,13 +63,19 @@
           <td>{{ s.default if s.default != "" else "（空）" }}</td>
           <td>{{ "要" if s.restart else "不用" }}</td>
           <td>{{ s.note }}</td>
+          <td><input class="sw" data-key="{{ s.key }}" value="{{ s.value }}" size="8">
+            <button data-save="{{ s.key }}">存</button></td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
     <p class="note">白名单：私聊 <code id="wl-qq">{{ wl.qq|join("、") if wl.qq else "（空）" }}</code>
       · 群 <code id="wl-group">{{ wl.groups|join("、") if wl.groups else "（空）" }}</code>
-      —— 改白名单只能在 QQ 私聊她说「白名单 加 qq 123456789」，每次改动都落一条审计。</p>
+      —— 与 QQ 里「白名单 加 qq …」写的是<b>同一个地方</b>，每次改动都落一条 <code>whitelist.change</code> 审计。</p>
+    <p><select id="wl-list"><option value="qq">私聊</option><option value="group">群</option></select>
+      <input id="wl-num" size="12" placeholder="5–12 位数字">
+      <button id="wl-add">加</button> <button id="wl-del">删</button></p>
+    <p class="note">删不掉自己、也清不空私聊名单——那两条在 `app/whitelist.py` 里硬拦，面板不例外。</p>
   </section>
 
   <section class="block" id="groups">
@@ -103,11 +119,11 @@ function fail(e) {
   box.textContent = e && e.message ? e.message : String(e);
 }
 
-async function post(body) {
-  const r = await fetch("api/groups", {
+async function post(url, body) {
+  const r = await fetch(url, {
     method: "POST",
     headers: {"content-type": "application/json"},
-    body: JSON.stringify(body),
+    body: JSON.stringify(body || {}),
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
@@ -146,12 +162,64 @@ $("#rows").addEventListener("click", async (ev) => {
   const btn = ev.target.closest("button[data-field]");
   if (!btn) return;
   try {
-    await post({
+    await post("api/groups", {
       gid: Number(btn.dataset.gid),
       [btn.dataset.field]: btn.dataset.value === "1",
       actor: "panel",
     });
     await load();
+  } catch (e) { fail(e); }
+});
+
+// 开关：一行一个输入框，存了就写库（立刻生效，没有 TTL）
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button[data-save]");
+  if (!btn) return;
+  const key = btn.dataset.save;
+  const input = document.querySelector(`input.sw[data-key="${key}"]`);
+  try {
+    await post("api/bot/switch", {key, value: input ? input.value : "", actor: "panel"});
+    location.reload();
+  } catch (e) { fail(e); }
+});
+
+// 白名单：加 / 删都走同一个端点，拒绝规则在 app/whitelist.py 里
+async function wl(action) {
+  const number = $("#wl-num").value.trim();
+  try {
+    const data = await post("api/bot/whitelist", {
+      list: $("#wl-list").value, action, number, actor: "panel",
+    });
+    $("#wl-num").value = "";
+    const w = data.whitelist || {};
+    $("#wl-qq").textContent = (w.qq || []).join("、") || "（空）";
+    $("#wl-group").textContent = (w.groups || []).join("、") || "（空）";
+  } catch (e) { fail(e); }
+}
+$("#wl-add")?.addEventListener("click", () => wl("add"));
+$("#wl-del")?.addEventListener("click", () => wl("remove"));
+
+// 静音
+$("#mute")?.addEventListener("click", async () => {
+  try {
+    await post("api/bot/mute", {on: !{{ "false" if muted else "true" }}, actor: "panel"});
+    location.reload();
+  } catch (e) { fail(e); }
+});
+
+// 重签 NapCat：先取码，交回去才真的重启
+$("#restart-ask")?.addEventListener("click", async () => {
+  try {
+    const data = await post("api/bot/napcat-restart/ask", {});
+    $("#restart-box").hidden = false;
+    $("#restart-code").value = data.code;
+    $("#restart-note").textContent = `确认码 ${data.code}，${data.expires_in} 秒内有效、只能用一次`;
+  } catch (e) { fail(e); }
+});
+$("#restart-go")?.addEventListener("click", async () => {
+  try {
+    await post("api/bot/napcat-restart", {code: $("#restart-code").value.trim(), actor: "panel"});
+    location.reload();
   } catch (e) { fail(e); }
 });
 

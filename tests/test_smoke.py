@@ -6202,6 +6202,46 @@ _page_src = (_root / "web" / "bot.html").read_text(encoding="utf-8")
 check('src="api/bot/napcat-qr"' in _page_src and "qr_age" in _page_src,
       "通道不通时页面要直接把码画出来，并说清这张码多久前生成的")
 
+# ---- B 步：四个写口（2026-11-13）-------------------------------------------
+# 钉的是「边界与形状」，不是「点下去对不对」：写口的真机验收在 VPS 上做。
+_bp = __import__("app.bot_panel", fromlist=["bot_panel"])
+for _path in ('"/api/bot/switch"', '"/api/bot/whitelist"', '"/api/bot/mute"',
+              '"/api/bot/napcat-restart/ask"', '"/api/bot/napcat-restart"'):
+    check(f'@router.post({_path})' in _bp_src, f"B 步要有写口 {_path}")
+check("auth.actor_for(request, claimed)" in _bp_src and "HTTPException(401" in _bp_src,
+      "写口一律过身份：没登录要 401，不能匿名改她的开关")
+check("whitelist.add(" in _bp_src and "whitelist.remove(" in _bp_src,
+      "白名单写口必须复用 app/whitelist.py（三条拒绝与审计都在那边，面板不许另写一份）")
+check("key not in _SWITCH_KEYS" in _bp_src,
+      "开关键只认页面清单里的那些——否则面板就成了任意 settings 写口")
+check("hmac.compare_digest" in _bp_src and "RESTART_CODE_TTL = 180" in _bp_src,
+      "重签要一次性确认码：常数时间比较 + 三分钟过期")
+check('client.delete(RESTART_CODE_KEY)' in _bp_src,
+      "确认码用掉要立刻删——不然同一个码能重启两次")
+check('"/napcat-restart"' in _sd_src and "def restart_napcat(" in _sd_src,
+      "sandboxd 要有重启入口（重签必须重启 NapCat，而 app 已经没有套接字了）")
+check("container.restart(" in _sd_src and "naplib" not in _sd_src,
+      "重启只能针对那个固定名字的容器，不许接受请求里给的容器名")
+
+# 开关校验的行为断言（纯函数，不花钱、不碰库）
+check(_bp._clean_switch("BOT_ENABLED", "off") == "0" and _bp._clean_switch("BOT_ENABLED", "开") == "1",
+      "总开关认布尔词，归一成 0/1")
+check(_bp._clean_switch("BOT_POKE_MAX", " 7 ") == "7", "数字键去掉空白")
+check(_bp._clean_switch("BOT_POKE_MAX", "") == "", "空串=回退到 env/出厂（这是合法的清空）")
+for _bad_key, _bad_val in (("PATH", "1"), ("BOT_POKE_MAX", "abc")):
+    try:
+        _bp._clean_switch(_bad_key, _bad_val)
+    except Exception as _exc:  # HTTPException
+        check(getattr(_exc, "status_code", None) == 400, f"非法开关 {_bad_key}={_bad_val!r} 要 400")
+    else:
+        check(False, f"非法开关 {_bad_key}={_bad_val!r} 居然通过了")
+check(set(_bp._SWITCH_KEYS) == {s["key"] for s in _bp.SWITCHES},
+      "_SWITCH_KEYS 必须就是清单本身（两处各写一份就会漂）")
+
+# 页面上那四组控件都得在（否则后端有了、手点不到）
+for _needle in ('data-save=', '#wl-add', 'id="mute"', 'id="restart-ask"'):
+    check(_needle in _page_src, f"页面要有写口控件 {_needle}")
+
 if failures:
     for f in failures:
         print(f"  - {f}")
