@@ -6601,3 +6601,17 @@ check(all(isinstance(d.get("chars"), int) and "text" not in d for d in _payload[
       "docs 只给字符数、不给正文（正文走文件口）；空表也是合法形状")
 check(len(_payload["artifacts"]) == 2,
       "artifacts 仍然全给（bot 可能要看代码产物）")
+
+# --- /v1：since_hours / events / 交接文档正文（bot 的 task_push 读口） ---
+docs_mod = __import__("app.docs", fromlist=["docs"])
+from datetime import datetime, timedelta, timezone  # noqa: E402
+check(_v1._within_hours(datetime.now(timezone.utc).isoformat(), 6) is True,
+      "since_hours：刚更新过的任务要落在窗口内")
+check(_v1._within_hours((datetime.now(timezone.utc) - timedelta(hours=48)).isoformat(), 6) is False,
+      "since_hours：48 小时前的更新不在 6 小时窗口里")
+check(_v1._within_hours(None, 6) is False and _v1._within_hours("不是时间", 6) is False,
+      "since_hours：判不清的值当作不在窗口内，不抛异常")
+check(_v1._HANDOFF_DOCS == frozenset(docs_mod.NAMES.values()),
+      "文档正文口只认八份交接文档（与 docs.NAMES 同一张名单）")
+check("goal.md" not in _v1._HANDOFF_DOCS,
+      "阶段自述文档（goal.md/design.md）不算交付物，不能从 /v1 取")
