@@ -23,7 +23,7 @@ import os
 import zipfile
 
 from .. import db
-from . import bot_chat, bot_onebot, tasks_entry
+from . import bot_chat, bot_onebot, events, tasks_entry
 
 log = logging.getLogger("uvicorn.error")
 
@@ -198,6 +198,14 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
             pass
 
     sent = tasks_entry.tell(created_by, text)
+    if sent:
+        # 事件总线（C 步第三步）：推成功也落一条，面板与将来的实时订阅者据此计数。
+        # 落库失败不影响已经发出去的那条消息——只警告。
+        try:
+            events.publish("bot.push", task_id=int(task_id), kind=str(kind),
+                           chat=str(created_by), stage=str(stage or ""))
+        except Exception:  # noqa: BLE001
+            log.warning("bot.push 落库失败（消息已发）", exc_info=True)
     if sent and kind == "task.done":
         # B5：文字那条发了才发文件——文件是附加，不是替代。
         # 顺序反过来（先文件后文字）会让「只有文件没有一句话」的情况更难查。
@@ -245,7 +253,14 @@ def morning(dry: bool = False, hours: int | None = None) -> list[dict]:
         if dry:
             results.append({"who": who, "n": len(rows), "sent": False, "text": body})
             continue
-        results.append({"who": who, "n": len(rows), "sent": tasks_entry.tell(who, body)})
+        sent = tasks_entry.tell(who, body)
+        if sent:
+            try:
+                events.publish("bot.push", task_id=0, kind="task.morning",
+                               chat=str(who), rows=len(rows))
+            except Exception:  # noqa: BLE001
+                log.warning("bot.push 落库失败（早报已发）", exc_info=True)
+        results.append({"who": who, "n": len(rows), "sent": sent})
     return results
 
 
