@@ -5619,10 +5619,10 @@ check("def tasks_since(" in _db2 and "make_interval(hours => %s)" in _db2,
 check('if __name__ == "__main__"' in _pt2 and "--morning" in _pt2, "能用 `python -m app.bot.task_push --morning` 跑")
 check("MORNING_MAX_LINES" in _pt2, "每人最多几行是参数，不是魔法数")
 
-_orig_since2 = _tp_m.db.tasks_since
+_orig_since2 = _tp_m.task_source.since
 _orig_tell2 = _tp_m.tasks_entry.tell
 _said2 = []
-_tp_m.db.tasks_since = lambda hours=12, **kw: [
+_tp_m.task_source.since = lambda hours=12, limit=200, **kw: [
     {"id": 11, "title": "A", "status": "done", "waiting_approval": None, "created_by": "qq:1"},
     {"id": 12, "title": "B", "status": "failed", "waiting_approval": None, "created_by": "qq:1"},
     {"id": 13, "title": "C", "status": "queued", "waiting_approval": "budget_stop", "created_by": "qq:2"},
@@ -5639,7 +5639,7 @@ try:
     two = [t for w, t in _said2 if w == "qq:2"][0]
     check("等审批（budget_stop）" in two, "在等审批的要点名卡在哪")
 finally:
-    _tp_m.db.tasks_since = _orig_since2
+    _tp_m.task_source.since = _orig_since2
     _tp_m.tasks_entry.tell = _orig_tell2
 
 
