@@ -17,7 +17,8 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from .. import api_client, db
+from .. import db
+from . import api_client
 from . import bot_chat, tasks_entry
 
 log = logging.getLogger("wat.approval_remind")
