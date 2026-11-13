@@ -1,7 +1,7 @@
 """步 1：把 `/bot` 与 `/api/bot/*` 交给 bot 容器自己渲染（面板只做反代）。
 
 为什么是应用内代理而不是 nginx 侧车：这一步只搬「页面由谁渲染」，全是短请求、
-无 SSE/WS；`BOT_UPSTREAM` 为空时**完全不注册**，现在的进程内渲染一个字不改。
+无 SSE/WS；`PANEL_BOT_UPSTREAM` 为空时**完全不注册**，现在的进程内渲染一个字不改。
 等它长出长连接，再换侧车（换的时候只删这个模块）。
 
 红线（与 docs/v1-step1-proxy.md 一致）：
@@ -24,8 +24,8 @@ EXCLUDE = ("/api/bot/onebot",)
 
 
 def upstream() -> str:
-    """`BOT_UPSTREAM`，形如 `http://bot:8010`。空 = 不启用代理。"""
-    return (os.environ.get("BOT_UPSTREAM") or "").strip().rstrip("/")
+    """`PANEL_BOT_UPSTREAM`，形如 `http://bot:8010`。空 = 不启用代理。"""
+    return (os.environ.get("PANEL_BOT_UPSTREAM") or "").strip().rstrip("/")
 
 
 def enabled() -> bool:
@@ -61,7 +61,7 @@ class BotProxyMiddleware(BaseHTTPMiddleware):
         except httpx.HTTPError as exc:
             # 上游挂了要说清楚是「谁的错」，别把 502 伪装成页面 500
             return Response(
-                content=f"bot 容器不可达（BOT_UPSTREAM={upstream()}）：{exc}",
+                content=f"bot 容器不可达（PANEL_BOT_UPSTREAM={upstream()}）：{exc}",
                 status_code=502,
                 media_type="text/plain; charset=utf-8",
             )
@@ -73,7 +73,7 @@ class BotProxyMiddleware(BaseHTTPMiddleware):
 
 
 def install(app) -> None:
-    """`BOT_UPSTREAM` 为空时什么都不做——默认部署的行为与步 0 之前完全一致。"""
+    """`PANEL_BOT_UPSTREAM` 为空时什么都不做——默认部署的行为与步 0 之前完全一致。"""
     if not enabled():
         return
     app.add_middleware(BotProxyMiddleware)
