@@ -6531,5 +6531,12 @@ check('api_client.get("/v1/bot/whitelist")' in _bp3 and 'data["state"]' in _bp3,
       "白名单读口要走 /v1/bot/whitelist，取它的 state 段")
 check("读 /v1/bot/whitelist 失败，退回本地" in _bp3, "auto 档失败要退回本地并留 warning")
 
+# 推前闸：语法错误不该走到远端 -----------------------------------------------------------
+_pf = Path("scripts/preflight.sh")
+check(_pf.exists() and "compileall" in _pf.read_text(encoding="utf-8"),
+      "scripts/preflight.sh 要在（compileall 前置闸）")
+check("smoke-locked.sh" in _pf.read_text(encoding="utf-8"), "--full 要能接冒烟")
+check(Path("docs/v1-tasks-contract.md").exists(), "建任务契约文档要在（两边照它写）")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
 
