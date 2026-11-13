@@ -2738,6 +2738,56 @@ journal 里只剩 `read_file(/brain/memory/peop…`：**有记录，却没法用
 - 冒烟新增两条：脚本必须写状态戳（`stamp unconfigured` 与 `"state": state`）、
   `/health` 必须有 `offsite` 组件。
 
+## 掉线时页面直接把二维码画出来（2026-11-13，`70e159e`）
+
+A 步那一页原来只会说「通道不通，去 SSH 跑 `scripts/qr-url.sh`」。用户要的是**在页面上看到码**，
+于是有了这一节。真正的难点不是画图，是「谁来读那张图」。
+
+### 为什么绕 sandboxd，而不是把套接字还给 app
+
+二维码文件在 NapCat 容器的 `/app/napcat/cache/qrcode.png` 里。`sandboxd` 上线后 `app`
+已经不挂 `docker.sock` 了——**为了读一张 png 把宿主 root 还回去，是这次收窄里最不值得的一步**。
+所以多开一个只读入口，放在本来就握着 docker API 的 sandboxd 上：
+
+| 端点 | 能做什么 | 不能做什么 |
+|---|---|---|
+| `GET /napcat-qr`（sandboxd） | 读 `NAPCAT_CONTAINER` 里 `NAPCAT_QR_PATH` 这一个固定文件，回 `image/png` + `X-Qr-Mtime` | 不 exec、不写、不删、路径不从请求里拿 |
+| `GET /api/bot/napcat-qr`（app） | 转手给页面 `<img>` 用，回 `image/png` + `X-Qr-Age`，读不到回 404 + 一句能照做的说明 | 不碰 docker、不缓存 |
+
+两条都是 `GET` 且要 `X-Sandbox-Token`（sandboxd 侧），app 那层跟着面板的登录门。
+`get_archive` 是 docker API 的只读接口 —— 拿得到文件内容，拿不到执行能力，
+这就是它比「在容器里跑一条 `cat`」更值得选的全部理由。
+
+### 只在真机上现的两个错
+
+1. **`stat["mtime"]` 是 RFC3339 字符串**：`2026-11-12T23:45:00.969815009+08:00`。
+   直接 `float()` 抛 `ValueError`，而它和「文件不存在」被同一个 `except` 收掉 ——
+   报出来的话是「读不到这张图（ValueError: could not convert string to float）」，图好好在那儿。
+   现在 `_mtime_of()` 先 `float`、失败再 `datetime.fromisoformat`。
+   **教训**：`except Exception` 收得太宽时，参数解析错误会被讲成「资源不存在」。
+2. **注释里写了禁令的字面量**：冒烟钉的是「sandboxd 里不许出现 `exec_run(`」「面板自己不许碰
+   `docker.sock`」，而我在注释里正拿这两个词举例，于是断言红在「解释」上。
+   改措辞、不放宽断言 —— 这条链上区分「讲历史」与「真去连」本来就只能靠字面量。
+
+### 三个分支都验过（模板直渲，不用登出）
+
+```
+掉线时含 img: True | 写了秒数: True
+正常时含二维码块: False
+取不到码时给说明: True | 不画破图: True
+```
+
+也就是：通道通 → 不显示码；通道断且拿得到码 → 画图 + 「N 秒前生成，超过两分钟基本扫不动」；
+通道断但码取不到（比如 sandboxd 说 404）→ 只给说明，不留一张破图。
+
+真机：`GET /api/bot/napcat-qr` → `200 image/png 599`、`X-Qr-Age: 152`；冒烟 `PASS 1668 checks`。
+
+### 仍然成立的硬事实
+
+**整机重启必掉登录态**。2026-11-13 12:44 这台机器重启（`uptime` 归零、十个容器自动起来），
+`/health` 立刻 `degraded: ['napcat']`，签一张新码扫过之后才恢复。
+容器级重启才吃 `ACCOUNT` 那套快速登录 —— 这条别混。
+
 ## 事件保留分两层：高频 30 天，审计证据 180 天（2026-11-12，`3f40777`）
 
 `events` 表原来没有任何出口：写得进、删不掉，跑一年就是第二个日志文件。按
