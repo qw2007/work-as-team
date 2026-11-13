@@ -130,7 +130,24 @@ def switches() -> list[dict[str, Any]]:
 
 
 def whitelist_state() -> dict[str, Any]:
-    """白名单只读视图（写入口在 B 步，走 `whitelist` 那套审计）。"""
+    """白名单只读视图。写入口在 B 步，读口按 `BOT_DATA_SOURCE` 选腿。
+
+    `/v1/bot/whitelist` 回的是 `{qq, groups, state}`，`state` 就是我们这份形状。
+    `auto` 档失败退回本地 `whitelist.state()` 并记一条 warning。
+    """
+    source = (os.environ.get("BOT_DATA_SOURCE") or "db").strip().lower()
+    if source in ("v1", "auto"):
+        try:
+            from . import api_client
+
+            data = api_client.get("/v1/bot/whitelist")
+            if isinstance(data.get("state"), dict):
+                return data["state"]
+            return {"qq": data.get("qq") or [], "groups": data.get("groups") or []}
+        except Exception as exc:  # noqa: BLE001
+            if source == "v1":
+                return {"error": f"{type(exc).__name__}: {exc}"[:200]}
+            log.warning("读 /v1/bot/whitelist 失败，退回本地：%s", exc)
     try:
         return whitelist.state()
     except Exception as exc:  # noqa: BLE001
