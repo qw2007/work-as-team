@@ -69,7 +69,7 @@ from app import (agent, competitions, contract, db, dispatch, docs,
                  escalate, gates, gateway, judge, keys, kill, monitor, notify, plan as plan_mod,
                  planner, policies, prompts, registry, scheduler, sandbox,
                  submit as submitmod, templates, tools, worker)
-from app.bot import bot_chat, bot_onebot, ingress as ingressmod, tasks_entry
+from app.bot import api_client, bot_chat, bot_onebot, ingress as ingressmod, tasks_entry
 from app.bot import approval_remind  # noqa: E402 —— B4：超时提醒
 from app.bot import task_push  # noqa: E402 —— B2：任务进展推送
 from app.bot.tasks_entry import approval_code  # noqa: E402
@@ -4790,48 +4790,65 @@ class _FakeRedis:
 
 
 _fake = _FakeRedis()
-_orig = (bot_chat._client, bot_chat.gate, db.queue_depth, db.count_created_by,
-         db.create_task, db.add_event)
+_orig = (bot_chat._client, bot_chat.gate, api_client.post)
 _made = []
 _refusals_out = []
+
+
+def _post(path, payload, **_kw):
+    """假装主系统的 `/v1/tasks`：记下来并回一个任务号。"""
+    _made.append((path, dict(payload)))
+    return {"task": {"id": 77, "title": payload.get("title", ""),
+                     "status": "queued", "stage": "goal",
+                     "created_by": payload.get("created_by", ""),
+                     "budget_usd": payload.get("budget_usd", 0.0)}}
+
+
 try:
     bot_chat._client = lambda: _fake
     bot_chat.gate = lambda chat: "cmd"
-    db.queue_depth = lambda *a, **k: {"queued": 0}
-    db.count_created_by = lambda *a, **k: 0
-    db.create_task = lambda title, **kw: (
-        _made.append((title, kw)) or
-        {"id": 77, "title": title, "created_by": kw.get("created_by", ""),
-         "budget_usd": kw.get("budget_usd", 0.0)}
-    )
-    db.add_event = lambda *a, **k: 0
+    api_client.post = _post
 
     def _ev(text, kind="private", qq="100000000"):
         return {"kind": kind, "qq": qq, "group": "" if kind == "private" else "100000000",
                 "text": text, "message_id": 1, "readonly": False}
 
-    # 三道闸：先看队列，再看预算，最后数这个人最近建了几个
-    db.queue_depth = lambda *a, **k: {"queued": 30}
+    # 额度与队列归主系统：bot 本地只剩「模板预算上限」这一道
     _refusals_out.append(tasks_entry._refusals("qq:1", 0.3))
-    db.queue_depth = lambda *a, **k: {"queued": 0}
     _refusals_out.append(tasks_entry._refusals("qq:1", 99.0))
-    db.count_created_by = lambda *a, **k: 5
-    _refusals_out.append(tasks_entry._refusals("qq:1", 0.3))
-    check("排了 30 个" in _refusals_out[0], "队列满了要回「排了多少个」，而不是把任务建进去排更久")
+    check(_refusals_out[0] == "", "bot 不再自己算每日额度与队列——那些在主系统一个事务里")
     check("超过我这边能批的" in _refusals_out[1], "预算超上限要在建之前挡下来")
-    check("24 小时内已经建了 5 个" in _refusals_out[2], "每日限额要按这个人算，并在回话里报数")
-    db.count_created_by = lambda *a, **k: 0
-    check(tasks_entry._refusals("qq:1", 0.3) == "", "三道闸都过得去时不该拦任何东西")
+    check("queue_depth" not in _te_src and "count_created_by" not in _te_src,
+          "本地额度/队列的读点必须删干净（否则两套限额各说各话）")
 
-    # /new 直接建 + 幂等：同一句话第二遍回原任务号，不再建
+    # /new 直接建：走 /v1/tasks，created_by 由 bot 填
     _reply = tasks_entry.handle(_ev("/new B1 冒烟任务"))
     check("任务 #77 已排队" in _reply and "/task/77" in _reply,
           "/new 要直接建、并在回话里带任务号与面板深链")
-    check(_made and _made[0][1].get("created_by") == "qq:100000000",
-          "建任务要把 created_by 写成 qq:<号>——推送与限额都读它")
+    check(_made and _made[0][0] == "/v1/tasks"
+          and _made[0][1].get("created_by") == "qq:100000000",
+          "建任务要走 POST /v1/tasks，created_by 写成 qq:<号>")
     _again = tasks_entry.handle(_ev("/new B1 冒烟任务"))
     check("刚建过" in _again and len(_made) == 1,
           "同一标题 30 分钟内再建一次要回原任务号，不能建出两个")
+
+    # 主系统拒绝：四个码都要翻成人话，401/网络分开说
+    def _boom(code, detail):
+        raise api_client.ApiError(code, detail)
+
+    api_client.post = lambda path, payload, **kw: _boom(429, "daily_limit: 24 小时内建了 5 个")
+    check("建得太多了" in (tasks_entry.handle(_ev("/new B1 另一个任务")) or ""),
+          "429 daily_limit 要翻成「建得太多了」，不能把 HTTP 码丢给用户")
+    api_client.post = lambda path, payload, **kw: _boom(429, "queue_full: 排队 20")
+    check("队列排满了" in (tasks_entry.handle(_ev("/new B1 再一个任务")) or ""),
+          "429 queue_full 要单独说")
+    api_client.post = lambda path, payload, **kw: _boom(401, "令牌不对")
+    check("服务令牌不对" in (tasks_entry.handle(_ev("/new B1 再再一个")) or ""),
+          "401 是我的问题，不能报成用户被拒")
+    api_client.post = lambda path, payload, **kw: _boom(0, "连不上 /v1")
+    check("连不上主系统" in (tasks_entry.handle(_ev("/new B1 最后一个")) or ""),
+          "网络失败与拒绝要分开说（重试有意义的和没意义的不能混）")
+    api_client.post = _post
 
     # 模板名不对：要说「有这些」，而不是抛异常
     _bad = tasks_entry.handle(_ev("/new nope 标题"))
@@ -4866,8 +4883,7 @@ try:
     check(tasks_entry.handle(_ev("建议改成 A/B/C 三组")) is None,
           "「建议…」不能被当成建任务——「建」字开头不等于要建任务")
 finally:
-    (bot_chat._client, bot_chat.gate, db.queue_depth, db.count_created_by,
-     db.create_task, db.add_event) = _orig
+    bot_chat._client, bot_chat.gate, api_client.post = _orig
 
 print("ok  b1         QQ 里建任务：三道闸、/new、确认卡、幂等、群聊与未解锁拦截")
 print()

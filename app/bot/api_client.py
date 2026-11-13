@@ -50,7 +50,11 @@ def _detail(raw: bytes, code: int) -> str:
     except ValueError:
         return (raw[:200].decode("utf-8", "replace") or f"HTTP {code}")
     if isinstance(body, dict):
-        return str(body.get("detail") or body.get("message") or body)[:200]
+        # 主系统的拒绝形如 `{"code": "daily_limit", "message": "…"}`。
+        # 码要留下来：调用方靠它翻人话，只留一句中文就只能靠猜。
+        code_word = str(body.get("code") or "").strip()
+        text = str(body.get("detail") or body.get("message") or body)[:200]
+        return f"{code_word}: {text}" if code_word else text
     return str(body)[:200]
 
 
