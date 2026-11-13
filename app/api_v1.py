@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from . import db
 from . import settings as settingsmod
+from .docs import NAMES as _DOC_NAMES
 from . import templates
 
 router = APIRouter(prefix="/v1")
@@ -96,6 +97,9 @@ def tasks(request: Request, status: str | None = None, limit: int = 20) -> JSONR
     )
 
 
+_HANDOFF_DOCS = frozenset(_DOC_NAMES.values())
+
+
 def task_payload(detail: dict) -> dict:
     """把 `db.task_detail()` 的嵌套结构翻成 /v1 的形状（纯函数，可单测）。"""
     task = dict(detail["task"])
@@ -110,6 +114,7 @@ def task_payload(detail: dict) -> dict:
                 {"name": a.get("name"), "chars": len(a.get("text") or "")}
                 for a in (detail.get("artifacts") or [])
                 if a.get("kind") == "document"
+                and (a.get("name") or "").split("/")[-1] in _HANDOFF_DOCS
             ],
             "gates": detail.get("gates") or [],
             "decisions": detail.get("decisions") or [],
