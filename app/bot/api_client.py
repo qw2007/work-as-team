@@ -121,8 +121,10 @@ def bot_state() -> dict:
     return get("/v1/bot/state")
 
 
-def tasks(status: str | None = None, limit: int = 20) -> list[dict]:
-    data = get("/v1/tasks", status=status, limit=limit)
+def tasks(status: str | None = None, limit: int = 20,
+          since_hours: int | None = None) -> list[dict]:
+    """任务列表。`since_hours` 不传 = 与老行为一致（最近 limit 条）。"""
+    data = get("/v1/tasks", status=status, limit=limit, since_hours=since_hours)
     rows = data.get("tasks") or data.get("items") or []
     return [r for r in rows if isinstance(r, dict)]
 

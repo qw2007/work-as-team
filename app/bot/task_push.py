@@ -84,7 +84,7 @@ def _last_pass_note(task_id: int) -> str:
     而「这一阶段产出了什么」只在 `stage.pass` 的 payload 里。
     """
     try:
-        detail = db.task_detail(task_id) or {}
+        detail = task_source.detail(task_id) or {}
     except Exception:  # noqa: BLE001 —— 读不到就没有摘要，别因此不推
         return ""
     for event in reversed(detail.get("events") or []):
@@ -146,7 +146,7 @@ def push(task_id: int, kind: str, *, stage: str = "", note: str = "",
     if kind not in _KINDS:
         raise ValueError(f"未知的任务推送类别：{kind!r}（只认 {', '.join(_KINDS)}）")
     try:
-        row = db.get_task(task_id)
+        row = task_source.one(task_id)
     except Exception:  # noqa: BLE001 —— 读不到任务只是少一句推送
         return False
     if not row:
@@ -221,7 +221,7 @@ def morning_rows(hours: int | None = None) -> dict[str, list[dict]]:
     """按发起人分组：最近 N 小时里有动作的任务。只查库，不发消息。"""
     hours = hours or MORNING_HOURS
     try:
-        rows = db.tasks_since(hours=hours)
+        rows = task_source.since(hours)
     except Exception as exc:  # noqa: BLE001 —— 早报失败不该吵人
         log.warning("早间摘要查库失败：%s: %s", type(exc).__name__, exc)
         return {}
