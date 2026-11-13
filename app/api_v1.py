@@ -447,6 +447,27 @@ def v1_create_task(request: Request, body: dict = Body(...)) -> JSONResponse:
         return JSONResponse(status_code=status, content={"code": exc.code, "message": exc.message})
     return JSONResponse(status_code=201, content={"id": task["id"], "status": task["status"], "created_by": task["created_by"]})
 
+@router.get("/tasks/{task_id}/docs")
+def task_docs(request: Request, task_id: int) -> dict:
+    """一次回八份交接文档（给 bot 打交接 zip 用，省掉 8 次单文档请求）。
+
+    返回 `{"task_id": N, "docs": {name: text}, "missing": [name, ...]}`。
+    缺的文档不编造、也不报错——列在 `missing` 里；任务不存在才 404 `task_not_found`。
+    """
+    _guard(request)
+    if db.get_task(task_id) is None:
+        raise HTTPException(status_code=404, detail="task_not_found")
+    root = sandbox.task_dir(task_id) / "docs"
+    docs: dict[str, str] = {}
+    missing: list[str] = []
+    for name in sorted(_HANDOFF_DOCS):
+        try:
+            docs[name] = (root / name).read_text(encoding="utf-8")
+        except OSError:
+            missing.append(name)
+    return {"task_id": int(task_id), "docs": docs, "missing": missing}
+
+
 @router.get("/tasks/{task_id}/docs/{name}")
 def task_doc(request: Request, task_id: int, name: str) -> PlainTextResponse:
     """一份交接文档的正文（text/plain）。`name` 只认那八份，其余一律 404。"""

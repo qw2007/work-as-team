@@ -6731,6 +6731,24 @@ check("app.include_router(api_v1.router)" in _main_v1,
 for _item in _manifest:
     _p = _item["path"]
     check(any(p == _p for _, p in _impl), f"契约清单里的 {_item['method']} {_p} 必须真的挂在应用上")
+# 批量文档口：一次回八份（bot 打交接 zip 用），缺的列在 missing、任务不存在才 404
+_old_guard = _v1._guard
+_v1._guard = lambda _r: None
+_tmp_id = 999001
+_tdir = sandbox.task_dir(_tmp_id) / "docs"
+try:
+    _tdir.mkdir(parents=True, exist_ok=True)
+    (_tdir / "README.md").write_text("# hello\n", encoding="utf-8")
+    _batch = _v1.task_docs(None, _tmp_id)
+    check(set(_batch["docs"]) == {"README.md"} and len(_batch["missing"]) == 7,
+          "批量文档口：写了几份就回几份，其余列进 missing（不编造空文件）")
+    check(_batch["docs"]["README.md"] == "# hello\n", "批量文档口回的是正文，不是字数")
+finally:
+    import shutil as _shutil
+    if _tdir.exists():
+        _shutil.rmtree(_tdir.parent, ignore_errors=True)
+    _v1._guard = _old_guard
+
 check(len({p for _, p in _impl}) == len({i["path"] for i in _manifest}),
       "反过来也要成立：应用上多出来的 /v1 路径必须写进契约清单")
 
