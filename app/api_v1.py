@@ -251,11 +251,18 @@ def _bot_switch_keys() -> set[str]:
     except ModuleNotFoundError:
         return set()
     keys: set[str] = set()
-    for group in getattr(panel, "SWITCHES", ()) or ():
-        for item in group or ():
-            k = (item or {}).get("key")
-            if k:
-                keys.add(str(k))
+
+    def _walk(node) -> None:
+        if isinstance(node, dict):
+            if node.get("key"):
+                keys.add(str(node["key"]))
+            for value in node.values():
+                _walk(value)
+        elif isinstance(node, (list, tuple, set)):
+            for value in node:
+                _walk(value)
+
+    _walk(getattr(panel, "SWITCHES", ()) or ())
     enabled_key = getattr(panel, "ENABLED_KEY", None)
     if enabled_key:
         keys.add(str(enabled_key))
