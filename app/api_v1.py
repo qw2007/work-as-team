@@ -542,6 +542,18 @@ def v1_bot_whitelist_write(request: Request, body: dict = Body(...)) -> JSONResp
     })
 
 
+@router.post("/bot/groups/{gid}/voice-sent")
+def v1_bot_voice_sent(gid: str, request: Request) -> dict:
+    """记一条语音已发出（计数的唯一写口；bot 发完就调这里）。"""
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    from . import bot_store
+
+    if not re.match(r"^\d{5,12}$", gid):
+        raise HTTPException(status_code=400, detail="gid 要 5–12 位数字")
+    return bot_store.note_voice_sent(int(gid))
+
+
 @router.post("/bot/groups")
 def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONResponse:
     """群设置写口：只改传了的字段。"""

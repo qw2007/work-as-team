@@ -26,6 +26,7 @@
 | POST | `/v1/bot/whitelist` | 白名单写 | `action` `list` `number` `actor` | `qq` `groups` `source` |
 | GET | `/v1/bot/groups` | 群设置 | — | `groups` |
 | POST | `/v1/bot/groups` | 群设置写 | `gid` `actor` | 单群状态 |
+| POST | `/v1/bot/groups/{gid}/voice-sent` | 记一条语音已发出（计数的**唯一写口**，bot 发完就调） | — | `gid` `used_today` `voice_daily` `left` |
 | POST | `/v1/bot/settings` | 开关写 | `key` `value` | `ok` |
 
 鉴权：`Authorization: Bearer <SERVICE_TOKEN>`；没配令牌时整个 `/v1` 不注册。
@@ -75,6 +76,7 @@
 | 2026-11-13 | `GET /v1/tasks/{id}/docs` 批量口（给 bot 的交接 zip 用） |
 | 2026-11-13 | 步 0：`GET /v1/kills`、`POST /v1/events`、`POST /v1/bot/whitelist`、`POST /v1/bot/groups` |
 | 2026-11-14 | 明确 `/v1/bot/*` 的归属与透传语义（§3）：只有 `state` 转发，其余本地 |
+| 2026-11-14 | `POST /v1/bot/groups/{gid}/voice-sent`：语音计数的唯一写口（面板侧实现，bot 不再自己拼 Redis key） |
 
 ## 5. 机器可读清单
 

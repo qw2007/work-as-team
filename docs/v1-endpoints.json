@@ -202,5 +202,16 @@
     "response_keys": [
       "ok"
     ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/bot/groups/{gid}/voice-sent",
+    "required": [],
+    "response_keys": [
+      "gid",
+      "used_today",
+      "voice_daily",
+      "left"
+    ]
   }
 ]
