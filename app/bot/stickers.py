@@ -5,7 +5,7 @@
 抄它而不装它，是因为它那套装法会往 prompt 里塞「你是大肥鱼」的角色文案，
 而我们的角色是妲霏雨——**查找方式没有角色信息，可以拿；素材和文案不能拿**。
 
-清单 `config/stickers.json` 是人维护的：`id / name / emotion / tags / use / file`。
+清单 `config/bot/stickers.json` 是人维护的：`id / name / emotion / tags / use / file`。
 `use`（什么时候用）是选图命中率的命门，别写成形容词。
 """
 

@@ -46,7 +46,7 @@ def ask(chat: str, text: str, from_qq: str = "", unlocked: bool = False,
     「不要说系统细节」。不传时 body 与改造前逐字节相同（老调用方不受影响）。
 
     `stickers`：她能发的表情卡片索引（`名字｜情绪｜什么时候用`）。清单在 app 这边的
-    `config/stickers.json`，brain 读不到 config，所以由这里带过去；空列表等于「这一轮没图」。
+    `config/bot/stickers.json`，brain 读不到 config，所以由这里带过去；空列表等于「这一轮没图」。
     """
     base = url()
     if not base:

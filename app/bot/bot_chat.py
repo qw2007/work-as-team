@@ -13,7 +13,7 @@
   的签名**（它还被各阶段用着），历史直接铺在 user 消息里——多轮靠文本表达，够用。
 
 模型不在这里：`CHAT_TIER` 是档位名，真模型在 `config/litellm.yaml`。
-人格在 `config/bot-persona.md`（`config/` 是 bind-mount，改完不用重建镜像）。
+人格在 `config/bot/bot-persona.md`（`config/` 是 bind-mount，改完不用重建镜像）。
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ POKE_PROMPT = (
 )
 
 # 两级口令（M3.11）：聊天是唯一的入口，命令藏在口令后面。
-# * 二级口令（`config/bot-triggers.json` 里的词，可增删）解锁「发命令」；
+# * 二级口令（`config/bot/bot-triggers.json` 里的词，可增删）解锁「发命令」；
 # * 一级口令（环境变量 `BOT_ADMIN_PASSPHRASE`，只在 `.env` 里）解锁「改二级口令」。
 # 一级口令**不进源码**：仓库要推两个远端，写进源码等于写进 Git 历史，而改 `.env` 与改一行
 # 源码在运维上是一回事（都要重新部署），所以放 `.env` 严格比放源码好。
@@ -289,7 +289,7 @@ def set_triggers(words: list[str]) -> None:
 
     直接 `write_text` 要求「那个文件本身可写」，而它在宿主上是 root 建的 0644，
     容器里跑的是 uid 10001——实测真机报 `PermissionError: [Errno 13] Permission
-    denied: '/srv/config/bot-triggers.json'`。目录权限不进 Git（Git 不存目录位），
+    denied: '/srv/config/bot/bot-triggers.json'`。目录权限不进 Git（Git 不存目录位），
     所以把 `config/` 给 777 一次就够，之后每次 git merge 都不会把这件事重置回去。
     """
     path = triggers_path()

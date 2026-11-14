@@ -6,7 +6,7 @@
 - 镜像里再装一份 torch 要 3–5G，而这台 VPS 的磁盘只剩 6G（2026-10-29 实测 84%）。
 
 只监听 docker 桥的网关地址（默认 172.18.0.1:7070）：容器里够得着，公网够不着。
-参数从 `config/gsv-voice.json` 读，短句/长句两档；参考音频路径也在那份配置里（宿主上的 5 秒素材）。
+参数从 `config/bot/gsv-voice.json` 读，短句/长句两档；参考音频路径也在那份配置里（宿主上的 5 秒素材）。
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ BIND = os.environ.get("GSV_BIND", "172.18.0.1")
 PORT = int(os.environ.get("GSV_PORT", "7070"))
 # 共享 token：配了就要求 `X-Gsv-Token`。不配则保持老行为（本地调试用）。
 TOKEN = os.environ.get("GSV_TOKEN", "")
-PROFILE = os.environ.get("GSV_PROFILE", "/root/work-as-team/config/gsv-voice.json")
+PROFILE = os.environ.get("GSV_PROFILE", "/root/work-as-team/config/bot/gsv-voice.json")
 MODELS = os.environ.get("GSV_MODELS", "/root/gsv/models")
 TIMEOUT_CHARS = 400
 

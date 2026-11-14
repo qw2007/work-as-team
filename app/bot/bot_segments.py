@@ -4,7 +4,7 @@
 约定三小段语法，写在 `brain/AGENTS.md` 里让她自己知道能用：
 
     [[表情:14]]             QQ 表情（id 见 docs 里的表）
-    [[图:摸鱼]]             她自己的一张表情卡片（名字见 config/stickers.json，由 app 读成 base64）
+    [[图:摸鱼]]             她自己的一张表情卡片（名字见 config/bot/stickers.json，由 app 读成 base64）
     [[图片:/brain/inbox/x.png]]   发一张图（只允许 inbox 里的，由 brain 的 /file 端点兜底）
     [[引用]]                这条回复引用对方刚才那条消息
 
