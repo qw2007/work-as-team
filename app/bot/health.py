@@ -64,29 +64,36 @@ def _ts_of(value):
 
 
 def report() -> dict:
-    """最后一次 QQ 上报距今多久。
+    """最后一次 QQ 上报距今多久 +（拆进程后）bot 容器有没有降级。
 
     只走 `/v1/events`：A4 之后 bot 不再持有数据库凭据，读不到就如实说读不到。
+
+    两件事必须都做：**自己的心跳**与**看一眼 bot 容器的 `deps`**。早先写成
+    「没有上报就 return」，于是容器整个没起来 / 白名单空表这些更严重的情况
+    反而看不见——「没有坏消息」不等于「好消息」。
     """
+    ok = True
+    detail = "还没收到过上报（通道没开过）"
     try:
         from . import api_client
 
         rows = api_client.events(limit=500, kind="bot.report")
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "detail": "读不到上报记录（/v1）：%s" % str(exc)[:120]}
-    stamps = [_ts_of(r.get("ts")) for r in rows]
-    stamps = [t for t in stamps if t]
-    last = max(stamps) if stamps else None
-    if last is None:
-        return {"ok": True, "detail": "还没收到过上报（通道没开过）"}
-    age_h = (time.time() - last.timestamp()) / 3600.0
-    limit = float(os.environ.get("BOT_REPORT_MAX_AGE_H") or 48)
-    ok = age_h <= limit
-    detail = "最后一次上报 %.1f 小时前" % age_h
+        ok = False
+        detail = "读不到上报记录（/v1）：%s" % str(exc)[:120]
+    else:
+        stamps = [_ts_of(r.get("ts")) for r in rows]
+        stamps = [t for t in stamps if t]
+        last = max(stamps) if stamps else None
+        if last is not None:
+            age_h = (time.time() - last.timestamp()) / 3600.0
+            limit = float(os.environ.get("BOT_REPORT_MAX_AGE_H") or 48)
+            ok = age_h <= limit
+            detail = "最后一次上报 %.1f 小时前" % age_h
 
     # 拆进程之后，主系统的 /health 还要替人看一眼 bot 容器：它的 /health 里
     # 有 `deps`（白名单空表、群设置沿用旧值）。这里只做「读一眼、并进 detail」，
-    # 不做判断——判据留在 bot 容器自己那边，免得两份判定各说各话。
+    # 判据留在 bot 容器自己那边，免得两份判定各说各话。
     base = (os.environ.get("BOT_HEALTH_URL") or "").strip()
     if base:
         try:
