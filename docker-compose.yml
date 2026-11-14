@@ -445,7 +445,9 @@ services:
   #    `httpClients.url` 指过来时才置 1。见 `docs/v1-step0-plan.md` §10。
   bot:
     build:
+      # bot 自己的 Dockerfile：与 app 各自成镜像，面板线改 web/ 不用重建 bot。
       context: .
+      dockerfile: Dockerfile.bot
       args:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     restart: unless-stopped

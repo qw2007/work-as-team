@@ -1,0 +1,29 @@
+# bot 容器自己的镜像：跑 `app.bot.serve:app`，不跑 worker、不挂 `/v1`。
+#
+# 为什么单独一份：`docker compose build app` 与 `docker compose build bot` 各自成镜像，
+# 面板线改 web/ 时不需要重建 bot，bot 改页面时也不需要重建 app（两边各自 build 自己的）。
+# 内容暂时与 `Dockerfile` 一致——bot 仍然 import `app.agent`/`app.config`/`app.file_text`/
+# `app.auth`/`app.bus`/`app.nav`/`app.templates`，真正只留 bot 子集要等主系统那侧
+# 也拆完之后再做（现在就切会把冒烟拆成两份跑）。
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
+RUN useradd --create-home --uid 10001 app
+WORKDIR /srv
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
+
+# 与主镜像同一个上下文（排除清单在 .dockerignore）：测试与提示词都在仓库里，
+# 逐个列目录的写法注定漏。
+COPY . .
+
+USER app
+EXPOSE 8010
+
+CMD ["uvicorn", "app.bot.serve:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1"]

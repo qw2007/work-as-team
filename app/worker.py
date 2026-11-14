@@ -80,6 +80,16 @@ def _push(task_id: int, kind: str, **kwargs) -> None:
         bus.publish("task.progress", **payload)
     except Exception:  # noqa: BLE001 —— 推送是锦上添花，不能把流水线弄挂
         log.warning("task.progress 落库失败（任务照常跑）", exc_info=True)
+    # 拆进程的部署里订阅方在 bot 容器，进程内总线送不到——补一条单向 HTTP。
+    # `forward()` 在没有 bot 容器地址时返回 None（不拆的部署不经过这里）。
+    try:
+        from . import bot_push
+
+        bot_push.forward(int(task_id), str(kind), stage=kwargs.get("stage") or "",
+                         note=kwargs.get("note") or "",
+                         attempt=int(kwargs.get("attempt") or 0))
+    except Exception:  # noqa: BLE001
+        log.warning("推送给 bot 容器时出错（任务照常跑）", exc_info=True)
 
 IDLE_SLEEP_S = 2.0
 
