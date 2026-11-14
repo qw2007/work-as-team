@@ -5261,6 +5261,102 @@ check("def invalidate(" in _src_gs, "写之后要能失效（函数名保留，�
 check("CACHE_TTL_S" not in _src_gs and "_CACHE" not in _src_gs,
       "bot 侧行缓存必须去掉：面板写完不再跨进程替它失效，留着就是最长 5 分钟的脏读")
 check("**每次都取**" in _src_gs, "缓存的退出理由要写在源码里（下次别又加回来）")
+
+# ---- 降级要冒出来（2026-11-14）：兜底本身没错，但必须被看见 ----
+from app.bot import degraded as degraded_mod  # noqa: E402
+from app.bot import health as _health  # noqa: E402
+from app.bot import whitelist as _wl  # noqa: E402
+
+_gdeg = degraded_mod
+_gsrc = _src_gs
+_wlsrc = (_root_b2 / "app/bot/whitelist.py").read_text(encoding="utf-8")
+_servesrc = (_root_b2 / "app/bot/serve.py").read_text(encoding="utf-8")
+_bpsrc2 = (_root_b2 / "app/bot/bot_panel.py").read_text(encoding="utf-8")
+_hsrc = (_root_b2 / "app/bot/health.py").read_text(encoding="utf-8")
+
+check(all(hasattr(_gdeg, n) for n in ("note", "clear", "degraded", "summary")),
+      "degraded 表要有 note/clear/degraded/summary")
+check('degraded.note("whitelist"' in _wlsrc or 'degraded.note(\n                "whitelist"' in _wlsrc,
+      "白名单读不到要记降级（空表 = 谁都进不来，必须显形）")
+check('degraded.clear("whitelist")' in _wlsrc, "读到就清掉降级")
+check('degraded.note(\n            "groups"' in _gsrc or 'degraded.note("groups"' in _gsrc,
+      "群设置读不到要记降级（沿用旧值）")
+check('probes["deps"] = degraded.summary()' in _servesrc,
+      "bot 容器的 /health 要报 deps")
+check('"degraded": degraded.degraded()' in _bpsrc2,
+      "/api/bot/state 要带上 degraded 列表")
+check("BOT_HEALTH_URL" in _hsrc, "app 侧 /health 要去看 bot 容器的 deps")
+
+_gdeg.reset()
+check(_gdeg.summary()["ok"] is True, "没有降级时 deps 是 ok")
+
+_gdeg.note("whitelist", "空表、谁都进不来")
+_sum = _gdeg.summary()
+check(_sum["ok"] is False and "whitelist" in _sum["detail"], "记了降级 deps 就不 ok")
+check(_gdeg.degraded()[0]["key"] == "whitelist" and _gdeg.degraded()[0]["count"] == 1,
+      "degraded() 给出 key 与次数")
+_gdeg.note("whitelist", "还是空表")
+check(_gdeg.degraded()[0]["count"] == 2, "同一 key 累计次数")
+_gdeg.clear("whitelist")
+check(_gdeg.degraded() == [] and _gdeg.summary()["ok"] is True, "清掉之后回到 ok")
+
+# 行为：白名单读失败且没有上一次的值 → 记一条「空表」降级；读到就清
+_wl_orig_get = _wl.api_client.get
+try:
+    _wl._SNAP["at"] = 0.0
+    _wl._SNAP["qq"], _wl._SNAP["groups"] = [], []
+
+    def _boom_get(path, **kw):
+        raise RuntimeError("v1 挂了")
+
+    _wl.api_client.get = _boom_get
+    _wl._snapshot()
+    _keys = [d["key"] for d in _gdeg.degraded()]
+    check("whitelist" in _keys, "白名单读失败要进降级表（不再是只打一行 warning）")
+    _wl.api_client.get = lambda path, **kw: {"qq": ["1000000001"], "groups": [],
+                                            "state": {"qq_source": "库", "group_source": "空"}}
+    _wl._SNAP["at"] = 0.0
+    _wl._snapshot()
+    check(_gdeg.degraded() == [], "读到白名单之后降级要清掉")
+finally:
+    _wl.api_client.get = _wl_orig_get
+    _wl._SNAP["at"] = 0.0
+    _gdeg.reset()
+
+# 行为：app 侧 /health 把 bot 容器的 deps 折进来
+_old_url = os.environ.get("BOT_HEALTH_URL")
+_orig_open2 = _health.urllib.request.urlopen
+try:
+    class _RespJ:
+        def __init__(self, body):
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return self._body
+
+    _health.urllib.request.urlopen = lambda req, timeout=None: _RespJ(
+        json.dumps({"ok": False, "components": {"deps": {"ok": False, "detail": "whitelist：空表"}}}).encode())
+    os.environ["BOT_HEALTH_URL"] = "http://bot:8010"
+    _rep = _health.report()
+    check(_rep["ok"] is False and "bot 容器降级" in _rep["detail"],
+          "app 的 /health 要报出 bot 容器的降级")
+    _health.urllib.request.urlopen = lambda req, timeout=None: _RespJ(
+        json.dumps({"ok": True, "components": {"deps": {"ok": True, "detail": "没有用到降级值"}}}).encode())
+    _rep2 = _health.report()
+    check("bot 容器降级" not in _rep2["detail"], "bot 容器正常时不报降级")
+finally:
+    _health.urllib.request.urlopen = _orig_open2
+    if _old_url is None:
+        os.environ.pop("BOT_HEALTH_URL", None)
+    else:
+        os.environ["BOT_HEALTH_URL"] = _old_url
+    _gdeg.reset()
 check("_VOICE_KEY" not in _src_gs and "incr(" not in _src_gs,
       "语音计数只留一份实现（面板 bot_store），bot 不许再自己拼 Redis 键数数")
 check("/v1/bot/groups/" in _src_gs and "/voice-sent" in _src_gs,

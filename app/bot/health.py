@@ -81,4 +81,25 @@ def report() -> dict:
         return {"ok": True, "detail": "还没收到过上报（通道没开过）"}
     age_h = (time.time() - last.timestamp()) / 3600.0
     limit = float(os.environ.get("BOT_REPORT_MAX_AGE_H") or 48)
-    return {"ok": age_h <= limit, "detail": "最后一次上报 %.1f 小时前" % age_h}
+    ok = age_h <= limit
+    detail = "最后一次上报 %.1f 小时前" % age_h
+
+    # 拆进程之后，主系统的 /health 还要替人看一眼 bot 容器：它的 /health 里
+    # 有 `deps`（白名单空表、群设置沿用旧值）。这里只做「读一眼、并进 detail」，
+    # 不做判断——判据留在 bot 容器自己那边，免得两份判定各说各话。
+    base = (os.environ.get("BOT_HEALTH_URL") or "").strip()
+    if base:
+        try:
+            with urllib.request.urlopen(base.rstrip("/") + "/health", timeout=3) as resp:
+                remote = json.load(resp)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "detail": "%s；连不上 bot 容器（%s: %s）" % (
+                detail, type(exc).__name__, str(exc)[:100])}
+        comps = remote.get("components") or {}
+        deps = comps.get("deps") or {}
+        if deps.get("ok") is False:
+            ok = False
+            detail = "%s；bot 容器降级：%s" % (detail, str(deps.get("detail") or "")[:200])
+        if remote.get("ok") is False:
+            ok = False
+    return {"ok": ok, "detail": detail}
