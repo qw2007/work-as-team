@@ -5287,6 +5287,11 @@ check('"degraded": degraded.degraded()' in _bpsrc2,
       "/api/bot/state 要带上 degraded 列表")
 check("BOT_HEALTH_URL" in _hsrc, "app 侧 /health 要去看 bot 容器的 deps")
 check('got.get("why")' in _gsrc, "面板的 why 要带进降级说明（不然只说『降级了』）")
+_bussrc = (_root_b2 / "app/bus.py").read_text(encoding="utf-8")
+check("def _remote(" in _bussrc and '"/v1/events"' in _bussrc,
+      "没有库凭据的进程（bot 容器）要能走 /v1/events 落账")
+check("except Exception as exc:" in _bussrc and "event_id = _remote(kind, payload)" in _bussrc,
+      "直写库失败不能抛——事件写不进去不该把消息处理弄崩")
 check('degraded.note("voice"' in _gsrc or '"voice",' in _gsrc,
       "voice-sent 的 degraded 也要有出口")
 
