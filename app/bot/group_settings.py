@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import datetime
 import os
 import time
 
@@ -24,11 +23,9 @@ from . import api_client
 import logging
 
 log = logging.getLogger("uvicorn.error")
-from . import bot_chat
 
 GRANT_TTL_S = int(os.environ.get("BOT_GRANT_TTL") or 600)
 VOICE_DAILY_DEFAULT = 3
-_VOICE_KEY = "wat:bot:groupvoice:"
 
 
 def _truthy(name: str) -> bool | None:
@@ -70,15 +67,15 @@ def row(gid) -> dict:
     """这个群的设置（库里没有就是全关）。坏号一律当关。"""
     if not gid:
         return {"images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
-                "updated_by": "", "updated_at": None}
+                "updated_by": "", "updated_at": None, "used_today": 0}
     try:
         key = str(int(gid))
     except (TypeError, ValueError):
         return {"images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
-                "updated_by": "", "updated_at": None}
+                "updated_by": "", "updated_at": None, "used_today": 0}
     return _fetch_row(int(key)) or {
         "images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
-        "updated_by": "", "updated_at": None,
+        "updated_by": "", "updated_at": None, "used_today": 0,
     }
 
 
@@ -93,28 +90,28 @@ def voice_allowed(gid) -> bool:
 
 
 def voice_quota_left(gid) -> int:
-    """这个群今天还能发几条语音。Redis 不在就放行（宁可多一条，也别整条链路哑掉）。"""
-    client = bot_chat._client()
-    if client is None or not gid:
-        return row(gid)["voice_daily"]
-    key = f"{_VOICE_KEY}{gid}:{datetime.date.today().isoformat()}"
-    try:
-        used = int(client.get(key) or 0)
-    except Exception:  # noqa: BLE001
-        return row(gid)["voice_daily"]
-    return max(0, row(gid)["voice_daily"] - used)
+    """这个群今天还能发几条语音。
+
+    计数只有一份实现（面板 `app/bot_store.note_voice_sent`），bot 读 `used_today` 就行。
+    以前这里自己 `GET wat:bot:groupvoice:*`，与面板各数一份，最容易的数错账。
+    """
+    data = row(gid)
+    return max(0, int(data["voice_daily"]) - int(data.get("used_today") or 0))
 
 
-def note_voice_sent(gid) -> None:
-    client = bot_chat._client()
-    if client is None or not gid:
-        return
-    key = f"{_VOICE_KEY}{gid}:{datetime.date.today().isoformat()}"
+def note_voice_sent(gid) -> dict | None:
+    """发完一条语单：让面板加一，并拿回今天的账。
+
+    失败只记 warning 并返回 None——这条语音已经发出去了，计数少一条比让整条链路
+    变成异常好；但**不静默**：面板那边 `degraded` 与这里的 warning 至少有一处留痕。
+    """
+    if not gid:
+        return None
     try:
-        client.incr(key)
-        client.expire(key, 2 * 24 * 3600)
-    except Exception:  # noqa: BLE001
-        pass
+        return api_client.post(f"/v1/bot/groups/{int(gid)}/voice-sent", {"actor": "bot"})
+    except Exception as exc:  # noqa: BLE001
+        log.warning("语音计数没记上（发是发出去了）：%s: %s", type(exc).__name__, exc)
+        return None
 
 
 def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
@@ -179,7 +176,7 @@ def all_rows() -> list[dict]:
     return out
 def describe(gid) -> str:
     data = row(gid)
-    used = data["voice_daily"] - voice_quota_left(gid)
+    used = int(data.get("used_today") or 0)
     who = data["updated_by"] or "没人改过"
     return (f"群 {gid}：图 {'开' if data['images'] else '关'} · "
             f"语音 {'开' if data['voice'] else '关'}"

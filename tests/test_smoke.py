@@ -5261,6 +5261,32 @@ check("def invalidate(" in _src_gs, "写之后要能失效（函数名保留，�
 check("CACHE_TTL_S" not in _src_gs and "_CACHE" not in _src_gs,
       "bot 侧行缓存必须去掉：面板写完不再跨进程替它失效，留着就是最长 5 分钟的脏读")
 check("**每次都取**" in _src_gs, "缓存的退出理由要写在源码里（下次别又加回来）")
+check("_VOICE_KEY" not in _src_gs and "incr(" not in _src_gs,
+      "语音计数只留一份实现（面板 bot_store），bot 不许再自己拼 Redis 键数数")
+check("/v1/bot/groups/" in _src_gs and "/voice-sent" in _src_gs,
+      "发完一条语音要打 POST /v1/bot/groups/{gid}/voice-sent")
+
+# 配额只读行里的 used_today（面板算的），不再自己算
+_gs_row_quota = {"images": True, "voice": True, "voice_daily": 3, "used_today": 2,
+                 "updated_by": "t", "updated_at": None}
+_gs_orig_row2 = group_settings._fetch_row
+_gs_orig_post = group_settings.api_client.post
+_gs_posts = []
+try:
+    group_settings._fetch_row = lambda gid: dict(_gs_row_quota)
+    group_settings._LAST["rows"].clear()
+    check(group_settings.voice_quota_left(42) == 1, "还能发几条＝每日 - 面板记的已用")
+    check(group_settings.describe(42).count("2/3") == 1, "describe 里的已用也读同一份账")
+    group_settings.api_client.post = lambda path, body: _gs_posts.append((path, body)) or {
+        "used_today": 3, "voice_daily": 3, "left": 0}
+    got = group_settings.note_voice_sent(42)
+    check(_gs_posts and _gs_posts[0][0] == "/v1/bot/groups/42/voice-sent",
+          "note_voice_sent 走面板写口")
+    check(got and got.get("left") == 0, "写口回哪天还能发几条就用哪份")
+finally:
+    group_settings._fetch_row = _gs_orig_row2
+    group_settings.api_client.post = _gs_orig_post
+    group_settings._LAST["rows"].clear()
 _store_gs = (_root_b2 / "app" / "bot_store.py").read_text(encoding="utf-8")
 check("bus.publish(\"group.setting\"" in _store_gs,
       "改设置要留痕：入库那侧（bot_store）经总线发 group.setting 事件（先落库再派发）")
