@@ -7058,7 +7058,11 @@ _env_bot = _bot_svc.get("environment") or {}
 # A4b：bot 没有 DATABASE_URL，所以这里也不该再拿它当「必须同源」的变量。
 _SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "REDIS_URL",
            "SANDBOX_URL", "SANDBOX_TOKEN", "STT_URL", "GSV_URL", "GSV_TOKEN"}
-_shared_keys = {k for k in _env_app if k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED}
+# 方向性的变量不进这份「同源」清单：`BOT_HEALTH_URL` 是 app 指向 bot 的探针地址，
+# bot 自己不能再探自己（会递归），所以它只该出现在 app 的 env 里。
+_DIRECTIONAL = {"BOT_HEALTH_URL"}
+_shared_keys = {k for k in _env_app
+                if (k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED) and k not in _DIRECTIONAL}
 _missing = sorted(_shared_keys - set(_env_bot))
 check(not _missing, f"bot 服务缺了与 app 同源的这些变量（两边会各说各话）：{_missing}")
 check(str(_env_bot.get("BOT_INGRESS")) in ("1", "True", "true"),
