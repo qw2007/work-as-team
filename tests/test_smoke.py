@@ -5255,9 +5255,13 @@ check("DEFAULT false" in _sql_gs, "没有行/没写过 = 关，默认拒绝")
 _src_gs = (_root_b2 / "app/bot/group_settings.py").read_text(encoding="utf-8")
 check("BOT_GROUP_IMAGES" in _src_gs and "BOT_GROUP_VOICE" in _src_gs,
       "环境变量退成总闸（设 0 时表里写开也不发）")
-check("bus.publish(\"group.setting\"" in _src_gs,
-      "改设置要留痕：经总线发 group.setting 事件（先落库再派发）")
-check("_CACHE.pop" in _src_gs, "写之后要删缓存，否则改完 5 分钟内不生效")
+check("api_client.post(\"/v1/bot/groups\"" in _src_gs,
+      "A4b：设置写成 POST /v1/bot/groups（表归面板，bot 不直写库）")
+check("def invalidate(" in _src_gs and "_CACHE.pop(" in _src_gs,
+      "写之后要能删缓存，否则改完 5 分钟内不生效")
+_store_gs = (_root_b2 / "app" / "bot_store.py").read_text(encoding="utf-8")
+check("bus.publish(\"group.setting\"" in _store_gs,
+      "改设置要留痕：入库那侧（bot_store）经总线发 group.setting 事件（先落库再派发）")
 
 # 环境变量三态：留空才听库里的，填 0 一律关（应急全关）。
 _gs_row = {"images": True, "voice": True, "voice_daily": 3, "updated_by": "t", "updated_at": None}
@@ -5414,8 +5418,18 @@ _seen = {}
 
 
 def _fake_urlopen(req, timeout=None):
-    _seen["url"] = getattr(req, "full_url", "")
-    _seen["body"] = getattr(req, "data", b"")
+    """只拦 webhook；`/v1` 的读要照常回 JSON（A4b 之后白名单也走 /v1）。"""
+    import json as _json
+
+    url = getattr(req, "full_url", "")
+    body = getattr(req, "data", b"")
+    if "/v1/" in url:
+        rows = [p for p in re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_QQ") or "").strip()) if p]
+        groups = [p for p in re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_GROUPS") or "").strip()) if p]
+        return _RespF(_json.dumps({"qq": rows, "groups": groups,
+                                   "state": {"qq_source": "env", "group_source": "env"}}).encode())
+    _seen["url"] = url
+    _seen["body"] = body
     return _Resp()
 
 
@@ -6807,8 +6821,11 @@ check('api_client.get("/v1/approvals")' in _rem and "import db" not in _rem,
 _add_events = sorted(p.name for p in _botdir.glob("*.py") if "db.add_event(" in p.read_text(encoding="utf-8"))
 check(not _add_events, f"bot 包里不许再直写 db.add_event（走 bus.publish）：{_add_events}")
 _pub = {p.name for p in _botdir.glob("*.py") if "bus.publish(" in p.read_text(encoding="utf-8")}
-check({"bot_panel.py", "group_settings.py", "ingress.py", "whitelist.py"} <= _pub,
-      f"四处写入方都要经过总线：{sorted(_pub)}")
+check({"bot_panel.py", "ingress.py"} <= _pub,
+      f"bot 包里的写入方要经过总线（白名单/群设置的账由面板侧写）：{sorted(_pub)}")
+_store_pub = (_R / "app/bot_store.py").read_text(encoding="utf-8")
+check("bus.publish(" in _store_pub and '"whitelist.change"' in _store_pub and '"group.setting"' in _store_pub,
+      "白名单与群设置的审计跟着真源走：由 bot_store 发 whitelist.change / group.setting")
 
 
 # --- /v1 契约：机器可读清单必须与实现逐条一致（契约漂移靠这条抓） ---
@@ -6894,7 +6911,8 @@ check(not any("docker.sock" in str(v) for v in (_bot_svc.get("volumes") or [])),
       "bot 容器不许挂 docker.sock（读二维码走 sandboxd 的只读端点）")
 _env_app = _services["app"].get("environment") or {}
 _env_bot = _bot_svc.get("environment") or {}
-_SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "DATABASE_URL", "REDIS_URL",
+# A4b：bot 没有 DATABASE_URL，所以这里也不该再拿它当「必须同源」的变量。
+_SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "REDIS_URL",
            "SANDBOX_URL", "SANDBOX_TOKEN", "STT_URL", "GSV_URL", "GSV_TOKEN"}
 _shared_keys = {k for k in _env_app if k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED}
 _missing = sorted(_shared_keys - set(_env_bot))
