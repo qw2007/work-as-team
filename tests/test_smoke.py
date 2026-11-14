@@ -6787,7 +6787,8 @@ check(all(a["id"] <= b["id"] for a, b in zip(_ev["events"], _ev["events"][1:])),
 _src_v1_ev = (Path("app/api_v1.py")).read_text(encoding="utf-8")
 check('payload.pop(_col, None)' in _src_v1_ev and 'for _col in ("task_id", "run_id")' in _src_v1_ev,
       "payload 里的 task_id/run_id 要先摘出来再当列传（否则 500，事件静默丢）")
-_cid = "smoke.evt.%s" % _os.getpid()
+# 每次运行唯一：固定值在持久库上第二次就命中幂等，回 200 而不是 201。
+_cid = "smoke.evt.%s.%s" % (_os.getpid(), uuid.uuid4().hex)
 _res = _v1.v1_add_event(_mk("Bearer tok-a"),
                         {"kind": "bot.probe", "payload": {"task_id": 987654, "msg_kind": "private"},
                          "client_id": _cid})
