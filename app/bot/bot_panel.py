@@ -419,6 +419,32 @@ class GroupIn(BaseModel):
     actor: str = Field("", description="谁改的")
 
 
+class PushIn(BaseModel):
+    task_id: int = Field(..., ge=1, description="任务号")
+    kind: str = Field(..., description="推送类别（task_push._KINDS 之一）")
+    stage: str = Field("", description="阶段名（阶段类事件才有）")
+    note: str = Field("", description="附加说明")
+    attempt: int = Field(0, ge=0, description="第几次尝试")
+
+
+@router.post("/api/bot/task-push")
+def api_task_push(body: PushIn, request: Request) -> dict[str, Any]:
+    """app 的 worker 把「任务进展」交给 bot 来发（拆进程之后那条进程内总线送不到）。
+
+    鉴权用 `X-Bot-Token`（和 NapCat 上报同一把钥匙的语义：内部信任），
+    判断本身在 `app/bot_push.token_ok()`，这里不复制一份比较逻辑。
+    """
+    from .. import bot_push
+
+    if not bot_push.token_ok(request.headers.get("x-bot-token") or ""):
+        raise HTTPException(401, "bot token 不对")
+    from . import task_push
+
+    sent = task_push.push(body.task_id, body.kind, stage=body.stage,
+                          note=body.note, attempt=body.attempt)
+    return {"ok": True, "sent": bool(sent)}
+
+
 @router.post("/api/bot/groups")
 def api_groups(body: GroupIn, request: Request) -> dict[str, Any]:
     """改某个群的发图/语音设置（`/v1/bot/groups` 的转发目标）。

@@ -289,8 +289,15 @@ def _optional_bot():
 
 
 BOT = _optional_bot()
-if BOT is not None:
+# 拆进程的部署里，`/bot` 与 `/api/bot/*` 由 bot 容器出、app 只做反代——
+# 这时**不**再把 bot 的路由挂到 app 上（挂了也是死路由，白占一张表）。
+# 没拆的部署（`BOT_UPSTREAM` 为空）保持原样：bot 包自己挂路由、自己加导航项。
+if BOT is not None and not bot_proxy.upstream():
     BOT.install(app, nav)
+elif bot_probe.upstream():
+    # 路由在对面，导航项还得有：只要知道 bot 容器地址就算「装了 bot」。
+    nav.register(lambda: ({"href": "/bot", "label": "Bot", "order": 90}
+                          if bot_probe.upstream() else None))
 
 
 def _actor(request: Request, claimed: str | None) -> str:

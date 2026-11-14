@@ -5294,6 +5294,23 @@ check("def components(" in _probesrc and '"napcat"' in _probesrc and '"bot"' in 
       "app 侧要有 HTTP 版的两条探针（拆镜像后 /health 不能少这两行）")
 check("import app.bot" not in _probesrc and "from .bot" not in _probesrc,
       "探针不许 import bot 包——它在 app 进程里必须自己站起来")
+_pushsrc = (_root_b2 / "app/bot_push.py").read_text(encoding="utf-8")
+check("def forward(" in _pushsrc and "X-Bot-Token" in _pushsrc and "bot_probe.upstream()" in _pushsrc,
+      "拆进程后 worker 的推送要有一条 HTTP 桥（app → bot）")
+_bp_src2 = (_root_b2 / "app/bot/bot_panel.py").read_text(encoding="utf-8")
+check('"/api/bot/task-push"' in _bp_src2 and "bot_push.token_ok(" in _bp_src2,
+      "bot 侧要收这条桥，并且用同一把 BOT_TOKEN 校验")
+_wk_src = (_root_b2 / "app/worker.py").read_text(encoding="utf-8")
+check("bot_push.forward(" in _wk_src, "worker 的 _push 要在落账之后补一次转发")
+_main2 = (_root_b2 / "app/main.py").read_text(encoding="utf-8")
+check("if BOT is not None and not bot_proxy.upstream():" in _main2,
+      "拆进程的部署里 app 不再把 bot 的路由挂到自己身上")
+check('"label": "Bot"' in _main2 and "nav.register(" in _main2,
+      "路由在对面时导航项得由 app 自己补（只靠 bot 注册会消失）")
+check((_root_b2 / "Dockerfile.bot").exists(), "bot 要有自己的 Dockerfile")
+_check_compose_bot = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
+check(_check_compose_bot["services"]["bot"]["build"].get("dockerfile") == "Dockerfile.bot",
+      "compose 的 bot 服务要指向 Dockerfile.bot")
 check("bot_probe.components(BOT)" in (_root_b2 / "app/main.py").read_text(encoding="utf-8"),
       "main 的 /health 要改用 bot_probe，而不是 BOT.probes()")
 check('hasattr(mod, "install")' in _optsrc,
