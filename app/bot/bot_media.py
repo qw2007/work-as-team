@@ -31,7 +31,7 @@ import urllib.request
 import redis
 
 from .. import file_text
-from ..config import get_settings
+from . import redis_client
 
 log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没有 handler，info 会被吞
 
@@ -478,7 +478,7 @@ def _tts():
         return _tts_client
     try:
         _tts_client = redis.Redis.from_url(
-            get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2)
+            redis_client.url(), socket_connect_timeout=2, socket_timeout=2)
         _tts_client.ping()
     except Exception:  # noqa: BLE001
         _tts_client = None

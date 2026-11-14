@@ -47,7 +47,7 @@ def is_failure(text: str) -> bool:
 
 
 CHAT_TIER = "code-cheap"          # 档位名，不是模型名
-PERSONA_PATH = Path(__file__).resolve().parents[2] / "config" / "bot-persona.md"
+PERSONA_PATH = Path(__file__).resolve().parents[2] / "config" / "bot" / "bot-persona.md"
 HISTORY_TURNS = 8                  # 留几轮（一问一答算两轮）
 GROUP_TURNS = 5                    # 群聊只留 5 轮：人多嘴杂，8 轮容易把别人说的话串进来
 HISTORY_TTL = 30 * 60              # 闲置半小时就忘
@@ -81,7 +81,7 @@ DEFAULT_TRIGGERS = ("执行",)
 # 2026-11-03 从 30 缩到 10：这个窗口现在**同时**是「能发命令」和「能谈系统/项目」的活跃态。
 # 用户定的规矩是系统内容只在活跃态里可谈，所以窗口越短越稳；代价是发命令要更勤地重新发口令。
 DEFAULT_UNLOCK_MINUTES = 10
-TRIGGERS_PATH = Path(__file__).resolve().parents[2] / "config" / "bot-triggers.json"
+TRIGGERS_PATH = Path(__file__).resolve().parents[2] / "config" / "bot" / "bot-triggers.json"
 
 # 会改状态的命令：这些才需要防连发。读命令（/status、/tasks、/task、/schedules）不拦。
 WRITE_CMDS = bot_onebot.WRITE_COMMANDS  # 清单只有一份，在 bot_onebot 里（群分权也用它）
@@ -96,17 +96,15 @@ _client_cache: redis.Redis | None = None
 
 
 def _client() -> redis.Redis | None:
-    """Redis 连不上就返回 None——聊天是加菜，不该因为它把命令也带崩。"""
-    global _client_cache
-    if _client_cache is None:
-        try:
-            _client_cache = redis.Redis.from_url(
-                get_settings().redis_url, decode_responses=True,
-                socket_connect_timeout=3, socket_timeout=3,
-            )
-        except Exception:  # noqa: BLE001
-            return None
-    return _client_cache
+    """Redis 连不上就返回 None——聊天是加菜，不该因为它把命令也带崩。
+
+    走 `redis_client`（`BOT_REDIS_URL`/`REDIS_URL`），**不要**用
+    `app.config.get_settings()`：它要求 `DATABASE_URL`，而 bot 容器没有库凭据，
+    结果会是「连接永远失败、记忆与去重静默全关」。
+    """
+    from . import redis_client
+
+    return redis_client.client()
 
 
 def _hist_key(chat: str) -> str:

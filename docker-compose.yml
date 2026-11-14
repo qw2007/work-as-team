@@ -97,6 +97,37 @@ services:
       retries: 10
       start_period: 5s
 
+  redis-bot:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # bot 自己的状态（聊天记忆、去重、每日额度、醒着态、戳一戳计数）。
+    # 与面板那份分开：两边谁重启都不影响对面，flush 也不会误伤。
+    command:
+      - redis-server
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    volumes:
+      - redis-bot-data:/data
+    mem_limit: 96m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
   litellm:
     # 自建而非官方镜像：ghcr.io/berriai/litellm:main-stable 在本机解包后
     # 整个 rootfs 都是 0 字节文件，任何 exec 都报 ENOEXEC。理由与证据见
@@ -504,6 +535,9 @@ services:
       GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
       GSV_TOKEN: ${GSV_TOKEN:-}
       # ---- 与 app 的差别就在这两行 ----
+      # 自己的状态放自己的 Redis：面板那份里只有它自己的键，两边互不干扰。
+      REDIS_URL: "redis://redis-bot:6379/0"
+      BOT_REDIS_URL: "redis://redis-bot:6379/0"
       BOT_STANDALONE: "1"   # 页面用「← 面板」一个链接，不 include 面板导航
       # 步 2：NapCat 的 httpClients.url 指到这里，入站口与主动说话一起搬过来。
       BOT_INGRESS: "1"
@@ -521,6 +555,10 @@ services:
         condition: service_healthy
       sandboxd:
         condition: service_started
+    depends_on:
+      # bot 的状态在它自己的 Redis 里（聊天记忆、去重、额度、醒着态）。
+      redis-bot:
+        condition: service_healthy
     healthcheck:
       test:
         - CMD-SHELL
@@ -737,6 +775,7 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 volumes:
+  redis-bot-data:
   redis-data:
   # dsh-runner 的 profile 目录（~/.dsh），重建容器不丢安装。
   dsh-home:
