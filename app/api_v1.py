@@ -15,7 +15,6 @@ import json as jsonmod
 import urllib.error
 import urllib.request
 import os
-import importlib
 import re
 import secrets
 
@@ -149,13 +148,6 @@ def _handoff_docs(task_id: int | None) -> list[dict]:
     return out
 
 
-def _bot_import(name: str):
-    """按名字导入 `app.bot.*`。不存在的模块照原样抛 ModuleNotFoundError，端点用它转 404。"""
-    import importlib
-
-    return importlib.import_module(f"app.bot.{name}")
-
-
 def _iso(value):
     """datetime → ISO8601 字符串；None 原样回去（契约里 null 有意义）。"""
     if value is None:
@@ -215,55 +207,6 @@ def approvals(request: Request) -> JSONResponse:
             ]
         }
     )
-
-
-def _bot_http(method: str, path: str, body: dict | None = None, timeout: float = 3.0):
-    """把 `/v1/bot/*` 转给 bot 容器（路 B：app 不持有任何 bot 领域逻辑）。
-
-    返回 `(status, payload)`；连不上/超时一律 502 `bot_unreachable`。写操作不重试。
-    带 `X-Bot-Token`，bot 才信任 body 里的 `actor`。
-    """
-    from . import bot_proxy
-    base = bot_proxy.upstream()
-    if not base:
-        return 503, {"code": "bot_unconfigured", "message": "面板没配 PANEL_BOT_UPSTREAM"}
-    url = base.rstrip("/") + path
-    data = None if body is None else jsonmod.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Content-Type", "application/json")
-    token = os.environ.get("BOT_TOKEN") or ""
-    if token:
-        req.add_header("X-Bot-Token", token)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-            return resp.status, (jsonmod.loads(raw) if raw.strip() else {})
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", "replace")
-        try:
-            payload = jsonmod.loads(raw) if raw.strip() else {}
-        except ValueError:
-            payload = {"detail": raw}
-        return exc.code, payload
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return 502, {"code": "bot_unreachable", "message": f"{method} {path} 打不通 bot"}
-
-
-def _bot_status_code(code: int, payload: dict) -> JSONResponse:
-    """bot 状态码 → `/v1` 状态码与 `code` 词表；200 原样透传成功体。"""
-    if code == 200:
-        return JSONResponse(payload)
-    detail = payload.get("detail") if isinstance(payload, dict) else None
-    mapping = {400: "bad_value", 401: "unauthorized", 503: "not_ready", 502: "bot_unreachable"}
-    if code == 400 and isinstance(detail, str):
-        if "不认识的键" in detail or "不认识这个键" in detail:
-            mapping[400] = "bad_key"
-        elif "不像一个 QQ 号" in detail or "5–12 位" in detail:
-            mapping[400] = "bad_number"
-    out = {"code": payload.get("code") or mapping.get(code, "bot_error")}
-    if detail:
-        out["detail"] = detail
-    return JSONResponse(status_code=code, content=out)
 
 
 def _bot_http(method: str, path: str, timeout: float = 3.0):
