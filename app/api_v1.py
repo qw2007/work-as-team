@@ -262,38 +262,41 @@ def _bot_status_code(code: int, payload: dict) -> JSONResponse:
     return JSONResponse(status_code=code, content=out)
 
 
+def _bot_http(method: str, path: str, timeout: float = 3.0):
+    """把 `/v1/bot/state` 传给 bot 容器（app 不 import 任何 bot 模块）。带 `X-Bot-Token`，失败 502。"""
+    from . import bot_proxy
+    base = bot_proxy.upstream()
+    if not base:
+        return 503, {"code": "bot_unconfigured", "message": "面板没配 PANEL_BOT_UPSTREAM"}
+    req = urllib.request.Request(base.rstrip("/") + path, method=method)
+    token = os.environ.get("BOT_TOKEN") or ""
+    if token:
+        req.add_header("X-Bot-Token", token)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            return resp.status, (jsonmod.loads(raw) if raw.strip() else {})
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            return exc.code, (jsonmod.loads(raw) if raw.strip() else {})
+        except ValueError:
+            return exc.code, {"detail": raw}
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return 502, {"code": "bot_unreachable", "message": f"{method} {path} 打不通 bot"}
+
+
 @router.get("/bot/state")
 def bot_state(request: Request) -> JSONResponse:
+    """bot 页面的只读快照：转发给 bot 容器（成功体原样透传，形状以 bot 为准）。"""
     _guard(request)
     code, payload = _bot_http("GET", "/api/bot/state")
-    return _bot_status_code(code, payload if isinstance(payload, dict) else {})
-
-
-# --- 写端点（2026-11-13） ---------------------------------------------------
-# 复用页面那条路：`main._resolve` 已经把「改状态 + 写 decisions + 记事件」做完，
-# 这里只负责「令牌门 + 参数形状」。不在模块顶层 import main —— 那条边是环。
-
-import json as jsonmod
-import os
-import urllib.error
-import urllib.request
-
-from fastapi import Body  # noqa: E402
-
-
-def _need(request: Request) -> None:
-    if not _authorised(request):
-        raise HTTPException(status_code=401, detail="需要服务令牌")
-
-
-def _bot_mod(name: str):
-    """取 bot 包里的一个模块；没装 bot 时调用方按 `ModuleNotFoundError` 回 404。
-
-    3e9584d 重写开关白名单时把这个 helper 一起删了，但 `bot/state`、`bot/whitelist`、
-    `bot/groups` 三处（现在加上步 0 的写口是五处）还在调它 → 全部 500。
-    恢复成原实现：只做 import，不加缓存（模块本身在 `sys.modules` 里）。
-    """
-    return importlib.import_module(f"app.bot.{name}")
+    if code == 200:
+        return JSONResponse(payload if isinstance(payload, dict) else {})
+    body = {"code": (payload.get("code") if isinstance(payload, dict) else None) or "bot_unreachable"}
+    if isinstance(payload, dict) and payload.get("detail"):
+        body["detail"] = payload["detail"]
+    return JSONResponse(status_code=code, content=body)
 
 
 @router.post("/tasks/{task_id}/approve")
