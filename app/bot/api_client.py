@@ -5,7 +5,7 @@
 
 三条规矩（来自 `docs/decoupling-bot-web.md` 与 `docs/v1-bot-data.md`）：
 
-1. 只用 `/v1`。新代码不许再写 `db.`；存量按 `docs/v1-bot-data.md` 的清单逐步迁。
+1. 只用 `/v1`。新代码不许再直接摸数据库；存量按 `docs/v1-bot-data.md` 的清单逐步迁。
 2. **4xx 是结论，5xx 与网络是暂时失败**。超时 3 秒、重试 1 次；`ApiError.code` 给调用方
    分支用（`404` 与 `401` 要分开处理：前者是「没有」，后者是「令牌不对」）。
 3. 令牌只从环境读：`SERVICE_TOKEN`，过渡窗口内也接受 `SERVICE_TOKEN_PREV`。

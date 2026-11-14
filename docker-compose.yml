@@ -454,8 +454,9 @@ services:
     profiles: ["bot"]
     command: ["uvicorn", "app.bot.serve:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1"]
     environment:
-      # 步 1 仍带库连接（步 3 才摘）；REDIS 是连发窗口、去重键、口令闸的载体。
-      DATABASE_URL: postgresql://${POSTGRES_USER:-wat}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-wat}
+      # A4b：**不持库凭据**——白名单与群设置的表归面板，读写都走 `/v1`。
+      # 少了这行它想偷偷读库也读不到；哪天面板的 schema 变了，它会在 `/v1` 上立刻 400/404。
+      # REDIS 是连发窗口、去重键、口令闸的载体，仍然要。
       REDIS_URL: redis://redis:6379/0
       APP_VERSION: ${APP_VERSION:-0.1.0-d1}
       SERVICE_TOKEN: ${SERVICE_TOKEN:-}

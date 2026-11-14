@@ -17,7 +17,7 @@ import datetime
 import os
 import time
 
-from .. import bus, db
+from . import api_client
 from . import api_client
 
 import logging
@@ -128,43 +128,26 @@ def note_voice_sent(gid) -> None:
 
 def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
         voice_daily: int | None = None, actor: str = "", via: str = "") -> dict:
-    """改设置。返回改完之后的整行（调用方拿它回话）。"""
-    current = _fetch_row(gid) or {
-        "images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
-        "updated_by": "", "updated_at": None,
-    }
-    new = {
-        "images": current["images"] if images is None else bool(images),
-        "voice": current["voice"] if voice is None else bool(voice),
-        "voice_daily": current["voice_daily"] if voice_daily is None
-        else max(1, int(voice_daily)),
-    }
-    with db.get_pool().connection(timeout=3.0) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO group_settings (gid, images, voice, voice_daily, updated_by, updated_at)
-                VALUES (%s, %s, %s, %s, %s, now())
-                ON CONFLICT (gid) DO UPDATE
-                   SET images = EXCLUDED.images,
-                       voice = EXCLUDED.voice,
-                       voice_daily = EXCLUDED.voice_daily,
-                       updated_by = EXCLUDED.updated_by,
-                       updated_at = now()
-                """,
-                (gid, new["images"], new["voice"], new["voice_daily"], actor),
-            )
-    _CACHE.pop(str(gid), None)
-    _ROWS["at"] = 0.0
-    # 留痕：改配置不写账，等于以后查不出谁开的。
-    try:
-        bus.publish("group.setting", gid=gid, actor=actor, via=via, **new)
-    except Exception:  # noqa: BLE001 —— 账写不进去也要让设置生效，但要让它出现在日志里
-        import logging
-
-        logging.getLogger("uvicorn.error").warning(
-            "group.setting 没写进 events（设置已生效）：gid=%s %s", gid, new)
+    """改设置：写走 `/v1/bot/groups`（表归面板，bot 不持库凭据）。"""
+    body: dict = {"gid": int(gid), "actor": actor, "via": via or "bot"}
+    if images is not None:
+        body["images"] = bool(images)
+    if voice is not None:
+        body["voice"] = bool(voice)
+    if voice_daily is not None:
+        body["voice_daily"] = int(voice_daily)
+    api_client.post("/v1/bot/groups", body)
+    invalidate(gid)
     return row(gid)
+
+
+def invalidate(gid: int | None = None) -> None:
+    """丢掉一行或全部的缓存（写完/别人写完时调）。"""
+    if gid is None:
+        _CACHE.clear()
+    else:
+        _CACHE.pop(str(gid), None)
+    _ROWS["at"] = 0.0
 
 
 def master() -> dict:
@@ -174,37 +157,6 @@ def master() -> dict:
         return "follow" if gate is None else ("on" if gate else "off")
 
     return {"images": _state("BOT_GROUP_IMAGES"), "voice": _state("BOT_GROUP_VOICE")}
-
-
-def all_rows_db() -> list[dict]:
-    """**直读库**的全部群设置：只给 `/v1/bot/groups` 那个端点用。
-
-    其他读口都走 `/v1`，这个端点的实现不能再调它们——否则在 app 进程里就是
-    「端点问自己」，永远读回空表。
-    """
-    try:
-        with db.get_pool().connection(timeout=3.0) as conn, conn.cursor() as cur:
-            cur.execute(
-                "SELECT gid, images, voice, voice_daily, updated_by, updated_at "
-                "FROM group_settings ORDER BY gid"
-            )
-            rows = cur.fetchall()
-    except Exception as exc:  # noqa: BLE001
-        log.warning("直读群设置失败：%s: %s", type(exc).__name__, exc)
-        return []
-    out = []
-    for gid, images, voice, daily, by, at in rows:
-        daily = int(daily or VOICE_DAILY_DEFAULT)
-        out.append({
-            "gid": int(gid),
-            "images": bool(images),
-            "voice": bool(voice),
-            "voice_daily": daily,
-            "updated_by": by or "",
-            "updated_at": at.isoformat() if hasattr(at, "isoformat") else (at or ""),
-            "used_today": max(0, daily - voice_quota_left(gid)),
-        })
-    return out
 
 
 def all_rows() -> list[dict]:

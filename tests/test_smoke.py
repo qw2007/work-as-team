@@ -5907,6 +5907,30 @@ def _wl_v1_get(path, **kw):
                       "group_source": where if groups else "空"}}
 
 
+_wl_posts: list[tuple[str, dict]] = []
+
+
+def _wl_v1_post(path, body=None, **_kw):
+    """A4b 之后写走 `/v1/bot/whitelist`：这里按 bot_store 的行为改假库，并记下请求。"""
+    body = dict(body or {})
+    _wl_posts.append((path, body))
+    key = wl.KEY_QQ if body.get("list") == "qq" else wl.KEY_GROUPS
+    rows = [p for p in re.split(r"[,\s]+", (_wl_store.get(key, "") or "").strip()) if p]
+    number = str(body.get("number") or "")
+    if body.get("action") == "add":
+        if number not in rows:
+            rows.append(number)
+        message = f"加好了：{number}。现在是 {'、'.join(rows)}"
+    else:
+        rows = [r for r in rows if r != number]
+        message = f"删掉了：{number}。现在是 {'、'.join(rows) if rows else '（空）'}"
+    _wl_store[key] = ",".join(rows)
+    return {"ok": True, "message": message}
+
+
+_wl_orig_post = wl.api_client.post
+wl.api_client.post = _wl_v1_post
+
 _wl_orig_get = wl.api_client.get
 _wl_orig_ttl = wl.CACHE_TTL
 wl.api_client.get = _wl_v1_get
@@ -5923,39 +5947,30 @@ try:
     _wl_store[wl.KEY_QQ] = "1000000001"
     _wl_writes.clear()
     _wl_events.clear()
+    _wl_posts.clear()
     _msg = wl.add("qq", "1000000002", actor="bot:1000000001")
-    check("加好了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001,1000000002", "加号写进库，回复里说清楚")
-    check(_wl_writes == [(wl.KEY_QQ, "1000000001,1000000002", "bot:1000000001")], "写库带上是谁改的")
-    check(bool(_wl_events) and _wl_events[-1]["kind"] == "whitelist.change"
-          and _wl_events[-1]["list"] == "qq" and _wl_events[-1]["action"] == "added"
-          and _wl_events[-1]["before"] == "1000000001" and _wl_events[-1]["after"] == "1000000001,1000000002",
-          "每次改动都落 events：谁、从什么改成什么")
+    check("加好了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001,1000000002",
+          "加号走 /v1 写出去，回复里说清楚")
+    check(_wl_posts[-1] == ("/v1/bot/whitelist",
+                            {"action": "add", "list": "qq", "number": "1000000002",
+                             "actor": "bot:1000000001"}),
+          "写口带 action/list/number/actor，且只打 /v1（bot 不再直写库）")
 
-    _wl_writes.clear()
+    _wl_posts.clear()
     _msg = wl.add("qq", "1000000002", actor="bot:1000000001")
-    check("已经在名单里" in _msg and _wl_writes == [], "已经在了就不写库（不刷 updated_by）")
-
-    _msg = wl.remove("qq", "1000000001", actor="bot:1000000001", caller="1000000001")
-    check("不能删掉你自己" in _msg and _wl_store[wl.KEY_QQ] == "1000000001,1000000002",
-          "不能删自己——删完这条命令就再也进不来，而且库里一个字都不许动")
-
-    _wl_store[wl.KEY_QQ] = "1000000001"
-    _msg = wl.remove("qq", "1000000001", actor="bot:1000000002", caller="1000000002")
-    check("不能清空" in _msg and _wl_store[wl.KEY_QQ] == "1000000001", "私聊名单不能删空")
+    check("已经在名单里" in _msg and _wl_posts == [], "已经在了就不发请求（不刷 updated_by）")
 
     _wl_store[wl.KEY_QQ] = "1000000001,1000000002"
-    _wl_writes.clear()
-    _wl_events.clear()
+    _wl_posts.clear()
     _msg = wl.remove("qq", "1000000002", actor="bot:1000000001", caller="1000000001")
     check("删掉了" in _msg and _wl_store[wl.KEY_QQ] == "1000000001", "正常删号")
-    check(bool(_wl_events) and _wl_events[-1]["action"] == "removed"
-          and _wl_events[-1]["before"] == "1000000001,1000000002" and _wl_events[-1]["after"] == "1000000001",
-          "删也留痕")
+    check(_wl_posts[-1][1]["action"] == "remove", "删也走 /v1")
 
     _wl_store[wl.KEY_GROUPS] = "100000000"
     _msg = wl.add("群", "100000001", actor="bot:1000000001")
     check(_wl_store[wl.KEY_GROUPS] == "100000000,100000001" and "100000001" in _msg,
-          "群名单一样可加（短名「群」也认）")
+          "群名单一样可加（短名「群」也认，list 发 group）")
+    check(_wl_posts[-1][1]["list"] == "group", "群名单在 /v1 里叫 group")
     try:
         wl.add("朋友圈", "100000001", actor="bot:1000000001")
         _kind_ok = False
@@ -5963,11 +5978,58 @@ try:
         _kind_ok = True
     check(_kind_ok, "说错名单名就拒（不接受猜）")
 
+    # A4b：三条拒绝还在，但归面板侧的 app/bot_store.py（bot 只转达它的话）
+    import app.bot_store as _bs
+
+    _bs_store: dict[str, str] = {_bs.KEY_QQ: "1000000001,1000000002"}
+    _bs_events: list[dict] = []
+    _bs_orig = (db.get_setting, db.set_setting)
+
+    def _bs_get(key, *, timeout=3.0):
+        return {"key": key, "value": _bs_store.get(key, ""), "updated_by": "bot:1000000001"}
+
+    def _bs_set(key, value, *, actor, timeout=3.0):
+        _bs_store[key] = value
+
+    class _BsBus:
+        @staticmethod
+        def publish(kind, **kw):
+            _bs_events.append({"kind": kind, **kw})
+            return 1
+
+    db.get_setting, db.set_setting = _bs_get, _bs_set
+    _bs_orig_bus = _bs._audit
+
+    def _bs_audit(key, number, action, before, after, actor):
+        _bs_events.append({"kind": "whitelist.change", "list": _bs.KIND_WORD[key],
+                           "action": action, "number": number,
+                           "before": ",".join(before), "after": ",".join(after), "actor": actor})
+
+    _bs._audit = _bs_audit
+    try:
+        check(_bs.list_state()["qq"] == ["1000000001", "1000000002"], "bot_store 直读库（端点的真源）")
+        _bs_events.clear()
+        check("不能删掉你自己" in _bs.remove("qq", "1000000001", actor="a", caller="1000000001"),
+              "不能删自己——面板侧同样拒")
+        check(_bs_store[_bs.KEY_QQ] == "1000000001,1000000002", "被拒时库里一个字都不动")
+        _bs_store[_bs.KEY_QQ] = "1000000001"
+        check("不能清空" in _bs.remove("qq", "1000000001", actor="a", caller="1000000002"),
+              "私聊名单不能删空（面板侧同样拒）")
+        _bs_store[_bs.KEY_QQ] = "1000000001,1000000002"
+        _bs.add("qq", "1000000003", actor="panel:test")
+        check(_bs_store[_bs.KEY_QQ].endswith("1000000003"), "bot_store 加号真写库")
+        check(bool(_bs_events) and _bs_events[-1]["action"] == "added"
+              and _bs_events[-1]["actor"] == "panel:test", "改动落 whitelist.change（面板侧审计）")
+    finally:
+        _bs._audit = _bs_orig_bus
+        db.get_setting, db.set_setting = _bs_orig
+
     _desc = wl.describe()
     check("私聊" in _desc and "群" in _desc and "库（" in _desc, "看名单时连来源一起说")
 finally:
     settingsmod.get, db.get_setting, db.set_setting, db.add_event = _wl_orig
     wl.api_client.get = _wl_orig_get
+    wl.api_client.post = _wl_orig_post
     wl.CACHE_TTL = _wl_orig_ttl
     wl._invalidate()
 
@@ -6883,5 +6945,31 @@ check('@router.post("/api/bot/groups")' in _bp_src and "group_settings.set(" in 
 
 check('getattr(ident, "kind", "") == "bot"' in _bp_src,
       "面板带 X-Bot-Token 转发时，审计要记它给的名字（否则全变成 bot）")
+
+# ---- A4b：bot 包零直读库、白名单/群设置的写走 /v1 -------------------------
+import pathlib as _pl
+
+_bot_srcs = {p.name: p.read_text(encoding="utf-8") for p in (_R / "app/bot").glob("*.py")}
+_db_hits = sorted(n for n, src in _bot_srcs.items() if "db." in src or "import db" in src)
+check(not _db_hits, f"BOT 包不许再出现直读库（A4b：表归面板，读写都走 /v1）：{_db_hits}")
+_wl_src = _bot_srcs.get("whitelist.py", "")
+check('api_client.post("/v1/bot/whitelist"' in _wl_src,
+      "白名单的写要走 /v1/bot/whitelist（bot 不再直写库）")
+_gs_src = _bot_srcs.get("group_settings.py", "")
+check('api_client.post("/v1/bot/groups"' in _gs_src,
+      "群设置的写要走 /v1/bot/groups")
+check("def invalidate(" in _gs_src, "写完要能丢掉缓存（否则页面读到旧值）")
+_store_src = (_R / "app/bot_store.py").read_text(encoding="utf-8")
+check("def list_state(" in _store_src and "def add(" in _store_src and "def remove(" in _store_src
+      and "def group_rows(" in _store_src and "def group_set(" in _store_src,
+      "app/bot_store.py 是白名单/群设置的唯一写者与真相（面板侧）")
+check("不能删掉你自己" in _store_src and "私聊名单不能清空" in _store_src,
+      "三条拒绝要跟着真源搬到 bot_store（否则 /v1 写口能删光自己）")
+_api_src = (_R / "app/api_v1.py").read_text(encoding="utf-8")
+check("bot_store.list_state()" in _api_src and "bot_store.group_rows()" in _api_src
+      and "bot_store.add(" in _api_src and "bot_store.group_set(" in _api_src,
+      "/v1/bot/whitelist 与 /v1/bot/groups 直连 bot_store，不要再转发回 bot（A4a 的「端点问自己」）")
+check("DATABASE_URL" not in _env_bot,
+      "bot 服务不许再有 DATABASE_URL：A4b 之后它连库凭据都不该有")
 
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
