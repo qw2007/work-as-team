@@ -1899,14 +1899,14 @@ check(_v1_posts and _v1_posts[-1][0] == "/v1/tasks/70/approve"
       and _v1_posts[-1][1]["actor"] == "wang.qian"
       and _v1_posts[-1][1].get("note"), "/approve 真的调了审批接口，actor 是配置名")
 check("已批准 #70" in text, "/approve 回复里带上任务号")
-_old_wait0 = db.waiting_tasks
-db.waiting_tasks = lambda timeout=3.0: []
+_old_wait0 = bot_onebot.api_client.get
+bot_onebot.api_client.get = lambda path, **kw: {"approvals": []}
 try:
     check(bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/approve")), fake,
                             actor="wang.qian") == "现在没有任务在等审批。",
           "没带任务号、也没有在等审批的任务时，要说清楚而不是报格式错（B4 起可以引用或给短码）")
 finally:
-    db.waiting_tasks = _old_wait0
+    bot_onebot.api_client.get = _old_wait0
 
 check(bot_onebot.parse_command("急停 3") == ("kill", ["3"]), "中文别名 急停 → kill")
 text = bot_onebot.answer(bot_onebot.parse_event(msg_event(text="/kill 70 花钱太快")), fake,

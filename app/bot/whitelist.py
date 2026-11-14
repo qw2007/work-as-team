@@ -202,6 +202,35 @@ def _audit(key: str, number: str, action: str, before: list[str], after: list[st
         log.warning("白名单改动没写进 events：%s: %s", type(exc).__name__, exc)
 
 
+def state_db() -> dict:
+    """**直读库**的名单快照：只给 `/v1/bot/whitelist` 那个端点用。
+
+    其他所有读口（`qqs()` / `groups()` / `state()`）都走 `/v1`，所以这个端点的
+    实现不能再调它们——否则在 app 进程里就是「端点问自己」，永远读到空快照。
+    """
+    rows: dict[str, list[str]] = {}
+    sources: dict[str, str] = {}
+    for key in (KEY_QQ, KEY_GROUPS):
+        try:
+            row = db.get_setting(key)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("直读白名单失败（%s）：%s: %s", key, type(exc).__name__, exc)
+            row = None
+        value = (row or {}).get("value") or ""
+        rows[key] = _split(value)
+        if value:
+            who = (row or {}).get("updated_by") or "面板"
+            sources[key] = f"库（{who} 改）"
+        else:
+            sources[key] = "空"
+    return {
+        "qq": rows[KEY_QQ],
+        "groups": rows[KEY_GROUPS],
+        "qq_source": sources[KEY_QQ],
+        "group_source": sources[KEY_GROUPS],
+    }
+
+
 def state() -> dict:
     """给日志/面板日后用：两张名单的当前值与来源，不含任何密钥。"""
     return {

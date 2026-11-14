@@ -425,7 +425,8 @@ def bot_whitelist(request: Request) -> dict:
         wl = _bot_mod("whitelist")
     except ModuleNotFoundError:
         raise HTTPException(status_code=404, detail="bot_not_installed")
-    return {"qq": wl.qqs(), "groups": wl.groups(), "state": wl.state()}
+    snap = wl.state_db()
+    return {"qq": snap["qq"], "groups": snap["groups"], "state": snap}
 
 
 @router.get("/bot/groups")
@@ -436,7 +437,7 @@ def bot_groups(request: Request) -> dict:
         gs = _bot_mod("group_settings")
     except ModuleNotFoundError:
         raise HTTPException(status_code=404, detail="bot_not_installed")
-    return {"groups": gs.all_rows()}
+    return {"groups": gs.all_rows_db()}
 
 
 @router.post("/bot/settings")
