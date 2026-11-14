@@ -64,6 +64,20 @@ web = Jinja2Templates(directory=str(WEB_DIR))
 # 注册成 Jinja 全局（而不是每个 TemplateResponse 都塞一遍 context），
 # 这样新增页面不会忘带导航项。
 web.env.globals["nav_items"] = nav.items
+
+# 静态资源版本号：Cloudflare 会按扩展名缓存 .css（默认 4 小时），
+# 光靠源站 no-cache 挡不住边缘。把 mtime 拼进 URL，改一次就是一个新地址。
+
+
+def _asset_v() -> str:
+    try:
+        return str(int((WEB_DIR / "app.css").stat().st_mtime))
+    except OSError:
+        return "0"
+
+
+web.env.globals["asset_v"] = _asset_v
+
 # nav.register(nav.bot_item)  # C 步：/bot 页面注册之后再放这一项，否则导航指向 404
 
 # 进程起来的时刻：调度线程的「第一次扫描还没发生」要用它区分「刚启动」和「卡死」。
