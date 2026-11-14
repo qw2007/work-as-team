@@ -1,0 +1,101 @@
+--- a/app/bus.py
++++ b/app/bus.py
+@@ -18,9 +18,11 @@
+ 
+ import json
+ import logging
+ import os
++import time
+ import urllib.request
++import uuid
+ from typing import Callable
+ 
+ from . import db
+ 
+@@ -48,36 +50,48 @@
+     """只给测试用。"""
+     _SUBSCRIBERS.clear()
+ 
+ 
+-def _remote(kind: str, payload: dict) -> int:
+-    """没有库凭据时让面板代写。`/v1/events` 的契约见 docs/v1-step0-plan.md。"""
++def _remote(kind: str, payload: dict, client_id: str) -> int:
++    """没有库凭据时让面板代写。`/v1/events` 的契约见 docs/v1-step0-plan.md。
++
++    `client_id` 由 `publish()` 在重试之外生成一次，这里三次重试都复用它——
++    第一次写成功但回包超时的情况下，重试会命中面板的幂等索引，回同一个 id，
++    不会在页面上多一行。
++    """
+     base = (os.environ.get("API_BASE_URL") or "").rstrip("/")
+     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
+     if not base or not token:
+         log.warning("事件 %s 没写进去：没有库凭据，也没有 API_BASE_URL/SERVICE_TOKEN", kind)
+         return 0
+-    body = json.dumps({"kind": kind, "payload": payload}).encode()
++    body = json.dumps({"kind": kind, "payload": payload, "client_id": client_id}).encode()
+     req = urllib.request.Request(
+         base + "/v1/events", data=body, method="POST",
+         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+-    try:
+-        with urllib.request.urlopen(req, timeout=3.0) as resp:
+-            got = json.loads(resp.read().decode() or "{}")
+-        return int(got.get("id") or 0)
+-    except Exception as exc:  # noqa: BLE001
+-        log.warning("事件 %s 走 /v1/events 也没写进去：%s: %s", kind, type(exc).__name__, exc)
+-        return 0
++    last: Exception | None = None
++    for attempt in range(3):
++        try:
++            with urllib.request.urlopen(req, timeout=3.0) as resp:
++                got = json.loads(resp.read().decode() or "{}")
++            return int(got.get("id") or 0)
++        except Exception as exc:  # noqa: BLE001
++            last = exc
++            time.sleep(0.3 * (attempt + 1))
++    log.warning("事件 %s 走 /v1/events 三次都没写进去：%s: %s", kind, type(last).__name__, last)
++    return 0
+ 
+ 
+ def publish(kind: str, **payload) -> int:
+     """落一条事件并派发。返回事件 id（订阅方的天然游标）。"""
++    # 幂等键在重试之外生成一次：直写库与 HTTP 兜底共用它，
++    # 于是「写成功但回包超时后再发一次」只落一行（面板侧见 009 迁移）。
++    client_id = f"{kind}.{uuid.uuid4().hex}"
+     try:
+-        event_id = db.add_event(kind, **payload)
++        event_id = db.add_event(kind, client_id=client_id, **payload)
+     except Exception as exc:  # noqa: BLE001
+         # 没有 DATABASE_URL（bot 容器）时 db 会在这里炸；不抛，交给面板代写。
+         log.warning("事件 %s 直写库失败，改走 /v1/events：%s: %s", kind, type(exc).__name__, exc)
+-        event_id = _remote(kind, payload)
++        event_id = _remote(kind, payload, client_id)
+     _STATS["published"] += 1
+     for fn in list(_SUBSCRIBERS):
+         try:
+             fn(event_id, kind, dict(payload))
+--- a/app/db.py
++++ b/app/db.py
+@@ -762,8 +762,9 @@
+     *,
+     task_id: int | None = None,
+     run_id: int | None = None,
+     box: str | None = None,
++    client_id: str | None = None,
+     timeout: float = 3.0,
+     **payload,
+ ) -> int:
+     """写一条事件。
+@@ -781,10 +782,11 @@
+     data = trim_payload(data)
+     with get_pool().connection(timeout=timeout) as conn:
+         with conn.cursor() as cur:
+             cur.execute(
+-                "INSERT INTO events (task_id, run_id, kind, payload) VALUES (%s, %s, %s, %s) RETURNING id",
+-                (task_id, run_id, kind, Jsonb(data)),
++                "INSERT INTO events (task_id, run_id, kind, client_id, payload) "
++                "VALUES (%s, %s, %s, %s, %s) RETURNING id",
++                (task_id, run_id, kind, client_id, Jsonb(data)),
+             )
+             return cur.fetchone()[0]
+ 
+ 
