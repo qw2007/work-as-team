@@ -612,3 +612,8 @@ def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONRespons
         "updated_by": row.get("updated_by"),
         "updated_at": _iso(row.get("updated_at")),
     }
+
+
+def _need(request: Request) -> None:
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
