@@ -19,7 +19,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
+import urllib.error
 import urllib.request
+import uuid
 from typing import Callable
 
 from . import db
@@ -49,24 +52,49 @@ def clear() -> None:
     _SUBSCRIBERS.clear()
 
 
+#: 走 /v1 写事件的总预算（秒）——这段代码在收消息的路径上，不能被面板拖死。
+REMOTE_BUDGET = 3.0
+#: 单次请求超时。加起来最多 3 次尝试，但受上面的总预算约束。
+REMOTE_TIMEOUT = 1.5
+
+
 def _remote(kind: str, payload: dict) -> int:
-    """没有库凭据时让面板代写。`/v1/events` 的契约见 docs/v1-step0-plan.md。"""
+    """没有库凭据时让面板代写。`/v1/events` 的契约见 docs/v1-step0-plan.md。
+
+    `client_id` 在**重试之外**生成一次：第一次可能其实写进去了（回包丢了），
+    重试带同一个 id，面板按 `(kind, client_id)` 幂等命中、回同一个事件 id。
+    没有它，重试就会变成「同一件事记两遍」。
+    """
     base = (os.environ.get("API_BASE_URL") or "").rstrip("/")
     token = (os.environ.get("SERVICE_TOKEN") or "").strip()
     if not base or not token:
         log.warning("事件 %s 没写进去：没有库凭据，也没有 API_BASE_URL/SERVICE_TOKEN", kind)
         return 0
-    body = json.dumps({"kind": kind, "payload": payload}).encode()
+    client_id = "%s.%s" % (kind, uuid.uuid4().hex[:16])
+    body = json.dumps({"kind": kind, "payload": payload, "client_id": client_id}).encode()
     req = urllib.request.Request(
         base + "/v1/events", data=body, method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
-    try:
-        with urllib.request.urlopen(req, timeout=3.0) as resp:
-            got = json.loads(resp.read().decode() or "{}")
-        return int(got.get("id") or 0)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("事件 %s 走 /v1/events 也没写进去：%s: %s", kind, type(exc).__name__, exc)
-        return 0
+    deadline = time.monotonic() + REMOTE_BUDGET
+    last: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=REMOTE_TIMEOUT) as resp:
+                got = json.loads(resp.read().decode() or "{}")
+            return int(got.get("id") or 0)
+        except urllib.error.HTTPError as exc:
+            if 400 <= exc.code < 500:
+                # 请求本身不对（kind 前缀、client_id 太长…），重试一百次也一样
+                log.warning("事件 %s 被面板拒了（HTTP %s），不重试", kind, exc.code)
+                return 0
+            last = exc
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.2 * (attempt + 1))
+    log.warning("事件 %s 走 /v1/events 没写进去：%s: %s", kind, type(last).__name__, last)
+    return 0
 
 
 def publish(kind: str, **payload) -> int:
