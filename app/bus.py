@@ -69,6 +69,17 @@ def _remote(kind: str, payload: dict) -> int:
         return 0
 
 
+def fanout(kind: str, payload: dict, event_id: int) -> None:
+    """把一条**已经落库**的事件派发给进程内订阅方（`publish` 与幂等写入共用）。"""
+    for fn in list(_SUBSCRIBERS):
+        try:
+            fn(event_id, kind, dict(payload))
+            _STATS["delivered"] += 1
+        except Exception:  # noqa: BLE001
+            _STATS["failed"] += 1
+            log.warning("事件订阅方处理 %s 失败", kind, exc_info=True)
+
+
 def publish(kind: str, **payload) -> int:
     """落一条事件并派发。返回事件 id（订阅方的天然游标）。"""
     try:
@@ -78,13 +89,7 @@ def publish(kind: str, **payload) -> int:
         log.warning("事件 %s 直写库失败，改走 /v1/events：%s: %s", kind, type(exc).__name__, exc)
         event_id = _remote(kind, payload)
     _STATS["published"] += 1
-    for fn in list(_SUBSCRIBERS):
-        try:
-            fn(event_id, kind, dict(payload))
-            _STATS["delivered"] += 1
-        except Exception:  # noqa: BLE001
-            _STATS["failed"] += 1
-            log.warning("事件订阅方处理 %s 失败", kind, exc_info=True)
+    fanout(kind, payload, event_id)
     return event_id
 
 

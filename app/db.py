@@ -722,6 +722,41 @@ def add_gate_run(
             return cur.fetchone()[0]
 
 
+def add_event_idem(
+    kind: str,
+    *,
+    client_id: str,
+    task_id: int | None = None,
+    run_id: int | None = None,
+    box: str | None = None,
+    timeout: float = 3.0,
+    **payload,
+) -> tuple[int, bool]:
+    """幂等写事件：同一个 `(kind, client_id)` 只落一行。
+
+    返回 `(id, duplicate)`。重复投递时回库里已有的 id、`duplicate=True`——
+    调用方（`POST /v1/events` 的 bot 兜底路径）靠它把「回包超时后重发」
+    变成一次无害的重放，而不是页面上多一行。
+    """
+    import json as _json
+
+    data = dict(payload)
+    sql = (
+        "INSERT INTO events (kind, task_id, run_id, client_id, payload) "
+        "VALUES (%s, %s, %s, %s, %s::jsonb) "
+        "ON CONFLICT (kind, client_id) WHERE client_id IS NOT NULL DO NOTHING "
+        "RETURNING id"
+    )
+    with get_pool().connection(timeout=timeout) as conn, conn.cursor() as cur:
+        cur.execute(sql, (kind, task_id, run_id, client_id, _json.dumps(data, ensure_ascii=False)))
+        row = cur.fetchone()
+        if row:
+            return int(row[0]), False
+        cur.execute("SELECT id FROM events WHERE kind = %s AND client_id = %s", (kind, client_id))
+        hit = cur.fetchone()
+        return (int(hit[0]) if hit else 0), True
+
+
 def add_event(
     kind: str,
     *,

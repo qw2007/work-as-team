@@ -19,7 +19,7 @@
 | POST | `/v1/kill` | 插旗 | `scope` `target` | `cancel_id` `stopped` |
 | POST | `/v1/kill/{id}/resume` | 撤销 | — | `changed` |
 | GET | `/v1/events` | 增量事件流（`since_id` `limit` `kind`） | — | `events` `next_since_id` |
-| POST | `/v1/events` | 写事件（只认 `bot.*` `group.*` `whitelist.*`） | `kind` `payload` | `id` |
+| POST | `/v1/events` | 写事件（只认 `bot.*` `group.*` `whitelist.*`）；带 `client_id` 时幂等 | `kind` `payload` [ `client_id` ] | `id` [ `duplicate` ] |
 | GET | `/v1/bot/state` | bot 开关与来源（**转发给 bot**，形状以 bot 为准，见 §3） | — | `switches` `installed` … |
 | GET | `/v1/bot/settings` | 开关快照 | — | `settings` |
 | GET | `/v1/bot/whitelist` | 白名单 | — | `qq` `groups` `state` |
@@ -63,6 +63,10 @@
 **透传语义只对 `/v1/bot/state` 成立**：`200` 的 body 形状以 bot 为准（面板不加字段、不改名）；非 200 时面板把 body 收敛成
 `{"code": ..., "detail": ...}` 再回，`code` 优先用 bot 自己给的，没有才落到词表（`400→bad_value`、`401→unauthorized`、
 `503→not_ready`、`502→bot_unreachable`）。
+
+**`/v1/events` 的幂等**：`client_id`（≤64 字符）与 `kind` 一起做部分唯一索引。
+重复投递回 `200 {"id": <已有> , "duplicate": true}`，第一次是 `201 {"id": …, "duplicate": false}`。
+不带 `client_id` 仍是 at-least-once（每次插入新行，`201`）。
 
 **降级要看得到（`degraded`）**：语音计数在 Redis 里，Redis 不可用时 `used_today` 只能是 0。
 这种「不知道」不能当成「没发过」，所以：
