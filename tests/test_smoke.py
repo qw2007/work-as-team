@@ -5257,8 +5257,10 @@ check("BOT_GROUP_IMAGES" in _src_gs and "BOT_GROUP_VOICE" in _src_gs,
       "环境变量退成总闸（设 0 时表里写开也不发）")
 check("api_client.post(\"/v1/bot/groups\"" in _src_gs,
       "A4b：设置写成 POST /v1/bot/groups（表归面板，bot 不直写库）")
-check("def invalidate(" in _src_gs and "_CACHE.pop(" in _src_gs,
-      "写之后要能删缓存，否则改完 5 分钟内不生效")
+check("def invalidate(" in _src_gs, "写之后要能失效（函数名保留，策略收在一处）")
+check("CACHE_TTL_S" not in _src_gs and "_CACHE" not in _src_gs,
+      "bot 侧行缓存必须去掉：面板写完不再跨进程替它失效，留着就是最长 5 分钟的脏读")
+check("**每次都取**" in _src_gs, "缓存的退出理由要写在源码里（下次别又加回来）")
 _store_gs = (_root_b2 / "app" / "bot_store.py").read_text(encoding="utf-8")
 check("bus.publish(\"group.setting\"" in _store_gs,
       "改设置要留痕：入库那侧（bot_store）经总线发 group.setting 事件（先落库再派发）")
@@ -5269,7 +5271,7 @@ _gs_orig_row = group_settings._fetch_row
 _gs_orig_env = {k: os.environ.get(k) for k in ("BOT_GROUP_IMAGES", "BOT_GROUP_VOICE")}
 try:
     group_settings._fetch_row = lambda gid: dict(_gs_row)
-    group_settings._CACHE.clear()
+    group_settings._LAST['rows'].clear()
     os.environ.pop("BOT_GROUP_IMAGES", None)
     os.environ.pop("BOT_GROUP_VOICE", None)
     check(group_settings.images_allowed(42) is True, "库里开着就发图")
@@ -5277,12 +5279,12 @@ try:
     check(group_settings.images_allowed(42) is False, "总闸设 0 时，表里写开也不发")
     os.environ["BOT_GROUP_IMAGES"] = "1"
     group_settings._fetch_row = lambda gid: {**_gs_row, "images": False}
-    group_settings._CACHE.clear()
+    group_settings._LAST['rows'].clear()
     check(group_settings.images_allowed(42) is True, "总闸设 1 时所有群都开（不再看表）")
     os.environ.pop("BOT_GROUP_IMAGES", None)
 finally:
     group_settings._fetch_row = _gs_orig_row
-    group_settings._CACHE.clear()
+    group_settings._LAST['rows'].clear()
     for _k, _v in _gs_orig_env.items():
         if _v is None:
             os.environ.pop(_k, None)
@@ -6984,7 +6986,7 @@ check('api_client.post("/v1/bot/whitelist"' in _wl_src,
 _gs_src = _bot_srcs.get("group_settings.py", "")
 check('api_client.post("/v1/bot/groups"' in _gs_src,
       "群设置的写要走 /v1/bot/groups")
-check("def invalidate(" in _gs_src, "写完要能丢掉缓存（否则页面读到旧值）")
+check("def invalidate(" in _gs_src, "写完要能失效（bot 自己读完立刻丢快照）")
 _store_src = (_R / "app/bot_store.py").read_text(encoding="utf-8")
 check("def list_state(" in _store_src and "def add(" in _store_src and "def remove(" in _store_src
       and "def group_rows(" in _store_src and "def group_set(" in _store_src,
