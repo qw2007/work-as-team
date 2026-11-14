@@ -3472,7 +3472,7 @@ print("== 千夏的音色（GSV） ==")
 from app import gsv  # noqa: E402
 
 _gsv_saved = {k: __import__("os").environ.get(k) for k in ("GSV_URL", "GSV_TIMEOUT", "GSV_PROFILE")}
-__import__("os").environ["GSV_PROFILE"] = str(prompts.ROOT / "config" / "gsv-voice.json")
+__import__("os").environ["GSV_PROFILE"] = str(prompts.ROOT / "config" / "bot" / "gsv-voice.json")
 __import__("os").environ["GSV_URL"] = ""
 check(gsv.ready() is False, "没配 GSV_URL 就是「用微软音色」")
 check(gsv.state()["ok"] is False, "面板上看得出没接")
