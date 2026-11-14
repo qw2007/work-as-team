@@ -45,7 +45,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import auth, api_v1, competitions, contract, db, docs, gateway, gsv, intake, keys, kill, migrate, monitor, nav, notify, optional, registry, sandbox, settings, submit as submitmod, templates
+from . import auth, api_v1, bot_probe, competitions, contract, db, docs, gateway, gsv, intake, keys, kill, migrate, monitor, nav, notify, optional, registry, sandbox, settings, submit as submitmod, templates
 from . import eval as evalmod
 from . import runtime as runtimemod  # P5.2 运行时探测：并行池的默认并发取它的推断
 from .config import get_settings
@@ -622,7 +622,9 @@ def health() -> dict:
     }
     # bot 的组件由它自己报（`napcat`：登录态、`bot`：最后一次上报）——
     # 名字与探测逻辑都跟着 bot 走，没装 bot 时 `/health` 里就没有这两条。
-    for _name, _fn in (BOT.probes().items() if BOT is not None else ()):
+    # 走 `bot_probe`：能 HTTP 问 bot 容器就走 HTTP，问不到再退回进程内探针，
+    # 这样拆镜像（app 里没有 bot 包）之后面板看到的仍是同样的两行。
+    for _name, _fn in bot_probe.components(BOT).items():
         components[_name] = _probe(_fn)
     degraded = [name for name, value in components.items() if not value.get("ok")]
     return {
