@@ -3241,3 +3241,27 @@ A4b 把 bot 的 `DATABASE_URL` 拿掉后，`bus.publish` 里的 `db.add_event` �
 
 教训：**拆掉一把钥匙之后，要顺着「谁会用它」走一遍失败路径**。这里冒烟抓不到，
 是因为冒烟在 app 容器里跑（app 有 `DATABASE_URL`），那条 fallback 永远不走。
+### 接了面板的 bus 补丁（2026-11-14，`29cecb9`）：`client_id` 与有界重试
+
+面板把补丁落成文件（`docs/patches/bus-client-id-retry.patch`，`20d0bb8`），`app/bus.py`
+与 `app/db.py` 归这条线，所以由这边决定怎么接。两处**没有照抄**，理由写在提交里：
+
+1. **不给 `db.add_event` 加 `client_id`**：直写库是原子的，只有「走 /v1」这条路存在
+   「回包超时、其实已经写进去了」。少改一个签名，就少一处要长期维护的兼容分支；
+   `/v1/events` 那边的 `db.add_event_idem` 与 `db/migrations/009_event_client_id.sql`
+   已经够用。
+2. **重试改成有界**：`REMOTE_BUDGET = 3.0`、`REMOTE_TIMEOUT = 1.5`、**4xx 不重试**。
+   这段代码在收消息的路径上（`bot.message`/`bot.reply` 每条都过），面板半死时
+   不能让每条消息多等九秒。
+
+真机四组读数：
+
+```
+第一个 client_id 投两次  201 {'id': 14199, 'duplicate': False}
+                        200 {'id': 14199, 'duplicate': True}      ← 同一个 id
+bot 容器 bus.publish     14201（一行，没有重复）
+把 API_BASE_URL 指到死端口   id=0，用时 1.20s（预算 3s）            ← 连接拒绝失败得快
+event 落库形态            (14246, 'bot.probe', 'bot.probe.057a88131caa4fa0')
+```
+
+冒烟 `PASS 1875`。探针留下的 `bot.probe` 行已清干净（8 条）。
