@@ -525,3 +525,7 @@ section.block > table th.mono { font-variant-numeric: tabular-nums; }
 /* chip 行：悬停查看完整 payload */
 tr.chip-line { cursor: help; }
 tr.chip-line:hover td:last-child { color: #d6e4f5; }
+
+/* 讨论草稿里的验收标准是换行分隔的多条（_complete() 按行判齐），
+ * dd 默认会把换行折成空格，看起来像一句话——按原样保留换行。 */
+#talk-draft dd { white-space: pre-line; }
