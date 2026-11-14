@@ -5416,6 +5416,20 @@ class _Resp:
         return False
 
 
+class _RespF(_Resp):
+    """带正文的响应（`_fake_urlopen` 拦 `/v1` 时要 `read()` 到 JSON）。
+
+    定义必须排在使用它的 `_fake_urlopen` 之前：之前放在下面，冒烟跑到 webhook
+    那节会先 `NameError: name '_RespF' is not defined`，然后被兜底吞掉。
+    """
+
+    def __init__(self, body=b'{"code":0,"msg":"success"}'):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+
 _seen = {}
 
 
@@ -5455,14 +5469,6 @@ finally:
     os.environ.pop("ALERT_WEBHOOK_STYLE", None)
 
 # 飞书群机器人：形状与别的三种不一样，而且**HTTP 200 也可能没送到**（正文里 code≠0）。
-class _RespF(_Resp):
-    def __init__(self, body=b'{"code":0,"msg":"success"}'):
-        self._body = body
-
-    def read(self):
-        return self._body
-
-
 _fe = {}
 
 
