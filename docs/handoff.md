@@ -3223,3 +3223,21 @@ detail 为「…；连不上 bot 容器（URLError: Temporary failure in name re
 第一版 `report()` 在没有 `bot.report` 事件时直接 `return`，于是「容器整个没起来」
 这种更严重的情况反而看不见——**「没有坏消息」不等于「好消息」**。改法是两段都走：
 先算自己的心跳，再看容器；两段各自都可以把 `ok` 置 False。
+### A4b 之后补的一笔：`bus.publish` 也要能没有库（2026-11-14，`63abbda`）
+
+A4b 把 bot 的 `DATABASE_URL` 拿掉后，`bus.publish` 里的 `db.add_event` 在 bot
+容器里必然抛 `RuntimeError: 环境变量 DATABASE_URL 没设`——而 `ingress` 的
+`bot.message`/`bot.reply`/`bot.report` 与面板那三笔 `bot.*` 全走它。症状不是报错，
+是 app `/health` 的 `bot` 组件一直写「还没收到过上报（通道没开过）」。
+
+改法：`publish` 先试直写库，失败就调面板 `POST /v1/events`（kind 只认
+`bot./group./whitelist.`，正好覆盖 bot 侧全部 kind，见 `docs/v1-step0-plan.md`）；
+两边都不通返回 0 并 warning，**不抛**——事件是账，账写不进去也不该把这条消息弄崩。
+
+真机：bot 容器里 `bus.publish("bot.report", box=None)` → `13905`（先是那行
+「直写库失败，改走 /v1/events」的 warning），`/v1/events?kind=bot.report` 读到
+`(13905, 'bot.report')`，app `/health` 的 `bot` 组件从「还没收到过上报」变成
+「最后一次上报 0.0 小时前」。冒烟 `PASS 1873`。
+
+教训：**拆掉一把钥匙之后，要顺着「谁会用它」走一遍失败路径**。这里冒烟抓不到，
+是因为冒烟在 app 容器里跑（app 有 `DATABASE_URL`），那条 fallback 永远不走。
