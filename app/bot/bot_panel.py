@@ -94,8 +94,13 @@ def _reset_for_tests() -> None:
 
 
 def enabled() -> bool:
-    """运行开关。库优先、env 兜底；**不缓存**——写后要立刻生效。"""
-    raw = (settings.get(ENABLED_KEY, "1") or "").strip().lower()
+    """运行开关。库优先、env 兜底；**不缓存**——写后要立刻生效。
+
+    A4 之后不直读 `settings`（它会连库）：库里的值经 `/v1/bot/settings` 拿，
+    拿不到就按 env 走。宁可多一次 2 ms 的 HTTP，也不让这个进程摸库。
+    """
+    value, _source = _value(ENABLED_KEY, "1")
+    raw = (value or "").strip().lower()
     return raw not in {"0", "false", "no", "off"}
 
 
