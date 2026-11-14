@@ -513,9 +513,23 @@ function renderLedger(data) {
   for (const e of data.events || []) {
     const payload = Object.assign({}, e.payload || {});
     delete payload.box;
+    // 工具调用与验收各压成一行「▸ 名字 · 退出码 · 秒」：账本里几百条 JSON 里
+    // 真正有信息量的就是这几个字段，剩下的留给展开（未来做 details）。
+    let text = Object.keys(payload).length ? JSON.stringify(payload).slice(0, 200) : "";
+    let cls = "";
+    if (e.kind === "stage.tool") {
+      const name = payload.tool || payload.name || "tool";
+      const code = payload.exit_code ?? payload.exit ?? "";
+      const secs = payload.seconds ? Number(payload.seconds).toFixed(1) + "s" : "";
+      text = "▸ " + name + (code !== "" ? " · " + code : "") + (secs ? " · " + secs : "");
+      cls = "chip-line";
+    } else if (e.kind === "stage.verify") {
+      text = (payload.ok ? "✓ " : "✗ ") + "验收" + (payload.command ? " · " + payload.command : "") +
+             (payload.exit_code !== undefined ? " · " + payload.exit_code : "");
+      cls = "chip-line";
+    }
     rows.push({
-      ts: e.ts, kind: e.kind, who: (e.payload && e.payload.box) || "",
-      text: Object.keys(payload).length ? JSON.stringify(payload).slice(0, 200) : "",
+      ts: e.ts, kind: e.kind, who: (e.payload && e.payload.box) || "", text, cls,
     });
   }
   for (const d of data.decisions || []) {
@@ -524,7 +538,7 @@ function renderLedger(data) {
   rows.sort((a, b) => (a.ts < b.ts ? 1 : -1));
   $("#ledger-note").textContent = rows.length + " 条（新的在上面）";
   for (const r of rows) {
-    const tr = el("tr");
+    const tr = el("tr", r.cls || null);
     tr.appendChild(el("td", "mono", hhmmss(r.ts)));
     tr.appendChild(el("td", "mono", r.kind));
     tr.appendChild(el("td", "mono", r.who));

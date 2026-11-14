@@ -431,3 +431,76 @@ pre { background: rgba(255,255,255,.028); border: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+
+/* =====================================================================
+ * 对话层（v5）：角色分层 + thinking + chip + 固定 composer。
+ *
+ * 背景：之前讨论区每条消息都是一行同色文本，读起来像日志。
+ * 这里只做「谁在说」的区分——底色、左边线、字号三档，不引入头像。
+ * ===================================================================== */
+.talk-log .say {
+  margin: .4rem 0;
+  padding: .45rem .7rem;
+  border-radius: 10px;
+  border-left: 2px solid transparent;
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: say-in .16s ease-out both;
+}
+@keyframes say-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: none; }
+}
+/* 你说的话：有底色，像一个「输入块」 */
+.talk-log .say[data-role="you"] {
+  background: rgba(127, 214, 160, .07);
+  border-left-color: rgba(127, 214, 160, .45);
+  color: #dff0e5;
+}
+/* 它的输出：无底色，只留一条细线——让正文自己说话 */
+.talk-log .say[data-role="agent"] {
+  background: transparent;
+  border-left-color: var(--line-strong);
+  color: var(--text-0);
+}
+/* 系统行：缩进、小字、灰 */
+.talk-log .say[data-role="system"] {
+  background: transparent;
+  border-left-color: transparent;
+  padding-left: 1.6rem;
+  font-size: .78rem;
+  color: var(--text-2);
+}
+
+/* thinking：三点只变透明度，不做位移（位移在余光里像抖动） */
+.talk-log .say.thinking {
+  display: flex; gap: .3rem; align-items: center;
+  min-height: 1.6rem;
+}
+.talk-log .say.thinking i {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: var(--text-1);
+  animation: think 1.4s ease-in-out infinite;
+}
+.talk-log .say.thinking i:nth-child(2) { animation-delay: .18s; }
+.talk-log .say.thinking i:nth-child(3) { animation-delay: .36s; }
+@keyframes think { 0%, 100% { opacity: .2; } 50% { opacity: .7; } }
+
+/* composer 固定在底部：滚动看历史时输入框不用回头找 */
+.talk-row.composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin-top: .5rem;
+  padding: .5rem 0 calc(.5rem + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(16,18,22,0), rgba(16,18,22,.92) 40%);
+  backdrop-filter: blur(6px);
+}
+
+/* 账本里的工具/验收行：压成一行「▸ 名字 · 退出码 · 秒」 */
+tr.chip-line td:last-child {
+  font: 600 .78rem/1.4 ui-monospace, Consolas, monospace;
+  color: #b9c6d6;
+}
+tr.chip-line td:nth-child(2) { color: var(--text-2); }
