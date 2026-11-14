@@ -47,7 +47,7 @@
         <ol class="talk-log" id="talk-log">
           <li class="empty">还没开始。点「开始讨论」，用一句话说要做什么。</li>
         </ol>
-        <div class="talk-row">
+        <div class="talk-row composer">
           <textarea id="talk-say" rows="2" placeholder="接着说：要什么结果、验收怎么算、预算多少……（Ctrl+Enter 发送）"></textarea>
           <button id="talk-send" type="button" disabled>发送</button>
         </div>
@@ -304,7 +304,10 @@ function talkLog(role, text) {
   const empty = log.querySelector(".empty");
   if (empty) empty.remove();
   const li = document.createElement("li");
-  li.className = role === "assistant" ? "say ai" : "say me";
+  li.className = "say " + (role === "assistant" ? "ai" : "me");
+  // data-role 是视觉分层的唯一开关（见 app.css「对话」一节）：
+  // you=自己的话（浅底块）、agent=对方的输出（无底色、只留细左边线）、system=系统行（小字缩进）。
+  li.dataset.role = role === "assistant" ? "agent" : (role === "system" ? "system" : "you");
   li.textContent = text;
   log.appendChild(li);
   log.scrollTop = log.scrollHeight;
@@ -381,12 +384,27 @@ async function talkStart() {
   }
 }
 
+function talkThinking(on) {
+  const log = document.querySelector("#talk-log");
+  const old = log.querySelector("#talk-thinking");
+  if (old) old.remove();
+  if (!on) return;
+  const li = document.createElement("li");
+  li.id = "talk-thinking";
+  li.className = "say thinking";
+  li.dataset.role = "agent";
+  li.innerHTML = '<i></i><i></i><i></i>';
+  log.appendChild(li);
+  log.scrollTop = log.scrollHeight;
+}
+
 async function talkSay() {
   if (talk.busy || !talk.id) return;
   const box = document.querySelector("#talk-say");
   const text = box.value.trim();
   if (!text) return;
   talk.busy = true;
+  talkThinking(true);
   box.value = "";
   talkLog("user", text);
   document.querySelector("#talk-send").disabled = true;
@@ -408,6 +426,7 @@ async function talkSay() {
     talkNote("这一轮没发出去：" + err, true);
   } finally {
     talk.busy = false;
+    talkThinking(false);
     document.querySelector("#talk-send").disabled = !talk.id;
     document.querySelector("#talk-accept").disabled = !talk.complete;
     box.focus();
