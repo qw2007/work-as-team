@@ -3135,3 +3135,51 @@ A4b 搬写（白名单与群设置，要先把「存储归谁」定下来）。
 `group_settings.set` 的 upsert）。要先把「存储归谁」定下来——bot 自己的 Redis，
 还是面板那张表（由 `/v1` 写端点代写）——定完才能删掉 compose 里 bot 的
 `DATABASE_URL`，并加一条「bot 包零 `db.`」的反向漂移断言。
+
+## A4b：bot 手里一把库钥匙都没有了（2026-11-14，`ba6d5ae`）
+
+A4a 把 bot 的**读**搬到了 `/v1`，写还留着两处（白名单、群设置）。A4b 把这两张表的
+归属定死：**表归面板，`app/bot_store.py` 是唯一的写者与真相**，bot 只经 `/v1` 读写。
+`docker-compose.yml` 的 bot 服务因此删掉了 `DATABASE_URL` —— 它连凭据都不该有。
+
+| 谁 | 做什么 |
+| --- | --- |
+| `app/bot_store.py`（面板侧） | 直读库、三条拒绝（删自己／私聊删空／号不在名单）、审计（`whitelist.change`、`group.setting`）都在这里 |
+| `/v1/bot/whitelist`、`/v1/bot/groups` | **直接调 bot_store**，不再转发回 bot —— A4a 的「端点问自己」就是这么来的 |
+| `app/bot/whitelist.py` | `add/remove` 改成 `POST /v1/bot/whitelist`，删掉 `_write/_audit/state_db` 与 `from .. import db` |
+| `app/bot/group_settings.py` | `set` 改成 `POST /v1/bot/groups`，删掉 `all_rows_db`，新增 `invalidate()` |
+| `app/bot/*.py` 整体 | `grep -rn "db\." app/bot/` 为空；冒烟有一条断言钉住 |
+
+### 两个只有「没有 DATABASE_URL」才会炸的洞
+
+删掉 `DATABASE_URL` 之后，`/bot` 页面直接 500，两次：
+
+1. `bot_panel.enabled()` 还在调 `settings.get(ENABLED_KEY)`，而 `app/settings.py` 第一件事是
+   `from . import db`。A4a 把 import 行删了，于是 `NameError: name 'settings' is not defined`；
+   补回 import 也不对——那等于绕过 `/v1` 重新摸库。改成走 `_value()`（`GET /v1/bot/settings`）。
+2. `pages.bot_page` 里 `"version": get_settings().version`，而 `get_settings()` 一进
+   `_required("DATABASE_URL")` 就 `RuntimeError: 环境变量 DATABASE_URL 没设`。页面只要版本号，
+   直接读 `APP_VERSION`。
+
+教训：**「不持凭据」是个很好的反向漂移闸**——凡是偷偷依赖库的路径，都会在切掉
+`DATABASE_URL` 的那一刻变成 500，而不是在某个凌晨以「数据看起来不对」的形式出现。
+
+### 验收（VPS `203.0.113.10`，`8f0f995`）
+
+- `docker compose exec bot printenv | grep -c '^DATABASE_URL='` → **0**。
+- bot 里读白名单（走 `/v1`）：`['100000000'] ['100000000', '100000001']`。
+- 面板 `/v1` 写：`POST /v1/bot/whitelist` 加 `1000000009` → 「加好了：…现在是 100000000、1000000009」，
+  紧接着 `remove` 回 `['100000000']`。
+- 群设置写：`POST /v1/bot/groups {gid:100000001, voice_daily:3}` → `updated_by: "probe"`。
+- `/bot`（bot 容器内）→ 200、18 767 字节、`<nav` 计数 **0**、`standalone-nav` 在、15 个开关。
+- 真机一条聊天（NapCat 已上报到 `bot:8010`）→ `{"ok":true,"handled":true,"mode":"chat"}`，
+  她的回复经 NapCat 发出（`发送 -> 私聊 … 名单那边我不谈。我自己认得出你，qw。`）。
+- `bash scripts/smoke-locked.sh` → `PASS 1843 checks, 10 templates`，退出码 0。
+
+### 顺手修掉的冒烟漂移
+
+- 「改设置要留痕」断言原来查 `group_settings.py` 里的 `bus.publish`，真源搬到 `bot_store` 后
+  改成查那边；
+- 「四处写入方都要经过总线」从 bot 包缩成 `bot_panel/ingress`（白名单/群设置的账由面板写）；
+- `_SHARED` 里删掉 `DATABASE_URL`（bot 已经不该有这个变量，漂移检查不能要求它）；
+- webhook 那节的假 `urlopen` 也要应 `/v1/*`（A4b 之后白名单也走 `/v1`）。
