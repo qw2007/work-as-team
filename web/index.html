@@ -185,6 +185,8 @@ function applyActivity(data) {
   tasks.replaceChildren(...((data.tasks || []).length
     ? data.tasks.map((t) => {
         const li = document.createElement("li");
+        // 在跑的任务行带 .running：CSS 只对它做呼吸（见 app.css「运行中」）。
+        if (t.status === "running") li.className = "running";
         const link = el("a", null, "#" + t.id);
         link.href = "/task/" + t.id;
         li.appendChild(link);
