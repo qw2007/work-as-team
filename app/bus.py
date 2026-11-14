@@ -7,13 +7,19 @@
 约定（对应 `docs/decoupling-bot-web.md` §11.5）：
 - `publish(kind, **payload) -> event_id`：**先** `db.add_event` 拿到 id，**再**同步派发给
   订阅方。派发失败只记日志，不回滚事件——事件是账，派发是通知。
+- 没有库凭据的进程（A4b 之后的 bot 容器）写不了表：这一版退到 `POST /v1/events`，
+  由面板代写。返回的 id 是面板给的；连 /v1 也不通时返回 0 并记一条 warning
+  （**不抛**——事件写不进去也不该把这条消息的处理弄崩）。
 - 订阅方自己记游标、自己按 id 去重；这里的进程内订阅只是「同一进程里少查一次库」的优化，
   不是唯一的接法。
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import urllib.request
 from typing import Callable
 
 from . import db
@@ -43,9 +49,34 @@ def clear() -> None:
     _SUBSCRIBERS.clear()
 
 
+def _remote(kind: str, payload: dict) -> int:
+    """没有库凭据时让面板代写。`/v1/events` 的契约见 docs/v1-step0-plan.md。"""
+    base = (os.environ.get("API_BASE_URL") or "").rstrip("/")
+    token = (os.environ.get("SERVICE_TOKEN") or "").strip()
+    if not base or not token:
+        log.warning("事件 %s 没写进去：没有库凭据，也没有 API_BASE_URL/SERVICE_TOKEN", kind)
+        return 0
+    body = json.dumps({"kind": kind, "payload": payload}).encode()
+    req = urllib.request.Request(
+        base + "/v1/events", data=body, method="POST",
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            got = json.loads(resp.read().decode() or "{}")
+        return int(got.get("id") or 0)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("事件 %s 走 /v1/events 也没写进去：%s: %s", kind, type(exc).__name__, exc)
+        return 0
+
+
 def publish(kind: str, **payload) -> int:
     """落一条事件并派发。返回事件 id（订阅方的天然游标）。"""
-    event_id = db.add_event(kind, **payload)
+    try:
+        event_id = db.add_event(kind, **payload)
+    except Exception as exc:  # noqa: BLE001
+        # 没有 DATABASE_URL（bot 容器）时 db 会在这里炸；不抛，交给面板代写。
+        log.warning("事件 %s 直写库失败，改走 /v1/events：%s: %s", kind, type(exc).__name__, exc)
+        event_id = _remote(kind, payload)
     _STATS["published"] += 1
     for fn in list(_SUBSCRIBERS):
         try:
