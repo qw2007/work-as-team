@@ -517,19 +517,21 @@ function renderLedger(data) {
     // 真正有信息量的就是这几个字段，剩下的留给展开（未来做 details）。
     let text = Object.keys(payload).length ? JSON.stringify(payload).slice(0, 200) : "";
     let cls = "";
+    let title = "";
     if (e.kind === "stage.tool") {
       const name = payload.tool || payload.name || "tool";
       const code = payload.exit_code ?? payload.exit ?? "";
       const secs = payload.seconds ? Number(payload.seconds).toFixed(1) + "s" : "";
       text = "▸ " + name + (code !== "" ? " · " + code : "") + (secs ? " · " + secs : "");
       cls = "chip-line";
+      title = e.kind + " " + JSON.stringify(payload);
     } else if (e.kind === "stage.verify") {
       text = (payload.ok ? "✓ " : "✗ ") + "验收" + (payload.command ? " · " + payload.command : "") +
              (payload.exit_code !== undefined ? " · " + payload.exit_code : "");
       cls = "chip-line";
     }
     rows.push({
-      ts: e.ts, kind: e.kind, who: (e.payload && e.payload.box) || "", text, cls,
+      ts: e.ts, kind: e.kind, who: (e.payload && e.payload.box) || "", text, cls, title,
     });
   }
   for (const d of data.decisions || []) {
@@ -539,6 +541,8 @@ function renderLedger(data) {
   $("#ledger-note").textContent = rows.length + " 条（新的在上面）";
   for (const r of rows) {
     const tr = el("tr", r.cls || null);
+    // 压成一行会丢细节：完整 payload 挂在 title 上，悬停即可看到全量。
+    if (r.cls === "chip-line" && r.title) tr.title = r.title;
     tr.appendChild(el("td", "mono", hhmmss(r.ts)));
     tr.appendChild(el("td", "mono", r.kind));
     tr.appendChild(el("td", "mono", r.who));
