@@ -68,7 +68,10 @@ def _fetch_row(gid: int) -> dict | None:
             % (type(exc).__name__, str(exc)[:120]))
     else:
         if got.get("degraded"):
-            degraded.note("groups", "面板说 used_today 降级（Redis 不可用），配额按 0 已用算")
+            degraded.note(
+                "groups",
+                "面板说 used_today 降级（why=%s），配额按 0 已用算"
+                % (got.get("why") or "未说明"))
         else:
             degraded.clear("groups")
     return _LAST["rows"].get(int(gid))
@@ -119,10 +122,19 @@ def note_voice_sent(gid) -> dict | None:
     if not gid:
         return None
     try:
-        return api_client.post(f"/v1/bot/groups/{int(gid)}/voice-sent", {"actor": "bot"})
+        got = api_client.post(f"/v1/bot/groups/{int(gid)}/voice-sent", {"actor": "bot"})
     except Exception as exc:  # noqa: BLE001
         log.warning("语音计数没记上（发是发出去了）：%s: %s", type(exc).__name__, exc)
+        degraded.note("voice", "语音计数没记上（%s: %s）" % (type(exc).__name__, str(exc)[:100]))
         return None
+    if got.get("degraded"):
+        degraded.note(
+            "voice",
+            "面板记语音时降级（why=%s），今天已用按 %s 算"
+            % (got.get("why") or "未说明", got.get("used_today")))
+    else:
+        degraded.clear("voice")
+    return got
 
 
 def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
