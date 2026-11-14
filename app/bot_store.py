@@ -10,10 +10,15 @@ A4b 定下的口径：白名单与群设置的表归面板，bot 只经 `/v1` �
 
 from __future__ import annotations
 
+import datetime
 import logging
 import re
 
 from . import db
+
+# 群语音每天默认条数。原是 `app.bot.group_settings.VOICE_DAILY_DEFAULT`（=3），
+# 搬来本文件是为了面板侧不再 import `app.bot`：拆进程之后那条 import 会变成循环依赖。
+VOICE_DAILY_DEFAULT = 3
 
 log = logging.getLogger("uvicorn.error")
 
@@ -122,8 +127,6 @@ def remove(kind: str, value: str, actor: str, caller: str = "") -> str:
 
 def group_rows() -> list[dict]:
     """全部群设置（含今天语音用了几条）。"""
-    from .bot import group_settings as bot_groups  # 只为复用额度计算，不读它的表
-
     try:
         with db.get_pool().connection(timeout=3.0) as conn, conn.cursor() as cur:
             cur.execute(
@@ -136,7 +139,7 @@ def group_rows() -> list[dict]:
         return []
     out = []
     for gid, images, voice, daily, by, at in rows:
-        daily = int(daily or bot_groups.VOICE_DAILY_DEFAULT)
+        daily = int(daily or VOICE_DAILY_DEFAULT)
         out.append({
             "gid": int(gid),
             "images": bool(images),
@@ -144,9 +147,28 @@ def group_rows() -> list[dict]:
             "voice_daily": daily,
             "updated_by": by or "",
             "updated_at": at.isoformat() if hasattr(at, "isoformat") else (at or ""),
-            "used_today": max(0, daily - bot_groups.voice_quota_left(gid)),
+            "used_today": min(daily, _voice_used_today(gid)),
         })
     return out
+
+
+def _voice_used_today(gid: int) -> int:
+    """今天这个群已经发了几条语音。
+
+    计数在 Redis（bot 发完一条就 `incr`），键是 `wat:bot:groupvoice:<gid>:<date>`——
+    与 `app/bot/group_settings.note_voice_sent()` 同一个键。Redis 不在就当作 0
+    （宁可少报一条，也别让页面因为缓存挂了而 500）。
+    """
+    try:
+        import redis  # 本函数只在有群设置行时调用
+
+        from . import settings as settingsmod
+
+        client = redis.Redis.from_url(settingsmod.redis_url, socket_connect_timeout=2, socket_timeout=2)
+        key = f"wat:bot:groupvoice:{int(gid)}:{datetime.date.today().isoformat()}"
+        return max(0, int(client.get(key) or 0))
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def group_row(gid: int) -> dict:
@@ -159,10 +181,9 @@ def group_row(gid: int) -> dict:
 def group_set(gid: int, *, images: bool | None = None, voice: bool | None = None,
               voice_daily: int | None = None, actor: str = "", via: str = "bot") -> dict:
     """改一个群的设置，只动传了的字段；留一条 `group.setting` 的账。"""
-    from .bot import group_settings as bot_groups
 
     current = group_row(gid) or {
-        "images": False, "voice": False, "voice_daily": bot_groups.VOICE_DAILY_DEFAULT,
+        "images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
     }
     new = {
         "images": current["images"] if images is None else bool(images),
@@ -189,5 +210,4 @@ def group_set(gid: int, *, images: bool | None = None, voice: bool | None = None
         bus.publish("group.setting", gid=str(gid), actor=actor, via=via, **new)
     except Exception as exc:  # noqa: BLE001
         log.warning("group.setting 没写进 events（设置已生效）：gid=%s %s（%s）", gid, new, exc)
-    bot_groups.invalidate(gid)
     return group_row(gid) or {"gid": gid, **new}
