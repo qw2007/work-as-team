@@ -383,7 +383,14 @@ def app_css() -> FileResponse:
     照常渲染**，所以这件事从服务端看不出来：探针取的是 HTML，不会去取它引用的 CSS。
     是浏览器访问日志里那两行 `GET /app.css 404` 才让它现形。
     """
-    return FileResponse(WEB_DIR / "app.css", media_type="text/css")
+    # 没有 Cache-Control 时浏览器会按 Last-Modified 做启发式缓存（可达数小时），
+    # 改完样式用户还在看旧版——2026-11-14 就因此以为镜像没更新。
+    # 这里显式要求每次回源校验：仍然有 ETag，命中时只是 304，不重传。
+    return FileResponse(
+        WEB_DIR / "app.css",
+        media_type="text/css",
+        headers={"Cache-Control": "no-cache, must-revalidate"},
+    )
 
 
 def _schema() -> dict:
