@@ -156,6 +156,10 @@ function el(tag, cls, text) {
 }
 function pill(text, kind) { return el("span", "pill" + (kind ? " " + kind : ""), text); }
 
+// 每 2 秒的轮询只在**内容变了**时才重建列表。整表 replaceChildren 会让整列
+// 每秒重排一次，看起来就是「所有任务一起闪」——2026-11-14 用户报的原话。
+const _sig = { decisions: "", tasks: "" };
+
 function applyActivity(data) {
   for (const card of document.querySelectorAll(".card")) {
     const info = data.boxes[card.dataset.box];
@@ -164,6 +168,9 @@ function applyActivity(data) {
       info ? info.events + " 次 · " + info.errors + " 错" : "";
   }
 
+  const dsig = JSON.stringify(data.recent_decisions || []);
+  if (dsig !== _sig.decisions) {
+  _sig.decisions = dsig;
   const list = document.querySelector("#decisions");
   list.replaceChildren(...(data.recent_decisions.length
     ? data.recent_decisions.map((d) => {
@@ -174,12 +181,16 @@ function applyActivity(data) {
         return li;
       })
     : [el("li", "empty", "暂无决策")]));
+  }
 
   const statuses = Object.keys(data.queue || {});
   document.querySelector("#queue").textContent = statuses.length
     ? statuses.map((k) => k + " " + data.queue[k]).join(" · ")
     : "空";
+  const tsig = JSON.stringify(data.tasks || []);
   const tasks = document.querySelector("#tasks");
+  if (tsig !== _sig.tasks) {
+  _sig.tasks = tsig;
   // 逐行建 DOM 而不是拼 innerHTML：任务标题是**用户输入**，拼字符串等于把
   // 控制台变成一个 HTML 注入点。这里顺便给每行加上进第 ② 页的链接。
   tasks.replaceChildren(...((data.tasks || []).length
@@ -197,6 +208,7 @@ function applyActivity(data) {
         return li;
       })
     : [el("li", "empty", "队列为空")]));
+  }
 
   const pulse = document.querySelector("#pulse");
   // 页头同时给两样东西：这页自己多久前拉到过数据，以及监控线程最后一次扫描。
