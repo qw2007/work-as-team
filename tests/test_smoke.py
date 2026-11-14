@@ -6871,6 +6871,14 @@ finally:
     _v1._guard = _old_guard
     _v1.db.get_task = _old_get_task
 
+# /v1 的开关白名单是 bot 页面清单的镜像（app 不 import bot，所以只能靠这条比对防漂）
+from app.bot import bot_panel as _bp  # 只有测试可以 import bot
+_keys = {str(row["key"]) for row in _bp.SWITCHES if isinstance(row, dict) and row.get("key")}
+_keys.add(str(_bp.ENABLED_KEY))
+check(_keys == set(_v1._FALLBACK_BOT_SWITCHES),
+      f"/v1 开关白名单必须与 bot 页面清单一致：多了 {_keys - set(_v1._FALLBACK_BOT_SWITCHES)}"
+      f"，少了 {set(_v1._FALLBACK_BOT_SWITCHES) - _keys}")
+
 check(len({p for _, p in _impl}) == len({i["path"] for i in _manifest}),
       "反过来也要成立：应用上多出来的 /v1 路径必须写进契约清单")
 

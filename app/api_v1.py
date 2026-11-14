@@ -279,6 +279,17 @@ def _need(request: Request) -> None:
         raise HTTPException(status_code=401, detail="需要服务令牌")
 
 
+#: bot 开关的可写键（与 `app/bot/bot_panel.py` 的 SWITCHES 同一批，14 个 + ENABLED_KEY）。
+#: app 不 import bot 之后这份必须显式列举：`BOT_` 前缀下还有 `BOT_ADMIN_PASSPHRASE`、
+#: `BOT_ALLOWED_QQ/GROUPS`，前缀匹配等于「拿到服务令牌就能改门禁」。
+_FALLBACK_BOT_SWITCHES = frozenset({
+    "BOT_ENABLED", "BOT_TASK_DAILY", "BOT_TASK_QUEUE_MAX", "BOT_TASK_BUDGET_CAP",
+    "BOT_CHAT_DAILY_USD", "BOT_CHAT_RATE_SECONDS", "BOT_BATCH_SILENCE", "BOT_BATCH_MAX",
+    "BOT_GROUP_TURNS", "BOT_UNLOCK_MINUTES", "BOT_DUP_SECONDS",
+    "BOT_POKE_MAX", "BOT_POKE_WINDOW_SECONDS", "BOT_PROACTIVE_DAILY", "BOT_VOICE_MAX_CHARS",
+})
+
+
 def _bot_switch_keys() -> set[str]:
     """bot 开关的可写键：只认那份镜像常量（`_FALLBACK_BOT_SWITCHES`）。
 
