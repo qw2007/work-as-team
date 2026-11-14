@@ -145,13 +145,6 @@ def _handoff_docs(task_id: int | None) -> list[dict]:
     return out
 
 
-def _bot_import(name: str):
-    """按名字导入 `app.bot.*`。不存在的模块照原样抛 ModuleNotFoundError，端点用它转 404。"""
-    import importlib
-
-    return importlib.import_module(f"app.bot.{name}")
-
-
 def _iso(value):
     """datetime → ISO8601 字符串；None 原样回去（契约里 null 有意义）。"""
     if value is None:
@@ -286,128 +279,14 @@ def _need(request: Request) -> None:
         raise HTTPException(status_code=401, detail="需要服务令牌")
 
 
-def _bot_mod(name: str):
-    """取 bot 包里的一个模块；没装 bot 时调用方按 `ModuleNotFoundError` 回 404。
-
-    3e9584d 重写开关白名单时把这个 helper 一起删了，但 `bot/state`、`bot/whitelist`、
-    `bot/groups` 三处（现在加上步 0 的写口是五处）还在调它 → 全部 500。
-    恢复成原实现：只做 import，不加缓存（模块本身在 `sys.modules` 里）。
-    """
-    return importlib.import_module(f"app.bot.{name}")
-
-
-@router.post("/tasks/{task_id}/approve")
-def v1_approve(task_id: int, request: Request, body: dict = Body(...)) -> dict:
-    _need(request)
-    from . import main as mainmod
-
-    actor = str(body.get("actor") or "service")
-    return mainmod._resolve(
-        task_id,
-        mainmod.ApproveIn(actor=actor, note=str(body.get("note") or "")),
-        status="queued",
-        kind="approve",
-        note=str(body.get("note") or "approve via /v1"),
-    )
-
-
-@router.post("/tasks/{task_id}/reject")
-def v1_reject(task_id: int, request: Request, body: dict = Body(...)) -> dict:
-    _need(request)
-    from . import main as mainmod
-
-    actor = str(body.get("actor") or "service")
-    return mainmod._resolve(
-        task_id,
-        mainmod.ApproveIn(actor=actor, note=str(body.get("note") or "")),
-        status="failed",
-        kind="reject",
-        note=str(body.get("note") or "reject via /v1"),
-    )
-
-
-@router.post("/kill")
-def v1_kill(request: Request, body: dict = Body(...)) -> dict:
-    _need(request)
-    from . import kill as killmod
-    from . import db as dbmod
-
-    if str(body.get("scope") or "task") == "task":
-        try:
-            target_id = int(body.get("target") or 0)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="target 要是任务号")
-        if not dbmod.get_task(target_id):
-            raise HTTPException(status_code=404, detail=f"任务 {target_id} 不存在")
-
-    return killmod.cancel(
-        scope=str(body.get("scope") or "task"),
-        target=body.get("target"),
-        actor=str(body.get("actor") or "service"),
-        reason=str(body.get("reason") or ""),
-    )
-
-
-@router.post("/kill/{cancel_id}/resume")
-def v1_resume(cancel_id: int, request: Request, body: dict = Body(...)) -> dict:
-    _need(request)
-    from . import kill as killmod
-
-    return killmod.resume(cancel_id, actor=str(body.get("actor") or "service"))
-
-@router.get("/events")
-def events(request: Request, since_id: int | None = None, limit: int = 50, kind: str | None = None) -> dict:
-    """给 bot 的事件流：订阅方自己记游标，按 id 去重。
-
-    `since_id` 是「只要比它新的」。返回按 id **正序**（旧→新），因为订阅方是从头往后追；
-    页面上那些倒序列表走 `/api/*`，两边方向不同是刻意的。
-    """
-    if not _authorised(request):
-        raise HTTPException(status_code=401, detail="需要服务令牌")
-    rows = db.recent_events(limit=max(limit, 1) * 5 if kind else limit, since_id=since_id)
-    if kind:
-        rows = [r for r in rows if r.get("kind") == kind][: max(limit, 1)]
-    rows.reverse()
-    return {"events": rows, "next_since_id": (rows[-1]["id"] if rows else since_id)}
-
-# --- bot 需要的读口与开关写口
-
-#: 拿不到 bot 包时的兜底白名单（与 `app/bot/bot_panel.py` 的 SWITCHES 保持同一批键）。
-#: 它只用来在「包结构变了/导不进来」时**仍然拒绝**口令与白名单类键，不用于放宽。
-_FALLBACK_BOT_SWITCHES = frozenset({
-    "BOT_ENABLED", "BOT_TASK_DAILY", "BOT_TASK_QUEUE_MAX", "BOT_TASK_BUDGET_CAP",
-    "BOT_CHAT_DAILY_USD", "BOT_CHAT_RATE_SECONDS", "BOT_BATCH_SILENCE", "BOT_BATCH_MAX",
-    "BOT_GROUP_TURNS", "BOT_UNLOCK_MINUTES", "BOT_DUP_SECONDS",
-})
-
-
 def _bot_switch_keys() -> set[str]:
-    """bot 允许通过 `/v1` 改的开关：**只认 `bot_panel.SWITCHES` 里登记过的键**。
+    """bot 开关的可写键：只认那份镜像常量（`_FALLBACK_BOT_SWITCHES`）。
 
-    为什么不按 `BOT_` 前缀：`BOT_ADMIN_PASSPHRASE`（一级口令）、`BOT_ALLOWED_QQ/GROUPS`
-    （白名单）也在这个前缀下，前缀匹配等于「拿到服务令牌就能改门禁」。白名单只能列举。
+    为什么不 import `app/bot/bot_panel.SWITCHES`：B2 之后 app 不再 import 任何 bot 模块，
+    而按键名白名单本来就该显式列举（`BOT_ADMIN_PASSPHRASE`、`BOT_ALLOWED_*` 也在这个前缀下）。
+    镜像常量与 bot 页面清单是同一批 15 个键，bot 侧加了新键要同步这里（冒烟有一条比对）。
     """
-    try:
-        panel = _bot_mod("bot_panel")
-    except Exception:  # noqa: BLE001  # 没装 bot、或包结构变了
-        return set(_FALLBACK_BOT_SWITCHES)
-    keys: set[str] = set()
-
-    def _walk(node) -> None:
-        if isinstance(node, dict):
-            if node.get("key"):
-                keys.add(str(node["key"]))
-            for value in node.values():
-                _walk(value)
-        elif isinstance(node, (list, tuple, set)):
-            for value in node:
-                _walk(value)
-
-    _walk(getattr(panel, "SWITCHES", ()) or ())
-    enabled_key = getattr(panel, "ENABLED_KEY", None)
-    if enabled_key:
-        keys.add(str(enabled_key))
-    return keys or set(_FALLBACK_BOT_SWITCHES)
+    return set(_FALLBACK_BOT_SWITCHES)
 
 
 @router.get("/bot/settings")
@@ -448,9 +327,8 @@ def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
     try:
         if key in getattr(settingsmod, "WHITELIST", ()):  # 面板自己的运行开关
             result = settingsmod.set_value(key, value, actor=actor)
-        elif key.startswith("BOT_"):  # 交给 bot 自己判白名单，app 不复制一份
-            code, payload = _bot_http("POST", "/api/bot/switch", {"key": key, "value": value, "actor": actor})
-            return _bot_status_code(code, payload if isinstance(payload, dict) else {})
+        elif key in _bot_switch_keys():  # bot 的运行开关：显式列举，不按前缀
+            result = db.set_setting(key, value, actor=actor)
         else:
             raise HTTPException(status_code=400, detail=f"{key} 不在可写名单里")
     except ValueError as exc:
