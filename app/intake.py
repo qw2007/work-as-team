@@ -460,6 +460,16 @@ def _complete(row: dict) -> tuple[bool, list[str]]:
             missing.append(f"模板 `{tid}` 不存在")
     if not (row.get("acceptance") or "").strip():
         missing.append("验收标准")
+    # 还有没答的疑问就不算齐：模型在末尾写了「想先确认：…」，说明它自己认为
+    # 有东西没定下来；此时允许采纳 = 让用户跳过问题直接建任务，任务里那几条会被当成已知。
+    turns = row.get('transcript') or []
+    for t in reversed(turns):
+        if (t.get('role') or '') != 'assistant':
+            continue
+        text = _assistant_turn_text(str(t.get('content') or ''))
+        if '想先确认：' in text:
+            missing.append('还有没答的疑问（见对话末尾）')
+        break
     return (not missing, missing)
 
 
