@@ -5316,7 +5316,7 @@ check("from ..config import get_settings" not in (_root_b2 / "app/bot/bot_media.
       "bot_media 也不许再用 get_settings 拿 redis_url")
 _cb = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
 check(bool(_cb["services"].get("redis-bot")), "compose 里要有 bot 自己的 redis-bot")
-check(_cb["services"]["bot"]["environment"].get("BOT_REDIS_URL", "").startswith("redis://redis-bot:"),
+check(_cb["services"]["bot"]["environment"].get("REDIS_URL", "").startswith("redis://redis-bot:"),
       "bot 要连自己那个 Redis")
 # 步骤 4：bot 专属配置收进 config/bot/
 for _name in ("stickers.json", "bot-faces.json", "bot-triggers.json", "bot-persona.md", "gsv-voice.json"):
