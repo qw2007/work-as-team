@@ -176,6 +176,37 @@ def master() -> dict:
     return {"images": _state("BOT_GROUP_IMAGES"), "voice": _state("BOT_GROUP_VOICE")}
 
 
+def all_rows_db() -> list[dict]:
+    """**直读库**的全部群设置：只给 `/v1/bot/groups` 那个端点用。
+
+    其他读口都走 `/v1`，这个端点的实现不能再调它们——否则在 app 进程里就是
+    「端点问自己」，永远读回空表。
+    """
+    try:
+        with db.get_pool().connection(timeout=3.0) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT gid, images, voice, voice_daily, updated_by, updated_at "
+                "FROM group_settings ORDER BY gid"
+            )
+            rows = cur.fetchall()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("直读群设置失败：%s: %s", type(exc).__name__, exc)
+        return []
+    out = []
+    for gid, images, voice, daily, by, at in rows:
+        daily = int(daily or VOICE_DAILY_DEFAULT)
+        out.append({
+            "gid": int(gid),
+            "images": bool(images),
+            "voice": bool(voice),
+            "voice_daily": daily,
+            "updated_by": by or "",
+            "updated_at": at.isoformat() if hasattr(at, "isoformat") else (at or ""),
+            "used_today": max(0, daily - voice_quota_left(gid)),
+        })
+    return out
+
+
 def all_rows() -> list[dict]:
     """所有群设置（含今天语音用了几条）。只走 `/v1/bot/groups`。
 
