@@ -6781,6 +6781,23 @@ except Exception as _e:  # noqa: BLE001
 _ev = _v1.events(_mk("Bearer tok-a"), None, 3)
 check(isinstance(_ev.get("events"), list) and len(_ev["events"]) <= 3, "/v1/events 按 limit 截断")
 check(all(a["id"] <= b["id"] for a, b in zip(_ev["events"], _ev["events"][1:])), "/v1/events 按 id 正序（订阅方从头追）")
+# POST /v1/events：payload 里的 task_id 是「列」，不能同时又当关键字参数
+# （2026-11-14 真机：bot 的 bus.publish("bot.push", task_id=…) 打过来 500，
+#   TypeError: add_event_idem() got multiple values for keyword argument 'task_id'）
+_src_v1_ev = (Path("app/api_v1.py")).read_text(encoding="utf-8")
+check('payload.pop(_col, None)' in _src_v1_ev and 'for _col in ("task_id", "run_id")' in _src_v1_ev,
+      "payload 里的 task_id/run_id 要先摘出来再当列传（否则 500，事件静默丢）")
+_cid = "smoke.evt.%s" % _os.getpid()
+_res = _v1.v1_add_event(_mk("Bearer tok-a"),
+                        {"kind": "bot.probe", "payload": {"task_id": 987654, "msg_kind": "private"},
+                         "client_id": _cid})
+check(getattr(_res, "status_code", None) == 201,
+      "payload 带 task_id 的 bot 事件要 201（不再 500）")
+_res2 = _v1.v1_add_event(_mk("Bearer tok-a"),
+                         {"kind": "bot.probe", "payload": {"task_id": 987654, "msg_kind": "private"},
+                          "client_id": _cid})
+check(getattr(_res2, "status_code", None) == 200,
+      "同一个 client_id 重投回 200（幂等，不再多一行）")
 _os.environ.pop("SERVICE_TOKEN", None)
 # 事件总线（C 步第三步）：先落表，再派发 ----------------------------------------
 _bus_src = (Path("app/bus.py")).read_text(encoding="utf-8")
