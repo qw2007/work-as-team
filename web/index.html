@@ -524,7 +524,13 @@ setInterval(tick, 2000);
         if (t.role === "user") { brief = text; talkLog("user", text); }
         else talkLog("assistant", text);
       }
-      if (draft) { draft.brief = draft.brief || brief; talkDraft({ draft: draft, complete: data.complete }); }
+      // 草稿的权威来源是讨论行本身（get 已经把 title/brief/template/... 摊平返回）；
+      // JSON 里的 draft 只是模型这一轮的提议，缺项时不能盖掉库里已有的值。
+      const merged = {
+        title: data.title, brief: data.brief || brief, template: data.template,
+        priority: data.priority, budget_usd: data.budget_usd, acceptance: data.acceptance,
+      };
+      talkDraft({ draft: merged, complete: data.complete });
       document.querySelector("#talkMeta").textContent =
         "会话 #" + data.id + " · " + (data.tier || "") + (data.accepted_at ? " · 已采纳" : "");
       talkNote(
