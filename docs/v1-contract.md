@@ -26,7 +26,7 @@
 | POST | `/v1/bot/whitelist` | 白名单写 | `action` `list` `number` `actor` | `qq` `groups` `source` |
 | GET | `/v1/bot/groups` | 群设置 | — | `groups` |
 | POST | `/v1/bot/groups` | 群设置写 | `gid` `actor` | 单群状态 |
-| POST | `/v1/bot/groups/{gid}/voice-sent` | 记一条语音已发出（计数的**唯一写口**，bot 发完就调） | — | `gid` `used_today` `voice_daily` `left` |
+| POST | `/v1/bot/groups/{gid}/voice-sent` | 记一条语音已发出（计数的**唯一写口**，bot 发完就调） | — | `gid` `used_today` `voice_daily` `left` `degraded` |
 | POST | `/v1/bot/settings` | 开关写 | `key` `value` | `ok` |
 
 鉴权：`Authorization: Bearer <SERVICE_TOKEN>`；没配令牌时整个 `/v1` 不注册。
@@ -63,6 +63,16 @@
 **透传语义只对 `/v1/bot/state` 成立**：`200` 的 body 形状以 bot 为准（面板不加字段、不改名）；非 200 时面板把 body 收敛成
 `{"code": ..., "detail": ...}` 再回，`code` 优先用 bot 自己给的，没有才落到词表（`400→bad_value`、`401→unauthorized`、
 `503→not_ready`、`502→bot_unreachable`）。
+
+**降级要看得到（`degraded`）**：语音计数在 Redis 里，Redis 不可用时 `used_today` 只能是 0。
+这种「不知道」不能当成「没发过」，所以：
+
+| 响应 | 什么时候带 `degraded: true` | `why` |
+| --- | --- | --- |
+| `POST /v1/bot/groups/{gid}/voice-sent` | 计数没记上（Redis 不可用/超时），但语音已经发出 | `redis_client` / 异常类名 |
+| `GET /v1/bot/groups` | 任一行 `used_today` 是降级值；行里也带 `degraded` | — |
+
+面板自己消费时：`degraded` 为真就把这条口径传到 `/health` 的组件里，别在页面上显示成「今天还剩 3 条」。
 
 **为什么白名单/群设置不转发**：这两份状态在每条入站消息上都要读（「谁能进来」），转发会多一跳、还要处理缓存失效；
 转发又会在 `app → bot → app` 之间打转（bot 的写口最终落回面板的库）。所以定成「表归面板，`bot_store` 是唯一写者」。

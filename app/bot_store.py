@@ -148,17 +148,20 @@ def group_rows() -> list[dict]:
             "updated_by": by or "",
             "updated_at": at.isoformat() if hasattr(at, "isoformat") else (at or ""),
             "used_today": min(daily, _voice_used_today(gid)),
+            "degraded": voice_usage(gid)["degraded"],
         })
     return out
 
 
 def _voice_client():
-    """Redis 客户端；拿不到返回 None（调用方各自降级）。"""
+    """Redis 客户端；拿不到返回 None（调用方各自降级，但要显形）。"""
     try:
         import redis
 
         from .config import get_settings
-
+    except Exception:  # noqa: BLE001
+        return None
+    try:
         return redis.Redis.from_url(get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2)
     except Exception:  # noqa: BLE001
         return None
@@ -168,34 +171,49 @@ def _voice_key(gid: int) -> str:
     return f"wat:bot:groupvoice:{int(gid)}:{datetime.date.today().isoformat()}"
 
 
-def _voice_used_today(gid: int) -> int:
-    """今天这个群已经发了几条语音。
+def voice_usage(gid: int) -> dict:
+    """这个群今天的语音用量 + 这个数是不是「降级值」。
 
-    **面板是这份计数的唯一实现**：键名、日期、语义都在这里，bot 侧不再自己拼 key
-    （它以前有一份相同的实现，两边一旦漂移就会出现「页面说还剩 2 条、bot 说发不了了」）。
+    `degraded=True` 的含义：Redis 不可用，`used` 只能是 0——调用方必须把它显形，
+    不能把「不知道」当成「没发过」。
     """
     client = _voice_client()
     if client is None:
-        return 0
+        return {"used": 0, "degraded": True, "why": "redis_client"}
     try:
-        return max(0, int(client.get(_voice_key(gid)) or 0))
-    except Exception:  # noqa: BLE001
-        return 0
+        return {"used": max(0, int(client.get(_voice_key(gid)) or 0)), "degraded": False}
+    except Exception as exc:  # noqa: BLE001
+        return {"used": 0, "degraded": True, "why": type(exc).__name__}
+
+
+def _voice_used_today(gid: int) -> int:
+    return voice_usage(gid)["used"]
 
 
 def note_voice_sent(gid: int) -> dict:
-    """记一条语音已发出，回这个群今天的用量与剩余。"""
+    """记一条语音已发出，回这个群今天的用量与剩余。
+
+    Redis 不可用时照样回 200（语音已经发出去了），但带 `degraded: true`——
+    少记一条可以，装作记上了不行。
+    """
+    degraded, why = False, ""
     client = _voice_client()
-    if client is not None:
+    if client is None:
+        degraded, why = True, "redis_client"
+    else:
         try:
             key = _voice_key(gid)
             client.incr(key)
             client.expire(key, 2 * 24 * 3600)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            degraded, why = True, type(exc).__name__
+    usage = voice_usage(gid)
     daily = int((group_row(gid) or {}).get("voice_daily") or VOICE_DAILY_DEFAULT)
-    used = _voice_used_today(gid)
-    return {"gid": int(gid), "used_today": used, "voice_daily": daily, "left": max(0, daily - used)}
+    out = {"gid": int(gid), "used_today": usage["used"], "voice_daily": daily,
+           "left": max(0, daily - usage["used"]), "degraded": degraded or usage["degraded"]}
+    if degraded:
+        out["why"] = why
+    return out
 
 
 def group_row(gid: int) -> dict:

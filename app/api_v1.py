@@ -364,7 +364,10 @@ def bot_groups(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="需要服务令牌")
     from . import bot_store
 
-    return {"groups": bot_store.group_rows()}
+    rows = bot_store.group_rows()
+    # 只要有一行的 used_today 是降级值（Redis 不可用 → 只能是 0），整份响应就带 degraded，
+    # 让 bot 知道「这个 0 不是真的 0」。
+    return {"groups": rows, "degraded": any(bool(r.get("degraded")) for r in rows)}
 
 
 def _setting_source(key: str) -> str:
