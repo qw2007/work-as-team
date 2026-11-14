@@ -421,11 +421,9 @@ def bot_settings(request: Request) -> dict:
 def bot_whitelist(request: Request) -> dict:
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    try:
-        wl = _bot_mod("whitelist")
-    except ModuleNotFoundError:
-        raise HTTPException(status_code=404, detail="bot_not_installed")
-    snap = wl.state_db()
+    from . import bot_store
+
+    snap = bot_store.list_state()
     return {"qq": snap["qq"], "groups": snap["groups"], "state": snap}
 
 
@@ -433,11 +431,9 @@ def bot_whitelist(request: Request) -> dict:
 def bot_groups(request: Request) -> dict:
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    try:
-        gs = _bot_mod("group_settings")
-    except ModuleNotFoundError:
-        raise HTTPException(status_code=404, detail="bot_not_installed")
-    return {"groups": gs.all_rows_db()}
+    from . import bot_store
+
+    return {"groups": bot_store.group_rows()}
 
 
 @router.post("/bot/settings")
@@ -574,10 +570,7 @@ def v1_bot_whitelist_write(request: Request, body: dict = Body(...)) -> JSONResp
     """白名单写口。只验形状，「不能删自己」这类业务规则留在 bot。"""
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    try:
-        wl = _bot_import("whitelist")
-    except ModuleNotFoundError:
-        return JSONResponse(status_code=404, content={"code": "bot_not_installed", "message": "没装 bot"})
+    from . import bot_store
     action = str(body.get("action") or "")
     kind = str(body.get("list") or "")
     number = str(body.get("number") or "")
@@ -590,11 +583,18 @@ def v1_bot_whitelist_write(request: Request, body: dict = Body(...)) -> JSONResp
         return JSONResponse(status_code=400, content={"code": "bad_number", "message": "number 要 5–12 位数字"})
     if not actor:
         return JSONResponse(status_code=400, content={"code": "bad_actor", "message": "缺 actor"})
-    code, payload = _bot_http(
-        "POST", "/api/bot/whitelist",
-        {"list": kind, "action": action, "number": number, "actor": actor},
-    )
-    return _bot_status_code(code, payload if isinstance(payload, dict) else {})
+    try:
+        if action == "add":
+            message = bot_store.add(kind, number, actor)
+        else:
+            message = bot_store.remove(kind, number, actor)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": "bad_number", "message": str(exc)})
+    snap = bot_store.list_state()
+    return JSONResponse(content={
+        "ok": True, "message": message,
+        "qq": snap["qq"], "groups": snap["groups"], "state": snap,
+    })
 
 
 @router.post("/bot/groups")
@@ -602,10 +602,7 @@ def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONRespons
     """群设置写口：只改传了的字段。"""
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    try:
-        gs = _bot_import("group_settings")
-    except ModuleNotFoundError:
-        return JSONResponse(status_code=404, content={"code": "bot_not_installed", "message": "没装 bot"})
+    from . import bot_store
     gid = str(body.get("gid") or "")
     if not re.match(r"^\d{5,12}$", gid):
         return JSONResponse(status_code=400, content={"code": "bad_gid", "message": "gid 要 5–12 位数字"})
@@ -620,11 +617,9 @@ def v1_bot_groups_write(request: Request, body: dict = Body(...)) -> JSONRespons
         return JSONResponse(status_code=400, content={"code": "bad_value", "message": "voice_daily 要是 0–99 的整数"})
     actor = str(body.get("actor") or "service")
     via = str(body.get("via") or "bot")
-    gs.set(int(gid), images=images, voice=voice, voice_daily=daily, actor=actor)
-    from . import bus as busmod
-    busmod.publish("group.setting", gid=gid, images=images, voice=voice,
-                   voice_daily=daily, actor=actor, via=via)
-    row = gs.row(int(gid)) or {}
+    row = bot_store.group_set(
+        int(gid), images=images, voice=voice, voice_daily=daily, actor=actor, via=via,
+    )
     return {
         "gid": gid,
         "images": row.get("images"),

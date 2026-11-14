@@ -25,7 +25,6 @@ import re
 
 import time
 
-from .. import bus, db
 from . import api_client
 
 log = logging.getLogger("uvicorn.error")
@@ -143,92 +142,38 @@ def _norm(value: str) -> str:
     return number
 
 
-def _write(key: str, rows: list[str], actor: str) -> None:
-    # A4a：读已经全走 /v1，写还落库（存储搬家是 A4b，要单独定一次口径）。
-    db.set_setting(key, ",".join(rows), actor=actor)
+def _post(action: str, key: str, number: str, actor: str) -> str:
+    """写走 `/v1/bot/whitelist`（表归面板，bot 不持库凭据）。返回它给的那句话。"""
+    data = api_client.post("/v1/bot/whitelist", {
+        "action": action,
+        "list": "qq" if key == KEY_QQ else "group",
+        "number": number,
+        "actor": actor,
+    })
     _invalidate()
+    return str((data or {}).get("message") or "")
 
 
 def add(kind: str, value: str, actor: str) -> str:
-    """加一个号。已经在了就不写库，直接告诉人（重复写会把 `updated_by` 刷成别人）。"""
+    """加一个号。已经在了就不写，直接告诉人（重复写会把 updated_by 刷成别人）。"""
     key = KINDS.get((kind or "").strip().lower())
     if not key:
         raise ValueError(f"要说是哪张名单：qq 还是 群（收到 {kind!r}）")
     number = _norm(value)
-    rows = _read(key)
-    if number in rows:
+    if number in _read(key):
         return f"{number} 已经在名单里了，没动。"
-    before = list(rows)
-    rows.append(number)
-    _write(key, rows, actor)
-    _audit(key, number, "added", before, rows, actor)
-    return f"加好了：{number}。现在是 {'、'.join(rows)}"
+    return _post("add", key, number, actor) or f"加好了：{number}"
 
 
 def remove(kind: str, value: str, actor: str, caller: str = "") -> str:
-    """删一个号。三条拒绝都写在这里：删自己、删到私聊空、号不在名单里。"""
+    """删一个号。三条拒绝（删自己、删到私聊空、号不在名单里）由 `/v1` 那边判。"""
     key = KINDS.get((kind or "").strip().lower())
     if not key:
         raise ValueError(f"要说是哪张名单：qq 还是 群（收到 {kind!r}）")
     number = _norm(value)
-    rows = _read(key)
-    if number not in rows:
+    if number not in _read(key):
         return f"{number} 本来就不在名单里，没动。"
-    if key == KEY_QQ and number == (caller or "").strip():
-        return "不能删掉你自己——删完这条命令就再也进不来了，只能 ssh 上机器修。"
-    if key == KEY_QQ and len(rows) <= 1:
-        return "私聊名单不能清空：空名单等于谁都不理，之后只能 ssh 上机器改。"
-    before = list(rows)
-    rows.remove(number)
-    _write(key, rows, actor)
-    _audit(key, number, "removed", before, rows, actor)
-    tail = "" if rows else f"\n{number} 是最后一个，现在哪个群都不理了。"
-    return f"删掉了：{number}。现在是 {'、'.join(rows) if rows else '（空）'}{tail}"
-
-
-def _audit(key: str, number: str, action: str, before: list[str], after: list[str], actor: str) -> None:
-    try:
-        bus.publish(
-            "whitelist.change",
-            box="BOT",
-            list="qq" if key == KEY_QQ else "group",
-            action=action,
-            number=number,
-            before=",".join(before),
-            after=",".join(after),
-            actor=actor,
-        )
-    except Exception as exc:  # noqa: BLE001 —— 写不进审计也不能回滚一次已经生效的改动
-        log.warning("白名单改动没写进 events：%s: %s", type(exc).__name__, exc)
-
-
-def state_db() -> dict:
-    """**直读库**的名单快照：只给 `/v1/bot/whitelist` 那个端点用。
-
-    其他所有读口（`qqs()` / `groups()` / `state()`）都走 `/v1`，所以这个端点的
-    实现不能再调它们——否则在 app 进程里就是「端点问自己」，永远读到空快照。
-    """
-    rows: dict[str, list[str]] = {}
-    sources: dict[str, str] = {}
-    for key in (KEY_QQ, KEY_GROUPS):
-        try:
-            row = db.get_setting(key)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("直读白名单失败（%s）：%s: %s", key, type(exc).__name__, exc)
-            row = None
-        value = (row or {}).get("value") or ""
-        rows[key] = _split(value)
-        if value:
-            who = (row or {}).get("updated_by") or "面板"
-            sources[key] = f"库（{who} 改）"
-        else:
-            sources[key] = "空"
-    return {
-        "qq": rows[KEY_QQ],
-        "groups": rows[KEY_GROUPS],
-        "qq_source": sources[KEY_QQ],
-        "group_source": sources[KEY_GROUPS],
-    }
+    return _post("remove", key, number, actor) or f"删掉了：{number}"
 
 
 def state() -> dict:
