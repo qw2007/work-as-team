@@ -11,11 +11,24 @@
 from __future__ import annotations
 
 import importlib
+import logging
+
+# 与 app/main.py 同一约定：root 没有 handler，模块名 logger 的 warning 会被吞。
+log = logging.getLogger("uvicorn.error")
 
 
 def bot():
-    """返回 `app.bot` 包，没装（或依赖缺）时返回 None。"""
+    """返回 `app.bot` 包，没装（或依赖缺）时返回 None。
+
+    `hasattr(mod, "install")` 这一行不是洁癖：目录被遮成空目录、或者解包到一半
+    只留下 `__init__.py` 时，`import_module` 会成功而 `install` 不存在——
+    **半个 bot 包会把主系统一起拖崩在启动路径上**。宁可当它没装。
+    """
     try:
-        return importlib.import_module("app.bot")
+        mod = importlib.import_module("app.bot")
     except ImportError:
         return None
+    if not hasattr(mod, "install"):
+        log.warning("app.bot 能导入但没有 install（半个包？），当作没装")
+        return None
+    return mod
