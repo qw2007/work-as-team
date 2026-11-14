@@ -1194,11 +1194,17 @@ def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str
             # `ids.index(task["stage"]) if in ids else 0` 会把越界阶段归零，于是
             # design 批一次、跑一次、再批一次……#661 就这么把 4 × $0.006 花在同一个
             # design 上，最后撞上 `run_id` 未赋值的崩溃。
-            next_id = templates.next_stage_id(doc, task["stage"])
             scope = [s for s in (task.get("stage_scope") or []) if s]
-            if scope:
-                ids = [sid for sid in templates.stage_ids(doc) if sid in scope]
-                if task["stage"] not in ids:
+            all_ids = templates.stage_ids(doc)
+            ids = [sid for sid in all_ids if sid in scope] if scope else all_ids
+            if not task.get("stage"):
+                # 还没进任何阶段就停在 human:* 的任务（典型是规划者还没跑、
+                # 或者规划要人先确认）。此时「下一阶段」就是范围内第一阶段；
+                # 以前这里拿 None 去查 next_stage_id，直接抛 409，/v1 的批准
+                # 永远过不去（#3143 就是这个形状），而面板走的是另一条判定。
+                next_id = ids[0] if ids else None
+            else:
+                if scope and task["stage"] not in ids:
                     raise templates.TemplateError(
                         f"阶段 {task['stage']} 不在本任务的 stage_scope {scope} 里")
                 i = ids.index(task["stage"])
