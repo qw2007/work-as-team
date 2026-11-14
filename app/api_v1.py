@@ -18,6 +18,7 @@ import secrets
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi import Body  # noqa: E402 —— 写端点的 body 参数
 
 from . import db
 from . import settings as settingsmod
