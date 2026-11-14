@@ -490,6 +490,52 @@ loadRegistry().then(tick).catch((err) => {
   banner.textContent = "取流程图失败：" + err;
 });
 setInterval(tick, 2000);
+
+// 讨论深链：/?talk=<id> 回放一条讨论（不调模型、不花钱）；?thinking=1 额外挂三点看中间态。
+// 注意 transcript 里 assistant 那一轮存的是模型原文，可能是 JSON（{"say","questions","draft"}），
+// 所以回放时先试 JSON：能解出 say 就显示 say，并把 draft 喂给草稿面板；解不出才按纯文本显示。
+(function () {
+  const q = new URLSearchParams(location.search);
+  const id = Number(q.get("talk") || 0);
+  if (!id) return;
+  const box = document.querySelector("#talk-box");
+  if (box) box.open = true;
+  fetch("/api/discussions/" + id)
+    .then(function (r) { return r.json().then(function (d) { return [r.ok, d]; }); })
+    .then(function (pair) {
+      const ok = pair[0], data = pair[1];
+      if (!ok) { talkNote("回放失败：" + (data.detail || "HTTP"), true); return; }
+      talk.id = data.id;
+      talk.complete = Boolean(data.complete);
+      const log = document.querySelector("#talk-log");
+      log.replaceChildren();
+      let draft = null, brief = "";
+      for (const t of data.transcript || []) {
+        let text = String(t.content == null ? "" : t.content);
+        if (t.role === "assistant") {
+          let parsed = null;
+          try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+          if (parsed && typeof parsed === "object" && typeof parsed.say === "string") {
+            text = parsed.say;
+            if (parsed.draft && typeof parsed.draft === "object") draft = parsed.draft;
+            if ((parsed.questions || []).length) text += "\n想先确认：" + parsed.questions.join("；");
+          }
+        }
+        if (t.role === "user") { brief = text; talkLog("user", text); }
+        else talkLog("assistant", text);
+      }
+      if (draft) { draft.brief = draft.brief || brief; talkDraft({ draft: draft, complete: data.complete }); }
+      document.querySelector("#talkMeta").textContent =
+        "会话 #" + data.id + " · " + (data.tier || "") + (data.accepted_at ? " · 已采纳" : "");
+      talkNote(
+        (data.complete ? "草稿齐了。" : "还差：" + (data.missing || []).join("、")) +
+        (data.cost_usd ? " 这条讨论已花 $" + Number(data.cost_usd).toFixed(4) : "")
+      );
+      document.querySelector("#talk-accept").disabled = !data.complete || Boolean(data.accepted_at);
+      if (q.get("thinking") === "1") talkThinking(true);
+    })
+    .catch(function (err) { talkNote("回放失败：" + err, true); });
+})();
 </script>
 </body>
 </html>
