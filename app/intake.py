@@ -493,11 +493,39 @@ def get(discussion_id: int) -> dict:
 def _history(row: dict) -> list[dict]:
     turns = row.get("transcript") or []
     keep = turns[-10:]
-    return [
-        {"role": t.get("role") or "user", "content": str(t.get("content") or "")}
-        for t in keep
-        if t.get("role") in ("user", "assistant")
-    ]
+    out = []
+    for t in keep:
+        role = t.get("role") or "user"
+        if role not in ("user", "assistant"):
+            continue
+        content = str(t.get("content") or "")
+        # 历史上 assistant 存的是模型原文 JSON；喂回模型前先洗成人话，
+        # 否则它会把「自己上一条 JSON」当范例继续输出 JSON。
+        if role == "assistant":
+            content = _assistant_turn_text(content)
+        out.append({"role": role, "content": content})
+    return out
+
+
+def _assistant_turn_text(content: str) -> str:
+    """写进 transcript 的那一句（人话），而不是模型原文。
+
+    模型回的是 JSON（{"say","questions","draft"}），原文进 transcript 会让回放/历史上下
+    都看到一坨转义 JSON：人读不懂，模型下一轮还会把它当"自己刚说过的话"再学一遍。
+    所以落库前拆成 say + 想先确认，draft 本来就有独立的列。
+    """
+    text = str(content or "")
+    try:
+        parsed = json.loads(text)
+    except Exception:  # noqa: BLE001 —— 不是 JSON 就是纯文本，原样返回
+        return text
+    if not isinstance(parsed, dict) or "say" not in parsed:
+        return text
+    out = str(parsed.get("say") or "")
+    questions = parsed.get("questions") or []
+    if questions:
+        out += "\n想先确认：" + "；".join(str(q) for q in questions)
+    return out
 
 
 def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
@@ -581,7 +609,7 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
     parsed = _parse_reply(content)
     if task_scope:
         db.update_discussion(discussion_id, cost_usd=total)
-        db.append_turn(discussion_id, "assistant", content)
+        db.append_turn(discussion_id, "assistant", _assistant_turn_text(content))
         row = get(discussion_id)
         return {
             "id": discussion_id,
@@ -600,7 +628,7 @@ def say(discussion_id: int, text: str, *, actor: str = "") -> dict:
     if parsed["draft"].get("priority") is not None:
         merged["priority"] = _priority(parsed["draft"]["priority"]) or merged.get("priority")
     db.update_discussion(discussion_id, draft=parsed["draft"], cost_usd=total)
-    db.append_turn(discussion_id, "assistant", content)
+    db.append_turn(discussion_id, "assistant", _assistant_turn_text(content))
 
     row = get(discussion_id)
     ok, missing = _complete(row)
