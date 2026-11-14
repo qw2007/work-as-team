@@ -5286,6 +5286,9 @@ check('probes["deps"] = degraded.summary()' in _servesrc,
 check('"degraded": degraded.degraded()' in _bpsrc2,
       "/api/bot/state 要带上 degraded 列表")
 check("BOT_HEALTH_URL" in _hsrc, "app 侧 /health 要去看 bot 容器的 deps")
+check('got.get("why")' in _gsrc, "面板的 why 要带进降级说明（不然只说『降级了』）")
+check('degraded.note("voice"' in _gsrc or '"voice",' in _gsrc,
+      "voice-sent 的 degraded 也要有出口")
 
 _gdeg.reset()
 check(_gdeg.summary()["ok"] is True, "没有降级时 deps 是 ok")
