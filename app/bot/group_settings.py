@@ -8,7 +8,9 @@
 3. **改了要留痕**：每次都写一条 `group.setting` 事件（谁、哪个群、改成什么、走哪条路）。
    不写账的话，一周后没人说得清「这个群为什么能发图」。
 
-读路径带 300 秒缓存（与 `group_state` 同族）；写之后主动删缓存，所以改完立即生效。
+读路径**不缓存**：一次 `/v1/bot/groups` 把全表拿回来（本地 1–2 ms）。缓存曾经存在，是因为
+那会儿 bot 自己读库、每条消息一条 SQL；现在读的是面板，如果还缓存，面板改完开关
+要等最多 5 分钟才生效——A4b 把写搬走之后，缓存就成了「谁都不负责失效」的脏数据。
 """
 
 from __future__ import annotations
@@ -18,17 +20,14 @@ import os
 import time
 
 from . import api_client
-from . import api_client
 
 import logging
 
 log = logging.getLogger("uvicorn.error")
 from . import bot_chat
 
-CACHE_TTL_S = 300.0
 GRANT_TTL_S = int(os.environ.get("BOT_GRANT_TTL") or 600)
 VOICE_DAILY_DEFAULT = 3
-_CACHE: dict[str, tuple[float, dict]] = {}
 _VOICE_KEY = "wat:bot:groupvoice:"
 
 
@@ -40,34 +39,31 @@ def _truthy(name: str) -> bool | None:
     return raw in ("1", "true", "yes", "on")
 
 
-_ROWS: dict = {"at": 0.0, "rows": {}}
+_LAST: dict = {"rows": {}}
 
 
 def _fetch_row(gid: int) -> dict | None:
-    """群设置从 `/v1/bot/groups` 取（缓存 CACHE_TTL_S 秒）。
+    """群设置从 `/v1/bot/groups` 取，**每次都取**。
 
-    A4 之后 bot 不持库凭据：读走面板的 `/v1`，写仍然落库（A4b 再定存储归属）。
-    读不到就继续用上一次的快照；从没读到过则「一律关」，和没有配置行时一致。
+    读不到就沿用上一次的快照（总比把已经开的群突然关掉好）；从没读到过则「一律关」，
+    与「库里没有这一行」同一个语义。
     """
-    now = time.monotonic()
-    if not _ROWS["at"] or now - _ROWS["at"] >= CACHE_TTL_S:
-        _ROWS["at"] = now
-        try:
-            got = api_client.get("/v1/bot/groups")
-            rows = {}
-            for item in got.get("groups") or []:
-                rows[int(item["gid"])] = {
-                    "images": bool(item.get("images")),
-                    "voice": bool(item.get("voice")),
-                    "voice_daily": int(item.get("voice_daily") or VOICE_DAILY_DEFAULT),
-                    "updated_by": item.get("updated_by") or "",
-                    "updated_at": item.get("updated_at"),
-                }
-            _ROWS["rows"] = rows
-        except Exception as exc:  # noqa: BLE001
-            log.warning("读 /v1/bot/groups 失败，继续用上一次的群设置：%s: %s",
-                        type(exc).__name__, exc)
-    return _ROWS["rows"].get(int(gid))
+    try:
+        got = api_client.get("/v1/bot/groups")
+        rows = {}
+        for item in got.get("groups") or []:
+            rows[int(item["gid"])] = {
+                "images": bool(item.get("images")),
+                "voice": bool(item.get("voice")),
+                "voice_daily": int(item.get("voice_daily") or VOICE_DAILY_DEFAULT),
+                "updated_by": item.get("updated_by") or "",
+                "updated_at": item.get("updated_at"),
+            }
+        _LAST["rows"] = rows
+    except Exception as exc:  # noqa: BLE001
+        log.warning("读 /v1/bot/groups 失败，继续用上一次的群设置：%s: %s",
+                    type(exc).__name__, exc)
+    return _LAST["rows"].get(int(gid))
 
 
 def row(gid) -> dict:
@@ -80,15 +76,10 @@ def row(gid) -> dict:
     except (TypeError, ValueError):
         return {"images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
                 "updated_by": "", "updated_at": None}
-    hit = _CACHE.get(key)
-    if hit and hit[0] > time.monotonic():
-        return hit[1]
-    data = _fetch_row(int(key)) or {
+    return _fetch_row(int(key)) or {
         "images": False, "voice": False, "voice_daily": VOICE_DAILY_DEFAULT,
         "updated_by": "", "updated_at": None,
     }
-    _CACHE[key] = (time.monotonic() + CACHE_TTL_S, data)
-    return data
 
 
 def images_allowed(gid) -> bool:
@@ -142,12 +133,15 @@ def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
 
 
 def invalidate(gid: int | None = None) -> None:
-    """丢掉一行或全部的缓存（写完/别人写完时调）。"""
+    """丢掉上一次快照（bot 自己写完时调；面板不再跨进程替它失效）。
+
+    A4b 之后面板直接读库、没有行缓存，所以这里只在 bot 进程内用；保留函数名是为了
+    调用方不用改，也方便以后要是真加了缓存，失效策略仍在这一处。
+    """
     if gid is None:
-        _CACHE.clear()
+        _LAST["rows"] = {}
     else:
-        _CACHE.pop(str(gid), None)
-    _ROWS["at"] = 0.0
+        _LAST["rows"].pop(int(gid), None)
 
 
 def master() -> dict:
