@@ -5326,7 +5326,12 @@ finally:
 # 行为：app 侧 /health 把 bot 容器的 deps 折进来
 _old_url = os.environ.get("BOT_HEALTH_URL")
 _orig_open2 = _health.urllib.request.urlopen
+_ac_mod = __import__("app.bot.api_client", fromlist=["api_client"])
+_orig_events = _ac_mod.events
 try:
+    # report() 先读 /v1/events；冒烟在 app 进程里同步跑，自打 8010 必超时 → 打桩给一条新鲜记录
+    _ac_mod.events = lambda since_id=None, limit=50, kind=None: [
+        {"id": 1, "kind": "bot.report", "ts": __import__("datetime").datetime.now().isoformat()}]
     class _RespJ:
         def __init__(self, body):
             self._body = body
@@ -5352,6 +5357,7 @@ try:
     check("bot 容器降级" not in _rep2["detail"], "bot 容器正常时不报降级")
 finally:
     _health.urllib.request.urlopen = _orig_open2
+    _ac_mod.events = _orig_events
     if _old_url is None:
         os.environ.pop("BOT_HEALTH_URL", None)
     else:
