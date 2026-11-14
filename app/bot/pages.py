@@ -16,8 +16,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .. import nav
-from ..config import get_settings
 from . import bot_panel, health
+
+#: bot 容器不持库凭据：`config.get_settings()` 一进 `_required("DATABASE_URL")` 就抛。
+#: 页面只要一个版本号，直接读环境变量即可。
+VERSION = (os.environ.get("APP_VERSION") or "0.1.0-d1")
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
@@ -55,7 +58,7 @@ def bot_page(request: Request):
         else:
             qr_age = int(max(0.0, time.time() - mtime))
     return web.TemplateResponse(request, "bot.html", {
-        "version": get_settings().version,
+        "version": VERSION,
         "standalone": STANDALONE,
         "enabled": state["enabled"],
         "muted": bool(state.get("muted")),
