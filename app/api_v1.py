@@ -515,7 +515,7 @@ def v1_add_event(request: Request, body: dict = Body(...)) -> JSONResponse:
     if client_id:
         # 幂等写：同一个 (kind, client_id) 重复投递只落一行，回已有的 id。
         # 用途是「写成功了但回包超时」的重放——不然 bot 兜底路径每重试一次就多一行。
-        event_id, duplicate = dbmod.add_event_idem(
+        event_id, duplicate = db.add_event_idem(
             kind, client_id=client_id, task_id=body.get("task_id"), **payload)
         if not duplicate:
             try:
