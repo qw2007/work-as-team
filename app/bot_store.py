@@ -157,9 +157,9 @@ def _voice_client():
     try:
         import redis
 
-        from . import config
+        from .config import get_settings
 
-        return redis.Redis.from_url(config.redis_url, socket_connect_timeout=2, socket_timeout=2)
+        return redis.Redis.from_url(get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2)
     except Exception:  # noqa: BLE001
         return None
 
