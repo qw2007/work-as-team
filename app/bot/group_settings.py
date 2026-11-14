@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import time
 
-from . import api_client
+from . import api_client, degraded
 
 import logging
 
@@ -62,6 +62,15 @@ def _fetch_row(gid: int) -> dict | None:
     except Exception as exc:  # noqa: BLE001
         log.warning("读 /v1/bot/groups 失败，继续用上一次的群设置：%s: %s",
                     type(exc).__name__, exc)
+        degraded.note(
+            "groups",
+            "读 /v1/bot/groups 失败，开关与今日用量沿用上一次（%s: %s）"
+            % (type(exc).__name__, str(exc)[:120]))
+    else:
+        if got.get("degraded"):
+            degraded.note("groups", "面板说 used_today 降级（Redis 不可用），配额按 0 已用算")
+        else:
+            degraded.clear("groups")
     return _LAST["rows"].get(int(gid))
 
 

@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import auth, bus
-from . import whitelist
+from . import degraded, whitelist
 
 log = logging.getLogger("uvicorn.error")
 
@@ -220,6 +220,8 @@ def state() -> dict[str, Any]:
         "switches": switches(),
         "whitelist": whitelist_state(),
         "events": recent_events(),
+        # 兜底值正在被使用（白名单空表、群设置沿用旧值）——页面与接口都该看见
+        "degraded": degraded.degraded(),
     }
 
 

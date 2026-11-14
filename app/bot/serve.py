@@ -30,7 +30,7 @@ import threading
 
 from fastapi import FastAPI
 
-from . import bot_panel, health, ingress, pages
+from . import bot_panel, degraded, health, ingress, pages
 
 #: 入站口要不要开。默认开（跟 app 一致），拆开的容器里显式设 0。
 INGRESS = (os.environ.get("BOT_INGRESS") or "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -103,6 +103,9 @@ def create_app() -> FastAPI:
             "ok": True,
             "detail": "入站口开着" if INGRESS else "BOT_INGRESS=0：NapCat 仍上报给 app",
         }
+        # 白名单空表、群设置沿用旧值这些「正确的兜底」必须单独报一条：
+        # 兜底本身没错，但它意味着有人在按过期/空的数据做事。
+        probes["deps"] = degraded.summary()
         return {"ok": all(bool(p.get("ok")) for p in probes.values()), "components": probes}
 
     return app

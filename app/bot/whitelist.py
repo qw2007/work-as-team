@@ -25,7 +25,7 @@ import re
 
 import time
 
-from . import api_client
+from . import api_client, degraded
 
 log = logging.getLogger("uvicorn.error")
 
@@ -78,12 +78,23 @@ def _snapshot() -> dict:
     except Exception as exc:  # noqa: BLE001
         log.warning("读 /v1/bot/whitelist 失败，继续用上一次的名单：%s: %s",
                     type(exc).__name__, exc)
+        if _SNAP["qq"] or _SNAP["groups"]:
+            degraded.note(
+                "whitelist",
+                "读 /v1/bot/whitelist 失败，名单沿用上一次（%s: %s）"
+                % (type(exc).__name__, str(exc)[:120]))
+        else:
+            degraded.note(
+                "whitelist",
+                "读不到白名单且没有上一次的值，现在是空表、谁都进不来（%s: %s）"
+                % (type(exc).__name__, str(exc)[:120]))
         return _SNAP
     state = got.get("state") or {}
     _SNAP["qq"] = _split_lines(got.get("qq"))
     _SNAP["groups"] = _split_lines(got.get("groups"))
     _SNAP["qq_source"] = str(state.get("qq_source") or "")
     _SNAP["group_source"] = str(state.get("group_source") or "")
+    degraded.clear("whitelist")
     return _SNAP
 
 

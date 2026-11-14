@@ -351,6 +351,9 @@ services:
       BOT_BATCH_MAX: ${BOT_BATCH_MAX:-20}
       # 谁收消息谁说话：步 2 之后入站口在 bot 容器，app 不再轮询主动说话
       BOT_TICK: "0"
+      # 拆进程之后 app 的 /health 还要替人看一眼 bot 容器（它的 /health 里有 `deps`：
+      # 白名单空表、群设置沿用旧值这类「正确的兜底」）。留空 = 不探（没拆的部署）。
+      BOT_HEALTH_URL: ${BOT_HEALTH_URL:-}
       # M3.11 两级口令：一级口令只在 `.env`，二级口令在 config/bot-triggers.json。
       # 这个文件不用 env_file 兜底，少一行容器里就读不到。
       BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
