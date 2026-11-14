@@ -504,3 +504,24 @@ tr.chip-line td:last-child {
   color: #b9c6d6;
 }
 tr.chip-line td:nth-child(2) { color: var(--text-2); }
+
+
+/* 表格层次（无投影时代）：不靠阴影分层，靠三件——
+ * ① 表头更暗更小带实分隔；② 首列弱化、第二列加强；③ 数据行之间的细线收在 tbody。 */
+section.block > table thead th {
+  color: var(--text-2);
+  font-size: .72rem;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: .45rem;
+}
+section.block > table tbody tr:last-child td { border-bottom: none; }
+section.block > table tbody td:first-child { color: var(--text-2); }
+section.block > table tbody td:nth-child(2) { color: var(--text-0); }
+section.block > table td.mono,
+section.block > table th.mono { font-variant-numeric: tabular-nums; }
+
+/* chip 行：悬停查看完整 payload */
+tr.chip-line { cursor: help; }
+tr.chip-line:hover td:last-child { color: #d6e4f5; }
