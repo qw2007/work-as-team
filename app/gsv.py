@@ -14,7 +14,7 @@ import os
 import urllib.error
 import urllib.request
 
-DEFAULT_PROFILE = "/srv/config/gsv-voice.json"
+DEFAULT_PROFILE = "/srv/config/bot/gsv-voice.json"
 DEFAULT_TIMEOUT = 90.0
 
 

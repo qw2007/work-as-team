@@ -1,6 +1,6 @@
 """生成她自己的 10 张表情（纯文字版，没有第三方素材）。
 
-用法：`python scripts/make_stickers.py`，输出到 `config/stickers/<id>.png`。
+用法：`python scripts/make_stickers.py`，输出到 `config/bot/stickers/<id>.png`。
 
 为什么要生成而不是收图：表情库第一版只想验证「名字 → 解析 → 发出去」这条链，
 所以图本身就是我们自己的（纯色卡片 + 文字），不涉及任何版权；
@@ -15,8 +15,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "config" / "stickers"
-CATALOG = ROOT / "config" / "stickers.json"
+OUT = ROOT / "config" / "bot" / "stickers"
+CATALOG = ROOT / "config" / "bot" / "stickers.json"
 
 SIZE = 480
 FONT_CANDIDATES = [

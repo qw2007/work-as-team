@@ -433,7 +433,8 @@ services:
       # D3：config/ 要**可写**——第 ⑤ 页的「Key 输入」就是往这里的
       # config/providers.env 写。这一挂载同时把镜像里的 config/ 遮掉了，
       # 所以宿主机上的 litellm.yaml / tiers.yaml 改动不用重建镜像即可生效。
-      - ./config:/srv/config
+      # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
+      - ./config/bot:/srv/config/bot:ro
       # D4b：agent 的工作区。必须是**绑定挂载**——守护进程只在宿主上解析 `-v`
       # 的来源，而 named volume 的 Source 是守护进程内部的路径，挂给兄弟容器
       # 属于未定义行为。实测确认可以直接传宿主 Windows 路径，所以不需要绕。
@@ -544,7 +545,8 @@ services:
       BOT_TICK: "1"
     volumes:
       # config 要可写：二级口令词表、表情清单都在这里。
-      - ./config:/srv/config
+      # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
+      - ./config/bot:/srv/config/bot:ro
       # `/backup` 要能回答「最近一份是哪个」；与 app 同一份只读挂载。
       - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
     mem_limit: 384m
