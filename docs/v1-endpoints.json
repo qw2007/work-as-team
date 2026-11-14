@@ -126,7 +126,8 @@
       "payload"
     ],
     "response_keys": [
-      "id"
+      "id",
+      "duplicate"
     ]
   },
   {
