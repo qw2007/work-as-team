@@ -363,7 +363,8 @@ tbody tr:hover { background: rgba(255,255,255,.022); }
 .pill.ok { border-color: rgba(127,214,160,.38); color: var(--ok); background: rgba(127,214,160,.07); }
 .pill.warn { border-color: rgba(229,193,127,.38); color: var(--warn); background: rgba(229,193,127,.07); }
 .pill.miss { border-color: rgba(229,139,146,.38); color: var(--bad); background: rgba(229,139,146,.07); }
-.pill.ok, .pill.warn, .pill.miss { animation: settle .22s ease-out both; }
+/* 胶囊不再播 settle 关键帧：节点被重建时会重播，2 秒轮询下读成「一直在闪」。
+   颜色变化交给 .pill 的 0.6s transition。 */
 @keyframes settle { from { opacity: .4; transform: translateY(-1px) scale(.98); } to { opacity: 1; transform: none; } }
 
 .card {
