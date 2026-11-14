@@ -20,7 +20,7 @@
 | POST | `/v1/kill/{id}/resume` | 撤销 | — | `changed` |
 | GET | `/v1/events` | 增量事件流（`since_id` `limit` `kind`） | — | `events` `next_since_id` |
 | POST | `/v1/events` | 写事件（只认 `bot.*` `group.*` `whitelist.*`） | `kind` `payload` | `id` |
-| GET | `/v1/bot/state` | bot 开关与来源 | — | `switches` `installed` |
+| GET | `/v1/bot/state` | bot 开关与来源（**转发给 bot**，形状以 bot 为准，见 §3） | — | `switches` `installed` … |
 | GET | `/v1/bot/settings` | 开关快照 | — | `settings` |
 | GET | `/v1/bot/whitelist` | 白名单 | — | `qq` `groups` `state` |
 | POST | `/v1/bot/whitelist` | 白名单写 | `action` `list` `number` `actor` | `qq` `groups` `source` |
@@ -48,7 +48,25 @@
 | `task_not_found` | 404 | 任务号不存在 | 没找到这个任务 |
 | `doc_not_found` | 404 | 不是八份交接文档之一 / 还没生成 | 这份交付物还没有 |
 
-## 3. 变更记录
+## 3. `/v1/bot/*` 的归属与透传
+
+`/v1/bot/*` 不是一类接口，按「谁拥有这份数据」分成三种，行为不同，客户端不要假设它们都转发：
+
+| 端点 | 实现 | 谁是真源 | 失败长什么样 |
+| --- | --- | --- | --- |
+| `GET /v1/bot/state` | **转发** `GET bot:8010/api/bot/state`（带 `X-Bot-Token`），成功体原样透传 | bot 容器 | bot 挂了 502 `bot_unreachable`；没配 `PANEL_BOT_UPSTREAM` 503 `bot_unconfigured` |
+| `GET /v1/bot/settings` | 本地面板读 `settings` 表 + env + 缺省，**不经 bot** | 面板（`settings.snapshot()`） | 不会因 bot 挂而失败 |
+| `POST /v1/bot/settings` | 本地面板写库，键必须在显式白名单（`BOT_*` 镜像常量） | 面板 | 400 `bad_key`；成功回 `source`（`库（谁改的）`/`env`/`default`） |
+| `GET/POST /v1/bot/whitelist`、`GET/POST /v1/bot/groups` | 本地 `app/bot_store.py`（唯一写者，写后发 `whitelist.change` / `group.setting` 事件） | 面板 | 404 `bot_not_installed`；400 `bad_list`/`bad_action`/`bad_number`/`bad_actor`/`bad_gid`/`bad_value` |
+
+**透传语义只对 `/v1/bot/state` 成立**：`200` 的 body 形状以 bot 为准（面板不加字段、不改名）；非 200 时面板把 body 收敛成
+`{"code": ..., "detail": ...}` 再回，`code` 优先用 bot 自己给的，没有才落到词表（`400→bad_value`、`401→unauthorized`、
+`503→not_ready`、`502→bot_unreachable`）。
+
+**为什么白名单/群设置不转发**：这两份状态在每条入站消息上都要读（「谁能进来」），转发会多一跳、还要处理缓存失效；
+转发又会在 `app → bot → app` 之间打转（bot 的写口最终落回面板的库）。所以定成「表归面板，`bot_store` 是唯一写者」。
+
+## 4. 变更记录
 
 | 日期 | 加了什么 |
 | --- | --- |
@@ -56,8 +74,9 @@
 | 2026-11-13 | `POST /v1/tasks`、`/v1/tasks/{id}` 的 `docs`/`events`、`/v1/tasks/{id}/docs/{name}`、`since_hours` |
 | 2026-11-13 | `GET /v1/tasks/{id}/docs` 批量口（给 bot 的交接 zip 用） |
 | 2026-11-13 | 步 0：`GET /v1/kills`、`POST /v1/events`、`POST /v1/bot/whitelist`、`POST /v1/bot/groups` |
+| 2026-11-14 | 明确 `/v1/bot/*` 的归属与透传语义（§3）：只有 `state` 转发，其余本地 |
 
-## 4. 机器可读清单
+## 5. 机器可读清单
 
 见 `docs/v1-endpoints.json`；`tests/test_smoke.py` 里有一条断言把它和 FastAPI 的实际路由逐条对比，
 契约漂移靠这条断言抓。
