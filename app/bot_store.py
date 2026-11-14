@@ -152,23 +152,50 @@ def group_rows() -> list[dict]:
     return out
 
 
-def _voice_used_today(gid: int) -> int:
-    """今天这个群已经发了几条语音。
-
-    计数在 Redis（bot 发完一条就 `incr`），键是 `wat:bot:groupvoice:<gid>:<date>`——
-    与 `app/bot/group_settings.note_voice_sent()` 同一个键。Redis 不在就当作 0
-    （宁可少报一条，也别让页面因为缓存挂了而 500）。
-    """
+def _voice_client():
+    """Redis 客户端；拿不到返回 None（调用方各自降级）。"""
     try:
-        import redis  # 本函数只在有群设置行时调用
+        import redis
 
         from . import settings as settingsmod
 
-        client = redis.Redis.from_url(settingsmod.redis_url, socket_connect_timeout=2, socket_timeout=2)
-        key = f"wat:bot:groupvoice:{int(gid)}:{datetime.date.today().isoformat()}"
-        return max(0, int(client.get(key) or 0))
+        return redis.Redis.from_url(settingsmod.redis_url, socket_connect_timeout=2, socket_timeout=2)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _voice_key(gid: int) -> str:
+    return f"wat:bot:groupvoice:{int(gid)}:{datetime.date.today().isoformat()}"
+
+
+def _voice_used_today(gid: int) -> int:
+    """今天这个群已经发了几条语音。
+
+    **面板是这份计数的唯一实现**：键名、日期、语义都在这里，bot 侧不再自己拼 key
+    （它以前有一份相同的实现，两边一旦漂移就会出现「页面说还剩 2 条、bot 说发不了了」）。
+    """
+    client = _voice_client()
+    if client is None:
+        return 0
+    try:
+        return max(0, int(client.get(_voice_key(gid)) or 0))
     except Exception:  # noqa: BLE001
         return 0
+
+
+def note_voice_sent(gid: int) -> dict:
+    """记一条语音已发出，回这个群今天的用量与剩余。"""
+    client = _voice_client()
+    if client is not None:
+        try:
+            key = _voice_key(gid)
+            client.incr(key)
+            client.expire(key, 2 * 24 * 3600)
+        except Exception:  # noqa: BLE001
+            pass
+    daily = int((group_row(gid) or {}).get("voice_daily") or VOICE_DAILY_DEFAULT)
+    used = _voice_used_today(gid)
+    return {"gid": int(gid), "used_today": used, "voice_daily": daily, "left": max(0, daily - used)}
 
 
 def group_row(gid: int) -> dict:
