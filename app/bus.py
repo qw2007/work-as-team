@@ -89,7 +89,13 @@ def publish(kind: str, **payload) -> int:
         log.warning("事件 %s 直写库失败，改走 /v1/events：%s: %s", kind, type(exc).__name__, exc)
         event_id = _remote(kind, payload)
     _STATS["published"] += 1
-    fanout(kind, payload, event_id)
+    for fn in list(_SUBSCRIBERS):
+        try:
+            fn(event_id, kind, dict(payload))
+            _STATS["delivered"] += 1
+        except Exception:  # noqa: BLE001
+            _STATS["failed"] += 1
+            log.warning("事件订阅方处理 %s 失败", kind, exc_info=True)
     return event_id
 
 
