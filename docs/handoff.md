@@ -3183,3 +3183,43 @@ A4a 把 bot 的**读**搬到了 `/v1`，写还留着两处（白名单、群设�
 - 「四处写入方都要经过总线」从 bot 包缩成 `bot_panel/ingress`（白名单/群设置的账由面板写）；
 - `_SHARED` 里删掉 `DATABASE_URL`（bot 已经不该有这个变量，漂移检查不能要求它）；
 - webhook 那节的假 `urlopen` 也要应 `/v1/*`（A4b 之后白名单也走 `/v1`）。
+## 降级值要冒出来：白名单空表与群设置沿用旧值是「故障」，不是日志（2026-11-14，`be54d21`／`e116d0a`）
+
+### 为什么单独做这一笔
+
+`whitelist._snapshot()` 读不到就沿用上一次、从没有过就是空表（fail closed）；
+`group_settings._fetch_row()` 读不到就沿用旧快照。两处兜底本身都对，但过去只有一行
+warning：页面全绿、群里没人理、语音永远发不完，**故障与正常长得一样**。
+
+同族的另一笔在面板侧：`POST /v1/bot/groups/{gid}/voice-sent` 在 Redis 不可用时
+`used_today` 只能是 0（语音配额显得永远用不完），面板那边也只在函数里 fallback。
+
+### 接线
+
+| 位置 | 记什么 |
+| --- | --- |
+| `whitelist._snapshot()` 失败、手里有旧值 | 「读 /v1/bot/whitelist 失败，名单沿用上一次」 |
+| 同上、手里也没有 | 「现在是空表、谁都进不来」——**fail closed 也必须被看见** |
+| `group_settings._fetch_row()` 失败 | 「开关与今日用量沿用上一次」 |
+| 面板回 `degraded: true` | 「used_today 降级（Redis 不可用），配额按 0 已用算」 |
+| 读到正常值 | `degraded.clear(key)` |
+
+出口三处：bot 容器 `/health` 的 `deps`（= `degraded.summary()`）、`/api/bot/state`
+的 `degraded` 列表、app `/health` 的 `bot` 组件（`BOT_HEALTH_URL` 指向 bot 容器时，
+把 `deps` 并进 detail 并置 ok=False）。
+
+`BOT_HEALTH_URL` 是**方向性**变量：只该出现在 app 的 env 里，bot 再探自己会递归。
+漂移检查因此加了一条 `_DIRECTIONAL` 例外。
+
+### 真机
+
+正常：app `/health` `status= ok`，bot 组件 `还没收到过上报（通道没开过）`；
+`docker compose stop bot` 之后：`status= degraded, degraded= ['bot']`，
+detail 为「…；连不上 bot 容器（URLError: Temporary failure in name resolution）」；
+起回来 6 秒内恢复 `ok`。冒烟 `PASS 1869`。
+
+### 一个自己造的坑（值得记）
+
+第一版 `report()` 在没有 `bot.report` 事件时直接 `return`，于是「容器整个没起来」
+这种更严重的情况反而看不见——**「没有坏消息」不等于「好消息」**。改法是两段都走：
+先算自己的心跳，再看容器；两段各自都可以把 `ok` 置 False。
