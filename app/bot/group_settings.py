@@ -55,6 +55,8 @@ def _fetch_row(gid: int) -> dict | None:
                 "voice_daily": int(item.get("voice_daily") or VOICE_DAILY_DEFAULT),
                 "updated_by": item.get("updated_by") or "",
                 "updated_at": item.get("updated_at"),
+                # 语音用了几条由面板算（唯一实现），这里只是搬运，别在 bot 里再数一遍
+                "used_today": int(item.get("used_today") or 0),
             }
         _LAST["rows"] = rows
     except Exception as exc:  # noqa: BLE001
