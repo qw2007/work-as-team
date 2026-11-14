@@ -5308,6 +5308,20 @@ check("if BOT is not None and not bot_proxy.upstream():" in _main2,
 check('"label": "Bot"' in _main2 and "nav.register(" in _main2,
       "路由在对面时导航项得由 app 自己补（只靠 bot 注册会消失）")
 check((_root_b2 / "Dockerfile.bot").exists(), "bot 要有自己的 Dockerfile")
+# 步骤 3：bot 自己的 Redis（既隔离状态，也修掉「get_settings 要求 DATABASE_URL」那条死路）
+_rc_src = (_root_b2 / "app/bot/redis_client.py").read_text(encoding="utf-8")
+check("BOT_REDIS_URL" in _rc_src and "DATABASE_URL" not in _rc_src,
+      "bot 的 Redis 连接不许经过 get_settings（它要求 DATABASE_URL）")
+check("from ..config import get_settings" not in (_root_b2 / "app/bot/bot_media.py").read_text(encoding="utf-8"),
+      "bot_media 也不许再用 get_settings 拿 redis_url")
+_cb = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
+check(bool(_cb["services"].get("redis-bot")), "compose 里要有 bot 自己的 redis-bot")
+check(_cb["services"]["bot"]["environment"].get("BOT_REDIS_URL", "").startswith("redis://redis-bot:"),
+      "bot 要连自己那个 Redis")
+# 步骤 4：bot 专属配置收进 config/bot/
+for _name in ("stickers.json", "bot-faces.json", "bot-triggers.json", "bot-persona.md", "gsv-voice.json"):
+    check((_root_b2 / "config/bot" / _name).exists(), f"bot 专属配置要在 config/bot/{_name}")
+check((_root_b2 / "config/bot/stickers").is_dir(), "表情卡片目录也在 config/bot 下")
 _check_compose_bot = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
 check(_check_compose_bot["services"]["bot"]["build"].get("dockerfile") == "Dockerfile.bot",
       "compose 的 bot 服务要指向 Dockerfile.bot")
@@ -5992,7 +6006,7 @@ from app.bot import bot_segments as _bs2  # noqa: E402
 _cat = _st.load()
 check(len(_cat) == 13, f"清单里十三张卡片（实际 {len(_cat)}）")
 # template 是清单里的画法标记，load() 只保留检索用得到的字段，所以这条直接读 JSON
-_cat_json = json.loads((_R / "config/stickers.json").read_text(encoding="utf-8"))["items"]
+_cat_json = json.loads((_R / "config/bot/stickers.json").read_text(encoding="utf-8"))["items"]
 _tpl = [r for r in _cat_json if r.get("template")]
 check(len(_tpl) == 3 and {r["template"] for r in _tpl} == {"think", "sign", "fish"},
       f"第二批三张模板版各是各的画法（实际 {[r.get('template') for r in _tpl]}）")
