@@ -515,8 +515,20 @@ def v1_add_event(request: Request, body: dict = Body(...)) -> JSONResponse:
     if client_id:
         # 幂等写：同一个 (kind, client_id) 重复投递只落一行，回已有的 id。
         # 用途是「写成功了但回包超时」的重放——不然 bot 兜底路径每重试一次就多一行。
+        # payload 里的 task_id / run_id 是「列」不是「内容」：bot 的
+        # `bus.publish("bot.push", task_id=…)` 会把它一起塞进 payload 发过来，
+        # 这里得先摘出来当关键字参数传——否则 add_event_idem 收到两份 task_id，
+        # 抛 TypeError → 500，事件就这么静默丢了（2026-11-14 真机撞到过）。
+        cols: dict[str, int] = {}
+        payload = dict(payload)
+        for _col in ("task_id", "run_id"):
+            _val = payload.pop(_col, None)
+            if _val is None:
+                _val = body.get(_col)
+            if _val is not None:
+                cols[_col] = int(_val)
         event_id, duplicate = db.add_event_idem(
-            kind, client_id=client_id, task_id=body.get("task_id"), **payload)
+            kind, client_id=client_id, **cols, **payload)
         if not duplicate:
             try:
                 busmod.fanout(kind, payload, event_id)
