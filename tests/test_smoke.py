@@ -5310,7 +5310,7 @@ check('"label": "Bot"' in _main2 and "nav.register(" in _main2,
 check((_root_b2 / "Dockerfile.bot").exists(), "bot 要有自己的 Dockerfile")
 # 步骤 3：bot 自己的 Redis（既隔离状态，也修掉「get_settings 要求 DATABASE_URL」那条死路）
 _rc_src = (_root_b2 / "app/bot/redis_client.py").read_text(encoding="utf-8")
-check("BOT_REDIS_URL" in _rc_src and "get_settings" not in _rc_src,
+check("BOT_REDIS_URL" in _rc_src and "from ..config import get_settings" not in _rc_src\n      and "redis.Redis.from_url(" in _rc_src,
       "bot 的 Redis 连接不许经过 get_settings（它要求 DATABASE_URL）")
 check("from ..config import get_settings" not in (_root_b2 / "app/bot/bot_media.py").read_text(encoding="utf-8"),
       "bot_media 也不许再用 get_settings 拿 redis_url")
