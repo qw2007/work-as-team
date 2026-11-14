@@ -494,7 +494,8 @@ services:
       # A4b：**不持库凭据**——白名单与群设置的表归面板，读写都走 `/v1`。
       # 少了这行它想偷偷读库也读不到；哪天面板的 schema 变了，它会在 `/v1` 上立刻 400/404。
       # REDIS 是连发窗口、去重键、口令闸的载体，仍然要。
-      REDIS_URL: redis://redis:6379/0
+      # 自己的状态放自己的 Redis（聊天记忆、去重、额度、醒着态）：与面板那份分开。
+      REDIS_URL: "redis://redis-bot:6379/0"
       APP_VERSION: ${APP_VERSION:-0.1.0-d1}
       SERVICE_TOKEN: ${SERVICE_TOKEN:-}
       SERVICE_TOKEN_PREV: ${SERVICE_TOKEN_PREV:-}
@@ -537,8 +538,6 @@ services:
       GSV_TOKEN: ${GSV_TOKEN:-}
       # ---- 与 app 的差别就在这两行 ----
       # 自己的状态放自己的 Redis：面板那份里只有它自己的键，两边互不干扰。
-      REDIS_URL: "redis://redis-bot:6379/0"
-      BOT_REDIS_URL: "redis://redis-bot:6379/0"
       BOT_STANDALONE: "1"   # 页面用「← 面板」一个链接，不 include 面板导航
       # 步 2：NapCat 的 httpClients.url 指到这里，入站口与主动说话一起搬过来。
       BOT_INGRESS: "1"
