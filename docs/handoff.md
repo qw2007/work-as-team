@@ -3265,3 +3265,56 @@ event 落库形态            (14246, 'bot.probe', 'bot.probe.057a88131caa4fa0')
 ```
 
 冒烟 `PASS 1875`。探针留下的 `bot.probe` 行已清干净（8 条）。
+
+## 拆到底：bot 自己的 Redis、自己的配置（2026-11-14，`51c4960`／`7ce01b8`／`96713ba`／`681e672`）
+
+拆进程的第 3、4 步。做这两步时**顺手挖出一个一直在静默生效的故障**。
+
+### 那个故障：bot 的 Redis 一直是「连不上，然后被兜住」
+
+`bot_chat._client()` 原来写的是 `get_settings().redis_url`，而 `app/config.py:72`
+的 `get_settings()` 第一件事就是 `_required("DATABASE_URL")`。A4b 之后 bot 容器
+**没有**这把钥匙 → 抛 `RuntimeError` → `except` 里 `return None` →
+**聊天记忆（`wat:bot:hist:*`）、去重（`wat:bot:seen:*`）、每日额度、醒着态、戳一戳计数
+在 bot 容器里全部静默关闭**，而聊天/命令看起来一切正常。
+
+真机证据（改前）：`redis_client` 不存在，`bot_chat._client()` 为 None；
+改后：同一条 `message_id` 上报两次，第二次回 `{"handled": false, "detail": "这条处理过了"}`，
+`redis-bot` 里出现 `wat:bot:seen:643661539`、`wat:bot:hist:private:100000000`。
+
+### 第 3 步：自己的 Redis
+
+- 新 `app/bot/redis_client.py`：只认 `BOT_REDIS_URL`（缺则 `REDIS_URL`），
+  **不经过 `get_settings()`**；连不上返回 None，附 `reset()` 给测试用。
+- `bot_chat._client()` 与 `bot_media` 的 Redis 连接都改走它（`bot_media` 不再
+  `from ..config import get_settings`）。
+- compose 新增 `redis-bot`（`redis:7-alpine`、64mb allkeys-lru、AOF 每秒刷、独立卷
+  `redis-bot-data`、`mem_limit 96m`），bot 的 `REDIS_URL` 指向它、`depends_on` 等它 healthy。
+  面板那份 redis 从此只有面板自己的键（`wat:bot:groupvoice:*` 属于面板的语音计数）。
+- 踩坑：`REDIS_URL` 在 bot env 里**重复定义**了两次 → `docker compose config` 才报
+  （`mapping key "REDIS_URL" already defined`），pyyaml 解析是「后者赢」不报错。
+  **以后改 compose 先 `docker compose config -q`**，别只用 yaml.safe_load 验。
+
+### 第 4 步：自己的配置
+
+`git mv` 把 bot 专属配置收进 `config/bot/`：`stickers.json`、`stickers/`（13 张卡片）、
+`bot-faces.json`、`bot-triggers.json`、`bot-persona.md`、`gsv-voice.json`。
+
+- 路径：`bot_chat.PERSONA_PATH`/`TRIGGERS_PATH`、`bot_segments.FACES_PATH`、
+  `stickers.CONFIG_DIR`、`gsv.DEFAULT_PROFILE`、`scripts/make_stickers.py` 的输出目录
+  全部指向 `config/bot/`。
+- compose 的 bot 服务挂载从 `./config:/srv/config` 收成 `./config/bot:/srv/config/bot:ro`：
+  面板的 `gates/litellm/tiers/...` 不再进 bot 容器。
+- 宿主上的 `scripts/gsv_server.py` 默认 profile 也改成
+  `/root/work-as-team/config/bot/gsv-voice.json`，restart `gsv` 后
+  `app.gsv.profile_path()` = `/srv/config/bot/gsv-voice.json`、档位仍是 `(15, 0.95)`/`(999, 0.9)`。
+
+### 真机读数
+
+```
+bot REDIS_URL      redis://redis-bot:6379/0；client().ping() True
+redis-bot 里的键    wat:bot:seen:* / wat:bot:hist:private:… / wat:bot:brain:2026-11-14
+bot 读自己配置      人格前 20 字正常、二级口令 ['执行']、表情名 50、卡片 13
+/bot（反代）        HTTP 200、19 293 字节、<nav 计数 0
+冒烟               PASS 1896 checks, 10 templates（退出码 0）
+```
