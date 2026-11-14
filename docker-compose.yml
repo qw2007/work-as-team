@@ -721,7 +721,8 @@ services:
     environment:
       GSV_BIND: 0.0.0.0
       GSV_PORT: "7070"
-      GSV_PROFILE: /srv/config/gsv-voice.json
+      # 配置进了 config/bot/（步 4）：仍然是整仓只读挂载，路径跟着挪。
+      GSV_PROFILE: /srv/config/bot/gsv-voice.json
       GSV_MODELS: /opt/gsv/models
       PYTHONPATH: /opt/gsv/venv/lib/python3.10/site-packages
       # 配置里存的是宿主路径，容器里要翻译成挂载点（见 gsv_server.profile()）。
