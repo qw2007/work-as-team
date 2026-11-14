@@ -68,10 +68,16 @@ def _fetch_row(gid: int) -> dict | None:
             % (type(exc).__name__, str(exc)[:120]))
     else:
         if got.get("degraded"):
+            # why 优先取顶层；面板只在行里写时退到第一个降级行（两边形状不必猜）
+            why = got.get("why")
+            if not why:
+                for item in got.get("groups") or []:
+                    if isinstance(item, dict) and item.get("degraded") and item.get("why"):
+                        why = item["why"]
+                        break
             degraded.note(
                 "groups",
-                "面板说 used_today 降级（why=%s），配额按 0 已用算"
-                % (got.get("why") or "未说明"))
+                "面板说 used_today 降级（why=%s），配额按 0 已用算" % (why or "未说明"))
         else:
             degraded.clear("groups")
     return _LAST["rows"].get(int(gid))
