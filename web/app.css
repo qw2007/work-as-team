@@ -311,7 +311,7 @@ body::before {
   background:
     radial-gradient(30rem 24rem at 30% 40%, rgba(90, 200, 190, .06), transparent 70%),
     radial-gradient(26rem 20rem at 70% 62%, rgba(220, 160, 90, .05), transparent 70%);
-  animation: drift 46s ease-in-out infinite alternate;
+  /* 静态，不循环：底色只提供「冷暖两侧」的氛围，不抢注意力。 */
 }
 @keyframes drift {
   from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
@@ -341,11 +341,11 @@ nav a[aria-current="page"] {
 
 section.block {
   border: 1px solid var(--line);
-  border-radius: 14px 14px 14px 4px;
+  border-radius: 10px;
   background:
     linear-gradient(180deg, rgba(255,255,255,.028), rgba(255,255,255,.012)),
     color-mix(in srgb, var(--ink-1) 82%, transparent);
-  box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -32px rgba(0,0,0,.9);
+  box-shadow: 0 1px 0 rgba(255,255,255,.03) inset;
   transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease;
 }
 section.block:hover { border-color: var(--line-strong); }
@@ -366,29 +366,31 @@ tbody tr:hover { background: rgba(255,255,255,.022); }
 
 .card {
   border: 1px solid var(--line);
-  border-radius: 12px 12px 12px 4px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--ink-2) 72%, transparent);
   transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
 }
 .card:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   border-color: var(--line-strong);
   box-shadow: 0 12px 26px -20px rgba(0,0,0,.95);
 }
-/* 运行中的盒子：一次呼吸 = 2.6s，只用内阴影和边框亮度，不闪 */
-.card.running, .card[data-state="running"] {
-  animation: breathe 2.6s ease-in-out infinite;
+/* 运行中：只给「真的在跑」的那一行（任务列表里的 running），不整墙动。
+ * 3.4s 一次、幅度 1.5px——眼睛扫过去是「在呼吸」，不是「在闪」。 */
+li.running, .card[data-state="running"] {
+  animation: breathe 3.4s ease-in-out infinite;
+  border-radius: 8px;
 }
 @keyframes breathe {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(127,214,160,.0), 0 1px 0 rgba(255,255,255,.03) inset; }
-  50%      { box-shadow: 0 0 0 3px rgba(127,214,160,.10), 0 1px 0 rgba(255,255,255,.03) inset; }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(127,214,160,0); }
+  50%      { box-shadow: 0 0 0 1.5px rgba(127,214,160,.22); }
 }
 
 a { color: #9fd7ff; text-decoration-color: rgba(159,215,255,.35); text-underline-offset: 2px; }
 a:hover { text-decoration-color: currentColor; }
 
 input, textarea, select, button {
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--line-strong);
   background: rgba(255,255,255,.03);
   color: var(--text-0);
