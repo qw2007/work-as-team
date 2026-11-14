@@ -3086,3 +3086,52 @@ app 退成「面板 + worker + 备份/告警」的进程。
 - 冒烟 `PASS 1751 checks, 10 templates`（`[smoke] 退出码 0`，走的是 `smoke-locked.sh`）
 
 （`/health` 里 `napcat` 仍是 degraded——容器重启后没扫码，与本次改动无关。）
+
+## A4a：bot 的读全搬到 `/v1`，只留两处写（2026-11-14，`f943b48`／`e98595c`）
+
+A4 的目标是 **bot 不再持数据库凭据**。拆成两半：A4a 搬读（已完成），
+A4b 搬写（白名单与群设置，要先把「存储归谁」定下来）。
+
+读口对照（bot 包内，全部只经 `app/bot/api_client.py`）：
+
+| 读什么 | A4a 之前 | A4a 之后 |
+| --- | --- | --- |
+| 任务（推送、早报、主动说话） | `db.get_task` / `db.tasks_since` / `db.recent_tasks` | `/v1/tasks`（`app/bot/task_source.py` 四个口） |
+| 审批名单、短码 | `db.waiting_tasks()` | `/v1/approvals` |
+| 上报新鲜度 | `db.get_pool()` 查 `events` | `/v1/events?kind=bot.report` |
+| 白名单 | 直读 `settings` 表 | `/v1/bot/whitelist`（60 秒缓存；读不到沿用上一次，从没读到过就是空 = fail closed） |
+| 群设置 | 直读 `group_settings` 表 | `/v1/bot/groups`（60 秒缓存） |
+| 页面的事件与开关 | `db.recent_events` / `db.get_setting` | `/v1/events`、`/v1/bot/settings` |
+
+**两个数字**：`BOT_DATA_SOURCE` 现在只认 `auto` / `v1`，而且**两条路失败都必须抛**
+（冒烟里专门断言 `auto 档也抛`）——原来的「auto 失败悄悄退回直读库」是 A4 之前
+的逃生口，留着就等于 bot 仍然持库。
+
+**踩到的坑：在 app 里「端点问自己」**。`/v1/bot/whitelist` 的实现原来调
+`whitelist.state()`，而 A4a 之后 `state()` 也去读 `/v1` —— 递归了。表现是 bot 侧
+永远读到空表：fail closed 生效（谁都不放行），日志只有一行「读 /v1/bot/whitelist
+失败」看不出根因。群设置同理（`/v1/bot/groups` → `all_rows()` → `/v1/bot/groups`）。
+修法是给端点留一份**只给它用的直读实现**：`whitelist.state_db()`、
+`group_settings.all_rows_db()`；其余读口仍然只走 `/v1`（`e98595c`）。
+
+**验证**（`203.0.113.10`，`e98595c`）：
+
+- `/v1/bot/whitelist` → `qq ['100000000']、groups ['100000000','100000001']，
+  来源「库（panel:wang.qian 改）」`；`/v1/bot/groups` → 两个群、`voice_daily 3`、`used_today 0`
+- bot 容器里 `whitelist.qqs()` 14ms、`task_source.recent(3)` 2ms、`/v1/bot/whitelist` 1ms
+- 一条真上报走 `bot:8010`：`200 {"ok":true,"handled":true,"mode":"chat","buffered":true}`，
+  26 秒后 NapCat 日志 `发送 -> 私聊 (100000000) 还是那句：要口令解锁我才说。`，
+  `events` 落 `bot.message` / `bot.reply` 两条
+- 冒烟 `PASS 1829 checks, 10 templates`（`[smoke] 退出码 0`）
+
+**冒烟收口**：这些测试桩必须跟着读口搬——冒烟跑在 app 容器里且阻塞事件循环，
+自打 `127.0.0.1:8010/v1` 必然 3 秒超时。于是白名单、审批、上报、推送那几节
+都改成桩 `api_client.get` / `task_source.one`，并删掉四类过时断言
+（「auto 失败退回 db」「`BOT_REMIND_VIA_V1` 开关」「`db.waiting_tasks()` 兜底」
+「`task_push` 读 `db.get_task`」）。另外冒烟在 512m 上限下偶尔会被 cgroup 杀
+（`退出码 137`），重跑即过。
+
+**A4b 待定**：白名单与群设置的**写**还在直连库（`whitelist._write`、
+`group_settings.set` 的 upsert）。要先把「存储归谁」定下来——bot 自己的 Redis，
+还是面板那张表（由 `/v1` 写端点代写）——定完才能删掉 compose 里 bot 的
+`DATABASE_URL`，并加一条「bot 包零 `db.`」的反向漂移断言。
