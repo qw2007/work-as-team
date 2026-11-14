@@ -11,6 +11,9 @@
 
 from __future__ import annotations
 
+import json as jsonmod
+import urllib.error
+import urllib.request
 import os
 import importlib
 import re
