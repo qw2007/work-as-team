@@ -5289,6 +5289,13 @@ check("BOT_HEALTH_URL" in _hsrc, "app 侧 /health 要去看 bot 容器的 deps")
 check('got.get("why")' in _gsrc, "面板的 why 要带进降级说明（不然只说『降级了』）")
 _bussrc = (_root_b2 / "app/bus.py").read_text(encoding="utf-8")
 _optsrc = (_root_b2 / "app/optional.py").read_text(encoding="utf-8")
+_probesrc = (_root_b2 / "app/bot_probe.py").read_text(encoding="utf-8")
+check("def components(" in _probesrc and '"napcat"' in _probesrc and '"bot"' in _probesrc,
+      "app 侧要有 HTTP 版的两条探针（拆镜像后 /health 不能少这两行）")
+check("import app.bot" not in _probesrc and "from .bot" not in _probesrc,
+      "探针不许 import bot 包——它在 app 进程里必须自己站起来")
+check("bot_probe.components(BOT)" in (_root_b2 / "app/main.py").read_text(encoding="utf-8"),
+      "main 的 /health 要改用 bot_probe，而不是 BOT.probes()")
 check('hasattr(mod, "install")' in _optsrc,
       "半个 bot 包（目录被遮成空、只留 __init__）要当作没装，不能把主系统拖崩在启动路径上")
 check("def _remote(" in _bussrc and '"/v1/events"' in _bussrc and "client_id" in _bussrc,
