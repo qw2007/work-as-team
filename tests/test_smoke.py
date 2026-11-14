@@ -5288,6 +5288,9 @@ check('"degraded": degraded.degraded()' in _bpsrc2,
 check("BOT_HEALTH_URL" in _hsrc, "app 侧 /health 要去看 bot 容器的 deps")
 check('got.get("why")' in _gsrc, "面板的 why 要带进降级说明（不然只说『降级了』）")
 _bussrc = (_root_b2 / "app/bus.py").read_text(encoding="utf-8")
+_optsrc = (_root_b2 / "app/optional.py").read_text(encoding="utf-8")
+check('hasattr(mod, "install")' in _optsrc,
+      "半个 bot 包（目录被遮成空、只留 __init__）要当作没装，不能把主系统拖崩在启动路径上")
 check("def _remote(" in _bussrc and '"/v1/events"' in _bussrc and "client_id" in _bussrc,
       "没有库凭据的进程（bot 容器）要能走 /v1/events 落账")
 check("except Exception as exc:" in _bussrc and "event_id = _remote(kind, payload)" in _bussrc,
