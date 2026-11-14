@@ -550,16 +550,16 @@ services:
       - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
     mem_limit: 384m
     depends_on:
+      # bot 的状态在它自己的 Redis 里（聊天记忆、去重、额度、醒着态）。
+      redis-bot:
+        condition: service_healthy
       postgres:
         condition: service_healthy
+      # 面板的 redis 仍然要（/v1 之外只读群语音计数时用不上，但保持与 app 一致）。
       redis:
         condition: service_healthy
       sandboxd:
         condition: service_started
-    depends_on:
-      # bot 的状态在它自己的 Redis 里（聊天记忆、去重、额度、醒着态）。
-      redis-bot:
-        condition: service_healthy
     healthcheck:
       test:
         - CMD-SHELL
