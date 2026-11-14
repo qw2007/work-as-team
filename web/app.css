@@ -267,3 +267,150 @@ pre.art-inline { margin: .5rem 0 .2rem; max-height: 32rem; overflow: auto; backg
 .talk-draft dd { margin: 0; color: #dfe5ee; word-break: break-word; }
 .talk-brief { margin: 0; max-height: 10rem; overflow-y: auto; white-space: pre-wrap; font-size: .8rem; color: #c6cedb; }
 .talk-bad { color: #e8998d; }
+/* =====================================================================
+ * 视觉层 v2（2026-11-14）：流动、自然、少噪声。
+ *
+ * 原则（不是审美偏好，是取舍）：
+ *   1. 底色不再是纯灰，而是一层极慢的冷暖光晕——「流动」只发生在这里，
+ *      内容区不动，眼睛才不会累。
+ *   2. 表面用半透明 + 细边，而不是实心块：层次靠光，不靠描边加粗。
+ *   3. 圆角不对称（14px 14px 14px 4px）：形状上有方向感，像生长出来的。
+ *   4. 动效只有三种——呼吸（运行中）、滑入（列表首次出现）、抬起（悬停）。
+ *      全部 ≤ 240ms，且 prefers-reduced-motion 下归零。
+ * ===================================================================== */
+:root {
+  --ink-0: #101216;
+  --ink-1: #15181d;
+  --ink-2: #1b1f26;
+  --line: rgba(255, 255, 255, .07);
+  --line-strong: rgba(255, 255, 255, .14);
+  --text-0: #e9ecf1;
+  --text-1: #a8b1c0;
+  --text-2: #7b8494;
+  --flow-a: rgba(90, 200, 190, .10);
+  --flow-b: rgba(220, 160, 90, .07);
+  --ok: #7fd6a0;
+  --warn: #e5c17f;
+  --bad: #e58b92;
+}
+
+body {
+  background:
+    radial-gradient(58rem 44rem at 12% -8%, var(--flow-a), transparent 62%),
+    radial-gradient(52rem 40rem at 92% 6%, var(--flow-b), transparent 60%),
+    var(--ink-0);
+  background-attachment: fixed;
+  color: var(--text-0);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: .004em;
+}
+body::before {
+  content: "";
+  position: fixed; inset: -20% -10%;
+  pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(30rem 24rem at 30% 40%, rgba(90, 200, 190, .06), transparent 70%),
+    radial-gradient(26rem 20rem at 70% 62%, rgba(220, 160, 90, .05), transparent 70%);
+  animation: drift 46s ease-in-out infinite alternate;
+}
+@keyframes drift {
+  from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  to   { transform: translate3d(2%, 1.5%, 0) scale(1.04); }
+}
+header, main { position: relative; z-index: 1; }
+
+header {
+  background: color-mix(in srgb, var(--ink-1) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(120%);
+  border-bottom: 1px solid var(--line);
+}
+h1 { letter-spacing: .015em; }
+h1 .ver { color: var(--text-2); }
+
+nav a {
+  color: var(--text-1);
+  transition: color .18s ease, background .18s ease, border-color .18s ease;
+}
+nav a:hover { color: var(--text-0); border-color: var(--line-strong); background: rgba(255, 255, 255, .04); }
+nav a[aria-current="page"] {
+  color: var(--text-0);
+  background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.045));
+  border-color: var(--line-strong);
+}
+#pulse { color: var(--ok); }
+
+section.block {
+  border: 1px solid var(--line);
+  border-radius: 14px 14px 14px 4px;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.028), rgba(255,255,255,.012)),
+    color-mix(in srgb, var(--ink-1) 82%, transparent);
+  box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 18px 40px -32px rgba(0,0,0,.9);
+  transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease;
+}
+section.block:hover { border-color: var(--line-strong); }
+section.block > h2 { color: var(--text-1); letter-spacing: .1em; }
+
+table { font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--line); }
+th { color: var(--text-2); font-weight: 500; letter-spacing: .06em; }
+tbody tr { transition: background .16s ease; }
+tbody tr:hover { background: rgba(255,255,255,.022); }
+
+.pill { border: 1px solid var(--line-strong); color: var(--text-1); border-radius: 999px; }
+.pill.ok { border-color: rgba(127,214,160,.38); color: var(--ok); background: rgba(127,214,160,.07); }
+.pill.warn { border-color: rgba(229,193,127,.38); color: var(--warn); background: rgba(229,193,127,.07); }
+.pill.miss { border-color: rgba(229,139,146,.38); color: var(--bad); background: rgba(229,139,146,.07); }
+.pill.ok, .pill.warn, .pill.miss { animation: settle .22s ease-out both; }
+@keyframes settle { from { opacity: .4; transform: translateY(-1px) scale(.98); } to { opacity: 1; transform: none; } }
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 12px 12px 12px 4px;
+  background: color-mix(in srgb, var(--ink-2) 72%, transparent);
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.card:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: 0 12px 26px -20px rgba(0,0,0,.95);
+}
+/* 运行中的盒子：一次呼吸 = 2.6s，只用内阴影和边框亮度，不闪 */
+.card.running, .card[data-state="running"] {
+  animation: breathe 2.6s ease-in-out infinite;
+}
+@keyframes breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(127,214,160,.0), 0 1px 0 rgba(255,255,255,.03) inset; }
+  50%      { box-shadow: 0 0 0 3px rgba(127,214,160,.10), 0 1px 0 rgba(255,255,255,.03) inset; }
+}
+
+a { color: #9fd7ff; text-decoration-color: rgba(159,215,255,.35); text-underline-offset: 2px; }
+a:hover { text-decoration-color: currentColor; }
+
+input, textarea, select, button {
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255,255,255,.03);
+  color: var(--text-0);
+  transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible {
+  outline: none; border-color: rgba(127,214,160,.55);
+  box-shadow: 0 0 0 3px rgba(127,214,160,.12);
+}
+button { cursor: pointer; }
+button:hover { background: rgba(255,255,255,.06); }
+button.primary, button[type="submit"] { background: rgba(127,214,160,.14); border-color: rgba(127,214,160,.4); color: #d6f5e3; }
+
+/* 列表首次出现时滑入：只对直接子项，避免深层重排也动 */
+section.block > ul > li, section.block > ol > li {
+  animation: slide-in .24s ease-out both;
+}
+@keyframes slide-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+pre, code { border-radius: 8px; }
+pre { background: rgba(255,255,255,.028); border: 1px solid var(--line); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
