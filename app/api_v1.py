@@ -508,7 +508,22 @@ def v1_add_event(request: Request, body: dict = Body(...)) -> JSONResponse:
         return JSONResponse(status_code=400, content={"code": "bad_kind", "message": "只接受 bot./group./whitelist. 前缀"})
     if "kind" in payload:
         return JSONResponse(status_code=400, content={"code": "bad_payload", "message": "payload 里不许有 kind"})
+    client_id = str(body.get("client_id") or "").strip()
+    if len(client_id) > 64:
+        return JSONResponse(status_code=400, content={"code": "bad_client_id", "message": "client_id 最长 64 字符"})
     from . import bus as busmod
+    if client_id:
+        # 幂等写：同一个 (kind, client_id) 重复投递只落一行，回已有的 id。
+        # 用途是「写成功了但回包超时」的重放——不然 bot 兜底路径每重试一次就多一行。
+        event_id, duplicate = dbmod.add_event_idem(
+            kind, client_id=client_id, task_id=body.get("task_id"), **payload)
+        if not duplicate:
+            try:
+                busmod.fanout(kind, payload, event_id)
+            except Exception:  # noqa: BLE001 —— 派发失败不回滚事件
+                pass
+        return JSONResponse(status_code=200 if duplicate else 201,
+                            content={"id": event_id, "duplicate": duplicate})
     event_id = busmod.publish(kind, **payload)
     return JSONResponse(status_code=201, content={"id": event_id})
 
