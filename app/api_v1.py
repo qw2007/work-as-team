@@ -424,6 +424,21 @@ def bot_groups(request: Request) -> dict:
     return {"groups": bot_store.group_rows()}
 
 
+def _setting_source(key: str) -> str:
+    """这一格的当前来源：库（谁改的）/ env / default。
+
+    为什么不用 `settingsmod.source()`：它只认 `settings.WHITELIST` 里那六个键，
+    `BOT_*` 不在其中，写成功也会报 default（实测 `switch` 返回 `"source":"default"`）。
+    """
+    try:
+        row = db.get_setting(key) or {}
+    except Exception:  # noqa: BLE001 —— 读来源失败不该把写操作变成 500
+        row = {}
+    if str(row.get("value") or "").strip():
+        return f"库（{row.get('updated_by') or '?'} 改）"
+    return "env" if (os.environ.get(key) or "").strip() else "default"
+
+
 @router.post("/bot/settings")
 def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
     if not _authorised(request):
@@ -442,7 +457,7 @@ def bot_set_setting(request: Request, body: dict = Body(...)) -> dict:
             raise HTTPException(status_code=400, detail=f"{key} 不在可写名单里")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"ok": True, "key": key, "source": settingsmod.source(key), "changed": result}
+    return {"ok": True, "key": key, "source": _setting_source(key), "changed": result}
 
 @router.post("/tasks")
 def v1_create_task(request: Request, body: dict = Body(...)) -> JSONResponse:
