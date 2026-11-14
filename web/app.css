@@ -67,6 +67,8 @@ td.mono { font: .78rem/1.4 ui-monospace, Consolas, monospace; }
 .pill {
   display: inline-block; font-size: .68rem; border-radius: 999px;
   padding: .05rem .45rem; border: 1px solid #333945; color: #9aa3b2; white-space: nowrap;
+  /* 状态胶囊换色慢一点：瞬变会读成「闪」，0.6s 才像状态在过渡。 */
+  transition: color .6s ease, border-color .6s ease, background-color .6s ease;
 }
 .pill.ok { border-color: #2f5f42; color: #7fd6a0; }
 .pill.miss { border-color: #6a3038; color: #e0858c; }

@@ -187,7 +187,10 @@ function applyActivity(data) {
   document.querySelector("#queue").textContent = statuses.length
     ? statuses.map((k) => k + " " + data.queue[k]).join(" · ")
     : "空";
-  const tsig = JSON.stringify(data.tasks || []);
+  // 签名只取「行上真正显示的东西」——spent_usd/updated_at 每 2 秒都在涨，
+  // 拿整条记录当签名会让列表每轮重建，胶囊就会一直闪。
+  const tsig = JSON.stringify((data.tasks || []).map((t) =>
+    [t.id, t.title, t.template, t.stage, t.status]));
   const tasks = document.querySelector("#tasks");
   if (tsig !== _sig.tasks) {
   _sig.tasks = tsig;
