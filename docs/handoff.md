@@ -3318,3 +3318,46 @@ bot 读自己配置      人格前 20 字正常、二级口令 ['执行']、表�
 /bot（反代）        HTTP 200、19 293 字节、<nav 计数 0
 冒烟               PASS 1896 checks, 10 templates（退出码 0）
 ```
+
+## P0：`/bot` 这一页按四问重排（2026-11-15，`4a4f601`）
+
+改造理由不是「不好看」，是两处会真断：
+
+1. 旧页面的群设置打的是面板的 `/api/groups`（`fetch("api/groups")`），而反代只透传
+   `/bot*` 与 `/api/bot/*` —— 拆成独立容器后那块**永远是空的**，且报错被
+   `catch` 吞成一行「读取失败」。
+2. 232 行内联 JS 里同时写着接口路径、DOM 选择器与错误文案，改一处要看三遍。
+
+现在的结构是「一屏四问」：**她在不在**（通道胶囊 + 摘要 + 白名单计数）、
+**能跟谁说话**（私聊/群两张清单 + 来源）、**群里什么规矩**（图片/语音/每日语音）、
+**怎么说话**（15 个开关 + 来源 + 是否需要重启），右侧/下方是**刚才说了什么**
+（事件流，按收/发/系统过滤）。
+
+| 文件 | 作用 |
+| --- | --- |
+| `web/bot.html` | 服务端渲染首屏（清单、开关、最近 20 条事件都在 HTML 里，不靠 JS 才有内容） |
+| `web/bot.css` | 全部 `.b-` 前缀；颜色只取面板 token（`var(--line, …)`），浅色主题只覆盖自己的底 |
+| `web/bot.js` | 四个写口 + 2 秒轮询（只在新可见时跑）+ 事件按 id 增量插入（最多留 60 条） |
+| `app/bot/pages.py` | `GET /api/bot/bot.css`、`GET /api/bot/bot.js`（`FileResponse` + `no-cache`） |
+| `app/bot/bot_panel.py` | `state()` 一次给齐 `groups`/`master`/`degraded` |
+
+两个踩过的坑：
+
+- **静态文件必须放 `/api/bot/` 下**：反代只透传 `/bot*` 与 `/api/bot/*`，面板镜像里也没有
+  这两个文件；放 `/static/` 或 `/bot.css` 在拆分部署下就是 404。
+- **页面里一律绝对路径**：`/bot` 这页挂在反代下，`href="app.css"` 会被解析成
+  `/bot/app.css`。二维码 `<img>` 同理（`src="/api/bot/napcat-qr"`）。
+
+### 真机读数
+
+```
+/bot（bot 容器内）      200、19 706 字节、<nav 计数 0、standalone-nav 在
+/api/bot/bot.css       200 text/css、5 644 字节
+/api/bot/bot.js        200 text/javascript、10 245 字节
+/api/bot/state         200、6 518 字节（groups 2 个、events 20 条、degraded []）
+/bot（经面板反代）     200、20 071 字节、<nav 计数 0、data-save= 15 个、data-gid= 8 个
+冒烟                   PASS 1915 checks, 10 templates（退出码 0）
+```
+
+冒烟那条 `页面要有写口控件` 也跟着改了：P0 之后行为搬进 `web/bot.js`，页面里只剩
+`id="…"` 属性，所以断言查的是 `id="wl-add"`，选择器是否存在由脚本侧那几条负责。
