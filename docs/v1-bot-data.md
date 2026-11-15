@@ -27,9 +27,13 @@ bot 包内 10 个文件、38 处直读 `db.`，`/v1` 调用 0 处（除刚加的
 2. 3 秒超时、1 次重试；**4xx 是结论**，不重试。
 3. 令牌 `SERVICE_TOKEN`，过渡窗口接受 `SERVICE_TOKEN_PREV`；没配令牌时 `/v1` 整体不注册。
 
-## 缺口：主系统要先加的端点
+## 端点：已全部落地（2026-11-15 核对）
 
-读侧（bot 现在直读，`/v1` 里没有）：
+> 下面两张表是当初的缺口清单。**逐条比对 `app/api_v1.py` 与 `docs/v1-endpoints.json` 后确认：22 条路由已全部可用**，
+> 形状与当初的建议一致（`source` 字段、`sources` 字段、`actor` 必填都在）。本节保留作为「当时为什么需要它」的记录，
+> 不再是待办。
+
+读侧（当初 bot 直读、`/v1` 里没有；现在都已提供）：
 
 | 需要 | 建议形状 | 谁在用 |
 | --- | --- | --- |
@@ -37,7 +41,7 @@ bot 包内 10 个文件、38 处直读 `db.`，`/v1` 调用 0 处（除刚加的
 | 白名单 | `GET /v1/bot/whitelist` → `{"qq":[…],"groups":[…],"sources":{…}}` | `/bot` 页、入站闸 |
 | 群设置 | `GET /v1/bot/groups` → `{"groups":[{"gid","images","voice","voice_daily","updated_by"}]}` | `/bot` 页、群闸 |
 
-写侧（B 步四个写口现在直接改库）：
+写侧（当初四个写口都直接改库；现在都有 `/v1` 对应路由）：
 
 | 需要 | 建议形状 | 现在谁在写 |
 | --- | --- | --- |
@@ -47,8 +51,8 @@ bot 包内 10 个文件、38 处直读 `db.`，`/v1` 调用 0 处（除刚加的
 | 建任务 | `POST /v1/tasks` `{title, template, budget_usd, created_by}` → `{id, status}` | `tasks_entry.handle()` |
 | 取消任务 | `POST /v1/kill` **已有** | `kill.cancel` |
 
-另有两条要扩：`GET /v1/events` 加 `?kind=` 过滤（`health.report()` 只关心 `bot.report`），
-`GET /v1/tasks/{id}` 补 `created_by` 与 `docs`（`task_push` 发交付物要用）。
+两条扩展也已完成：`GET /v1/events` 支持 `?kind=` 过滤（`health.report()` 只关心 `bot.report`），
+`GET /v1/tasks/{id}` 已补 `created_by` 与 `docs`（`task_push` 发交付物要用）。
 
 ## 必须先定口径的两件事
 
