@@ -329,3 +329,30 @@ publish(kind, payload) -> event_id
 
 落地顺序：先 `prune_events()` 与保留表进 `app/db.py`＋cron，再做 B 步的写操作——保留策略不做完就开写操作，等于往一个没有出口的桶里倒水。
 
+
+## 10. 边界终稿（2026-11-15 两边确认）
+
+这一步之后「谁拥有什么」不再讨论，只按这张表执行。左边是我这边（bot），右边是面板线回的不变量。
+
+| 面 | 归谁 | 另一边的不变量 |
+| --- | --- | --- |
+| `/api/bot/*`（`/bot` 页、开关、白名单、群设置、静音、重签、`napcat-qr`、`bot.css/js`） | **bot** | 面板不改、不复制；要 bot 的数据打 `/v1/bot/*` |
+| `/v1/*` | **面板** | 只增不改；加端点必须同步 `docs/v1-endpoints.json`（`2c9a0a8` 让漏写变红，两个方向都查） |
+| `app/bot_store.py` 以外那几张表 | bot 只读经 `/v1` | 面板写库不越界 |
+| `/v1/approvals` | **面板** | `asked_at` 保持 ISO8601（`timestamptz` 序列化，带 `+00:00`）、`task_id` 是 `int`；不加新口 |
+
+两条当时待定的，回执也定了：
+
+- **`/v1/events` 不加 `chat=`**：同意，没有消费者就是死代码。等 P3 做「按人看历史」时再提，
+  形状预留 `?chat=private:100000000`；届时面板**先加清单再实现**，我这边按清单写客户端。
+- **审批计数不需要新口**：我按 `asked_at` 自己筛最近 7 天（`APPROVAL_FRESH_DAYS`），
+  面板承诺不动这两列的类型。
+
+落地的判据（现在都成立）：
+
+```
+bot 容器 printenv | grep -c '^DATABASE_URL='   → 0
+grep -rn "db\." app/bot/*.py                   → 只有注释
+docker compose logs app | grep -c api/bot/onebot → 0（上报进 bot）
+冒烟                                            → PASS 1947 / 10 templates
+```
