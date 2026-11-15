@@ -50,7 +50,7 @@ def stale(days: float = STALE_DAYS, limit: int = 5000, created_by: str | None = 
                   FROM tasks
                  WHERE waiting_approval IS NOT NULL
                    AND updated_at < now() - make_interval(days => %s)
-                   AND (%s IS NULL OR created_by = %s)
+                   AND (%s::text IS NULL OR created_by = %s)
                  ORDER BY updated_at
                  LIMIT %s
                 """,
