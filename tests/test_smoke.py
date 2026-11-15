@@ -6696,6 +6696,15 @@ check("renderPeople(" in _bjs_src and "renderPromises(" in _bjs_src,
 check("brain.people(limit=8)" in _bp_src and "brain.promises(due=False)" in _bp_src,
       "记得谁取前 8 个；承诺账本取 pending（due 那些由主动开口自己消费）")
 
+# 轮询不许「不比对就重绘」：每 2 秒整块 replaceChildren 会让整页闪一下
+# （面板线的总览页踩过同一个坑，见 `edcd89b`）。
+check("function setHTML(" in _bjs_src and "dataset.sig" in _bjs_src,
+      "整块写入要先比内容签名，没变就不碰 DOM——否则每 2 秒整列重排")
+check("replaceChildren(" not in _bjs_src and _bjs_src.count("setHTML(") >= 4,
+      "轮询里的整块写入必须走 setHTML（白名单/记得谁/承诺账本三处 + 定义本身）")
+check("li.innerHTML" in _bjs_src,
+      "事件流是「新建一行」而不是「重建整列」——新节点的 innerHTML 是合法的")
+
 if failures:
     for f in failures:
         print(f"  - {f}")
