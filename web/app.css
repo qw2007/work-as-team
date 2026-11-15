@@ -548,9 +548,9 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
 /* 玻璃材质的边栏 + 收起态（2026-11-15）：半透明 + 模糊，内容从底下透出来。 */
 @media (min-width: 901px) {
   .side {
-    background: rgba(12, 14, 17, .58);
-    backdrop-filter: blur(18px) saturate(130%);
-    -webkit-backdrop-filter: blur(18px) saturate(130%);
+    background: rgba(12, 14, 17, .34);
+    backdrop-filter: blur(14px) saturate(120%);
+    -webkit-backdrop-filter: blur(14px) saturate(120%);
     border-right: 1px solid rgba(255, 255, 255, .06);
     box-shadow: 1px 0 24px rgba(0, 0, 0, .35);
     transition: transform .22s ease, opacity .22s ease;

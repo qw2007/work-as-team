@@ -3,11 +3,11 @@
     <a class="brand" href="/">Work as Team</a>
     <button type="button" class="side-toggle" aria-label="收起边栏" aria-expanded="true" title="收起边栏">‹</button>
   </div>
-  <button type="button" class="side-open" aria-label="展开边栏" title="展开边栏">›</button>
 {# 导航栏：全站唯一的导航标签。各项由 app/nav.py 的 register() 贡献，
    模板里只写 {% include "_nav.html" %}，不要再手抄 <a>。 #}
 {% include "_nav.html" %}
 </aside>
+  <button type="button" class="side-open" aria-label="展开边栏" title="展开边栏">›</button>
 <script>
 // 边栏收起/展开：状态存 localStorage，刷新后保持。
 // 不用 <details> 的原因：那是折叠一块内容，这里改的是布局宽度，body 的 padding 要一起动。
