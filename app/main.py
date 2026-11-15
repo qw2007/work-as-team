@@ -828,6 +828,11 @@ def _competition_block() -> dict:
 
 @app.get("/", response_class=HTMLResponse)
 def wall(request: Request):
+    # 讨论深链的规范地址是 /talk/<id>；老地址 /?talk=<id> 直接 302 过去，
+    # 免得同一条讨论有两套入口（两页各渲染一遍，谁改都会忘另一边）。
+    talk_q = request.query_params.get("talk")
+    if talk_q and talk_q.isdigit():
+        return RedirectResponse(f"/talk/{talk_q}", status_code=302)
     """总览页：活体流程图（§9 控制台第 ① 页）。
 
     服务端只给一个空壳和一个版本号；层、盒子、边由 `/api/registry` 给，
