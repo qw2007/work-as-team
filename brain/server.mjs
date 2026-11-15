@@ -818,6 +818,55 @@ const server = createServer(async (req, res) => {
     }
     return send(200, { ok: missing.length === 0, missing, expected_missing: expectedMissing, people });
   }
+  // GET /people —— 她记得谁（给 `/bot` 页面那块「她记得谁」）。
+  // 读的是 `memory/people/<qq>.md` 自己那份档案：头一行的 HTML 注释是插件写的数值，
+  // 正文的条目是人可读的。这里只做「摊平成 JSON」，不判断新鲜度、不算熟悉度——
+  // 熟悉度那种派生值由插件的 doctor 算，页面只要原始读数，免得我们造第二套口径。
+  if (req.method === 'GET' && req.url.startsWith('/people')) {
+    const limit = Math.min(50, Math.max(1, Number(new URL(req.url, 'http://x').searchParams.get('limit') || 8) || 8));
+    const dir = path.join(ROOT, 'memory', 'people');
+    let names = [];
+    try {
+      names = readdirSync(dir).filter((f) => f.endsWith('.md'));
+    } catch {
+      // 一份档案都没有不是错误
+    }
+    const people = [];
+    for (const file of names) {
+      let text = '';
+      try {
+        text = await readFile(path.join(dir, file), 'utf8');
+      } catch {
+        continue; // 单个文件读不了就跳过：页面少一个人，比整块 500 好
+      }
+      const meta = {};
+      const m = /<!--\s*persona:\s*([^>]*?)-->/.exec(text);
+      if (m) {
+        for (const part of m[1].split(/\s+/)) {
+          const i = part.indexOf('=');
+          if (i > 0) meta[part.slice(0, i)] = part.slice(i + 1);
+        }
+      }
+      const title = (/^#\s+(.+)$/m.exec(text) || [, ''])[1].trim();
+      const highlights = text
+        .split('\n')
+        .filter((line) => line.startsWith('- '))
+        .slice(0, 3)
+        .map((line) => line.slice(2).replace(/<!--[\s\S]*?-->/g, '').trim().slice(0, 80));
+      people.push({
+        qq: file.replace(/\.md$/, ''),
+        name: title || file.replace(/\.md$/, ''),
+        affinity: Number(meta.affinity || 0),
+        turns: Number(meta.turns || 0),
+        last_seen: meta.last_seen || '',
+        first_met: meta.first_met || '',
+        pinned: meta.pinned === 'true',
+        highlights,
+      });
+    }
+    people.sort((a, b) => b.turns - a.turns || b.affinity - a.affinity);
+    return send(200, { ok: true, people: people.slice(0, limit) });
+  }
   // GET /timing —— 今天（北京时间）按来源汇总的延迟与 token（给面板的「今天花了多少」）。
   // 数据源是 `memory/timing.jsonl`：容器日志活不过一次重启，攒不出判据。
   if (req.method === 'GET' && req.url.startsWith('/timing')) {

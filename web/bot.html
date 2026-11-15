@@ -106,6 +106,51 @@
 
   </div>
 
+  <div class="b-grid" style="margin-top:1rem">
+
+    <section id="people" class="block">
+      <h2>她记得谁 <span class="muted" id="pp-count">{{ people | length }}</span></h2>
+      <p class="muted" style="margin-top:0">来自她的记忆档案（<code>brain/memory/people/</code>）：好感、聊过几次、上次说话。
+        「记得的条目」是她在档案里存下的几条，只显示前三行。</p>
+      <ul id="pp-list" class="b-list">
+        {% for p in people %}
+          <li class="pp-row">
+            <div><b>{{ p.name or p.qq }}</b> <code>{{ p.qq }}</code>
+              {% if p.pinned %}<span class="pill">钉住</span>{% endif %}</div>
+            <div class="muted">好感 {{ p.affinity }} · 聊过 {{ p.turns }} 次 · 上次 {{ p.last_seen or '—' }}</div>
+            {% if p.highlights %}
+              <ul class="b-mini-list">
+                {% for h in p.highlights %}<li>{{ h }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+          </li>
+        {% else %}
+          <li class="muted">还没有任何人被她记下来。</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section id="promises" class="block">
+      <h2>承诺账本 <span class="muted" id="pr-count">{{ promises | length }}</span></h2>
+      <p class="muted" style="margin-top:0">她答应过、还没做的事。到点才会提，一天最多三条，过了期限自己作废。</p>
+      <ul id="pr-list" class="b-list">
+        {% for p in promises %}
+          <li class="pp-row">
+            <div>{{ p.matter }}</div>
+            <div class="muted">
+              {{ p.kind or 'promise' }}
+              {% if p.due_at %}· 到点 {{ p.due_at }}{% endif %}
+              {% if p.chat %}· {{ p.chat }}{% endif %}
+            </div>
+          </li>
+        {% else %}
+          <li class="muted">账本空着：她最近没答应过什么。</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+  </div>
+
   <section id="groups" class="block" style="margin-top:1rem">
     <h2>群里的规矩</h2>
     <table class="b-table">

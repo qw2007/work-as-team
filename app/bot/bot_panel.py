@@ -213,9 +213,18 @@ def muted() -> bool:
 
 def state() -> dict[str, Any]:
     """`GET /api/bot/state` 的全部内容：一次给齐，前端不再逐个问。"""
-    from . import groups_state  # 包级函数要延后导入：它自己会 import 本模块
+    from . import brain, groups_state  # 包级函数要延后导入：它们自己会 import 本模块
 
     groups = groups_state()
+
+    def _quiet(fn, default):
+        # 页面的一块数据读不到就少这一块——不能因为「承诺账本读不出来」整页 500。
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("面板读 %s 失败，这一块留空：%s: %s", getattr(fn, "__name__", "?"), type(exc).__name__, exc)
+            return default
+
     return {
         "installed": installed(),
         "enabled": enabled(),
@@ -225,6 +234,9 @@ def state() -> dict[str, Any]:
         "groups": groups.get("groups") or [],
         "master": groups.get("master") or {},
         "events": recent_events(),
+        # 她自己的两块：记得谁、答应过什么（数据在 brain 的 `/brain` 里，不进 `/v1`）
+        "people": _quiet(lambda: brain.people(limit=8), []),
+        "promises": _quiet(lambda: brain.promises(due=False), []),
         # 兜底值正在被使用（白名单空表、群设置沿用旧值）——页面与接口都该看见
         "degraded": degraded.degraded(),
     }
