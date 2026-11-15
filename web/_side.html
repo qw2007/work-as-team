@@ -6,8 +6,7 @@
   <button type="button" class="side-open" aria-label="展开边栏" title="展开边栏">›</button>
 {# 导航栏：全站唯一的导航标签。各项由 app/nav.py 的 register() 贡献，
    模板里只写 {% include "_nav.html" %}，不要再手抄 <a>。 #}
-{% set _cur = request.url.path if request is defined else "" %}
-<nav>{% for it in nav_items() %}<a href="{{ it.href }}"{% if _cur == it.href or (_cur == "/index.html" and it.href == "/") %} aria-current="page"{% endif %}>{{ it.label }}</a>{% endfor %}</nav>
+{% include "_nav.html" %}
 </aside>
 <script>
 // 边栏收起/展开：状态存 localStorage，刷新后保持。
