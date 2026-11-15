@@ -537,15 +537,33 @@ function renderLedger(data) {
         ? JSON.stringify(payload, null, 2).slice(0, 4000) : "",
     });
   }
+  // 同一条决策会被升级链每轮写一遍（#1141 里「连续 16 次」那句出现过十几行）。
+  // 面板上按 (kind, actor, reason) 归并成一行 + ×N，时间取最新的一次；
+  // 完整时间线仍留在 events/账本里，这里只是可读性折叠。
+  const grouped = new Map();
   for (const d of data.decisions || []) {
-    rows.push({ ts: d.ts, kind: "决策：" + d.kind, who: d.actor, text: d.reason });
+    const key = d.kind + "|" + (d.actor || "") + "|" + (d.reason || "");
+    const hit = grouped.get(key);
+    if (hit) {
+      hit.n += 1;
+      hit.first = d.ts;
+    } else {
+      grouped.set(key, { kind: d.kind, actor: d.actor, reason: d.reason, ts: d.ts, first: d.ts, n: 1 });
+    }
+  }
+  for (const g of grouped.values()) {
+    const text = (g.reason || "") + (g.n > 1 ? " ×" + g.n : "");
+    rows.push({
+      ts: g.ts, kind: "决策：" + g.kind, who: g.actor, text,
+      title: g.n > 1 ? g.n + " 次：" + g.first + " → " + g.ts : "",
+    });
   }
   rows.sort((a, b) => (a.ts < b.ts ? 1 : -1));
   $("#ledger-note").textContent = rows.length + " 条（新的在上面）";
   for (const r of rows) {
     const tr = el("tr", r.cls || null);
     // 压成一行会丢细节：完整 payload 挂在 title 上，悬停即可看到全量。
-    if (r.cls === "chip-line" && r.title) tr.title = r.title;
+    if (r.title) tr.title = r.title;
     tr.appendChild(el("td", "mono", hhmmss(r.ts)));
     tr.appendChild(el("td", "mono", r.kind));
     tr.appendChild(el("td", "mono", r.who));
