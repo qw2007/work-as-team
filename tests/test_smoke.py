@@ -1430,6 +1430,14 @@ check("budget_line" in worker.Worker().stats(), "worker 的状态里能看见当
 check("api_key" in inspect.signature(agent.run_stage).parameters, "run_stage 接受虚拟 Key")
 check("api_key" in inspect.signature(judge.review).parameters, "评审也要用任务自己的 Key")
 check("api_key" in inspect.signature(agent._chat).parameters, "底层调用接受虚拟 Key")
+# 手一抖删错块（2026-11-15 真的发生过：/bg 那段的定位式删除把首页一起带走），
+# 表现是打开 / 直接 404，而冒烟仍全绿。加这一条，让「页面还在」变成可断言的事实。
+_must = {"/": "首页", "/config": "配置页", "/monitor": "监控页", "/approvals": "审批页",
+         "/kill": "急停页", "/deliverables": "交付物页"}
+_paths_now = _paths()
+for _p, _name in _must.items():
+    check(_p in _paths_now, f"{_name}的路由必须存在（{_p}）——删错块会先在这里变红")
+
 check("/api/config" in _paths(), "配置页的数据源还在")
 check(hasattr(keys, "ensure_team") and hasattr(keys, "revoke"), "团队额度与 Key 回收都有入口")
 
