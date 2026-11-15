@@ -1261,6 +1261,22 @@ def _resolve(task_id: int, body: ApproveIn, *, status: str, kind: str, note: str
     if task is None:
         raise HTTPException(404, f"任务 {task_id} 不存在")
 
+    # 父任务已经落终态的子任务不许被救回（#3885）：
+    # 子任务当时是 cancelled，`settle_parent` 据此把父任务收口成 failed；
+    # 之后人工批准把子任务放回队列，父任务却没有任何路径重新打开——
+    # 于是面板上出现「子任务在跑、父任务已判死」。
+    # 先禁掉这条路径，比「救回时重开父任务」简单，也不会让父任务的结论反复横跳。
+    parent_id = task.get("parent_id")
+    if kind == "approve" and parent_id:
+        parent = db.get_task(int(parent_id)) or {}
+        if (parent.get("status") or "") in ("done", "failed", "cancelled"):
+            raise HTTPException(
+                409,
+                f"父任务 #{parent_id} 已经 {parent.get('status')}；"
+                f"先处理父任务（新建一个任务重跑），别把子任务单独救回来——"
+                f"否则会出现「孩子在跑、爹已判死」的状态。",
+            )
+
     waiting = task.get("waiting_approval") or ""
     stage = None
     if kind == "approve" and waiting.startswith("human:"):
