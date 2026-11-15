@@ -27,6 +27,31 @@ WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 web = Jinja2Templates(directory=str(WEB_DIR))
 web.env.globals["nav_items"] = nav.items
 
+
+def _shortdt(value: object) -> str:
+    """把 ISO 时间戳显示成 `11-15 21:24`。
+
+    为什么要在服务端做：面板与 bot 都往 `/bot` 送时间，格式各不相同
+    （`2026-11-15T13:24:25.514250+00:00`、`2026-11-15 13:24:25+00`、epoch 秒）。
+    让模板去认三种格式必然漏一种，统一在一处吃掉。
+    """
+    if value is None or value == "":
+        return "—"
+    text = str(value)
+    if text.isdigit():  # epoch 秒
+        try:
+            return time.strftime("%m-%d %H:%M", time.localtime(int(text)))
+        except (OverflowError, OSError, ValueError):
+            return text
+    # `2026-11-15T13:24:25.514250+00:00` / `2026-11-15 13:24:25+00` / `2026-11-15`
+    head = text.replace("T", " ")
+    if len(head) >= 16 and head[4] == "-" and head[7] == "-":
+        return f"{head[5:10]} {head[11:16]}"
+    return text
+
+
+web.env.filters["shortdt"] = _shortdt
+
 #: 拆成独立容器之后（`app/bot/serve.py`），页面里不能再 include 面板的
 #: `_nav.html`：那份模板在面板的镜像里，这个容器读不到。改成模板自己判断，
 #: 这样同一份 `web/bot.html` 在两种部署下都对——不拆时用面板导航，
