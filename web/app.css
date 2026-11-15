@@ -754,3 +754,19 @@ html[data-theme="light"] .subtabs button[aria-current="page"] {
 .talk-back a { color: #9ad9b4; text-decoration: none; }
 .talk-back a:hover { text-decoration: underline; }
 html[data-theme="light"] .talk-back a { color: #14532d; }
+
+/* 手机端（≤900px）：侧栏退回顶部横条，别把导航压成竖排单字 */
+@media (max-width: 900px) {
+  .side { padding: .5rem .6rem .2rem; background: transparent; border-right: 0; }
+  .side .brand { display: none; }
+  .side-top button, .side-open { display: none !important; }
+  .side nav { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; border: 0; }
+  .side nav a { white-space: nowrap; padding: .3rem .55rem; font-size: .82rem;
+    border: 1px solid var(--line); border-radius: 8px; }
+  header { padding-left: 0; }
+}
+@media (max-width: 900px) {
+  /* 手机端输入栏 sticky 在底部，给内容留出不被盖住的空间 */
+  .wrap.single { padding-bottom: 5.5rem; }
+  .talk-log { max-height: none; }
+}
