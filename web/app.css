@@ -677,3 +677,12 @@ html[data-theme="light"] section.block > h2,
 html[data-theme="light"] .block > h2 { color: #14171c !important; }
 html[data-theme="light"] summary .muted,
 html[data-theme="light"] section.block > h2 .muted { color: #59626e !important; }
+
+/* 账本里的 chip 行：一行摘要，点开看原始 payload（浅色/深色都吃变量） */
+summary { cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+.chip-json {
+  margin: .4rem 0 .1rem; padding: .55rem .7rem; max-height: 16rem; overflow: auto;
+  font-size: .72rem; line-height: 1.5; background: var(--ink-2);
+  border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap;
+}
