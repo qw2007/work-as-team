@@ -826,6 +826,17 @@ def _competition_block() -> dict:
     }
 
 
+@app.get("/", response_class=HTMLResponse)
+def wall(request: Request):
+    """总览页：活体流程图（§9 控制台第 ① 页）。
+
+    服务端只给一个空壳和一个版本号；层、盒子、边由 `/api/registry` 给，
+    状态灯每 2 秒从 `/api/activity` 拉。这样「图」和「灯」是两份东西：
+    图是静态事实（改 registry.py 才变），灯是运行期事实（有事件就亮）。
+    """
+    return web.TemplateResponse(request, "index.html", {"version": get_settings().version})
+
+
 @app.get("/config", response_class=HTMLResponse)
 def config_page(request: Request):
     """第 ⑤ 页：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集。
