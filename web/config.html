@@ -118,6 +118,19 @@
     </p>
     <div id="runtime"></div>
   </section>
+<section class="block">
+  <h2>外观 <span class="muted">改了就生效，不用重启</span></h2>
+  <p class="note">背景图/视频填外链（https://…）。留空则用 <code>web/bg.*</code>，没有就不铺。
+    视频建议 ≤5 MB、无声、10–20 秒循环：每个访客每次刷新都会重新拉一遍。</p>
+  <form id="bgForm" class="row" onsubmit="return false">
+    <label class="field"><span>背景图外链</span>
+      <input id="bgImage" placeholder="https://…/bg.jpg" /></label>
+    <label class="field"><span>背景视频外链</span>
+      <input id="bgVideo" placeholder="https://…/bg.mp4（可空）" /></label>
+    <button type="button" id="bgSave">保存</button>
+    <span id="bgMsg" class="muted"></span>
+  </form>
+</section>
 </main>
 
 <script>
@@ -398,6 +411,38 @@ load().catch((err) => {
   banner.hidden = false;
   banner.textContent = "取配置失败：" + err;
 });
+</script>
+
+<script>
+// 外观：两个键都进 settings 白名单，写入走同一个 PUT /api/config/switch。
+(function () {
+  const img = document.getElementById("bgImage");
+  const vid = document.getElementById("bgVideo");
+  const msg = document.getElementById("bgMsg");
+  const btn = document.getElementById("bgSave");
+  if (!btn) return;
+  fetch("api/config").then(r => r.json()).then(d => {
+    const sw = (d.switches && d.switches.switches) || d.switches || [];
+    sw.forEach(s => {
+      if (s.key === "BG_IMAGE") img.value = s.value || "";
+      if (s.key === "BG_VIDEO") vid.value = s.value || "";
+    });
+  }).catch(() => {});
+  async function put(key, value) {
+    const res = await fetch("api/config/switch", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: key, value: value, actor: "panel" }),
+    });
+    if (!res.ok) throw new Error(key + " " + res.status);
+  }
+  btn.addEventListener("click", async () => {
+    try {
+      await put("BG_IMAGE", img.value.trim());
+      await put("BG_VIDEO", vid.value.trim());
+      msg.textContent = "已保存，刷新页面看效果";
+    } catch (e) { msg.textContent = "保存失败：" + e.message; }
+  });
+})();
 </script>
 </body>
 </html>
