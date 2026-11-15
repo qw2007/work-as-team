@@ -837,6 +837,19 @@ def wall(request: Request):
     return web.TemplateResponse(request, "index.html", {"version": get_settings().version})
 
 
+@app.get("/talk", response_class=HTMLResponse)
+def talk_page(request: Request, talk: str = ""):
+    """讨论页（过渡版）：把带 ?talk=<id> 的总览页装进 iframe。
+
+    正解是把 index.html 里那 200 行对话逻辑抽成 web/talk.js —— 见 TODO。
+    """
+    return web.TemplateResponse(request, "talk.html", {
+        "title": "讨论",
+        "summary": ("会话 #" + talk) if talk else "选一条或先开一条",
+        "talk_id": talk,
+    })
+
+
 @app.get("/config", response_class=HTMLResponse)
 def config_page(request: Request):
     """第 ⑤ 页：档位 ＋ Key ＋ 模板 ＋ 预算 ＋ 门禁集。

@@ -740,3 +740,11 @@ html[data-theme="light"] .subtabs button[aria-current="page"] {
 /* 讨论块独立成行、横跨两列：它跟「任务队列」抢一列宽度会显得局促，
  * 而且对话需要纵向空间（贴底输入栏 + 可滚动的对话流）。 */
 .talk-block { grid-column: 1 / -1; }
+
+/* /talk 过渡页：对话区撑满内容区 */
+.wrap.single { display: block; }
+.talk-frame {
+  width: 100%; height: calc(100vh - 9rem); border: 1px solid var(--line);
+  border-radius: 12px; background: var(--ink-0);
+}
+@media (max-width: 900px) { .talk-frame { height: calc(100vh - 11rem); } }
