@@ -226,7 +226,7 @@
           <span class="pill {{ 'ok' if e.kind == 'bot.reply' else '' }}">{{ e.kind }}</span>
           <span class="b-sum">
             {% if e.payload is mapping %}
-              {{ e.payload.get('chat', '') }}{% if e.payload.get('chars') is not none %} · {{ e.payload.get('chars') }} 字{% endif %}{% if e.payload.get('task_id') is not none %} · 任务 #{{ e.payload.get('task_id') }}{% endif %}{% if e.payload.get('key') %} · {{ e.payload.get('key') }}{% endif %}
+              {{ e.payload.get('chat', '') }}{% if e.payload.get('chars') is not none %} · {{ e.payload.get('chars') }} 字{% endif %}{% if e.payload.get('task_id') is not none %} · <a class="b-link" href="/task/{{ e.payload.get('task_id') }}" title="去面板看这个任务">任务 #{{ e.payload.get('task_id') }}</a>{% endif %}{% if e.payload.get('key') %} · {{ e.payload.get('key') }}{% endif %}
             {% else %}{{ e.payload }}{% endif %}
           </span>
         </li>
