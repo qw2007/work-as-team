@@ -7295,5 +7295,17 @@ check("st.approvals" in _bjs_p2 and '"/task/" + ap.ids[0]' in _bjs_p2,
       "前端要跟上：一条直达 /task/<id>，多条去 /approvals")
 check('appr.setAttribute("href"' in _bjs_p2,
       "href 变化才写（每 2 秒重设同一个属性会让浏览器重排）")
+check("APPROVAL_FRESH_DAYS" in _bp_src and "7" in _bp_src,
+      "徽标只数最近几天新增（历史堆积不该变成「要我现在动手」的信号）")
+_pa_src = (_R / "app/prune_approvals.py")
+check(_pa_src.exists() and "def stale(" in _pa_src.read_text(encoding="utf-8"),
+      "历史积压要有清理脚本（app/prune_approvals.py）")
+_pa_text = _pa_src.read_text(encoding="utf-8")
+check("resolve_approval(" in _pa_text and 'status="cancelled"' in _pa_text,
+      "清理走 resolve_approval(status='cancelled')，不直写 SQL（等待标记只能由这个函数清）")
+check("approval.expired" in _pa_text,
+      "每条清理都要留痕（approval.expired）")
+check((_R / "scripts/prune-approvals.sh").exists(),
+      "清理脚本要有一行入口（container 里才有 DATABASE_URL）")
 
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
