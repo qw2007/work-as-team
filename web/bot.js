@@ -176,66 +176,82 @@ function matchFilter(kind) {
   return !["bot.message", "bot.reply", "bot.push"].includes(kind);
 }
 
+// ---- 轮询写入的小工具：能不改 DOM 就不改 ------------------------------------
+// 轮询式前端最常见的坑是「不比对就重绘」：每 2 秒 replaceChildren 一次，
+// 数据一个字没变，浏览器也要重新布局整列——看起来就是「所有东西一起闪」。
+// 所以凡是整块写入，都先算一个内容签名，没变就完全不碰 DOM。
+function setHTML(el, html) {
+  if (!el || el.dataset.sig === html) return;
+  el.dataset.sig = html;
+  el.innerHTML = html;
+}
+
+function setText(el, text) {
+  const s = String(text ?? "");
+  if (el && el.textContent !== s) el.textContent = s;
+}
+
+function setClass(el, cls) {
+  if (el && el.className !== cls) el.className = cls;
+}
+
 function renderStatus(st) {
   const ch = st.channel || {};
   const pulse = $("#pulse");
   if (pulse) {
-    pulse.textContent = ch.ok ? "通道正常" : "通道异常";
-    pulse.className = "pill " + (ch.ok ? "ok" : "bad");
+    setText(pulse, ch.ok ? "通道正常" : "通道异常");
+    setClass(pulse, "pill " + (ch.ok ? "ok" : "bad"));
   }
-  $("#summary").textContent = (st.enabled ? "她在" : "已停用") + (st.muted ? " · 静音中" : "");
+  setText($("#summary"), (st.enabled ? "她在" : "已停用") + (st.muted ? " · 静音中" : ""));
   if (st.whitelist) {
     const list = (id, arr, empty) => {
-      const ul = $(id);
-      if (!ul) return;
-      ul.innerHTML = (arr && arr.length)
-        ? arr.map((x) => '<li><code>' + esc(x) + "</code></li>").join("")
-        : '<li class="muted">' + empty + "</li>";
+      const rows = (arr && arr.length) ? arr : null;
+      setHTML($(id), rows
+        ? rows.map((x) => '<li><code>' + esc(x) + "</code></li>").join("")
+        : '<li class="muted">' + empty + "</li>");
     };
     list("#wl-qq-list", st.whitelist.qq, "（空）谁都进不来");
     list("#wl-group-list", st.whitelist.groups, "（空）她在群里听不见");
-    $("#wl-source").textContent = st.whitelist.qq_source || "—";
-    $("#wg-source").textContent = st.whitelist.group_source || "—";
-    $("#wl-count").textContent = (st.whitelist.qq || []).length + " 个";
-    $("#wg-count").textContent = (st.whitelist.groups || []).length + " 个";
+    setText($("#wl-source"), st.whitelist.qq_source || "—");
+    setText($("#wg-source"), st.whitelist.group_source || "—");
+    setText($("#wl-count"), (st.whitelist.qq || []).length + " 个");
+    setText($("#wg-count"), (st.whitelist.groups || []).length + " 个");
   }
 }
 
 function renderPeople(rows) {
   const ul = $("#pp-list");
   if (!ul || !Array.isArray(rows)) return;
+  setText($("#pp-count"), String(rows.length));
   if (!rows.length) {
-    ul.innerHTML = '<li class="muted">还没有任何人被她记下来。</li>';
-    $("#pp-count").textContent = "0";
+    setHTML(ul, '<li class="muted">还没有任何人被她记下来。</li>');
     return;
   }
-  ul.innerHTML = rows.map((p) => {
+  setHTML(ul, rows.map((p) => {
     const name = esc(p.name || p.qq);
     const hl = (p.highlights || []).map((h) => "<li>" + esc(h) + "</li>").join("");
     return '<li class="pp-row"><div><b>' + name + "</b> <code>" + esc(p.qq) + "</code>"
       + (p.pinned ? ' <span class="pill">钉住</span>' : "") + "</div>"
       + '<div class="muted">好感 ' + esc(p.affinity) + " · 聊过 " + esc(p.turns) + " 次 · 上次 " + esc(p.last_seen || "—") + "</div>"
       + (hl ? '<ul class="b-mini-list">' + hl + "</ul>" : "") + "</li>";
-  }).join("");
-  $("#pp-count").textContent = String(rows.length);
+  }).join(""));
 }
 
 function renderPromises(rows) {
   const ul = $("#pr-list");
   if (!ul || !Array.isArray(rows)) return;
+  setText($("#pr-count"), String(rows.length));
   if (!rows.length) {
-    ul.innerHTML = '<li class="muted">账本空着：她最近没答应过什么。</li>';
-    $("#pr-count").textContent = "0";
+    setHTML(ul, '<li class="muted">账本空着：她最近没答应过什么。</li>');
     return;
   }
-  ul.innerHTML = rows.map((p) => {
+  setHTML(ul, rows.map((p) => {
     const bits = [esc(p.kind || "promise")];
     if (p.due_at) bits.push("到点 " + esc(p.due_at));
     if (p.chat) bits.push(esc(p.chat));
     return '<li class="pp-row"><div>' + esc(p.matter || "") + "</div>"
       + '<div class="muted">' + bits.join(" · ") + "</div></li>";
-  }).join("");
-  $("#pr-count").textContent = String(rows.length);
+  }).join(""));
 }
 
 function renderEvents(rows) {
@@ -294,9 +310,9 @@ async function poll(once) {
   renderPromises(st.promises);
   if (st.whitelist && st.whitelist.error) showError("白名单读不到：" + st.whitelist.error);
   renderEvents(st.events);
-  $("#counts").textContent = st.degraded && st.degraded.length
+  setText($("#counts"), st.degraded && st.degraded.length
     ? "降级：" + st.degraded.map((d) => d.key).join("、")
-    : "";
+    : "");
 }
 
 function schedule() {
