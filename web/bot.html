@@ -1,232 +1,195 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bot · Work as Team</title>
-<link rel="stylesheet" href="app.css?v={{ asset_v() }}">
+<title>{{ "Bot · Work as Team" if standalone else "Bot · Work as Team" }}</title>
+{# 两个 CSS 都是绝对路径：反代下 `/bot` 可能挂在任何前缀的末尾，
+   相对路径会被解析成 `/bot/app.css`（404）。 #}
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/api/bot/bot.css">
+<script src="/api/bot/bot.js" defer></script>
 </head>
 <body>
-{% include "_side.html" %}
-<header>
-  <h1>Work as Team<span class="ver">{{ version }}</span></h1>
-{# 拆成独立容器以后（BOT_STANDALONE=1），这份模板读不到面板的 _nav.html：
-   它只带一个返回面板的链接。没拆时仍然用面板导航，全站一个 <nav>。 #}
 {% if standalone %}<a class="standalone-nav" href="/">← 面板</a>{% else %}{% include "_nav.html" %}{% endif %}
-  <span id="summary">{{ "Bot 在" if enabled else "Bot 已停用" }}</span>
-  <span id="pulse" class="{{ "live" if channel.ok else "stale" }}">{{ "通道正常" if channel.ok else "通道异常" }}</span>
-</header>
-<div id="error" hidden></div>
 
-<main>
-  <section class="block">
-    <h2>通道 <span class="sub">她能不能收到消息、能不能发出来</span></h2>
-    <p class="note">{{ channel.detail }}</p>
-    {% if not channel.ok %}
-    {% if channel.qr_detail %}
-    <p class="note warn">二维码取不到：{{ channel.qr_detail }}</p>
-    {% else %}
-    <p class="note">
-      这张码是 NapCat 刚签的{% if qr_age is not none %}（{{ qr_age }} 秒前生成，超过两分钟基本扫不动）{% endif %}，
-      扫完刷新本页；还不行就重启 NapCat 让容器重签。<a href="api/bot/napcat-qr" target="_blank">新窗口打开大图</a>
-    </p>
-    <p><img id="qr" src="api/bot/napcat-qr" alt="NapCat 登录二维码"
-           style="width:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px"></p>
-    {% endif %}
-    {% endif %}
-    <p class="note">
-      掉登录态时 NapCat 的 OneBot 服务<b>根本不监听</b>，页面上其他组件却全是绿的——
-      所以这一行要单独看。重启才会签新码，旧码不会自己刷新。
-    </p>
-    <p>主动开口：
-      <b>{{ "静音中（她不会主动找你，但你说话她还是答）" if muted else "正常（到点会主动说话）" }}</b>
-      <button id="mute">{{ "取消静音" if muted else "静音" }}</button>
-    </p>
-    <p>重签登录：<button id="restart-ask">取确认码</button>
-      <span id="restart-note" class="note"></span></p>
-    <p id="restart-box" hidden>
-      <input id="restart-code" size="8" placeholder="6 位码">
-      <button id="restart-go">确认重启 NapCat</button>
-      <span class="note">重启会<b>立刻掉线</b>，要重新扫码才能收发。码三分钟有效、只能用一次。</span>
-    </p>
-  </section>
+<div class="b-shell">
 
-  <section class="block">
-    <h2>开关 <span class="sub">改完立刻生效（写库优先于 .env）；清空 = 回退到 .env / 出厂值</span></h2>
-    <p class="note">「来源」有三种：<b>库</b>＝面板里改过、<b>env</b>＝容器环境变量、<b>默认</b>＝代码里那个数。
-      库优先、env 兜底——所以「库里改过」之后再改 <code>.env</code> 是不会生效的。</p>
-    <table>
-      <thead><tr><th>键</th><th>当前值</th><th>来源</th><th>出厂值</th><th>改完要重启吗</th><th>这是什么</th><th>改</th></tr></thead>
-      <tbody>
-      {% for s in switches %}
-        <tr>
-          <td><code>{{ s.key }}</code></td>
-          <td>{{ s.value if s.value != "" else "（空）" }}</td>
-          <td>{{ {"db": "库", "env": "env", "default": "默认"}.get(s.source, s.source) }}</td>
-          <td>{{ s.default if s.default != "" else "（空）" }}</td>
-          <td>{{ "要" if s.restart else "不用" }}</td>
-          <td>{{ s.note }}</td>
-          <td><input class="sw" data-key="{{ s.key }}" value="{{ s.value }}" size="8">
-            <button data-save="{{ s.key }}">存</button></td>
-        </tr>
-      {% endfor %}
+  <header class="b-head">
+    <h1>Bot<span class="ver">{{ version }}</span></h1>
+    <div class="b-status">
+      <span id="pulse" class="pill {{ 'ok' if channel.ok else 'bad' }}">{{ '通道正常' if channel.ok else '通道异常' }}</span>
+      <span id="summary">{{ '她在' if enabled else '已停用' }}{{ ' · 静音中' if muted else '' }}</span>
+      <span id="channel-who" class="muted">
+        {% if channel.ok %}
+          {{ channel.detail or '在线' }}
+        {% else %}
+          {{ channel.detail or '连不上 NapCat' }}
+        {% endif %}
+      </span>
+      <span id="counts" class="muted">
+        {% if degraded %}降级：{% for d in degraded %}{{ d.key }}{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}
+      </span>
+    </div>
+  </header>
+
+  <p id="error" class="b-error" hidden></p>
+
+  <div class="b-grid">
+
+    <section id="channel" class="block">
+      <h2>通道</h2>
+      {% if channel.ok %}
+        <p class="muted">QQ 在线，消息从 NapCat 直接进 bot 容器。</p>
+        <p class="muted">要重启 NapCat 拔掉登录态时点下面按钮：需要一个一次性确认码。</p>
+      {% else %}
+        <p class="muted">{{ channel.detail or '连不上 NapCat' }}</p>
+        {% if channel.qr_detail %}
+          <p class="b-error" style="display:block">{{ channel.qr_detail }}</p>
+        {% else %}
+          <p><img id="qr" src="/api/bot/napcat-qr" alt="NapCat 登录二维码" width="220" height="220" style="image-rendering:pixelated;border-radius:8px"></p>
+          <p class="muted">
+            {% if qr_age is not none %}这张码是 {{ qr_age }} 秒前生成的，超过两分钟基本扫不动。{% endif %}
+            <a href="/api/bot/napcat-qr" target="_blank" rel="noopener">新窗口打开大图</a>
+          </p>
+        {% endif %}
+      {% endif %}
+
+      <div class="b-ops">
+        <button id="mute" class="b-btn{{ '' if muted else ' danger' }}" data-on="{{ '1' if muted else '0' }}">{{ '取消静音' if muted else '静音' }}</button>
+        <button id="restart-ask" class="b-btn danger">重启 NapCat…</button>
+      </div>
+      <p id="restart-note" class="muted"></p>
+      <div id="restart-box" class="b-confirm" hidden>
+        <p class="muted" style="margin-top:0">重启会立刻掉线，起来以后要重新扫码；消息在重启期间会丢。</p>
+        <div class="b-ops">
+          <input id="restart-code" class="b-input" placeholder="确认码" autocomplete="off" maxlength="12">
+          <button id="restart-go" class="b-btn danger">确认重启</button>
+          <button id="restart-cancel" class="b-btn">取消</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="who" class="block">
+      <h2>能跟谁说话</h2>
+      <div class="b-split">
+        <div>
+          <h3>私聊 <span id="wl-count" class="muted">{{ (wl.qq or []) | length }} 个</span></h3>
+          <ul id="wl-qq-list" class="b-list">
+            {% for q in wl.qq or [] %}
+              <li><code>{{ q }}</code><button class="b-mini" data-wl-del="{{ q }}" title="删掉">删</button></li>
+            {% else %}
+              <li class="muted">（空）谁都进不来</li>
+            {% endfor %}
+          </ul>
+          <div class="muted">来源：<span id="wl-source">{{ wl.qq_source or '—' }}</span></div>
+        </div>
+        <div>
+          <h3>群 <span id="wg-count" class="muted">{{ (wl.groups or []) | length }} 个</span></h3>
+          <ul id="wl-group-list" class="b-list">
+            {% for g in wl.groups or [] %}
+              <li><code>{{ g }}</code></li>
+            {% else %}
+              <li class="muted">（空）她在群里听不见</li>
+            {% endfor %}
+          </ul>
+          <div class="muted">来源：<span id="wg-source">{{ wl.group_source or '—' }}</span></div>
+        </div>
+      </div>
+      <div class="b-ops" style="margin-top:.6rem">
+        <input id="wl-num" class="b-input" placeholder="QQ 号（5–12 位）" inputmode="numeric" autocomplete="off">
+        <button id="wl-add" class="b-btn">加</button>
+        <button id="wl-del" class="b-btn danger">删</button>
+      </div>
+      <p class="muted" style="margin-bottom:0">删不掉自己，也清不空私聊名单。</p>
+    </section>
+
+  </div>
+
+  <section id="groups" class="block" style="margin-top:1rem">
+    <h2>群里的规矩</h2>
+    <table class="b-table">
+      <thead>
+        <tr><th>群号</th><th>图片</th><th>语音</th><th>每日语音</th><th>最近改动</th></tr>
+      </thead>
+      <tbody id="rows">
+        {% for g in groups %}
+          <tr>
+            <td><code>{{ g.gid }}</code></td>
+            <td class="ops">
+              <button class="b-mini" data-gid="{{ g.gid }}" data-field="images" data-value="{{ 0 if g.images else 1 }}">{{ '已开' if g.images else '已关' }}</button>
+            </td>
+            <td class="ops">
+              <button class="b-mini" data-gid="{{ g.gid }}" data-field="voice" data-value="{{ 0 if g.voice else 1 }}">{{ '已开' if g.voice else '已关' }}</button>
+            </td>
+            <td class="ops">
+              <button class="b-mini" data-gid="{{ g.gid }}" data-field="voice_daily" data-value="{{ [1, (g.voice_daily or 3) - 1] | max }}">−</button>
+              <span>{{ g.voice_daily }} 条{% if g.used_today is not none %}（今天 {{ g.used_today }}）{% endif %}</span>
+              <button class="b-mini" data-gid="{{ g.gid }}" data-field="voice_daily" data-value="{{ [50, (g.voice_daily or 3) + 1] | min }}">＋</button>
+            </td>
+            <td class="muted">{{ g.updated_by or '—' }}<br>{{ g.updated_at or '' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="muted">还没有任何群单独设过；群里的图片与语音一律按关处理。</td></tr>
+        {% endfor %}
       </tbody>
     </table>
-    <p class="note">白名单：私聊 <code id="wl-qq">{{ wl.qq|join("、") if wl.qq else "（空）" }}</code>
-      · 群 <code id="wl-group">{{ wl.groups|join("、") if wl.groups else "（空）" }}</code>
-      —— 与 QQ 里「白名单 加 qq …」写的是<b>同一个地方</b>，每次改动都落一条 <code>whitelist.change</code> 审计。</p>
-    <p><select id="wl-list"><option value="qq">私聊</option><option value="group">群</option></select>
-      <input id="wl-num" size="12" placeholder="5–12 位数字">
-      <button id="wl-add">加</button> <button id="wl-del">删</button></p>
-    <p class="note">删不掉自己、也清不空私聊名单——那两条在 `app/whitelist.py` 里硬拦，面板不例外。</p>
   </section>
 
-  <section class="block" id="groups">
-    <h2>群设置 <span class="sub">哪些群能收到她发的图 / 语音；改一次就一直有效，直到你说关</span></h2>
-    <p class="note" id="master"></p>
-    <p class="note">这张表和 QQ 里「群图 开」「群语音 开」写的是<b>同一张表</b>：面板不是第二份真相。
-      没有列的群 = 两个都关（她只打字）。语音还有每日条数上限，默认 3 条。</p>
-    <table>
-      <thead><tr><th>群号</th><th>发图</th><th>语音</th><th>每天几条</th><th>今天已用</th><th>谁改的</th><th>什么时候</th><th>操作</th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-    <p class="note" id="empty" hidden>还没有任何群开过。在 QQ 私聊她说「授权群 &lt;群号&gt;」拿短码，再到群里发「授权 &lt;短码&gt;」就能开。</p>
-  </section>
-
-  <section class="block">
-    <h2>最近事件 <span class="sub">读 <code>events</code> 表最新 {{ events|length }} 条；按钮与命令都在这儿留下痕迹</span></h2>
-    <table>
-      <thead><tr><th>时间</th><th>类型</th><th>任务</th><th>内容</th></tr></thead>
+  <section id="how" class="block" style="margin-top:1rem">
+    <h2>怎么说话</h2>
+    <p class="muted" style="margin-top:0">改完立刻生效；标「要重启」的写完要重启 bot 容器才生效。</p>
+    <table class="b-table">
+      <thead>
+        <tr><th>键</th><th>当前值</th><th>来源</th><th>出场值</th><th>说明</th></tr>
+      </thead>
       <tbody>
-      {% for ev in events %}
-        <tr>
-          <td>{{ ev.ts }}</td>
-          <td><code>{{ ev.kind }}</code></td>
-          <td>{{ ev.task_id if ev.task_id else "—" }}</td>
-          <td class="note">{{ ev.payload }}</td>
-        </tr>
-      {% endfor %}
+        {% for s in switches %}
+          <tr data-switch="{{ s.key }}">
+            <td><code>{{ s.key }}</code>{% if s.restart %}<span class="pill warn" style="margin-left:.35rem">要重启</span>{% endif %}</td>
+            <td class="ops">
+              <input class="b-input" data-key="{{ s.key }}" value="{{ s.value }}" autocomplete="off">
+              <button class="b-btn" data-save="{{ s.key }}">存</button>
+            </td>
+            <td class="muted" data-source="{{ s.key }}">{{ s.source }}</td>
+            <td class="muted"><code>{{ s.default }}</code></td>
+            <td class="muted">{{ s.note }}</td>
+          </tr>
+        {% endfor %}
       </tbody>
     </table>
   </section>
-</main>
 
-<script>
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const fmt = (iso) => iso ? new Date(iso).toLocaleString("sv") : "—";
+  <section id="events" class="block" style="margin-top:1rem">
+    <h2>刚才说了什么 <span class="muted" id="ev-count">{{ events | length }}</span></h2>
+    <div id="ev-filter" class="b-chips" role="tablist" aria-label="事件过滤">
+      <button role="tab" data-f="all" aria-selected="true">全部</button>
+      <button role="tab" data-f="in" aria-selected="false">收</button>
+      <button role="tab" data-f="out" aria-selected="false">发</button>
+      <button role="tab" data-f="sys" aria-selected="false">系统</button>
+    </div>
+    <ul id="ev-list" class="b-events">
+      {% for e in events %}
+        <li data-id="{{ e.id }}" data-kind="{{ e.kind }}" data-f="{{ 'in' if e.kind == 'bot.message' else ('out' if e.kind in ('bot.reply', 'bot.push') else 'sys') }}">
+          <span class="b-t">{{ e.ts }}</span>
+          <span class="pill {{ 'ok' if e.kind == 'bot.reply' else '' }}">{{ e.kind }}</span>
+          <span class="b-sum">
+            {% if e.payload is mapping %}
+              {{ e.payload.get('chat', '') }}{% if e.payload.get('chars') is not none %} · {{ e.payload.get('chars') }} 字{% endif %}{% if e.payload.get('task_id') is not none %} · 任务 #{{ e.payload.get('task_id') }}{% endif %}{% if e.payload.get('key') %} · {{ e.payload.get('key') }}{% endif %}
+            {% else %}{{ e.payload }}{% endif %}
+          </span>
+        </li>
+      {% else %}
+        <li class="muted">还没有事件。</li>
+      {% endfor %}
+    </ul>
+  </section>
 
-function fail(e) {
-  const box = $("#error");
-  box.hidden = false;
-  box.textContent = e && e.message ? e.message : String(e);
-}
+  <p class="b-foot">
+    这一页只读同源 <code>/api/bot/*</code>；数据权威在面板，写操作经 bot 容器转发到 <code>/v1</code>。
+    {% if standalone %}她在另一个进程里，面板与这一页各管各的页面。{% endif %}
+  </p>
 
-async function post(url, body) {
-  const r = await fetch(url, {
-    method: "POST",
-    headers: {"content-type": "application/json"},
-    body: JSON.stringify(body || {}),
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
-  return data;
-}
-
-function rowHtml(g) {
-  const who = g.updated_by ? esc(g.updated_by) : "—";
-  return `<tr>
-    <td><code>${g.gid}</code></td>
-    <td>${g.images ? "开" : "关"}</td>
-    <td>${g.voice ? "开" : "关"}</td>
-    <td>${g.voice_daily}</td>
-    <td>${g.used_today} / ${g.voice_daily}</td>
-    <td>${who}</td>
-    <td>${fmt(g.updated_at)}</td>
-    <td class="ops">
-      <button data-gid="${g.gid}" data-field="images" data-value="${g.images ? 0 : 1}">${g.images ? "关图" : "开图"}</button>
-      <button data-gid="${g.gid}" data-field="voice" data-value="${g.voice ? 0 : 1}">${g.voice ? "关语音" : "开语音"}</button>
-    </td>
-  </tr>`;
-}
-
-async function load() {
-  const data = await (await fetch("api/groups")).json();
-  const rows = data.groups || [];
-  $("#rows").innerHTML = rows.map(rowHtml).join("");
-  $("#empty").hidden = rows.length > 0;
-  const m = data.master || {};
-  const label = {on: "强制开（环境变量）", off: "强制关（环境变量恢复默认）", follow: "跟随下面的表"};
-  $("#master").innerHTML = `总闸：发图 <b>${label[m.images] || "跟随下面的表"}</b> · 语音 <b>${label[m.voice] || "跟随下面的表"}</b>`
-    + (m.images === "follow" && m.voice === "follow" ? "" : "　（环境变量优先，它不空时这里的开关不生效）");
-}
-
-$("#rows").addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-field]");
-  if (!btn) return;
-  try {
-    await post("api/groups", {
-      gid: Number(btn.dataset.gid),
-      [btn.dataset.field]: btn.dataset.value === "1",
-      actor: "panel",
-    });
-    await load();
-  } catch (e) { fail(e); }
-});
-
-// 开关：一行一个输入框，存了就写库（立刻生效，没有 TTL）
-document.addEventListener("click", async (ev) => {
-  const btn = ev.target.closest("button[data-save]");
-  if (!btn) return;
-  const key = btn.dataset.save;
-  const input = document.querySelector(`input.sw[data-key="${key}"]`);
-  try {
-    await post("api/bot/switch", {key, value: input ? input.value : "", actor: "panel"});
-    location.reload();
-  } catch (e) { fail(e); }
-});
-
-// 白名单：加 / 删都走同一个端点，拒绝规则在 app/whitelist.py 里
-async function wl(action) {
-  const number = $("#wl-num").value.trim();
-  try {
-    const data = await post("api/bot/whitelist", {
-      list: $("#wl-list").value, action, number, actor: "panel",
-    });
-    $("#wl-num").value = "";
-    const w = data.whitelist || {};
-    $("#wl-qq").textContent = (w.qq || []).join("、") || "（空）";
-    $("#wl-group").textContent = (w.groups || []).join("、") || "（空）";
-  } catch (e) { fail(e); }
-}
-$("#wl-add")?.addEventListener("click", () => wl("add"));
-$("#wl-del")?.addEventListener("click", () => wl("remove"));
-
-// 静音
-$("#mute")?.addEventListener("click", async () => {
-  try {
-    await post("api/bot/mute", {on: !{{ "false" if muted else "true" }}, actor: "panel"});
-    location.reload();
-  } catch (e) { fail(e); }
-});
-
-// 重签 NapCat：先取码，交回去才真的重启
-$("#restart-ask")?.addEventListener("click", async () => {
-  try {
-    const data = await post("api/bot/napcat-restart/ask", {});
-    $("#restart-box").hidden = false;
-    $("#restart-code").value = data.code;
-    $("#restart-note").textContent = `确认码 ${data.code}，${data.expires_in} 秒内有效、只能用一次`;
-  } catch (e) { fail(e); }
-});
-$("#restart-go")?.addEventListener("click", async () => {
-  try {
-    await post("api/bot/napcat-restart", {code: $("#restart-code").value.trim(), actor: "panel"});
-    location.reload();
-  } catch (e) { fail(e); }
-});
-
-load().catch(fail);
-</script>
+</div>
 </body>
 </html>

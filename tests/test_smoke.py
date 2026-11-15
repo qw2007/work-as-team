@@ -6607,8 +6607,8 @@ check('@router.get("/api/bot/napcat-qr")' in _bp_src and "def napcat_qr(" in _bp
 check("import docker" not in _bp_src and "docker.sock" not in _bp_src,
       "面板自己不许碰 docker（拿回套接字就把这次收窄全退回去了）")
 _page_src = (_root / "web" / "bot.html").read_text(encoding="utf-8")
-check('src="api/bot/napcat-qr"' in _page_src and "qr_age" in _page_src,
-      "通道不通时页面要直接把码画出来，并说清这张码多久前生成的")
+check('src="/api/bot/napcat-qr"' in _page_src and "qr_age" in _page_src,
+      "通道不通时页面要直接把码画出来，并说清这张码多久前生成的（绝对路径：反代下相对路径会 404）")
 
 # ---- B 步：四个写口（2026-11-13）-------------------------------------------
 # 钉的是「边界与形状」，不是「点下去对不对」：写口的真机验收在 VPS 上做。
@@ -6649,6 +6649,31 @@ check(set(_bp._SWITCH_KEYS) == {s["key"] for s in _bp.SWITCHES},
 # 页面上那四组控件都得在（否则后端有了、手点不到）
 for _needle in ('data-save=', '#wl-add', 'id="mute"', 'id="restart-ask"'):
     check(_needle in _page_src, f"页面要有写口控件 {_needle}")
+
+# ---- P0：页面自己带样式与脚本（2026-11-15）----------------------------------
+# 为什么放 /api/bot/ 下：反代只透传 `/bot*` 与 `/api/bot/*`，而面板镜像里没有
+# 这两个文件——放别处拆了容器就取不到（`docs/v1-step1-proxy.md`）。
+_pg_src = (_root / "app" / "bot" / "pages.py").read_text(encoding="utf-8")
+for _route, _file in (("/api/bot/bot.css", "bot.css"), ("/api/bot/bot.js", "bot.js")):
+    check(f'@router.get("{_route}"' in _pg_src and (_root / "web" / _file).exists(),
+          f"页面自己的静态文件要有路由与文件：{_route}")
+check("FileResponse(" in _pg_src and 'no-cache' in _pg_src,
+      "静态文件用 FileResponse 且不给长缓存（改了没生效会变成谜）")
+check(_page_src.count('href="/api/bot/bot.css"') == 1 and _page_src.count('src="/api/bot/bot.js"') == 1,
+      "页面用绝对路径引自己的 css/js（/bot 下相对路径会变 /bot/app.css）")
+check(_page_src.count('href="/app.css"') == 1,
+      "面板的 app.css 仍由面板出（这一页与全站同一张脸）")
+_bjs_src = (_root / "web" / "bot.js").read_text(encoding="utf-8")
+check("document.visibilityState" in _bjs_src and "POLL_MS" in _bjs_src,
+      "轮询要跟页面可见性走（后台白跑等于白烧 CPU）")
+check("r.id > lastEventId" in _bjs_src and "insertBefore(" in _bjs_src,
+      "事件按 id 增量插入，不整块重建（否则滚动位置与动画每次都重来）")
+check("/api/bot/switch" in _bjs_src and "/api/bot/whitelist" in _bjs_src and "/api/bot/mute" in _bjs_src,
+      "写操作只打 bot 自己的四个口（浏览器拿不到 SERVICE_TOKEN，不能直连 /v1）")
+check('"groups": groups.get("groups")' in _bp_src and '"master": groups.get("master")' in _bp_src,
+      "state 要一次给齐群与主控——前端不再逐个问 /api/bot/groups")
+check('"degraded": degraded.degraded()' in _bp_src and '"degraded": state.get("degraded")' in _pg_src,
+      "降级值要同时出现在 state 与页面上下文（页面首屏就能看见）")
 
 if failures:
     for f in failures:
