@@ -547,15 +547,16 @@ function renderLedger(data) {
     if (hit) {
       hit.n += 1;
       hit.first = d.ts;
+      hit.times.push(d.ts);
     } else {
-      grouped.set(key, { kind: d.kind, actor: d.actor, reason: d.reason, ts: d.ts, first: d.ts, n: 1 });
+      grouped.set(key, { kind: d.kind, actor: d.actor, reason: d.reason, ts: d.ts, first: d.ts, n: 1, times: [d.ts] });
     }
   }
   for (const g of grouped.values()) {
     const text = (g.reason || "") + (g.n > 1 ? " ×" + g.n : "");
     rows.push({
       ts: g.ts, kind: "决策：" + g.kind, who: g.actor, text,
-      title: g.n > 1 ? g.n + " 次：" + g.first + " → " + g.ts : "",
+      times: g.n > 1 ? g.times : null,
     });
   }
   rows.sort((a, b) => (a.ts < b.ts ? 1 : -1));
@@ -575,6 +576,17 @@ function renderLedger(data) {
       sum.textContent = r.text;
       const pre = el("pre", "chip-json", r.detail);
       d.append(sum, pre);
+      td.appendChild(d);
+      tr.appendChild(td);
+    } else if (r.times) {
+      // 折叠掉的中间时间点不该彻底消失：点开就是每一次发生的时间（升序）。
+      const td = el("td", null, null);
+      const d = document.createElement("details");
+      const sum = document.createElement("summary");
+      sum.textContent = r.text;
+      const box = el("div", "dec-times", null);
+      for (const t of r.times.slice().sort()) box.appendChild(el("div", "mono", hhmmss(t)));
+      d.append(sum, box);
       td.appendChild(d);
       tr.appendChild(td);
     } else {
