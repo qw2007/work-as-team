@@ -6646,8 +6646,10 @@ for _bad_key, _bad_val in (("PATH", "1"), ("BOT_POKE_MAX", "abc")):
 check(set(_bp._SWITCH_KEYS) == {s["key"] for s in _bp.SWITCHES},
       "_SWITCH_KEYS 必须就是清单本身（两处各写一份就会漂）")
 
-# 页面上那四组控件都得在（否则后端有了、手点不到）
-for _needle in ('data-save=', '#wl-add', 'id="mute"', 'id="restart-ask"'):
+# 页面上那四组控件都得在（否则后端有了、手点不到）。
+# 注意：P0 之后行为搬进了 web/bot.js，页面里只剩 id 属性，选择器在脚本里——
+# 所以这里查 `id="…"`，脚本侧那条在下面的 P0 小节里查。
+for _needle in ('data-save=', 'id="wl-add"', 'id="mute"', 'id="restart-ask"'):
     check(_needle in _page_src, f"页面要有写口控件 {_needle}")
 
 # ---- P0：页面自己带样式与脚本（2026-11-15）----------------------------------
