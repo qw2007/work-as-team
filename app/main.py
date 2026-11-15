@@ -41,8 +41,7 @@ from urllib.parse import quote
 
 import redis
 from fastapi import Body, FastAPI, Form, HTTPException, Request
-from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
-                               PlainTextResponse, RedirectResponse)
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
@@ -838,29 +837,16 @@ def wall(request: Request):
     return web.TemplateResponse(request, "index.html", {"version": get_settings().version})
 
 
-@app.get("/talk.js")
-def talk_js():
-    """讨论区脚本（从 index.html 抽出来的），总览页与 /talk 共用一份。"""
-    return FileResponse(WEB_DIR / "talk.js", media_type="text/javascript",
-                        headers={"Cache-Control": "no-cache, must-revalidate"})
-
-
 @app.get("/talk", response_class=HTMLResponse)
 def talk_page(request: Request, talk: str = ""):
-    """讨论页：不带 id 就是新开一条，带 id 直接回放（/talk/<id>）。"""
+    """讨论页（过渡版）：把带 ?talk=<id> 的总览页装进 iframe。
+
+    正解是把 index.html 里那 200 行对话逻辑抽成 web/talk.js —— 见 TODO。
+    """
     return web.TemplateResponse(request, "talk.html", {
         "title": "讨论",
-        "summary": ("会话 #" + talk) if talk else "新开一条",
-        "talk_id": talk or "",
-    })
-
-
-@app.get("/talk/{talk_id}", response_class=HTMLResponse)
-def talk_page_one(request: Request, talk_id: int):
-    return web.TemplateResponse(request, "talk.html", {
-        "title": "讨论",
-        "summary": "会话 #%d" % talk_id,
-        "talk_id": str(talk_id),
+        "summary": ("会话 #" + talk) if talk else "选一条或先开一条",
+        "talk_id": talk,
     })
 
 
