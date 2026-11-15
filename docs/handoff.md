@@ -3382,3 +3382,45 @@ GET /api/bot/state 的 approvals   {'count': 747, 'ids': [3768, 3766, 3765, 3756
 `waiting_approval` 上既没过也没被驳，最早的已经放了一两个月。页面现在把它照原样报出来，
 下一步要么清理（批量标停/驳回），要么把徽标改成「最近 7 天新增」。在清理之前，
 这个角标只说明「库里堆着历史」，不代表"现在有 747 件要你动手"。
+
+## 待审批积压：按来源清，徽标只数最近七天（2026-11-15，`d01007d`／`a44595b`／`49862a1`）
+
+P2 上线当天，状态条报出 **747 条在等她批**。查下去不是显示问题，是数据问题：
+
+| 维度 | 读数 |
+| --- | --- |
+| 总数 | `waiting_approval` 752（`status` 分布：`waiting_approval` 750、`cancelled` 3） |
+| 来源 | **`created_by='smoke'` 734**、`planner` 13、`qq:100000000` 2、空 4 |
+| 时间 | 全是 2026-11 这一周造的（最早 11-06）——**按 >14 天清会一条都清不掉** |
+| 台阶 | `human:HG1` 473、`smoke：升级到 L3` 259、`planner` 4、其余零散 |
+
+所以判据从「放了多久」改成「谁造的」：冒烟自己跑出来的任务停在 `waiting_approval`，
+没有任何人会批，它们只会顶着徽标。
+
+- `app/prune_approvals.py`（新）：`stale(days, created_by)` 只认 `waiting_approval` 非空
+  + `updated_at` 早于 N 天 + 可选 `created_by`；`prune()` 走 `db.resolve_approval(status='cancelled')`
+  **不直写 SQL**（等待标记只能由这个函数清，`app/db.py:566` 写了为什么），每条留
+  `approval.expired`（id、标题、台阶、放了几天、判据天数、`rule_creator`、actor）；
+  默认干跑，`--apply` 才写。
+- `scripts/prune-approvals.sh`：容器里跑（库凭据只在 app 容器）。
+- 冒烟末尾加**自收尾**：把 `created_by='smoke'` 且还挂着等待标记的任务（每轮上限 500）
+  清掉并打印条数——不这么做，库每周涨几百条，徽标永远在报警。
+
+真机执行：
+
+```
+bash scripts/prune-approvals.sh --created-by smoke --days 0          # 干跑：会标停 734 条
+bash scripts/prune-approvals.sh --created-by smoke --days 0 --apply  # 已标停 734 条
+剩余 waiting_approval 19 条（planner 13、qq 2、空 4）
+```
+
+徽标同时改成「最近 7 天新增」：`APPROVAL_FRESH_DAYS = 7`，`_approvals()` 返回
+`{count, total, ids}`，`count` 只数 7 天内 `asked_at` 的；页面上 `title` 提示
+「另有 N 条历史未批」。清理后真机读数 `{'count': 16, 'total': 19, 'ids': [1725, 1724, 1330, 1249, 1111]}`。
+
+教训两条：
+
+1. **「在等」不等于「该有人动手」**。同一个状态列里可能混着真人等审批和测试留下的壳，
+   徽标要能分清来源，否则报警会训练人忽略它。
+2. **测试数据要自己收**。`created_by='smoke'` 从第一天就有，但没人拿它做过清理口径；
+   加一句收尾（顺便把历史欠账慢慢清掉）比事后写脚本便宜。
