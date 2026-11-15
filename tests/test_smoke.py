@@ -7308,4 +7308,18 @@ check("approval.expired" in _pa_text,
 check((_R / "scripts/prune-approvals.sh").exists(),
       "清理脚本要有一行入口（container 里才有 DATABASE_URL）")
 
+# 冒烟自己造的等待值要自己收：留在库里会顶着「有几条在等她批」的徽标，也会让
+# `/approvals` 越堆越长（2026-11-15 实测 752 条等待里 734 条 `created_by='smoke'`）。
+# 每跑一次收一批（上限 500），既不让库继续涨，也顺手把历史欠账慢慢清掉。
+_cleaned = 0
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT id FROM tasks WHERE created_by = 'smoke' AND waiting_approval IS NOT NULL LIMIT 500")
+        _leftover = [r[0] for r in _cur.fetchall()]
+for _tid in _leftover:
+    if db.resolve_approval(_tid, status="cancelled"):
+        _cleaned += 1
+if _cleaned:
+    print(f"  - smoke 自己收掉了 {_cleaned} 条等待（created_by='smoke'）")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")

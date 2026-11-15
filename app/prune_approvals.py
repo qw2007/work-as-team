@@ -34,31 +34,40 @@ log = logging.getLogger("uvicorn.error")  # 项目约定：root 没有 handler�
 STALE_DAYS = 14
 
 
-def stale(days: float = STALE_DAYS, limit: int = 5000) -> list[dict]:
-    """列出放了超过 `days` 天、且还挂着等待标记的任务（只读）。"""
+def stale(days: float = STALE_DAYS, limit: int = 5000, created_by: str | None = None) -> list[dict]:
+    """列出放了超过 `days` 天、且还挂着等待标记的任务（只读）。
+
+    `created_by` 用来按来源收窄。2026-11-15 的实测数据显示：752 条等待里有 734 条是
+    `created_by='smoke'`（冒烟自己跑出来的），它们**永远是** `status='waiting_approval'`，
+    没有任何人会去批。按来源清比按时间清准得多。
+    """
     with db.get_pool().connection(timeout=5.0) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, title, stage, updated_at,
+                SELECT id, title, stage, updated_at, created_by,
                        EXTRACT(EPOCH FROM (now() - updated_at)) / 86400.0
                   FROM tasks
                  WHERE waiting_approval IS NOT NULL
                    AND updated_at < now() - make_interval(days => %s)
+                   AND (%s IS NULL OR created_by = %s)
                  ORDER BY updated_at
                  LIMIT %s
                 """,
-                (int(days), int(limit)),
+                (int(days), created_by, created_by, int(limit)),
             )
             return [
-                {"id": r[0], "title": r[1], "stage": r[2], "updated_at": r[3], "days": float(r[4] or 0)}
+                {
+                    "id": r[0], "title": r[1], "stage": r[2], "updated_at": r[3],
+                    "created_by": r[4], "days": float(r[5] or 0),
+                }
                 for r in cur.fetchall()
             ]
 
 
-def prune(days: float = STALE_DAYS, apply: bool = False) -> dict:
-    """标停（`apply=True`）或只报数。返回 `{found, cancelled, days, applied}`。"""
-    rows = stale(days)
+def prune(days: float = STALE_DAYS, apply: bool = False, created_by: str | None = None) -> dict:
+    """标停（`apply=True`）或只报数。返回 `{found, cancelled, days, applied, created_by}`。"""
+    rows = stale(days, created_by=created_by)
     cancelled = 0
     if apply:
         for row in rows:
@@ -76,36 +85,45 @@ def prune(days: float = STALE_DAYS, apply: bool = False) -> dict:
                     stage=str(row.get("stage") or ""),
                     waiting_days=round(float(row.get("days") or 0), 1),
                     rule_days=int(days),
+                    rule_creator=created_by or "",
                     actor="prune-approvals",
                 )
             except Exception as exc:  # noqa: BLE001 —— 留痕失败不回滚判死，但要喊出来
                 log.warning("[prune-approvals] #%s 已标停，但事件没记上：%s: %s", row["id"], type(exc).__name__, exc)
     log.info(
-        "[prune-approvals] %s：找到 %s 条（>%s 天），%s %s 条",
+        "[prune-approvals] %s：找到 %s 条（>%s 天%s），%s %s 条",
         "干跑" if not apply else "真跑",
         len(rows),
         int(days),
+        f"，来源 {created_by}" if created_by else "",
         "会标停" if not apply else "已标停",
         len(rows) if not apply else cancelled,
     )
-    return {"found": len(rows), "cancelled": cancelled, "days": int(days), "applied": bool(apply)}
+    return {
+        "found": len(rows), "cancelled": cancelled, "days": int(days),
+        "applied": bool(apply), "created_by": created_by or "",
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="把放了太久的 waiting_approval 任务标停")
     parser.add_argument("--apply", action="store_true", help="真的写库（默认只报数）")
     parser.add_argument("--days", type=float, default=STALE_DAYS, help=f"超过多少天算太久（默认 {STALE_DAYS}）")
+    parser.add_argument("--created-by", default=None, help="只清某个来源（例如 smoke）；不传=所有来源")
     args = parser.parse_args(argv)
 
-    rows = stale(args.days)
+    rows = stale(args.days, created_by=args.created_by)
     for row in rows[:20]:
-        print(f"  #{row['id']:>5}  {row['days']:5.1f} 天  {row.get('stage') or '-':<12}  {row.get('title') or ''}")
+        print(
+            f"  #{row['id']:>5}  {row['days']:5.1f} 天  "
+            f"{(row.get('created_by') or '-'):<10}  {row.get('stage') or '-':<12}  {row.get('title') or ''}"
+        )
     if len(rows) > 20:
         print(f"  …另有 {len(rows) - 20} 条")
 
-    result = prune(args.days, apply=args.apply)
+    result = prune(args.days, apply=args.apply, created_by=args.created_by)
     print(
-        "干跑：会标停 %(found)s 条（>%(days)s 天）" % result
+        "干跑：会标停 %(found)s 条" % result
         if not args.apply
         else "已标停 %(cancelled)s 条（找到 %(found)s 条）" % result
     )
