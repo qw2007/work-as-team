@@ -172,12 +172,23 @@ function applyActivity(data) {
   if (dsig !== _sig.decisions) {
   _sig.decisions = dsig;
   const list = document.querySelector("#decisions");
-  list.replaceChildren(...(data.recent_decisions.length
-    ? data.recent_decisions.map((d) => {
+  // 与任务页同一规则：按 (kind, actor, reason) 归并成一条 ×N，
+  // 时间用最新一次，悬停显示起止（2026-11-15）。升级链每轮写一条，不归并会把列表刷满。
+  const g = new Map();
+  for (const d of data.recent_decisions || []) {
+    const key = d.kind + "|" + (d.actor || "") + "|" + (d.reason || "");
+    const hit = g.get(key);
+    if (hit) { hit.n += 1; hit.first = d.ts; }
+    else g.set(key, { kind: d.kind, actor: d.actor, reason: d.reason, ts: d.ts, first: d.ts, n: 1 });
+  }
+  list.replaceChildren(...(g.size
+    ? [...g.values()].map((d) => {
         const li = document.createElement("li");
         li.appendChild(el("time", null, new Date(d.ts).toLocaleTimeString()));
         li.appendChild(el("b", null, d.kind));
-        li.appendChild(document.createTextNode(" " + d.actor + " — " + d.reason));
+        li.appendChild(document.createTextNode(
+          " " + d.actor + " — " + d.reason + (d.n > 1 ? " ×" + d.n : "")));
+        if (d.n > 1) li.title = d.n + " 次：" + d.first + " → " + d.ts;
         return li;
       })
     : [el("li", "empty", "暂无决策")]));
