@@ -7125,6 +7125,12 @@ check("app.include_router(api_v1.router)" in _main_v1,
 for _item in _manifest:
     _p = _item["path"]
     check(any(p == _p for _, p in _impl), f"契约清单里的 {_item['method']} {_p} 必须真的挂在应用上")
+# 反方向也要查：新加的端点必须写进清单。只查一个方向时，「加了端点忘了写契约」
+# 永远发现不了——那正是契约漂移最常见的形态。
+_manifest_paths = {item["path"] for item in _manifest}
+_unlisted = sorted({p for _, p in _impl if p not in _manifest_paths})
+check(not _unlisted,
+      f"/v1 上每个端点都要写进 docs/v1-endpoints.json（漏了这些：{_unlisted}）")
 # 批量文档口：一次回八份（bot 打交接 zip 用），缺的列在 missing、任务不存在才 404
 _old_guard = _v1._guard
 _old_get_task = _v1.db.get_task
