@@ -770,3 +770,16 @@ html[data-theme="light"] .talk-back a { color: #14532d; }
   .wrap.single { padding-bottom: 5.5rem; }
   .talk-log { max-height: none; }
 }
+
+/* 手机端第二轮：任务头竖排、表格切列 */
+@media (max-width: 900px) {
+  /* 任务头是一行 flex：允许换行，子项不许再按字断行 */
+  #task-line .row { flex-wrap: wrap; row-gap: .35rem; }
+  #task-line .row > * { white-space: nowrap; }
+  #task-line .badge, #task-line .pill { flex: 0 0 auto; }
+  #task-line .name { flex: 1 1 100%; }
+
+  /* 表格保留列宽、整表横向滚动，不再把后面几列切掉 */
+  table { display: block; overflow-x: auto; }
+  table th, table td { white-space: nowrap; }
+}
