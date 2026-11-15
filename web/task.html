@@ -532,6 +532,9 @@ function renderLedger(data) {
     }
     rows.push({
       ts: e.ts, kind: e.kind, who: (e.payload && e.payload.box) || "", text, cls, title,
+      // chip 行压成一行是为了可扫读；原始 payload 留在 detail 里，点开才看（2026-11-15）。
+      detail: (cls === "chip-line" && Object.keys(payload).length)
+        ? JSON.stringify(payload, null, 2).slice(0, 4000) : "",
     });
   }
   for (const d of data.decisions || []) {
@@ -546,7 +549,19 @@ function renderLedger(data) {
     tr.appendChild(el("td", "mono", hhmmss(r.ts)));
     tr.appendChild(el("td", "mono", r.kind));
     tr.appendChild(el("td", "mono", r.who));
-    tr.appendChild(el("td", null, r.text));
+    if (r.detail) {
+      // 摘要一行、展开看原始 JSON：账本里几百条事件，默认展开会淹掉真正要看的几行。
+      const td = el("td", null, null);
+      const d = document.createElement("details");
+      const sum = document.createElement("summary");
+      sum.textContent = r.text;
+      const pre = el("pre", "chip-json", r.detail);
+      d.append(sum, pre);
+      td.appendChild(d);
+      tr.appendChild(td);
+    } else {
+      tr.appendChild(el("td", null, r.text));
+    }
     body.appendChild(tr);
   }
 }
