@@ -78,6 +78,8 @@ want = re.compile(r"\[\[\s*(语音|voice)\s*\]\]", re.IGNORECASE)
 sizes, lines, total = [], 0, 0
 for path in sorted(glob.glob("brain/memory/journal/*.md")):
     for line in open(path, encoding="utf-8"):
+        if "[private:probe" in line:  # 探针自己造的读数不算数
+            continue
         m = head.match(line)
         if not m:
             continue
@@ -114,4 +116,37 @@ if [ ${#NOTES[@]} -eq 0 ]; then
 else
   for n in "${NOTES[@]}"; do hint "有事要查：$n"; done
 fi
+
+# 窗口内 0 次有两种意思：从没用过（能力有问题），或只是这个窗口里没用（行为问题）。
+# 这一节只回答第二件事——历史上到底有没有用过、最近一次是哪天。
+section "⑥ 历史对照（窗口内 0 不等于从来没发生）"
+python3 - "$DAYS" <<'PY'
+import glob, re, sys, datetime
+
+days = int(sys.argv[1])
+cutoff = datetime.date.today() - datetime.timedelta(days=days)
+head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
+marks = {"表情卡": re.compile(r"\[\[\s*(图|sticker)\s*:"), "语音": re.compile(r"\[\[\s*(语音|voice)\s*\]\]"),
+         "分条": re.compile(r"\[\[\s*分条\s*\]\]"), "承诺工具": re.compile(r"promise\(")}
+hits = {k: [] for k in marks}
+for path in sorted(glob.glob("brain/memory/journal/*.md")):
+    for line in open(path, encoding="utf-8"):
+        if "[private:probe" in line:  # 探针自己造的读数不算数
+            continue
+        m = head.match(line)
+        if not m:
+            continue
+        day = f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        for name, rx in marks.items():
+            if rx.search(line):
+                hits[name].append(day)
+
+for name, ds in hits.items():
+    inside = sum(1 for d in ds if datetime.date.fromisoformat(d) >= cutoff)
+    last = max(ds) if ds else "—"
+    print(f"  {name}：窗口内 {inside} 次 / 历史共 {len(ds)} 次，最近一次 {last}")
+print("  读法：窗口内 0 但历史有过 → 能力没坏，是这几天的对话里没用上（看教法/机会）；")
+print("        历史也是 0 → 能力或教法有问题，先查工具注册与 prompt。")
+PY
+
 exit "$FAILED"
