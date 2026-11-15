@@ -225,8 +225,10 @@
           <span class="b-t">{{ e.ts }}</span>
           <span class="pill {{ 'ok' if e.kind == 'bot.reply' else '' }}">{{ e.kind }}</span>
           <span class="b-sum">
+            {# 任务号的真实位置是事件的 `task_id` 列；payload 里那份只是兼容旧写法。 #}
+            {% set _tid = e.task_id if e.task_id is not none else (e.payload.get('task_id') if e.payload is mapping else none) %}
             {% if e.payload is mapping %}
-              {{ e.payload.get('chat', '') }}{% if e.payload.get('chars') is not none %} · {{ e.payload.get('chars') }} 字{% endif %}{% if e.payload.get('task_id') is not none %} · <a class="b-link" href="/task/{{ e.payload.get('task_id') }}" title="去面板看这个任务">任务 #{{ e.payload.get('task_id') }}</a>{% endif %}{% if e.payload.get('key') %} · {{ e.payload.get('key') }}{% endif %}
+              {{ e.payload.get('chat', '') }}{% if e.payload.get('chars') is not none %} · {{ e.payload.get('chars') }} 字{% endif %}{% if _tid is not none %} · <a class="b-link" href="/task/{{ _tid }}" title="去面板看这个任务">任务 #{{ _tid }}</a>{% endif %}{% if e.payload.get('key') %} · {{ e.payload.get('key') }}{% endif %}
             {% else %}{{ e.payload }}{% endif %}
           </span>
         </li>

@@ -313,7 +313,7 @@ function renderEvents(rows) {
       li.className = "is-new";
       li.innerHTML = '<span class="b-t">' + esc(fmt(ev.ts)) + "</span>"
         + '<span class="pill ' + (ev.kind === "bot.reply" ? "ok" : "") + '">' + esc(ev.kind) + "</span>"
-        + '<span class="b-sum">' + summarise(ev.payload) + "</span>";
+        + '<span class="b-sum">' + summarise(ev.payload, ev.task_id) + "</span>";
       ol.insertBefore(li, ol.firstElementChild);
       setTimeout(() => li.classList.remove("is-new"), 400);
     }
@@ -324,7 +324,7 @@ function renderEvents(rows) {
   }
 }
 
-function summarise(p) {
+function summarise(p, taskId) {
   if (p == null) return "";
   if (typeof p === "string") return esc(p);
   const bits = [];
@@ -333,11 +333,12 @@ function summarise(p) {
   if (p.chars != null) bits.push(esc(p.chars + " 字"));
   if (p.pieces != null) bits.push(esc(p.pieces + " 段"));
   // 任务号是深链：本地不展开任务详情，点一下去面板那一页。
-  if (p.task_id != null) {
-    const id = Number(p.task_id);
+  const tid = taskId != null ? taskId : p.task_id;
+  if (tid != null) {
+    const id = Number(tid);
     bits.push(Number.isFinite(id) && id > 0
       ? '<a class="b-link" href="/task/' + id + '" title="去面板看这个任务">任务 #' + id + "</a>"
-      : esc("任务 #" + p.task_id));
+      : esc("任务 #" + tid));
   }
   if (p.push_kind) bits.push(esc(p.push_kind));
   if (p.key) bits.push(esc(p.key));
