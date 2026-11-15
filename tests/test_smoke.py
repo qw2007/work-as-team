@@ -7308,6 +7308,38 @@ check("approval.expired" in _pa_text,
 check((_R / "scripts/prune-approvals.sh").exists(),
       "清理脚本要有一行入口（container 里才有 DATABASE_URL）")
 
+# 深链：任务号是门牌，不是要在这里展开的东西。
+_bhtml_p2 = (_R / "web/bot.html").read_text(encoding="utf-8")
+check('class="b-link" href="/task/' in _bhtml_p2,
+      "事件流里的任务号要链到面板那页（本地不展开任务详情）")
+check('"/task/" + id' in _bjs_p2 and "b-link" in _bjs_p2,
+      "增量插入的事件行也要带同一条深链")
+check(".b-link" in (_R / "web/bot.css").read_text(encoding="utf-8"),
+      "深链要有样式（不能看起来像普通正文）")
+
+# 计数的口径要能被验证：「最近 7 天」是过滤，不是把总数改个名字。
+_bp_p2 = __import__("app.bot.bot_panel", fromlist=["bot_panel"])
+_ap_orig = _bp_p2.api_client.get
+_ap_orig_state = dict(_bp_p2._APPROVALS)
+try:
+    import datetime as _dt
+    _now = _dt.datetime.now(_dt.timezone.utc)
+    _bp_p2._APPROVALS.update({"at": -1e9, "rows": []})
+    _bp_p2.api_client.get = lambda path, **kw: {"approvals": [
+        {"task_id": 101, "asked_at": (_now - _dt.timedelta(days=1)).isoformat()},
+        {"task_id": 102, "asked_at": (_now - _dt.timedelta(days=3)).isoformat()},
+        {"task_id": 103, "asked_at": (_now - _dt.timedelta(days=9)).isoformat()},
+        {"task_id": 104, "asked_at": None},
+    ]}
+    _ap = _bp_p2._approvals()
+    check(_ap["count"] == 3 and _ap["total"] == 4,
+          f"徽标只数 7 天内的：{_ap}（时间缺失的算在新里，不能悄悄少一条）")
+    check(_ap["ids"] == [101, 102, 103], f"深链用的 id 也只要新那几条：{_ap['ids']}")
+finally:
+    _bp_p2.api_client.get = _ap_orig
+    _bp_p2._APPROVALS.clear()
+    bot_panel._APPROVALS.update(_ap_orig_state)
+
 # 冒烟自己造的等待值要自己收：留在库里会顶着「有几条在等她批」的徽标，也会让
 # `/approvals` 越堆越长（2026-11-15 实测 752 条等待里 734 条 `created_by='smoke'`）。
 # 每跑一次收一批（上限 500），既不让库继续涨，也顺手把历史欠账慢慢清掉。

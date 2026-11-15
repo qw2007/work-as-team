@@ -313,7 +313,7 @@ function renderEvents(rows) {
       li.className = "is-new";
       li.innerHTML = '<span class="b-t">' + esc(fmt(ev.ts)) + "</span>"
         + '<span class="pill ' + (ev.kind === "bot.reply" ? "ok" : "") + '">' + esc(ev.kind) + "</span>"
-        + '<span class="b-sum">' + esc(summarise(ev.payload)) + "</span>";
+        + '<span class="b-sum">' + summarise(ev.payload) + "</span>";
       ol.insertBefore(li, ol.firstElementChild);
       setTimeout(() => li.classList.remove("is-new"), 400);
     }
@@ -326,17 +326,23 @@ function renderEvents(rows) {
 
 function summarise(p) {
   if (p == null) return "";
-  if (typeof p === "string") return p;
+  if (typeof p === "string") return esc(p);
   const bits = [];
-  if (p.chat) bits.push(p.chat);
-  if (p.msg_kind) bits.push(p.msg_kind);
-  if (p.chars != null) bits.push(p.chars + " 字");
-  if (p.pieces != null) bits.push(p.pieces + " 段");
-  if (p.task_id != null) bits.push("任务 #" + p.task_id);
-  if (p.push_kind) bits.push(p.push_kind);
-  if (p.key) bits.push(p.key);
-  if (p.kind) bits.push(p.kind);
-  return bits.join(" · ") || JSON.stringify(p).slice(0, 120);
+  if (p.chat) bits.push(esc(p.chat));
+  if (p.msg_kind) bits.push(esc(p.msg_kind));
+  if (p.chars != null) bits.push(esc(p.chars + " 字"));
+  if (p.pieces != null) bits.push(esc(p.pieces + " 段"));
+  // 任务号是深链：本地不展开任务详情，点一下去面板那一页。
+  if (p.task_id != null) {
+    const id = Number(p.task_id);
+    bits.push(Number.isFinite(id) && id > 0
+      ? '<a class="b-link" href="/task/' + id + '" title="去面板看这个任务">任务 #' + id + "</a>"
+      : esc("任务 #" + p.task_id));
+  }
+  if (p.push_kind) bits.push(esc(p.push_kind));
+  if (p.key) bits.push(esc(p.key));
+  if (p.kind) bits.push(esc(p.kind));
+  return bits.join(" · ") || esc(JSON.stringify(p).slice(0, 120));
 }
 
 let pollTimer = null;

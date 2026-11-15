@@ -148,6 +148,13 @@
 .b-events .b-sum {
   color: var(--text-1, #aab2bd); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 任务号不是文字而是门牌：点一下去面板的任务页，本地不展开详情。 */
+.b-link {
+  color: var(--ok, #7fd4a0); text-decoration: none;
+  border-bottom: 1px dotted rgba(127, 212, 160, .45);
+}
+.b-link:hover, .b-link:focus-visible { border-bottom-style: solid; }
+.b-link:focus-visible { outline: 2px solid var(--ok, #7fd4a0); outline-offset: 2px; border-radius: 3px; }
 .b-events li[data-f="in"] .b-sum, .b-events li[data-f="out"] .b-sum { color: var(--text-0, #e6e9ec); }
 
 @media (max-width: 640px) {
