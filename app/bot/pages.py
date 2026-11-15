@@ -57,9 +57,12 @@ def bot_page(request: Request):
             channel = dict(channel, qr_detail=detail)
         else:
             qr_age = int(max(0.0, time.time() - mtime))
-    return web.TemplateResponse(request, "bot.html", {
+    resp = web.TemplateResponse(request, "bot.html", {
         "version": VERSION,
         "standalone": STANDALONE,
+        # 页面本身不许被缓存：它随 state 变（开关、白名单、事件），
+        # 缓存住会让「我改了怎么没变」和「明明已上线还是旧版」反复出现。
+        "cache_bust": VERSION,
         "enabled": state["enabled"],
         "muted": bool(state.get("muted")),
         "channel": channel,
@@ -73,6 +76,8 @@ def bot_page(request: Request):
         "promises": state.get("promises") or [],
         "events": state["events"],
     })
+    resp.headers["cache-control"] = "no-store"
+    return resp
 
 
 #: 页面自己的两个静态文件。为什么不交给面板的 `/app.css` 那一套路由：
@@ -99,6 +104,17 @@ def bot_css():
 @router.get("/api/bot/bot.js", include_in_schema=False)
 def bot_js():
     return _static("bot.js")
+
+
+@router.get("/app.css", include_in_schema=False)
+def app_css():
+    """面板的全站样式表，bot 自己也出同一份文件。
+
+    为什么不是「等面板出」：反代模式下 `/app.css` 命中的是面板，这条路由用不上；
+    但**独立部署**（直接开 `http://bot:8010/bot`）时面板不在，没有 token 与基础组件，
+    页面会退化成「黑条 + 白底」。同一份 `web/app.css` 在同一个镜像里，出两份不产生漂移。
+    """
+    return _static("app.css")
 
 
 @router.get("/groups")

@@ -180,19 +180,50 @@ function matchFilter(kind) {
 // 轮询式前端最常见的坑是「不比对就重绘」：每 2 秒 replaceChildren 一次，
 // 数据一个字没变，浏览器也要重新布局整列——看起来就是「所有东西一起闪」。
 // 所以凡是整块写入，都先算一个内容签名，没变就完全不碰 DOM。
+// DEBUG=1 时给每次真实写入记账：`data-writes` 挂在被写的元素上，并在右下角
+// 显示一张小表（谁被写了、写了几次、state 有多大）。用途只有一个——
+// 「页面每 2 秒闪一下」时，先量到底是哪一块在重建，而不是猜。
+const DEBUG = new URLSearchParams(location.search).has("debug");
+function bump(el) {
+  if (DEBUG && el) el.dataset.writes = String((Number(el.dataset.writes) || 0) + 1);
+}
+
+function debugPanel(st, bytes) {
+  if (!DEBUG) return;
+  let box = document.getElementById("b-debug");
+  if (!box) {
+    box = document.createElement("pre");
+    box.id = "b-debug";
+    box.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:99;margin:0;"
+      + "padding:8px 10px;border-radius:8px;font:11.5px/1.5 ui-monospace,Consolas,monospace;"
+      + "background:rgba(10,12,16,.88);color:#dfe4ea;border:1px solid rgba(255,255,255,.18);"
+      + "max-width:44vw;white-space:pre-wrap;pointer-events:none";
+    document.body.appendChild(box);
+  }
+  const ids = ["counts", "pulse", "summary", "wl-qq-list", "wl-group-list", "pp-list", "pr-list", "ev-list"];
+  const rows = ids.map((id) => {
+    const el = document.getElementById(id);
+    return id + ": " + (el && el.dataset.writes ? el.dataset.writes : 0);
+  });
+  box.textContent = "state " + bytes + " B · 每格=真实 DOM 写入次数\n" + rows.join("\n")
+    + "\nevents " + ((st.events || []).length) + " · people " + ((st.people || []).length)
+    + " · polls " + (window.__polls = (window.__polls || 0) + 1);
+}
+
 function setHTML(el, html) {
   if (!el || el.dataset.sig === html) return;
   el.dataset.sig = html;
   el.innerHTML = html;
+  bump(el);
 }
 
 function setText(el, text) {
   const s = String(text ?? "");
-  if (el && el.textContent !== s) el.textContent = s;
+  if (el && el.textContent !== s) { el.textContent = s; bump(el); }
 }
 
 function setClass(el, cls) {
-  if (el && el.className !== cls) el.className = cls;
+  if (el && el.className !== cls) { el.className = cls; bump(el); }
 }
 
 function renderStatus(st) {
@@ -300,8 +331,10 @@ let pollTimer = null;
 async function poll(once) {
   if (document.visibilityState !== "visible" && !once) return;
   let st;
+  let raw = "";
   try {
-    st = await (await fetch("/api/bot/state", { cache: "no-store" })).json();
+    raw = await (await fetch("/api/bot/state", { cache: "no-store" })).text();
+    st = JSON.parse(raw);
   } catch (e) {
     return; // 轮询失败不刷红：网络抖动交给「下一次成功」自己恢复
   }
@@ -313,6 +346,7 @@ async function poll(once) {
   setText($("#counts"), st.degraded && st.degraded.length
     ? "降级：" + st.degraded.map((d) => d.key).join("、")
     : "");
+  debugPanel(st, raw.length);
 }
 
 function schedule() {

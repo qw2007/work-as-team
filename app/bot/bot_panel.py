@@ -211,6 +211,25 @@ def muted() -> bool:
         return False
 
 
+#: 通道探针的短缓存：页面每 2 秒轮询一次，而探 NapCat 要打一次本地 HTTP。
+#: 5 秒够「掉线十几秒内页面就变色」，又不会把 2 秒轮询变成 2 秒一次探测。
+_CHANNEL = {"at": -1e9, "value": None}
+
+
+def _channel() -> dict[str, Any]:
+    now = time.monotonic()
+    if _CHANNEL["value"] is not None and now - _CHANNEL["at"] < 5.0:
+        return _CHANNEL["value"]
+    try:
+        from . import health
+
+        value = health.napcat()
+    except Exception as exc:  # noqa: BLE001 —— 探针自己炸了也要回一个形状
+        value = {"ok": False, "detail": "%s: %s" % (type(exc).__name__, str(exc)[:160])}
+    _CHANNEL.update(at=now, value=value)
+    return value
+
+
 def state() -> dict[str, Any]:
     """`GET /api/bot/state` 的全部内容：一次给齐，前端不再逐个问。"""
     from . import brain, groups_state  # 包级函数要延后导入：它们自己会 import 本模块
@@ -229,6 +248,7 @@ def state() -> dict[str, Any]:
         "installed": installed(),
         "enabled": enabled(),
         "muted": muted(),
+        "channel": _channel(),
         "switches": switches(),
         "whitelist": whitelist_state(),
         "groups": groups.get("groups") or [],
