@@ -693,3 +693,23 @@ summary::-webkit-details-marker { display: none; }
   font-size: .72rem; color: var(--text-2);
   background: var(--ink-2); border: 1px solid var(--line); border-radius: 8px;
 }
+
+/* 二级页签：每页把「操作区」和「日志类」内容分开，默认只看操作区 */
+.subtabs { display: flex; gap: .3rem; margin: 0 0 .7rem; }
+.subtabs button {
+  padding: .32rem .8rem; border-radius: 999px; font-size: .82rem;
+  border: 1px solid var(--line); background: transparent; color: var(--text-1);
+  cursor: pointer;
+}
+.subtabs button[aria-current="page"] {
+  background: rgba(127, 214, 160, .12); border-color: rgba(127, 214, 160, .34);
+  color: #dff3e6;
+}
+.is-hidden { display: none !important; }
+html[data-theme="light"] .subtabs button[aria-current="page"] {
+  background: rgba(21,128,61,.12); border-color: rgba(21,128,61,.34); color: #14532d;
+}
+
+/* 页签条放在两列网格里时，要横跨整行，否则会占掉第一列、把任务块挤到右边 */
+.subtabs { grid-column: 1 / -1; align-self: start; flex-wrap: wrap; justify-content: flex-start; }
+.subtabs button { height: auto; align-self: flex-start; }
