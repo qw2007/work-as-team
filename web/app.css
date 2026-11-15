@@ -812,3 +812,10 @@ html[data-theme="light"] .talk-back a { color: #14532d; }
   .mobile-hint { display: block; margin: -.2rem 0 .5rem; font-size: .78rem;
     color: var(--text-2); }
 }
+
+/* 窄屏下长代码行不要在页面里撑破布局：代码块自己横滚 */
+pre { max-width: 100%; overflow-x: auto; }
+@media (max-width: 900px) {
+  pre { white-space: pre; -webkit-overflow-scrolling: touch; }
+  pre code { white-space: pre; }
+}
