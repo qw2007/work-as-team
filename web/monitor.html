@@ -28,7 +28,12 @@
 <div id="error" hidden></div>
 
 <main>
-  <section class="block">
+  <nav class="subtabs" id="mon-tabs" aria-label="监控分区">
+  <button type="button" data-t="tb-boxes" aria-current="page">八盒子</button>
+  <button type="button" data-t="tb-alerts">告警</button>
+  <button type="button" data-t="tb-signals">升级链</button>
+</nav>
+<section class="block" id="tb-boxes">
     <h2>监控八个盒子<span class="n" id="scanner">—</span></h2>
     <p class="note">
       不是八个服务，是 <code>events</code> 表 ＋ 四个视图 ＋ 一分钟扫一遍的线程 ＋
@@ -38,7 +43,7 @@
     <div class="grid" id="boxes"></div>
   </section>
 
-  <section class="block">
+  <section class="block" id="tb-limits">
     <h2>四道线：20 / 10 / 5 / 1%</h2>
     <p class="note">
       规格 §3.11 的冻结修正把这四道线交给 LiteLLM 自己的 <code>max_budget</code> /
@@ -73,7 +78,7 @@
       <p class="note" id="talkFoot"></p>
     </div>
   </section>
-<section class="block">
+<section class="block is-hidden" id="tb-alerts">
     <h2>最近的告警<span class="n" id="alertCount">—</span></h2>
     <p class="note">
       同一个 <code>dedup_key</code> 在静默窗口内再响一次不会新增行，只把
@@ -90,7 +95,7 @@
     <p class="note" id="noAlerts">还没有告警。空表是正常状态，不是故障。</p>
   </section>
 
-  <section class="block">
+  <section class="block is-hidden" id="tb-signals">
     <h2>升级链最近做了什么<span class="n" id="signalCount">—</span></h2>
     <p class="note">
       每条信号一行：哪一层接手（L0 换做法 / L1 加预算 / L2 重规划 / L3 停手等人）、
@@ -425,6 +430,36 @@ async function tick() {
 })();
 tick();
 setInterval(tick, 2000);
+</script>
+
+<script>
+// 监控页二级页签：八盒子（含四道线）/ 告警 / 升级链。
+// 只切 hidden 类；三个块各自在轮询里更新，重建会打断它们。
+(function () {
+  const bar = document.getElementById("mon-tabs");
+  if (!bar) return;
+  const groups = { "tb-boxes": ["tb-boxes", "tb-limits"], "tb-alerts": ["tb-alerts"], "tb-signals": ["tb-signals"] };
+  function show(key) {
+    for (const ids of Object.values(groups)) {
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add("is-hidden");
+      }
+    }
+    for (const id of groups[key] || []) {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove("is-hidden");
+    }
+    for (const b of bar.querySelectorAll("button")) {
+      if (b.dataset.t === key) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
+  }
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-t]");
+    if (b) show(b.dataset.t);
+  });
+})();
 </script>
 </body>
 </html>
