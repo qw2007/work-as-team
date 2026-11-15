@@ -213,12 +213,17 @@ def muted() -> bool:
 
 def state() -> dict[str, Any]:
     """`GET /api/bot/state` 的全部内容：一次给齐，前端不再逐个问。"""
+    from . import groups_state  # 包级函数要延后导入：它自己会 import 本模块
+
+    groups = groups_state()
     return {
         "installed": installed(),
         "enabled": enabled(),
         "muted": muted(),
         "switches": switches(),
         "whitelist": whitelist_state(),
+        "groups": groups.get("groups") or [],
+        "master": groups.get("master") or {},
         "events": recent_events(),
         # 兜底值正在被使用（白名单空表、群设置沿用旧值）——页面与接口都该看见
         "degraded": degraded.degraded(),

@@ -1,0 +1,151 @@
+/* /bot 的补充样式。只用面板 token（var(--x)），不写死颜色；
+   类名统一 .b- 前缀，避免和 /app.css 撞名。
+   面板的 /app.css 提供：--ink-0..2 / --line / --text-0..2 / --ok / --warn / --bad、
+   .block / .pill / .muted / .n / .ops / table 等基础。这里只补它没有的布局。 */
+
+.b-shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 1rem 1rem 3rem;
+}
+@media (min-width: 900px) {
+  .b-shell { padding: 1.4rem 1.4rem 4rem; }
+}
+
+.b-head { margin-bottom: 1rem; }
+.b-head h1 { margin: 0 0 .35rem; font-size: 1.25rem; letter-spacing: .02em; }
+.b-head .ver {
+  margin-left: .5rem; font-size: 11.5px; font-weight: 400;
+  color: var(--text-2, #6b7480); font-family: ui-monospace, Menlo, monospace;
+}
+.b-status { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+
+.b-error {
+  margin: 0 0 1rem; padding: .6rem .75rem; border-radius: 8px;
+  border: 1px solid rgba(232, 138, 138, .4);
+  background: rgba(232, 138, 138, .08);
+  color: var(--bad, #e88a8a); font-size: 13px;
+}
+
+.b-grid { display: grid; gap: 1rem; }
+@media (min-width: 980px) {
+  .b-grid { grid-template-columns: 1fr 1fr; align-items: start; }
+}
+
+.b-split { display: grid; gap: 1rem; }
+@media (min-width: 640px) {
+  .b-split { grid-template-columns: 1fr 1fr; }
+}
+.b-split h3 { margin: .2rem 0 .4rem; font-size: 13px; font-weight: 600; }
+
+.b-list { list-style: none; margin: 0 0 .4rem; padding: 0; }
+.b-list li {
+  display: flex; align-items: center; gap: .5rem;
+  padding: .3rem .5rem; border: 1px solid var(--line, rgba(255,255,255,.08));
+  border-radius: 8px; margin-bottom: .35rem; background: var(--ink-2, #12161a);
+}
+.b-list li.muted { border-style: dashed; background: transparent; }
+
+.b-ops { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+
+.b-input {
+  background: var(--ink-2, #12161a);
+  border: 1px solid var(--line, rgba(255,255,255,.08));
+  border-radius: 8px;
+  padding: .4rem .6rem;
+  color: var(--text-0, #e6e9ec);
+  font: inherit;
+  font-size: 13px;
+  min-width: 8rem;
+}
+.b-input:focus { outline: 1px solid rgba(127, 214, 160, .45); outline-offset: 1px; }
+
+.b-btn {
+  background: transparent;
+  border: 1px solid var(--line, rgba(255,255,255,.14));
+  border-radius: 8px;
+  padding: .38rem .7rem;
+  color: var(--text-0, #e6e9ec);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+.b-btn:hover { border-color: var(--text-2, #6b7480); }
+.b-btn.danger { border-color: rgba(232, 138, 138, .4); color: var(--bad, #e88a8a); }
+.b-btn[disabled] { opacity: .55; cursor: default; }
+
+.b-mini {
+  background: transparent;
+  border: 1px solid var(--line, rgba(255,255,255,.14));
+  border-radius: 999px;
+  padding: .15rem .55rem;
+  font-size: 12px;
+  color: var(--text-1, #aab2bd);
+  cursor: pointer;
+  transition: border-color 120ms, color 120ms;
+}
+.b-mini:hover { border-color: var(--text-2, #6b7480); color: var(--text-0, #e6e9ec); }
+
+.b-confirm {
+  margin-top: .6rem; padding: .7rem .8rem;
+  border: 1px solid rgba(232, 138, 138, .35);
+  border-radius: 10px;
+  background: rgba(232, 138, 138, .05);
+}
+
+.b-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.b-table th, .b-table td { padding: .4rem .5rem; text-align: left; vertical-align: top; }
+.b-table thead th {
+  font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-1, #aab2bd); border-bottom: 1px solid var(--line, rgba(255,255,255,.08));
+  white-space: nowrap;
+}
+.b-table tbody tr { border-bottom: 1px solid var(--line, rgba(255,255,255,.05)); }
+.b-table td.ops { display: flex; flex-wrap: wrap; gap: .35rem; }
+.b-table code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+@media (max-width: 900px) {
+  .b-table { display: block; overflow-x: auto; }
+  .b-table th, .b-table td { white-space: nowrap; }
+}
+
+.b-chips { display: flex; gap: .4rem; flex-wrap: wrap; margin: .2rem 0 .6rem; }
+.b-chips button {
+  background: transparent; border: 1px solid var(--line, rgba(255,255,255,.14));
+  border-radius: 999px; padding: .18rem .6rem; font: inherit; font-size: 12px;
+  color: var(--text-1, #aab2bd); cursor: pointer; transition: color 120ms, border-color 120ms;
+}
+.b-chips button[aria-selected="true"] {
+  color: var(--text-0, #e6e9ec); border-color: rgba(127, 214, 160, .45);
+  background: rgba(127, 214, 160, .08);
+}
+
+.b-events { list-style: none; margin: 0; padding: 0; }
+.b-events li {
+  display: grid; grid-template-columns: 8.5rem auto 1fr; gap: .5rem .6rem;
+  align-items: baseline; padding: .35rem .2rem;
+  border-bottom: 1px solid var(--line, rgba(255,255,255,.05));
+  font-size: 13px;
+}
+.b-events li.is-new { animation: b-in 160ms ease-out; }
+@keyframes b-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+.b-events .b-t {
+  color: var(--text-2, #6b7480); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.b-events .b-sum {
+  color: var(--text-1, #aab2bd); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.b-events li[data-f="in"] .b-sum, .b-events li[data-f="out"] .b-sum { color: var(--text-0, #e6e9ec); }
+
+@media (max-width: 640px) {
+  .b-events li { grid-template-columns: 1fr; }
+  .b-events .b-sum { white-space: normal; }
+}
+
+.b-foot { margin-top: 1.6rem; font-size: 12px; color: var(--text-2, #6b7480); }
+
+/* 浅色主题：面板会覆盖 token；这里只处理自己的半透明底（红/绿/黄淡淡一层就够） */
+html[data-theme="light"] .b-error { background: rgba(200, 90, 90, .06); }
+html[data-theme="light"] .b-confirm { background: rgba(200, 90, 90, .04); }

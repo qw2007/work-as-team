@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from .. import nav
@@ -66,8 +66,37 @@ def bot_page(request: Request):
         "qr_age": qr_age,
         "switches": state["switches"],
         "wl": state.get("whitelist") or {},
+        "groups": state.get("groups") or [],
+        "master": state.get("master") or {},
+        "degraded": state.get("degraded") or [],
         "events": state["events"],
     })
+
+
+#: 页面自己的两个静态文件。为什么不交给面板的 `/app.css` 那一套路由：
+#: 反代只透传 `/bot*` 与 `/api/bot/*`，而面板的镜像里也没有这两个文件——
+#: 放在 bot 的路由下，拆不拆部署都能取到。路径带 `/api/bot/` 前缀是
+#: 因为反代规则那样写（`docs/v1-step1-proxy.md`）。
+_STATIC = {
+    "/api/bot/bot.css": ("bot.css", "text/css; charset=utf-8"),
+    "/api/bot/bot.js": ("bot.js", "application/javascript; charset=utf-8"),
+}
+
+
+def _static(name: str) -> FileResponse:
+    path = WEB_DIR / name
+    # 不给缓存加长时间：页面与样式还在改，缓存住会让「改了没生效」变成谜。
+    return FileResponse(path, headers={"cache-control": "no-cache"})
+
+
+@router.get("/api/bot/bot.css", include_in_schema=False)
+def bot_css():
+    return _static("bot.css")
+
+
+@router.get("/api/bot/bot.js", include_in_schema=False)
+def bot_js():
+    return _static("bot.js")
 
 
 @router.get("/groups")
