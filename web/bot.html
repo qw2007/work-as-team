@@ -31,6 +31,7 @@
       {% set _n = (approvals.count if approvals else 0) %}
       <a id="appr" class="pill warn"
          {% if not _n %}hidden{% endif %}
+         {% if approvals and approvals.total and approvals.total > _n %}title="另有 {{ approvals.total - _n }} 条历史未批（跑 scripts/prune-approvals.sh 清）"{% endif %}
          href="{% if _n == 1 and approvals.ids %}/task/{{ approvals.ids[0] }}{% else %}/approvals{% endif %}">{% if _n %}{{ _n }} 个在等她批{% endif %}</a>
       <span id="counts" class="muted">
         {% if degraded %}降级：{% for d in degraded %}{{ d.key }}{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}

@@ -234,7 +234,7 @@ function renderStatus(st) {
     setClass(pulse, "pill " + (ch.ok ? "ok" : "bad"));
   }
   // 等她批的活：0 条就藏起来；1 条直达那个任务，多条去审批页。
-  const ap = st.approvals || { count: 0, ids: [] };
+  const ap = st.approvals || { count: 0, total: 0, ids: [] };
   const appr = $("#appr");
   if (appr) {
     const n = Number(ap.count) || 0;
@@ -242,6 +242,9 @@ function renderStatus(st) {
     setText(appr, n ? n + " 个在等她批" : "");
     const href = n === 1 && (ap.ids || []).length ? "/task/" + ap.ids[0] : "/approvals";
     if (appr.getAttribute("href") !== href) appr.setAttribute("href", href);
+    const total = Number(ap.total) || 0;
+    const tip = total > n ? "另有 " + (total - n) + " 条历史未批（跑 scripts/prune-approvals.sh 清）" : "";
+    if ((appr.getAttribute("title") || "") !== tip) appr.setAttribute("title", tip);
   }
   setText($("#summary"), (st.enabled ? "她在" : "已停用") + (st.muted ? " · 静音中" : ""));
   if (st.whitelist) {

@@ -28,6 +28,7 @@ import secrets
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -235,18 +236,45 @@ def _channel() -> dict[str, Any]:
 _APPROVALS = {"at": -1e9, "rows": []}
 
 
-def _approvals() -> list[dict[str, Any]]:
-    now = time.monotonic()
-    if now - _APPROVALS["at"] < 10.0:
-        return _APPROVALS["rows"]
+#: 徽标只数「最近 N 天新增」的待审批：库里可能堆着大批历史（清理脚本见
+#: `app/prune_approvals.py`），把总数照原样挂在状态条上等于没有信号。
+APPROVAL_FRESH_DAYS = 7
+
+
+def _asked_at(row: dict[str, Any]) -> float | None:
+    """`/v1/approvals` 的 `asked_at` 是 ISO 字符串；解析不了就当「没有时间」。"""
+    raw = row.get("asked_at")
+    if not raw:
+        return None
+    text = str(raw).replace("Z", "+00:00")
     try:
-        data = api_client.get("/v1/approvals")
-        rows = data.get("approvals") if isinstance(data, dict) else None
-        _APPROVALS["rows"] = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    except Exception as exc:  # noqa: BLE001 —— 读不到就沿用上一次，页面少一条比整页坏好
-        log.warning("读待审批名单走 /v1 失败，沿用上一次：%s: %s", type(exc).__name__, exc)
-    _APPROVALS["at"] = now
-    return _APPROVALS["rows"]
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def _approvals() -> dict[str, Any]:
+    now = time.monotonic()
+    rows = _APPROVALS["rows"]
+    if now - _APPROVALS["at"] >= 10.0:
+        try:
+            data = api_client.get("/v1/approvals")
+            got = data.get("approvals") if isinstance(data, dict) else None
+            rows = [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+            _APPROVALS["rows"] = rows
+        except Exception as exc:  # noqa: BLE001 —— 读不到就沿用上一次，页面少一条比整页坏好
+            log.warning("读待审批名单走 /v1 失败，沿用上一次：%s: %s", type(exc).__name__, exc)
+        _APPROVALS["at"] = now
+
+    cutoff = time.time() - APPROVAL_FRESH_DAYS * 86400
+    fresh = []
+    for row in rows:
+        ts = _asked_at(row)
+        # 时间解析不出来的也放进来：宁可多显示一条，也不要悄悄少一条。
+        if ts is None or ts >= cutoff:
+            fresh.append(row)
+    ids = [int(r["task_id"]) for r in fresh if str(r.get("task_id", "")).isdigit()]
+    return {"count": len(fresh), "total": len(rows), "ids": ids[:5]}
 
 
 def state() -> dict[str, Any]:
@@ -268,11 +296,8 @@ def state() -> dict[str, Any]:
         "enabled": enabled(),
         "muted": muted(),
         "channel": _channel(),
-        "approvals": {
-            "count": len(_approvals()),
-            # 只给「一条时直接跳过去」用，不给整份名单——页面要看名单去 /approvals
-            "ids": [int(r["task_id"]) for r in _approvals() if str(r.get("task_id", "")).isdigit()][:5],
-        },
+        # 徽标数「最近 7 天新增」，另带总数给悬停提示用。
+        "approvals": _approvals(),
         "switches": switches(),
         "whitelist": whitelist_state(),
         "groups": groups.get("groups") or [],
