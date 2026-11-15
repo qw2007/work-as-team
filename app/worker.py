@@ -398,6 +398,12 @@ class Worker:
             created = list(out.get("created") or [])
             db.add_event("planner.dispatched", task_id=task_id, box="PL",
                          children=created, cost_usd=cost)
+            # 父任务从这一刻起「在等孩子」，不能继续停在 running：
+            # running 是「本进程正在跑这一条」的意思，而父任务自己已经不跑了。
+            # 停在 running 的后果实测过一次（#3702）：十分钟后一旦 app 重启，
+            # `db.abandon_running()` 把所有 running 一律标 failed，于是
+            # 「孩子 done、父任务 failed」这种假失败就出现了。
+            db.advance_task(task_id, status="waiting_children")
             # 推送类别是 bot 侧的枚举（`task_push.KINDS`），规划这件事还没有类别；
             # 硬塞一个未知值会让 `push()` 抛 ValueError，然后被 `run_once` 的兜底
             # 记成「任务跑挂了」——#649 就是这么把规划成功的父任务标成 failed 的。
