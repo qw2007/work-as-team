@@ -23,7 +23,11 @@
 
 <main id="top">
   <div class="topgrid">
-    <section class="block" id="queueblock">
+    <nav class="subtabs" id="ov-tabs" aria-label="总览分区">
+  <button type="button" data-t="queue" aria-current="page">任务</button>
+  <button type="button" data-t="decisions">决策日志</button>
+</nav>
+<section class="block" id="queueblock">
       <h2>任务队列<span class="n" id="queue">—</span></h2>
       <div class="newtask">
         <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
@@ -65,7 +69,7 @@
       <ul class="list" id="tasks"><li class="empty">队列为空</li></ul>
     </section>
 
-    <section class="block" id="decisionsblock">
+    <section class="block is-hidden" id="decisionsblock">
       <h2>最近决策<span class="n">最近 20 条</span></h2>
       <ul class="list" id="decisions"><li class="empty">暂无决策</li></ul>
     </section>
@@ -583,6 +587,30 @@ setInterval(tick, 2000);
       if (q.get("thinking") === "1") talkThinking(true);
     })
     .catch(function (err) { talkNote("回放失败：" + err, true); });
+})();
+</script>
+
+<script>
+// 总览的二级页签：任务 / 决策日志。
+// 用 hidden 类而不是重建 DOM——两个块都在轮询里各自更新，切页签不该打断它们。
+(function () {
+  const bar = document.getElementById("ov-tabs");
+  if (!bar) return;
+  const boxes = { queue: document.getElementById("queueblock"), decisions: document.getElementById("decisionsblock") };
+  function show(key) {
+    for (const k of Object.keys(boxes)) {
+      if (!boxes[k]) continue;
+      boxes[k].classList.toggle("is-hidden", k !== key);
+    }
+    for (const b of bar.querySelectorAll("button")) {
+      if (b.dataset.t === key) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
+  }
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-t]");
+    if (b) show(b.dataset.t);
+  });
 })();
 </script>
 </body>
