@@ -748,3 +748,9 @@ html[data-theme="light"] .subtabs button[aria-current="page"] {
   border-radius: 12px; background: var(--ink-0);
 }
 @media (max-width: 900px) { .talk-frame { height: calc(100vh - 11rem); } }
+
+/* 讨论页顶部返回条：一行，不抢焦点 */
+.talk-back { margin: -.2rem 0 .8rem; font-size: .84rem; display: flex; gap: .5rem; align-items: center; }
+.talk-back a { color: #9ad9b4; text-decoration: none; }
+.talk-back a:hover { text-decoration: underline; }
+html[data-theme="light"] .talk-back a { color: #14532d; }

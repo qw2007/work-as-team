@@ -12,6 +12,10 @@
   <span class="n">讨论</span><span id="summary" class="n">{{ summary }}</span>
 </header>
 <main class="wrap single">
+  <p class="talk-back">
+    <a href="/talk">＋ 新建讨论</a>
+    {% if talk_id %}<span class="muted">· 正在回放会话 #{{ talk_id }}</span>{% endif %}
+  </p>
   {% include "_talk.html" %}
 </main>
 <script src="/talk.js?v={{ asset_v }}"></script>
