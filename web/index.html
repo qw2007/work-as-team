@@ -13,9 +13,9 @@
 <link rel="stylesheet" href="app.css?v={{ asset_v() }}">
 </head>
 <body>
+{% include "_side.html" %}
 <header>
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
-{% include "_nav.html" %}
   <span id="summary">加载中…</span>
   <span id="pulse" class="stale">未连接</span>
 </header>

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="app.css?v={{ asset_v() }}">
 </head>
 <body>
+{% include "_side.html" %}
 <header>
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
 {# 拆成独立容器以后（BOT_STANDALONE=1），这份模板读不到面板的 _nav.html：
