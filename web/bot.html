@@ -123,7 +123,7 @@
           <li class="pp-row">
             <div><b>{{ p.name or p.qq }}</b> <code>{{ p.qq }}</code>
               {% if p.pinned %}<span class="pill">钉住</span>{% endif %}</div>
-            <div class="muted">好感 {{ p.affinity }} · 聊过 {{ p.turns }} 次 · 上次 {{ p.last_seen or '—' }}</div>
+            <div class="muted">好感 {{ p.affinity }} · 聊过 {{ p.turns }} 次 · 上次 {{ p.last_seen | shortdt }}</div>
             {% if p.highlights %}
               <ul class="b-mini-list">
                 {% for h in p.highlights %}<li>{{ h }}</li>{% endfor %}
@@ -145,7 +145,7 @@
             <div>{{ p.matter }}</div>
             <div class="muted">
               {{ p.kind or 'promise' }}
-              {% if p.due_at %}· 到点 {{ p.due_at }}{% endif %}
+              {% if p.due_at %}· 到点 {{ p.due_at | shortdt }}{% endif %}
               {% if p.chat %}· {{ p.chat }}{% endif %}
             </div>
           </li>
@@ -178,7 +178,7 @@
               <span>{{ g.voice_daily }} 条{% if g.used_today is not none %}（今天 {{ g.used_today }}）{% endif %}</span>
               <button class="b-mini" data-gid="{{ g.gid }}" data-field="voice_daily" data-value="{{ [50, (g.voice_daily or 3) + 1] | min }}">＋</button>
             </td>
-            <td class="muted">{{ g.updated_by or '—' }}<br>{{ g.updated_at or '' }}</td>
+            <td class="muted">{{ g.updated_by or '—' }}<br>{{ g.updated_at | shortdt }}</td>
           </tr>
         {% else %}
           <tr><td colspan="5" class="muted">还没有任何群单独设过；群里的图片与语音一律按关处理。</td></tr>
@@ -222,7 +222,7 @@
     <ul id="ev-list" class="b-events">
       {% for e in events %}
         <li data-id="{{ e.id }}" data-kind="{{ e.kind }}" data-f="{{ 'in' if e.kind == 'bot.message' else ('out' if e.kind in ('bot.reply', 'bot.push') else 'sys') }}">
-          <span class="b-t">{{ e.ts }}</span>
+          <span class="b-t">{{ e.ts | shortdt }}</span>
           <span class="pill {{ 'ok' if e.kind == 'bot.reply' else '' }}">{{ e.kind }}</span>
           <span class="b-sum">
             {# 任务号的真实位置是事件的 `task_id` 列；payload 里那份只是兼容旧写法。 #}
