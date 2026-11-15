@@ -670,3 +670,10 @@ html[data-theme="light"] #decisions,
 html[data-theme="light"] #decisions li { color: #1f2937 !important; }
 html[data-theme="light"] #tasks li .muted,
 html[data-theme="light"] #tasks .empty { color: #59626e !important; }
+
+/* 浅色下小标题/折叠标题（如「先谈清楚再建任务」）也按正文定色 */
+html[data-theme="light"] summary,
+html[data-theme="light"] section.block > h2,
+html[data-theme="light"] .block > h2 { color: #14171c !important; }
+html[data-theme="light"] summary .muted,
+html[data-theme="light"] section.block > h2 .muted { color: #59626e !important; }
