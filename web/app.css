@@ -804,3 +804,11 @@ html[data-theme="light"] .talk-back a { color: #14532d; }
   table.grid6 td:last-child { display: flex; gap: .5rem; margin-top: .45rem; }
   table.grid6 td:last-child button { flex: 0 0 auto; white-space: nowrap; }
 }
+
+
+/* 桌面不显示「可横向滑动」提示，只有窄屏才需要 */
+.mobile-hint { display: none; }
+@media (max-width: 900px) {
+  .mobile-hint { display: block; margin: -.2rem 0 .5rem; font-size: .78rem;
+    color: var(--text-2); }
+}
