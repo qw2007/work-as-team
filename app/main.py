@@ -663,6 +663,19 @@ def health() -> dict:
     }
 
 
+@app.get("/bg", include_in_schema=False)
+def app_bg():
+    """背景图：web/bg.(webp|jpg|png) 有就吐出去，没有就 404。
+
+    图是可选的，所以前端先探测再铺底；不让 CSS 直接指向一个可能 404 的地址。
+    """
+    for name in ("bg.webp", "bg.jpg", "bg.png", "bg.svg"):
+        p = WEB_DIR / name
+        if p.is_file():
+            return FileResponse(p)
+    raise HTTPException(status_code=404, detail="没有背景图")
+
+
 @app.get("/", response_class=HTMLResponse)
 def wall(request: Request):
     """总览页：活体流程图（§9 控制台第 ① 页）。
