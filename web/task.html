@@ -27,12 +27,19 @@
     <div id="family-body" class="card" style="min-height:0"></div>
   </section>
 
-  <section class="block">
+  <nav class="subtabs" id="task-tabs" aria-label="任务分区">
+  <button type="button" data-t="tb-stages" aria-current="page">阶段</button>
+  <button type="button" data-t="tb-spans">调用</button>
+  <button type="button" data-t="tb-arts">产物</button>
+  <button type="button" data-t="tb-gates">门禁</button>
+  <button type="button" data-t="tb-log">日志</button>
+</nav>
+<section class="block" id="tb-stages">
     <h2>阶段<span class="n" id="stages-note"></span></h2>
     <div class="grid" id="stages"></div>
   </section>
 
-  <section class="block" id="cost-stage">
+  <section class="block" id="cost-stage" data-tab="tb-stages">
 <h2>各阶段花费<span class="n" id="cost-note">按 runs 汇总</span></h2>
 <p class="note">这是本系统自己记的账（<code>runs.cost_usd</code>）；网关的 spend logs 是实际扣费，两者对不上时以网关为准——差额说明有些调用没记账。</p>
 <table class="rows" id="cost-table"></table>
@@ -79,7 +86,7 @@
     </div>
   </section>
 
-  <section class="block">
+  <section class="block is-hidden" id="tb-spans">
     <h2>调用<span class="n" id="spans-note"></span></h2>
     <table>
       <thead><tr>
@@ -92,14 +99,14 @@
     <p class="note" id="spans-empty">还没有调用。</p>
   </section>
 
-  <section class="block">
+  <section class="block is-hidden" id="tb-arts">
     <h2>交付物<span class="n" id="arts-note"></span></h2>
     <ul class="list" id="arts"></ul>
     
     <p class="note" id="arts-empty">还没有交付物。</p>
   </section>
 
-  <section class="block">
+  <section class="block is-hidden" id="tb-gates">
     <h2>门禁<span class="n" id="gates-note"></span></h2>
     <table>
       <thead><tr>
@@ -111,7 +118,7 @@
     <p class="note" id="gates-empty">还没有门禁记录。</p>
   </section>
 
-  <section class="block">
+  <section class="block is-hidden" id="tb-log">
     <h2>账本<span class="n" id="ledger-note"></span></h2>
     <table>
       <thead><tr><th>时间</th><th>类型</th><th>谁</th><th>内容</th></tr></thead>
@@ -834,6 +841,33 @@ $("#scores-go").addEventListener("click", refreshScores);
   tick();
   setInterval(tick, 2000);
 }
+</script>
+
+<script>
+// 任务页二级页签：阶段 / 调用 / 产物 / 门禁 / 日志。
+// 只切 hidden 类，块本身不重建（每个块都有自己的轮询渲染入口）。
+(function () {
+  const bar = document.getElementById("task-tabs");
+  if (!bar) return;
+  const ids = ["tb-stages", "tb-spans", "tb-arts", "tb-gates", "tb-log"];
+  function show(key) {
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("is-hidden", id !== key);
+      // 花费块跟「阶段」一起出现
+      const cost = document.getElementById("cost-stage");
+      if (cost) cost.classList.toggle("is-hidden", key !== "tb-stages");
+    }
+    for (const b of bar.querySelectorAll("button")) {
+      if (b.dataset.t === key) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
+  }
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-t]");
+    if (b) show(b.dataset.t);
+  });
+})();
 </script>
 </body>
 </html>
