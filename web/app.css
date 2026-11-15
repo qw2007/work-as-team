@@ -783,3 +783,24 @@ html[data-theme="light"] .talk-back a { color: #14532d; }
   table { display: block; overflow-x: auto; }
   table th, table td { white-space: nowrap; }
 }
+
+/* 手机端：审批表改成「一行一单」卡片式（桌面仍是六列表格） */
+@media (max-width: 900px) {
+  table.grid6 { display: block; }
+  table.grid6 thead { display: none; }
+  table.grid6 tbody { display: block; }
+  table.grid6 tr { display: block; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  table.grid6 tr:last-child { border-bottom: 0; }
+  table.grid6 td { display: block; border: 0; padding: .1rem 0;
+    white-space: normal; text-overflow: clip; }
+  /* 第一列（任务）当标题：字号放大、允许换行 */
+  table.grid6 td:nth-child(1) { font-size: .95rem; font-weight: 600; margin-bottom: .15rem; }
+  /* 第 2–5 列降级成小字副信息，横向排开 */
+  table.grid6 td:nth-child(2), table.grid6 td:nth-child(3),
+  table.grid6 td:nth-child(4), table.grid6 td:nth-child(5) {
+    display: inline-block; margin-right: .6rem; font-size: .8rem; color: var(--text-2);
+  }
+  /* 最后一列（决定）两个按钮一行 */
+  table.grid6 td:last-child { display: flex; gap: .5rem; margin-top: .45rem; }
+  table.grid6 td:last-child button { flex: 0 0 auto; white-space: nowrap; }
+}
