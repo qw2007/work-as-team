@@ -663,6 +663,16 @@ def health() -> dict:
     }
 
 
+@app.get("/bgv", include_in_schema=False)
+def app_bg_video():
+    """背景视频：web/bg.webm|mp4 有就吐，没有 404。前端用 <video> 试加载来探测。"""
+    for name in ("bg.webm", "bg.mp4"):
+        p = WEB_DIR / name
+        if p.is_file():
+            return FileResponse(p)
+    raise HTTPException(status_code=404, detail="没有背景视频")
+
+
 @app.get("/bg", include_in_schema=False)
 def app_bg():
     """背景图：web/bg.(webp|jpg|png) 有就吐出去，没有就 404。
