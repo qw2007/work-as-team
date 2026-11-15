@@ -601,11 +601,14 @@ html { background: #080a0d; }
 
 /* 浅色主题：只换颜色变量，不动布局（2026-11-15）。
  * 深色仍是默认；切换按钮只改 html[data-theme]，配色跟着变量走。 */
+
+/* 浅色主题：只换颜色，不动布局（2026-11-15）。
+ * 变量之外还得覆盖几处写死的深色底/边框——块、表格线、输入框、边栏。 */
 html[data-theme="light"] {
   --ink-0: #f6f7f9;
   --ink-1: #ffffff;
-  --ink-2: #eceef2;
-  --line: rgba(20, 24, 30, .12);
+  --ink-2: #eef0f4;
+  --line: rgba(20, 24, 30, .14);
   --text-0: #14171c;
   --text-1: #3a4048;
   --text-2: #6b7280;
@@ -615,8 +618,43 @@ html[data-theme="light"] {
   background: #f6f7f9;
   color-scheme: light;
 }
-html[data-theme="light"] body { background: #f6f7f9; color: var(--text-0); }
-html[data-theme="light"] .side { background: rgba(255, 255, 255, .72); }
+html[data-theme="light"] body,
+html[data-theme="light"] .page { background: #f6f7f9 !important; color: var(--text-0); }
+html[data-theme="light"] .wrap { background: transparent; }
 html[data-theme="light"] .block,
+html[data-theme="light"] .card,
 html[data-theme="light"] .row,
-html[data-theme="light"] .pill { border-color: var(--line); }
+html[data-theme="light"] section {
+  background: #ffffff !important;
+  border-color: rgba(20, 24, 30, .12) !important;
+  box-shadow: none;
+}
+html[data-theme="light"] header { background: rgba(246, 247, 249, .88) !important; }
+html[data-theme="light"] .side { background: rgba(255, 255, 255, .82) !important; border-right-color: rgba(20,24,30,.12); }
+html[data-theme="light"] input,
+html[data-theme="light"] select,
+html[data-theme="light"] textarea,
+html[data-theme="light"] button {
+  background: #ffffff !important; color: var(--text-0) !important;
+  border-color: rgba(20, 24, 30, .18) !important;
+}
+html[data-theme="light"] th { color: var(--text-2); border-bottom-color: rgba(20,24,30,.16) !important; }
+html[data-theme="light"] td { border-bottom-color: rgba(20,24,30,.08) !important; }
+html[data-theme="light"] .muted,
+html[data-theme="light"] .note { color: var(--text-2); }
+html[data-theme="light"] a { color: #0b6b3a; }
+html[data-theme="light"] code,
+html[data-theme="light"] pre { background: #f1f3f6 !important; color: #1f2937; }
+
+/* 浅色下的对比度补丁（2026-11-15）：导航选中态、状态胶囊在浅底上偏白/偏淡。 */
+html[data-theme="light"] .side nav a { color: #3a4048; }
+html[data-theme="light"] .side nav a[aria-current="page"] {
+  background: rgba(21, 128, 61, .12) !important;
+  border-color: rgba(21, 128, 61, .34) !important;
+  color: #14532d !important;
+}
+html[data-theme="light"] .pill { color: #1f2937; background: #f3f4f6; border-color: rgba(20,24,30,.16); }
+html[data-theme="light"] .pill.ok { color: #14532d; background: #ecfdf3; border-color: #86efac; }
+html[data-theme="light"] .pill.warn { color: #7c2d12; background: #fff7ed; border-color: #fdba74; }
+html[data-theme="light"] .pill.bad, html[data-theme="light"] .pill.miss { color: #7f1d1d; background: #fef2f2; border-color: #fca5a5; }
+html[data-theme="light"] #talk-log [data-role="you"] { background: #e8f3ec !important; }

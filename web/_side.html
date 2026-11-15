@@ -64,7 +64,9 @@
 (function () {
   const KEY = "wat.theme";
   const root = document.documentElement;
-  root.dataset.theme = localStorage.getItem(KEY) || "{{ ui_theme() }}";
+  const q = new URLSearchParams(location.search).get("theme");
+  root.dataset.theme = (q === "light" || q === "dark") ? q
+    : (localStorage.getItem(KEY) || "{{ ui_theme() }}");
   const btn = document.querySelector(".side-theme");
   if (btn) btn.addEventListener("click", function () {
     const next = root.dataset.theme === "light" ? "dark" : "light";
