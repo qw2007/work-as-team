@@ -46,6 +46,17 @@
 }
 .b-list li.muted { border-style: dashed; background: transparent; }
 
+/* 「她记得谁」「承诺账本」两行一条：上面是谁/什么事，下面是读数。
+   `.b-list li` 是横向 flex，这里要竖排，所以单独把方向掰回来。 */
+.b-list li.pp-row { display: block; }
+.b-list li.pp-row > div { margin: .1rem 0; }
+.b-mini-list {
+  list-style: none; margin: .25rem 0 0; padding: 0 0 0 .6rem;
+  border-left: 2px solid var(--line, rgba(255,255,255,.08));
+  color: var(--text-2, #8b939c); font-size: 12.5px;
+}
+.b-mini-list li { padding: .1rem 0; }
+
 .b-ops { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 
 .b-input {

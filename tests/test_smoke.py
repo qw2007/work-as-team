@@ -6677,6 +6677,25 @@ check('"groups": groups.get("groups")' in _bp_src and '"master": groups.get("mas
 check('"degraded": degraded.degraded()' in _bp_src and '"degraded": state.get("degraded")' in _pg_src,
       "降级值要同时出现在 state 与页面上下文（页面首屏就能看见）")
 
+# ---- P1：她记得谁 + 承诺账本（2026-11-15）-----------------------------------
+# 两块数据都在 brain 的 `/brain` 下，bot 容器看不见——只能让 brain 摊平后给 JSON。
+_server_src = (_root / "brain" / "server.mjs").read_text(encoding="utf-8")
+check("req.url.startsWith('/people')" in _server_src and "path.join(ROOT, 'memory', 'people')" in _server_src,
+      "brain 要有一个只读的 /people：档案格式由插件写，解析只该在一处")
+_brain_src = (_root / "app" / "bot" / "brain.py").read_text(encoding="utf-8")
+check("def people(" in _brain_src and '"/people?limit=' in _brain_src,
+      "bot 侧要有 people() 客户端（读不到返回 []，页面少一块不是故障）")
+check('"people": _quiet(' in _bp_src and '"promises": _quiet(' in _bp_src,
+      "state 要带上 people 与 promises，且读失败只留空、不整页 500")
+check("groups_state, brain" in _bp_src or "import brain, groups_state" in _bp_src,
+      "brain 与 groups_state 都要在 state() 里延后导入（包初始化循环）")
+for _anchor in ('id="pp-list"', 'id="pr-list"', 'id="pp-count"', 'id="pr-count"'):
+    check(_anchor in _page_src, f"页面要有 P1 的块 {_anchor}")
+check("renderPeople(" in _bjs_src and "renderPromises(" in _bjs_src,
+      "两块要在轮询里刷新，不能只在首屏渲染一次")
+check("brain.people(limit=8)" in _bp_src and "brain.promises(due=False)" in _bp_src,
+      "记得谁取前 8 个；承诺账本取 pending（due 那些由主动开口自己消费）")
+
 if failures:
     for f in failures:
         print(f"  - {f}")

@@ -69,6 +69,8 @@ def bot_page(request: Request):
         "groups": state.get("groups") or [],
         "master": state.get("master") or {},
         "degraded": state.get("degraded") or [],
+        "people": state.get("people") or [],
+        "promises": state.get("promises") or [],
         "events": state["events"],
     })
 

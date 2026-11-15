@@ -219,6 +219,25 @@ def alias_matches(
     return [str(h) for h in (hits or []) if str(h).strip()]
 
 
+def people(limit: int = 8, timeout: float | None = None) -> list[dict]:
+    """她记得谁（`GET /people?limit=N`）。读不到返回 []。
+
+    为什么由 brain 解析：这份档案在 `brain/memory/people/<qq>.md`，bot 容器只挂了
+    `config/bot`，看不见 `/brain`；而档案格式（头一行的 HTML 注释 + `- 条目`）由插件写，
+    我们自己再解析一遍就是第二份格式。这里只消费 brain 摊平后的读数。
+    """
+    base = url()
+    if not base:
+        return []
+    try:
+        with urllib.request.urlopen(base + f"/people?limit={int(limit)}", timeout=timeout or 5) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:  # noqa: BLE001 —— 页面少一块，不影响聊天
+        return []
+    rows = data.get("people") if isinstance(data, dict) else None
+    return [r for r in (rows or []) if isinstance(r, dict)]
+
+
 def state() -> dict:
     """给 /api/monitor 用：大脑接没接、超时多少。不探活（探活会把 3 秒冷启动摊到页面上）。"""
     base = url()
