@@ -32,6 +32,24 @@ TABLES = (
 _pool: ConnectionPool | None = None
 
 
+def _text(value):
+    """PostgreSQL 的 text/jsonb 收不了 NUL（0x00），门禁输出里常带。
+
+    #3851 实测：Q4 单元测试的 stdout 含 NUL → `add_event` 抛
+    `DataError: PostgreSQL text fields cannot contain NUL (0x00) bytes`，
+    整条任务被记成 failed，而真正的原因是门禁输出——不是模型，也不是代码。
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_text(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _text(v) for k, v in value.items()}
+    return value
+
+
 def get_pool() -> ConnectionPool:
     """惰性建池。
 
@@ -326,6 +344,12 @@ def claim_task(timeout: float = 3.0, worker_id: str | None = None) -> dict | Non
                  WHERE id = (SELECT t.id
                                FROM tasks t
                               WHERE t.status = 'queued'
+                                -- 已经有孩子的父任务不再参与调度（#3851）：
+                                -- 派发完就该等收口，再捞起来会把它自己的阶段
+                                -- 从头跑一遍，等于把孩子的活重做一次。
+                                AND NOT (t.plan IS NOT NULL
+                                         AND EXISTS (SELECT 1 FROM tasks c
+                                                      WHERE c.parent_id = t.id))
                                 -- P4：依赖没就绪的子任务不派发。依赖是任务 id 数组，
                                 -- 「全部 done」才算就绪；failed 的依赖会永远等下去，
                                 -- 由父任务收口时一并判失败（dispatch.settle_parent）。
@@ -717,7 +741,7 @@ def add_gate_run(
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (task_id, run_id, stage, gate, kind, command, exit_code, result, output, seconds, iteration),
+                (task_id, run_id, stage, gate, kind, _text(command), exit_code, result, _text(output), seconds, iteration),
             )
             return cur.fetchone()[0]
 
@@ -748,7 +772,7 @@ def add_event_idem(
         "RETURNING id"
     )
     with get_pool().connection(timeout=timeout) as conn, conn.cursor() as cur:
-        cur.execute(sql, (kind, task_id, run_id, client_id, _json.dumps(data, ensure_ascii=False)))
+        cur.execute(sql, (kind, task_id, run_id, client_id, _json.dumps(_text(data), ensure_ascii=False)))
         row = cur.fetchone()
         if row:
             return int(row[0]), False
@@ -2116,7 +2140,7 @@ def add_signal(
                 RETURNING id
                 """,
                 (task_id, stage, source, kind, severity, key,
-                 json.dumps(payload or {}, ensure_ascii=False)),
+                 json.dumps(_text(payload) or {}, ensure_ascii=False)),
             )
             row = cur.fetchone()
             return int(row[0]) if row else None
