@@ -23,19 +23,8 @@
 
 <main id="top">
   <div class="topgrid">
-    <nav class="subtabs" id="ov-tabs" aria-label="总览分区">
-  <button type="button" data-t="queue" aria-current="page">任务</button>
-  <button type="button" data-t="decisions">决策日志</button>
-</nav>
-<section class="block" id="queueblock">
-      <h2>任务队列<span class="n" id="queue">—</span></h2>
-      <div class="newtask">
-        <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
-        <select id="template" aria-label="模板"></select>
-        <button id="create" type="button">建任务</button>
-        <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。（Ctrl+Enter 提交）"></textarea>
-      </div>
-      <details class="talk" id="talk-box">
+    <section class="block talk-block" id="talkblock">
+<details class="talk" id="talk-box">
         <summary>先谈清楚再建任务<span class="n" id="talkMeta">没开始</span></summary>
         <p class="note">
           直接点「建任务」是抄近路：它照样能跑，只是标题和内容没被问过一遍，
@@ -61,6 +50,20 @@
           <span class="note" id="talk-note"></span>
         </div>
       </details>
+</section>
+<nav class="subtabs" id="ov-tabs" aria-label="总览分区">
+  <button type="button" data-t="queue" aria-current="page">任务</button>
+  <button type="button" data-t="decisions">决策日志</button>
+</nav>
+<section class="block" id="queueblock">
+      <h2>任务队列<span class="n" id="queue">—</span></h2>
+      <div class="newtask">
+        <input id="title" type="text" placeholder="任务标题（一句话，列表里显示；留空就是 hello）">
+        <select id="template" aria-label="模板"></select>
+        <button id="create" type="button">建任务</button>
+        <textarea id="brief" rows="4" placeholder="任务内容：把要求原文写在这里。模型读的是这一段，标题只是索引。可以留空。（Ctrl+Enter 提交）"></textarea>
+      </div>
+      
       <p class="note">
         「建任务」只往 <code>tasks</code> 表写一行 <code>status='queued'</code>，并把它**入队那一刻**的
         第一个阶段与总预算写死——之后模板被改了，这个任务仍按入队时的样子跑完。调度是 worker 的事
