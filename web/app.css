@@ -662,3 +662,11 @@ html[data-theme="light"] #talk-log [data-role="you"] { background: #e8f3ec !impo
 /* 浅色下「最近决策」正文再压一档（原 #3a4048 在白底偏轻） */
 html[data-theme="light"] #decisions { color: #1f2937; }
 html[data-theme="light"] #decisions .muted, html[data-theme="light"] #decisions time { color: #59626e; }
+
+/* 浅色下任务名与决策正文仍偏淡：直接给容器与行定色（胶囊/链接有自己的 color，不受继承影响）。 */
+html[data-theme="light"] #tasks,
+html[data-theme="light"] #tasks li,
+html[data-theme="light"] #decisions,
+html[data-theme="light"] #decisions li { color: #1f2937 !important; }
+html[data-theme="light"] #tasks li .muted,
+html[data-theme="light"] #tasks .empty { color: #59626e !important; }
