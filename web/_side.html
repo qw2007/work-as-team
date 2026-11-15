@@ -28,3 +28,12 @@
   if (open) open.addEventListener("click", () => flip(false));
 })();
 </script>
+<script>
+// 有背景图才铺底：用 <img> 试加载来判断，不用 fetch HEAD——
+// /bg 是 GET 路由，HEAD 会回 405，探出「没有图」但其实有（2026-11-15 踩过）。
+(function () {
+  const probe = new Image();
+  probe.onload = function () { document.body.classList.add("has-bg"); };
+  probe.src = "/bg";
+})();
+</script>

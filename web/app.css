@@ -323,7 +323,7 @@ header, main { position: relative; z-index: 1; }
 
 header {
   background: color-mix(in srgb, var(--ink-1) 78%, transparent);
-  backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(6px) saturate(115%);
   border-bottom: 1px solid var(--line);
 }
 h1 { letter-spacing: .015em; }
@@ -548,9 +548,9 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
 /* 玻璃材质的边栏 + 收起态（2026-11-15）：半透明 + 模糊，内容从底下透出来。 */
 @media (min-width: 901px) {
   .side {
-    background: rgba(12, 14, 17, .34);
-    backdrop-filter: blur(14px) saturate(120%);
-    -webkit-backdrop-filter: blur(14px) saturate(120%);
+    background: rgba(10, 12, 15, .14);
+    backdrop-filter: blur(6px) saturate(115%);
+    -webkit-backdrop-filter: blur(6px) saturate(115%);
     border-right: 1px solid rgba(255, 255, 255, .06);
     box-shadow: 1px 0 24px rgba(0, 0, 0, .35);
     transition: transform .22s ease, opacity .22s ease;
@@ -574,4 +574,14 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
     border: 1px solid var(--line); background: rgba(14, 17, 21, .8);
     backdrop-filter: blur(10px); color: var(--text-1);
   }
+}
+
+/* 可选背景图（web/bg.webp|jpg|png）：有就铺满视口，玻璃边栏与卡片浮在上面。
+ * 加一层 0.45 的暗罩，保证正文对比度不依赖图片本身的明暗。 */
+body.has-bg {
+  background-image: linear-gradient(rgba(8, 10, 13, .45), rgba(8, 10, 13, .45)), url("/bg");
+  background-size: cover, cover;
+  background-position: center, center;
+  background-attachment: fixed, fixed;
+  background-repeat: no-repeat, no-repeat;
 }
