@@ -7338,7 +7338,7 @@ try:
 finally:
     _bp_p2.api_client.get = _ap_orig
     _bp_p2._APPROVALS.clear()
-    bot_panel._APPROVALS.update(_ap_orig_state)
+    _bp_p2._APPROVALS.update(_ap_orig_state)
 
 # 冒烟自己造的等待值要自己收：留在库里会顶着「有几条在等她批」的徽标，也会让
 # `/approvals` 越堆越长（2026-11-15 实测 752 条等待里 734 条 `created_by='smoke'`）。
