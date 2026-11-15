@@ -713,3 +713,26 @@ html[data-theme="light"] .subtabs button[aria-current="page"] {
 /* 页签条放在两列网格里时，要横跨整行，否则会占掉第一列、把任务块挤到右边 */
 .subtabs { grid-column: 1 / -1; align-self: start; flex-wrap: wrap; justify-content: flex-start; }
 .subtabs button { height: auto; align-self: flex-start; }
+
+/* 讨论区：对话流独立滚动，输入栏贴底，输入框跟主题走（原来 textarea 是浏览器默认白底） */
+.talk-log {
+  max-height: 22rem; overflow-y: auto; margin: .2rem 0 .6rem;
+  padding: .2rem 0; list-style: none;
+}
+.talk-log .empty,
+.talk-log .say {
+  padding: .5rem .7rem; border-radius: 8px; background: var(--ink-2);
+  border: 1px solid var(--line); color: var(--text-1); margin: .3rem 0;
+}
+.talk-row.composer {
+  position: sticky; bottom: 0; display: flex; gap: .5rem; align-items: stretch;
+  padding: .5rem 0 .2rem; background: linear-gradient(transparent, var(--ink-0) 45%);
+}
+.talk-row.composer textarea {
+  flex: 1; min-height: 2.6rem; resize: vertical;
+  background: var(--ink-2); color: var(--text-0);
+  border: 1px solid var(--line); border-radius: 10px; padding: .55rem .7rem;
+  font: inherit;
+}
+.talk-row.composer button { white-space: nowrap; }
+#talk-draft .talk-brief { white-space: pre-wrap; }
