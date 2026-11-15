@@ -4,16 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>讨论 · Work as Team</title>
-  <link rel="stylesheet" href="/app.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="app.css?v={{ asset_v }}">
 </head>
-<body data-talk="{{ talk_id }}">
+<body>
 {% include "_side.html" %}
 <header>
   <span class="n">讨论</span><span id="summary" class="n">{{ summary }}</span>
 </header>
 <main class="wrap single">
-  {% include "_talk.html" %}
+  <section class="block">
+    {# 过渡方案：对话逻辑仍在 index.html 的内联脚本里。
+       直接复制一份会立刻分叉，所以先用 iframe 装「带 ?talk=<id> 的总览页」，
+       等 web/talk.js 抽出来再换成原生渲染。 #}
+    <iframe class="talk-frame" src="/?talk={{ talk_id }}" title="讨论"></iframe>
+  </section>
 </main>
-<script src="/talk.js?v={{ asset_v }}"></script>
 </body>
 </html>
