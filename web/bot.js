@@ -233,6 +233,16 @@ function renderStatus(st) {
     setText(pulse, ch.ok ? "通道正常" : "通道异常");
     setClass(pulse, "pill " + (ch.ok ? "ok" : "bad"));
   }
+  // 等她批的活：0 条就藏起来；1 条直达那个任务，多条去审批页。
+  const ap = st.approvals || { count: 0, ids: [] };
+  const appr = $("#appr");
+  if (appr) {
+    const n = Number(ap.count) || 0;
+    if (appr.hidden !== (n === 0)) appr.hidden = n === 0;
+    setText(appr, n ? n + " 个在等她批" : "");
+    const href = n === 1 && (ap.ids || []).length ? "/task/" + ap.ids[0] : "/approvals";
+    if (appr.getAttribute("href") !== href) appr.setAttribute("href", href);
+  }
   setText($("#summary"), (st.enabled ? "她在" : "已停用") + (st.muted ? " · 静音中" : ""));
   if (st.whitelist) {
     const list = (id, arr, empty) => {
