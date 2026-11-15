@@ -19,10 +19,10 @@
 <link rel="stylesheet" href="/app.css?v={{ asset_v() }}">
 </head>
 <body>
+{% include "_side.html" %}
 <header>
   <h1>Work as Team<span class="ver">{{ version }}</span></h1>
-  {% include "_nav.html" %}
-  <span id="summary"></span>
+    <span id="summary"></span>
   <span id="pulse">同步中…</span>
 </header>
 

@@ -521,3 +521,26 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
 /* 讨论草稿里的验收标准是换行分隔的多条（_complete() 按行判齐），
  * dd 默认会把换行折成空格，看起来像一句话——按原样保留换行。 */
 #talk-draft dd { white-space: pre-line; }
+
+/* 左侧导览壳（2026-11-15）：aside.side 固定左边，header/wrap 让开。
+ * ≤900px 不进这个分支，aside 回文档流、nav 保持原横向样式。 */
+@media (min-width: 901px) {
+  body { padding-left: 216px; }
+  h1 { display: none; }
+  .side { position: fixed; left: 0; top: 0; bottom: 0; width: 216px; z-index: 30;
+    padding: .9rem .55rem 1.4rem; overflow-y: auto; background: #0c0e11;
+    border-right: 1px solid var(--line); }
+  .side .brand { display: block; margin: .2rem .55rem .9rem; font-size: .84rem;
+    letter-spacing: .1em; color: var(--text-1); text-decoration: none; }
+  .side nav { position: static; display: flex; flex-direction: column; gap: .1rem;
+    padding: 0; border: 0; background: none; overflow: visible; }
+  .side nav a { display: flex; align-items: center; padding: .46rem .6rem;
+    border-radius: 8px; border: 1px solid transparent; }
+  .side nav a[aria-current="page"] { background: rgba(127,214,160,.10);
+    border-color: rgba(127,214,160,.26); color: #dff3e6; }
+  header { padding-left: 232px; }
+  .wrap { margin-left: 216px; }
+}
+@media (max-width: 900px) {
+  .side .brand { display: block; margin: .6rem 1rem 0; font-size: .8rem; color: var(--text-1); }
+}
