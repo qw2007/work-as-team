@@ -6661,8 +6661,12 @@ for _route, _file in (("/api/bot/bot.css", "bot.css"), ("/api/bot/bot.js", "bot.
           f"页面自己的静态文件要有路由与文件：{_route}")
 check("FileResponse(" in _pg_src and 'no-cache' in _pg_src,
       "静态文件用 FileResponse 且不给长缓存（改了没生效会变成谜）")
-check(_page_src.count('href="/api/bot/bot.css"') == 1 and _page_src.count('src="/api/bot/bot.js"') == 1,
+check(_page_src.count('href="/api/bot/bot.css') == 1 and _page_src.count('src="/api/bot/bot.js') == 1,
       "页面用绝对路径引自己的 css/js（/bot 下相对路径会变 /bot/app.css）")
+check("?v={{ version }}" in _page_src,
+      "css/js 的 URL 要带版本号（不带就得赌浏览器缓存，改了没生效最难查）")
+check('no-store' in _pg_src and 'resp.headers["cache-control"]' in _pg_src,
+      "/bot 的 HTML 不许被缓存（它随 state 变，缓存住就等于「我改了怎么没变」）")
 check(_page_src.count('href="/app.css"') == 1,
       "面板的 app.css 仍由面板出（这一页与全站同一张脸）")
 _bjs_src = (_root / "web" / "bot.js").read_text(encoding="utf-8")
