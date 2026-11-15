@@ -149,4 +149,18 @@ print("  读法：窗口内 0 但历史有过 → 能力没坏，是这几天的
 print("        历史也是 0 → 能力或教法有问题，先查工具注册与 prompt。")
 PY
 
+# 读不到要叫得响：cron 只往日志里写一行，而日志没有人看。
+# 静默 12 小时 + 按天去重：同一件事一天最多叫一次；连续坏一周就是七条，不会淹掉别的告警。
+# 只在「有项读不了」时叫——读数不达标（P95 超了、语音没用上）是给人看的判断，不是故障。
+if [ "$FAILED" -ne 0 ]; then
+  detail="五项观测有 ${#NOTES[@]} 项读不了：$(printf '%s；' "${NOTES[@]}")跑 bash scripts/observe.sh 看细节"
+  docker compose run --rm -T --no-deps app python -m app.alerts \
+      --kind observe.failed \
+      --detail "$detail" \
+      --severity warn \
+      --dedup-key "observe/$(date '+%F')" \
+      --silence 720 >/dev/null 2>&1 \
+    || hint "告警没送出去（app 容器或库不可用）——这一条本身也要查"
+fi
+
 exit "$FAILED"

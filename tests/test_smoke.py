@@ -7210,6 +7210,11 @@ _shared_keys = {k for k in _env_app
                 if (k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED) and k not in _DIRECTIONAL}
 _missing = sorted(_shared_keys - set(_env_bot))
 check(not _missing, f"bot 服务缺了与 app 同源的这些变量（两边会各说各话）：{_missing}")
+# `docker compose run --rm app`（告警、健康检查、cron 都这么跑）的一次性容器里没有
+# 回环上的 8010，api_client 的默认 `127.0.0.1:8010` 会 Connection refused——于是
+# `_qq_target()` 读白名单失败、QQ 那条腿被记成 skipped（2026-11-15 真踩过）。
+check("app:8010" in str(_env_app.get("API_BASE_URL") or ""),
+      "app 的 env 也要写 API_BASE_URL=http://app:8010：一次性 run 容器里调 /v1 才连得上")
 check(str(_env_bot.get("BOT_INGRESS")) in ("1", "True", "true"),
       "步 2 之后 BOT_INGRESS 必须是 1：NapCat 上报给 bot 容器了")
 check(str(_env_app.get("BOT_TICK")) in ("0", "False", "false"),
@@ -7313,6 +7318,15 @@ check("approval.expired" in _pa_text,
       "每条清理都要留痕（approval.expired）")
 check((_R / "scripts/prune-approvals.sh").exists(),
       "清理脚本要有一行入口（container 里才有 DATABASE_URL）")
+
+# 观测脚本读不到要叫得响：cron 只写日志，而日志没有人看。
+_obs_text = (_R / "scripts/observe.sh").read_text(encoding="utf-8")
+check("python -m app.alerts" in _obs_text and '"observe.failed"' in _obs_text,
+      "observe.sh 有项读不了时要发告警（不是只往日志里写一行）")
+check('--dedup-key "observe/$(date' in _obs_text and "--silence 720" in _obs_text,
+      "告警按天去重 + 12 小时静默：同一件事一天最多叫一次")
+check('if [ "$FAILED" -ne 0 ]' in _obs_text,
+      "只在「读不了」时叫；读数不达标是给人看的判断，不是故障")
 
 # 深链：任务号是门牌，不是要在这里展开的东西。
 _bhtml_p2 = (_R / "web/bot.html").read_text(encoding="utf-8")
