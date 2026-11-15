@@ -736,3 +736,7 @@ html[data-theme="light"] .subtabs button[aria-current="page"] {
 }
 .talk-row.composer button { white-space: nowrap; }
 #talk-draft .talk-brief { white-space: pre-wrap; }
+
+/* 讨论块独立成行、横跨两列：它跟「任务队列」抢一列宽度会显得局促，
+ * 而且对话需要纵向空间（贴底输入栏 + 可滚动的对话流）。 */
+.talk-block { grid-column: 1 / -1; }
