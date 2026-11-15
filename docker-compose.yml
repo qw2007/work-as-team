@@ -285,6 +285,11 @@ services:
       # 交给一个跑模型输出的进程。宿主路径由 sandboxd 自己反查，不用填。
       SANDBOX_URL: http://sandboxd:8091
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      # `/v1` 在哪：app 进程内调自己是 127.0.0.1，但 `docker compose run --rm app`
+      # 起的一次性容器里没有人监听回环——告警/健康检查/cron 都是这么跑的，
+      # 于是 `_qq_target()` 读白名单会 Connection refused，QQ 那条腿被记成 skipped。
+      # 写服务名对两种情况都对（compose 网络里的 `app` 就是运行中的那个容器）。
+      API_BASE_URL: ${API_BASE_URL:-http://app:8010}
       # D8c：告警的第二个渠道。两个都留空时 notify.channels() 只有 web，
       # 每一轮分发仍然写一行 `skipped`——「没配」和「配了发不出去」在账本上
       # 是两种状态，不该长得一样。

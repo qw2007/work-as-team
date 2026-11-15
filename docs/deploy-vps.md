@@ -628,6 +628,13 @@ bind-mount 进容器的，`up -d` 认为「配置没变」不会重建，于是�
   而不是直接 UPDATE，所以每条都留 `approval.expired` 事件（可回滚、可回溯）。
 - `/etc/logrotate.d/wat` 管 `/var/log/wat-*.log`：`weekly / rotate 8 / compress / copytruncate`，
   并带 `su root root`——这台机器 `/var/log` 组可写，不带 `su` 会被判「父目录不安全」整批跳过。
+- **有项读不了会发告警**：`observe.sh` 末尾在 `FAILED=1` 时调
+  `docker compose run --rm --no-deps app python -m app.alerts --kind observe.failed`
+  （`--dedup-key observe/<日期>`、`--silence 720`：同一件事一天最多叫一次）。
+  只在「读不了」时叫；P95 超线、语音没用上这些是给人看的判断，不是故障。
+- 那次告警还顺手抓到一个只在 `docker compose run` 里出现的坑：一次性容器里没有回环上的 8010，
+  `api_client` 的兜底 `127.0.0.1:8010` 会 `Connection refused` → `_qq_target()` 读白名单失败 →
+  QQ 那条腿被记成 `skipped`。修法是 app 的 env 也写 `API_BASE_URL=http://app:8010`（冒烟有一条闸）。
 
 ### 13.2 主动说话（M3.12 第四步）
 
