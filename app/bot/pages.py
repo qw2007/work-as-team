@@ -66,6 +66,7 @@ def bot_page(request: Request):
         "enabled": state["enabled"],
         "muted": bool(state.get("muted")),
         "channel": channel,
+        "approvals": state.get("approvals") or {"count": 0, "ids": []},
         "qr_age": qr_age,
         "switches": state["switches"],
         "wl": state.get("whitelist") or {},

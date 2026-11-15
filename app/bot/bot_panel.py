@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import auth, bus
-from . import degraded, whitelist
+from . import api_client, degraded, whitelist
 
 log = logging.getLogger("uvicorn.error")
 
@@ -230,6 +230,25 @@ def _channel() -> dict[str, Any]:
     return value
 
 
+#: 待审批名单的短缓存。`/v1/approvals` 是面板的读口（bot 不持库凭据），
+#: 10 秒够「她批完页面就少一个」，又不至于每 2 秒打一次。
+_APPROVALS = {"at": -1e9, "rows": []}
+
+
+def _approvals() -> list[dict[str, Any]]:
+    now = time.monotonic()
+    if now - _APPROVALS["at"] < 10.0:
+        return _APPROVALS["rows"]
+    try:
+        data = api_client.get("/v1/approvals")
+        rows = data.get("approvals") if isinstance(data, dict) else None
+        _APPROVALS["rows"] = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    except Exception as exc:  # noqa: BLE001 —— 读不到就沿用上一次，页面少一条比整页坏好
+        log.warning("读待审批名单走 /v1 失败，沿用上一次：%s: %s", type(exc).__name__, exc)
+    _APPROVALS["at"] = now
+    return _APPROVALS["rows"]
+
+
 def state() -> dict[str, Any]:
     """`GET /api/bot/state` 的全部内容：一次给齐，前端不再逐个问。"""
     from . import brain, groups_state  # 包级函数要延后导入：它们自己会 import 本模块
@@ -249,6 +268,11 @@ def state() -> dict[str, Any]:
         "enabled": enabled(),
         "muted": muted(),
         "channel": _channel(),
+        "approvals": {
+            "count": len(_approvals()),
+            # 只给「一条时直接跳过去」用，不给整份名单——页面要看名单去 /approvals
+            "ids": [int(r["task_id"]) for r in _approvals() if str(r.get("task_id", "")).isdigit()][:5],
+        },
         "switches": switches(),
         "whitelist": whitelist_state(),
         "groups": groups.get("groups") or [],

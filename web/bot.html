@@ -27,6 +27,11 @@
           {{ channel.detail or '连不上 NapCat' }}
         {% endif %}
       </span>
+      {# 有活等她批的时候才出现：一条直接跳到那个任务，多条去审批页。 #}
+      {% set _n = (approvals.count if approvals else 0) %}
+      <a id="appr" class="pill warn"
+         {% if not _n %}hidden{% endif %}
+         href="{% if _n == 1 and approvals.ids %}/task/{{ approvals.ids[0] }}{% else %}/approvals{% endif %}">{% if _n %}{{ _n }} 个在等她批{% endif %}</a>
       <span id="counts" class="muted">
         {% if degraded %}降级：{% for d in degraded %}{{ d.key }}{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}
       </span>

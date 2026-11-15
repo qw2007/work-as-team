@@ -7277,4 +7277,23 @@ check("bot_store.list_state()" in _api_src and "bot_store.group_rows()" in _api_
 check("DATABASE_URL" not in _env_bot,
       "bot 服务不许再有 DATABASE_URL：A4b 之后它连库凭据都不该有")
 
+# ---- P2：等她批的活显示在状态条上（2026-11-15）--------------------------------
+# 数据走面板的 `/v1/approvals`（bot 不持库凭据），10 秒短缓存；
+# 0 条藏起来、1 条直达那个任务、多条去审批页。
+_bp_src = (_R / "app/bot/bot_panel.py").read_text(encoding="utf-8")
+check("_APPROVALS" in _bp_src and 'api_client.get("/v1/approvals")' in _bp_src,
+      "待审批计数要读 /v1/approvals，不许自己查库")
+check('"approvals":' in _bp_src and "10.0" in _bp_src,
+      "state() 里要有 approvals，且带 10 秒短缓存（2 秒轮询不能变成 2 秒一次请求）")
+_page_p2 = (_R / "web/bot.html").read_text(encoding="utf-8")
+check('id="appr"' in _page_p2 and "/approvals" in _page_p2 and "/task/" in _page_p2,
+      "状态条里要有等审批的入口（#appr），并带 /approvals 与 /task/ 两种去处")
+check("个在等她批" in _page_p2,
+      "文案要自己带数量（模板里不写死「1 个」）")
+_bjs_p2 = (_R / "web/bot.js").read_text(encoding="utf-8")
+check("st.approvals" in _bjs_p2 and '"/task/" + ap.ids[0]' in _bjs_p2,
+      "前端要跟上：一条直达 /task/<id>，多条去 /approvals")
+check('appr.setAttribute("href"' in _bjs_p2,
+      "href 变化才写（每 2 秒重设同一个属性会让浏览器重排）")
+
 print(f"PASS  {checks} checks, {len(list_templates())} templates, all references resolve")
