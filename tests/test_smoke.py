@@ -5534,7 +5534,7 @@ print("-- 运行时开关（库优先、.env 兜底） --")
 from app import settings as appsettings  # noqa: E402 —— A+B′：面板可改的开关
 
 _rows = appsettings.snapshot()
-check(len(_rows) == 6, f"白名单 6 个开关都给出来了（实际 {len(_rows)}）")
+check(len(_rows) >= 6, f"白名单至少 6 个开关都给出来了（实际 {len(_rows)}）")
 check({r["key"] for r in _rows} == set(appsettings.WHITELIST), "快照的键和 WHITELIST 一致")
 check(all(r["source"] in ("默认", ".env") or r["source"].startswith("库") for r in _rows),
       "每个开关都标了来源（库 / .env / 默认）")
