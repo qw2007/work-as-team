@@ -178,17 +178,33 @@ function applyActivity(data) {
   for (const d of data.recent_decisions || []) {
     const key = d.kind + "|" + (d.actor || "") + "|" + (d.reason || "");
     const hit = g.get(key);
-    if (hit) { hit.n += 1; hit.first = d.ts; }
-    else g.set(key, { kind: d.kind, actor: d.actor, reason: d.reason, ts: d.ts, first: d.ts, n: 1 });
+    if (hit) { hit.n += 1; hit.first = d.ts; hit.times.push(d.ts); }
+    else g.set(key, { kind: d.kind, actor: d.actor, reason: d.reason, ts: d.ts, first: d.ts, n: 1, times: [d.ts] });
   }
   list.replaceChildren(...(g.size
     ? [...g.values()].map((d) => {
         const li = document.createElement("li");
-        li.appendChild(el("time", null, new Date(d.ts).toLocaleTimeString()));
-        li.appendChild(el("b", null, d.kind));
-        li.appendChild(document.createTextNode(
-          " " + d.actor + " — " + d.reason + (d.n > 1 ? " ×" + d.n : "")));
-        if (d.n > 1) li.title = d.n + " 次：" + d.first + " → " + d.ts;
+        const line = () => {
+          const box = document.createDocumentFragment();
+          box.appendChild(el("time", null, new Date(d.ts).toLocaleTimeString()));
+          box.appendChild(el("b", null, d.kind));
+          box.appendChild(document.createTextNode(
+            " " + d.actor + " — " + d.reason + (d.n > 1 ? " ×" + d.n : "")));
+          return box;
+        };
+        if (d.n > 1) {
+          // ×N 行可点开：里面是每一次发生的时间，别让中间那几次彻底看不到。
+          const det = document.createElement("details");
+          const sum = document.createElement("summary");
+          sum.appendChild(line());
+          det.appendChild(sum);
+          const box = el("div", "dec-times", null);
+          for (const tm of d.times.slice().sort()) box.appendChild(el("div", "mono", new Date(tm).toLocaleTimeString()));
+          det.appendChild(box);
+          li.appendChild(det);
+        } else {
+          li.appendChild(line());
+        }
         return li;
       })
     : [el("li", "empty", "暂无决策")]));

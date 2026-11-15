@@ -686,3 +686,10 @@ summary::-webkit-details-marker { display: none; }
   font-size: .72rem; line-height: 1.5; background: var(--ink-2);
   border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap;
 }
+
+/* 折叠的 ×N 决策行点开后列出的每一次时间 */
+.dec-times {
+  margin: .35rem 0 .2rem; padding: .4rem .6rem; max-height: 14rem; overflow: auto;
+  font-size: .72rem; color: var(--text-2);
+  background: var(--ink-2); border: 1px solid var(--line); border-radius: 8px;
+}
