@@ -7,8 +7,8 @@
 {# 两个 CSS 都是绝对路径：反代下 `/bot` 可能挂在任何前缀的末尾，
    相对路径会被解析成 `/bot/app.css`（404）。 #}
 <link rel="stylesheet" href="/app.css">
-<link rel="stylesheet" href="/api/bot/bot.css">
-<script src="/api/bot/bot.js" defer></script>
+<link rel="stylesheet" href="/api/bot/bot.css?v={{ version }}">
+<script src="/api/bot/bot.js?v={{ version }}" defer></script>
 </head>
 <body>
 {% if standalone %}<a class="standalone-nav" href="/">← 面板</a>{% else %}{% include "_nav.html" %}{% endif %}
