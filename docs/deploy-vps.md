@@ -608,6 +608,27 @@ bind-mount 进容器的，`up -d` 认为「配置没变」不会重建，于是�
 `curl -s localhost:8088/health` 里的 `uptime_s` 没有归零就是没重载（当初就是它 247 秒不动
 告诉我「新端点没生效」，然后 `POST /digest` 回了一句 `{"ok":false,"detail":"只有 /ask"}`）。
 
+### 13.1.1 每周观测与每日审批清理（2026-11-15 上 cron）
+
+两条都是「读数是给人看的」，所以日志必须落在 `/var/log`、且脚本自己带 `cd $(dirname $0)/..`：
+
+```bash
+# /etc/cron.d/wat-observe —— 每周一 07:20 打一遍五项观测
+20 7 * * 1 root cd /root/work-as-team && bash scripts/observe.sh >> /var/log/wat-observe.log 2>&1
+
+# /etc/cron.d/wat-prune-approvals —— 每天 04:20 标停放了超过 14 天还没人批的等待
+20 4 * * * root cd /root/work-as-team && bash scripts/prune-approvals.sh --apply >> /var/log/wat-prune-approvals.log 2>&1
+```
+
+三条口径：
+
+- **`observe.sh` 退出码 0 只代表「五项都读到了」**，不代表达标——达标与否看每节最后那句；
+  有项读不了（容器没起、文件缺）会退 1，那是「有事要查」而不是「0 条」。
+- **`prune-approvals.sh` 默认干跑**，cron 里显式带 `--apply`；它走 `db.resolve_approval(...)`
+  而不是直接 UPDATE，所以每条都留 `approval.expired` 事件（可回滚、可回溯）。
+- `/etc/logrotate.d/wat` 管 `/var/log/wat-*.log`：`weekly / rotate 8 / compress / copytruncate`，
+  并带 `su root root`——这台机器 `/var/log` 组可写，不带 `su` 会被判「父目录不安全」整批跳过。
+
 ### 13.2 主动说话（M3.12 第四步）
 
 只有一类触发：任务落地（`done`/`failed`）。它搭监控线程那趟车，每 5 分钟 `tick()` 一次，
