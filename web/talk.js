@@ -200,10 +200,9 @@ document.querySelector("#talk-say").addEventListener("keydown", (event) => {
 // 讨论深链：/?talk=<id> 回放一条讨论（不调模型、不花钱）；?thinking=1 额外挂三点看中间态。
 // 注意 transcript 里 assistant 那一轮存的是模型原文，可能是 JSON（{"say","questions","draft"}），
 // 所以回放时先试 JSON：能解出 say 就显示 say，并把 draft 喂给草稿面板；解不出才按纯文本显示。
-(function () {
-  const q = new URLSearchParams(location.search);
-  const id = Number(document.body.dataset.talk || q.get("talk") || 0);
-  if (!id) return;
+// 回放一条讨论。thinking=true 时额外挂一个三点占位，看模型正在做什么。
+// 拆成具名函数是为了让页面上的开关能重放一次，不用改 URL。
+function talkReplay(id, thinking) {
   const box = document.querySelector("#talk-box");
   if (box) box.open = true;
   fetch("/api/discussions/" + id)
@@ -244,7 +243,26 @@ document.querySelector("#talk-say").addEventListener("keydown", (event) => {
         (data.cost_usd ? " 这条讨论已花 $" + Number(data.cost_usd).toFixed(4) : "")
       );
       document.querySelector("#talk-accept").disabled = !data.complete || Boolean(data.accepted_at);
-      if (q.get("thinking") === "1") talkThinking(true);
+      if (thinking) talkThinking(true);
+      else talkThinking(false);
     })
     .catch(function (err) { talkNote("回放失败：" + err, true); });
+}
+
+// 入口：地址里带 ?talk= 或页面 <body data-talk> 给了 id 就回放；
+// 回放页上的「显示中间态」勾选框会就地重放一次，不刷新页面。
+(function () {
+  const q = new URLSearchParams(location.search);
+  const id = Number(document.body.dataset.talk || q.get("talk") || 0);
+  if (!id) return;
+  const thinking = q.get("thinking") === "1";
+  talkReplay(id, thinking);
+  const box = document.querySelector("#talk-thinking");
+  if (box) {
+    box.checked = thinking;
+    box.addEventListener("change", function () {
+      talkThinking(false);
+      talkReplay(id, box.checked);
+    });
+  }
 })();
