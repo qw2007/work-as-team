@@ -610,8 +610,8 @@ html[data-theme="light"] {
   --ink-2: #eef0f4;
   --line: rgba(20, 24, 30, .14);
   --text-0: #14171c;
-  --text-1: #3a4048;
-  --text-2: #6b7280;
+  --text-1: #232a33;
+  --text-2: #59626e;
   --ok: #15803d;
   --warn: #a16207;
   --bad: #b91c1c;
@@ -658,3 +658,7 @@ html[data-theme="light"] .pill.ok { color: #14532d; background: #ecfdf3; border-
 html[data-theme="light"] .pill.warn { color: #7c2d12; background: #fff7ed; border-color: #fdba74; }
 html[data-theme="light"] .pill.bad, html[data-theme="light"] .pill.miss { color: #7f1d1d; background: #fef2f2; border-color: #fca5a5; }
 html[data-theme="light"] #talk-log [data-role="you"] { background: #e8f3ec !important; }
+
+/* 浅色下「最近决策」正文再压一档（原 #3a4048 在白底偏轻） */
+html[data-theme="light"] #decisions { color: #1f2937; }
+html[data-theme="light"] #decisions .muted, html[data-theme="light"] #decisions time { color: #59626e; }
