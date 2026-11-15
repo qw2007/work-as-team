@@ -64,6 +64,8 @@ web = Jinja2Templates(directory=str(WEB_DIR))
 # 注册成 Jinja 全局（而不是每个 TemplateResponse 都塞一遍 context），
 # 这样新增页面不会忘带导航项。
 web.env.globals["nav_items"] = nav.items
+# 主题是配置项（settings.UI_THEME），页面只渲染当前值；切换走 /api/config/switch。
+web.env.globals["ui_theme"] = lambda: settings.get("UI_THEME") or "dark"
 
 # 静态资源版本号：Cloudflare 会按扩展名缓存 .css（默认 4 小时），
 # 光靠源站 no-cache 挡不住边缘。把 mtime 拼进 URL，改一次就是一个新地址。
@@ -675,26 +677,15 @@ def app_bg_video():
 
 @app.get("/bg", include_in_schema=False)
 def app_bg():
-    """背景图：web/bg.(webp|jpg|png) 有就吐出去，没有就 404。
-
-    图是可选的，所以前端先探测再铺底；不让 CSS 直接指向一个可能 404 的地址。
-    """
+    """背景图：配置里有外链就 302 过去（浏览器直连 CDN/图床），否则用 web/bg.*。"""
+    url = (settings.get("BG_IMAGE") or "").strip()
+    if url.startswith(("http://", "https://")):
+        return RedirectResponse(url, status_code=302)
     for name in ("bg.webp", "bg.jpg", "bg.png", "bg.svg"):
         p = WEB_DIR / name
         if p.is_file():
             return FileResponse(p)
     raise HTTPException(status_code=404, detail="没有背景图")
-
-
-@app.get("/", response_class=HTMLResponse)
-def wall(request: Request):
-    """总览页：活体流程图（§9 控制台第 ① 页）。
-
-    服务端只给一个空壳和一个版本号；层、盒子、边由 `/api/registry` 给，
-    状态灯每 2 秒从 `/api/activity` 拉。这样「图」和「灯」是两份东西：
-    图是静态事实（改 registry.py 才变），灯是运行期事实（有事件就亮）。
-    """
-    return web.TemplateResponse(request, "index.html", {"version": get_settings().version})
 
 
 @app.get("/api/registry")

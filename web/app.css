@@ -598,3 +598,25 @@ body.has-video::after {
   background: rgba(8, 10, 13, .45);
 }
 html { background: #080a0d; }
+
+/* 浅色主题：只换颜色变量，不动布局（2026-11-15）。
+ * 深色仍是默认；切换按钮只改 html[data-theme]，配色跟着变量走。 */
+html[data-theme="light"] {
+  --ink-0: #f6f7f9;
+  --ink-1: #ffffff;
+  --ink-2: #eceef2;
+  --line: rgba(20, 24, 30, .12);
+  --text-0: #14171c;
+  --text-1: #3a4048;
+  --text-2: #6b7280;
+  --ok: #15803d;
+  --warn: #a16207;
+  --bad: #b91c1c;
+  background: #f6f7f9;
+  color-scheme: light;
+}
+html[data-theme="light"] body { background: #f6f7f9; color: var(--text-0); }
+html[data-theme="light"] .side { background: rgba(255, 255, 255, .72); }
+html[data-theme="light"] .block,
+html[data-theme="light"] .row,
+html[data-theme="light"] .pill { border-color: var(--line); }
