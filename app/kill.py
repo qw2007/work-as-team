@@ -9,7 +9,8 @@
    但它还在跑」变成可能，而那时候人正在盯着屏幕等它停。
 3. 四层作用域里 `project` 与 `system` 不需要目标（所有东西都停），
    `task` 与 `branch` 必须有 —— 一个没有目标的 `task` 级急停是「停了零个任务」，
-   那比报错更糟：它会让人以为已经停了。
+   那比报错更糟：它会让人以为已经停了。而且 `task` 级停的是**这棵子树**
+   （父任务被拆成子任务之后，只停父行等于没停）。
 
 这个模块只回答「该不该停」。停在哪、停下时记什么账，由 worker 决定。
 """
@@ -28,16 +29,23 @@ SCOPE_HELP = {
 }
 
 
-def _matches(row: dict, task_id: int, stage: str | None) -> bool:
+def _matches(row: dict, task_id: int, stage: str | None, chain: set[int] | None = None) -> bool:
     """一条旗子管不管得到这个任务的这个阶段。
 
     纯内存比较，不改任何东西 —— 这样它能被测试直接调用，不用起数据库。
+
+    `chain` 是这个任务的上级链（见 `db.ancestor_ids`）。task 级旗子默认只管
+    目标那一行；传了 chain 就是「管这棵子树」——因为父任务的急停必须让已经在
+    跑的子任务也停下（#4006 现场：只停父行，子任务继续烧预算）。
     """
     scope = row.get("scope")
     if scope in ("project", "system"):
         return True
     if scope == "task":
-        return str(row.get("target")) == str(task_id)
+        target = str(row.get("target"))
+        if target == str(task_id):
+            return True
+        return bool(chain) and target.isdigit() and int(target) in chain
     if scope == "branch":
         return stage is not None and row.get("target") == stage
     return False
@@ -47,10 +55,15 @@ def stop_reason(task_id: int, stage: str | None = None) -> str | None:
     """现在有没有一条生效的旗子管得到它。有就返回一句人话，没有返回 None。
 
     worker 在每次 `agent.run_stage` 与 `gates.run` 之前调一次。一次 SELECT 读全表
-    （这张表最多几行，都是人手点出来的），再在内存里比较。
+    （这张表最多几行，都是人手点出来的），再在内存里比较。只有存在 task 级旗子时
+    才多查一次上级链——没有旗子的时候一次查询都不多。
     """
-    for row in db.active_cancels():
-        if _matches(row, task_id, stage):
+    rows = db.active_cancels()
+    chain = None
+    if any(r.get("scope") == "task" for r in rows):
+        chain = set(db.ancestor_ids(task_id))
+    for row in rows:
+        if _matches(row, task_id, stage, chain):
             who = row.get("actor") or "?"
             why = f"：{row['reason']}" if row.get("reason") else ""
             return f"被急停（{row['scope']} {row.get('target') or '全部'}，{who}{why}）"
@@ -63,6 +76,11 @@ def cancel(*, scope: str, target: str | None, actor: str, reason: str = "") -> d
     只标 `queued` 与 `waiting_approval`：在跑的那一个在 worker 手里，它会在下一次
     调用前自己看见旗子并收尾（只有那里知道这个阶段已经花了多少钱）。在这里替它
     改状态，worker 的收尾会写回一个不一致的账。
+
+    `task` 级停的是**整棵子树**：父任务被拆成子任务之后，只停父行等于没停
+    （#4006 现场：`stopped 0`、父任务卡在 `waiting_children`、子任务还在烧预算）。
+    先把旗子插进去（在跑的子任务靠它在下一次检查点自己收尾），再顺手把祖先的
+    `waiting_children` 收口——否则那条父任务永远停在「等孩子」。
     """
     scope = (scope or "").strip()
     target = (target or "").strip() or None
@@ -76,15 +94,25 @@ def cancel(*, scope: str, target: str | None, actor: str, reason: str = "") -> d
     if scope == "task" and not str(target).isdigit():
         raise ValueError(f"task 级急停的目标必须是任务 id，收到 {target!r}")
 
+    tree = None
+    if scope == "task":
+        tree = len(db.subtree_ids(int(target)))
+
     cancel_id = db.add_cancel(scope=scope, target=target, actor=actor, reason=reason)
     stopped = db.stop_tasks(scope=scope, target=target)
+    if scope == "task":
+        # 子任务被停掉之后，父任务该有结论了（全部 cancelled → failed），
+        # 更上层也一样，所以从自己开始沿上级链收一遍。
+        for pid in [int(target), *db.ancestor_ids(int(target))]:
+            db.settle_parent(pid)
     db.add_decision(
         "kill", actor, reason or f"{scope} {target or '全部'} 急停",
         cancel_id=cancel_id, scope=scope, target=target, stopped=stopped,
     )
     db.add_event("kill", box="KS", cancel_id=cancel_id, scope=scope,
-                 target=target, stopped=stopped)
-    return {"cancel_id": cancel_id, "scope": scope, "target": target, "stopped": stopped}
+                 target=target, stopped=stopped, subtree=tree)
+    return {"cancel_id": cancel_id, "scope": scope, "target": target,
+            "stopped": stopped, "subtree": tree}
 
 
 def resume(cancel_id: int, *, actor: str) -> dict:
@@ -103,6 +131,11 @@ def resume(cancel_id: int, *, actor: str) -> dict:
         return {"changed": False, "cancel_id": cancel_id, "back": 0,
                 "detail": "这条旗子本来就不在生效（可能已经被别人恢复）"}
     back = db.requeue_cancelled(scope=row["scope"], target=row["target"], since=row["ts"])
+    if row["scope"] == "task" and back and row.get("target"):
+        # 停的时候整棵子树一起停、父任务被收口成 failed；恢复也得成对——否则
+        # 孩子回到队列、父亲还躺在 failed 里。
+        for pid in [int(row["target"]), *db.ancestor_ids(int(row["target"]))]:
+            db.reopen_parent(pid)
     db.add_decision(
         "resume", actor, f"恢复 {row['scope']} {row['target'] or '全部'}",
         cancel_id=cancel_id, back=back,
