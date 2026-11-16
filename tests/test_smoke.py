@@ -4861,6 +4861,19 @@ try:
     check("刚建过" in _again and len(_made) == 1,
           "同一标题 30 分钟内再建一次要回原任务号，不能建出两个")
 
+    # 主系统回平铺形状（`{"id": …}`）也要认：契约写的是 `{"task": {…}}`，而
+    # 2026-11-16 的 `app/api_v1.py` 实际回平铺。只认契约形状会让 /new 一直回
+    # 「主系统没给回任务号」，而桩回契约形状时冒烟一条都抓不住——所以两种都钉。
+    def _post_flat(path, payload, **_kw):
+        _made.append((path, dict(payload)))
+        return {"id": 78, "status": "queued", "created_by": payload.get("created_by", "")}
+
+    api_client.post = _post_flat
+    _flat = tasks_entry.handle(_ev("/new B1 平铺形状任务"))
+    check("任务 #78 已排队" in _flat,
+          "主系统回平铺 {\"id\":…} 时也要认（契约与实现不一致的那段时间靠这条兜）")
+    api_client.post = _post
+
     # 主系统拒绝：四个码都要翻成人话，401/网络分开说
     def _boom(code, detail):
         raise api_client.ApiError(code, detail)
