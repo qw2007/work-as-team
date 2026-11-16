@@ -7391,6 +7391,48 @@ finally:
     _bp_p2._APPROVALS.clear()
     _bp_p2._APPROVALS.update(_ap_orig_state)
 
+
+# --- /v1 建任务的契约：形状 / 幂等 / 终态后重建 -------------------------------
+# 这三条以前只有「桩函数模拟契约形状」的断言，所以 97d4563 把平铺形状改成契约形状、
+# 把幂等塞进事务时，冒烟一条都没红。这里改成打真函数、真读库。
+_idem_title = f"smoke-idem-{os.urandom(4).hex()}"
+_r1 = db.create_task_with_event(
+    title=_idem_title, brief="contract", template="default", budget_usd=0.01,
+    created_by="smoke-idem", daily_limit=None, queue_max=None, budget_cap=None,
+)
+assert _r1["deduped"] is False, "首次建任务不该是 deduped"
+assert isinstance(_r1["event_id"], int) and _r1["event_id"] > 0, f"event_id 必须是 int，实际 {_r1['event_id']!r}"
+assert set(_r1) >= {"task", "event_id", "deduped"}, f"返回形状不对：{sorted(_r1)}"
+assert _r1["task"]["id"] and _r1["task"]["status"] == "queued"
+checks += 4
+
+_r2 = db.create_task_with_event(
+    title=f"  {_idem_title.upper()}  ", brief="contract", template="default",
+    budget_usd=0.01, created_by="smoke-idem",
+    daily_limit=None, queue_max=None, budget_cap=None,
+)
+assert _r2["deduped"] is True, "同人同标题 30 分钟内必须判重"
+assert _r2["task"]["id"] == _r1["task"]["id"], "判重要返回同一条任务"
+assert _r2["event_id"] is None, "判重不该再写事件"
+checks += 3
+
+# 已取消的任务不该再挡住同名重建（abb3445）
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_r1["task"]["id"],))
+_r3 = db.create_task_with_event(
+    title=_idem_title, brief="contract", template="default", budget_usd=0.01,
+    created_by="smoke-idem", daily_limit=None, queue_max=None, budget_cap=None,
+)
+assert _r3["deduped"] is False, "终态任务不该再参与判重"
+assert _r3["task"]["id"] != _r1["task"]["id"], "终态后重建必须是新任务"
+checks += 2
+
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_r3["task"]["id"],))
+print("  - /v1 建任务契约：形状 / 幂等 / 终态重建 ok")
+
 # 冒烟自己造的等待值要自己收：留在库里会顶着「有几条在等她批」的徽标，也会让
 # `/approvals` 越堆越长（2026-11-15 实测 752 条等待里 734 条 `created_by='smoke'`）。
 # 每跑一次收一批（上限 500），既不让库继续涨，也顺手把历史欠账慢慢清掉。
