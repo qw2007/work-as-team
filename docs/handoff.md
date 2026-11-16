@@ -3506,3 +3506,45 @@ Edge headless 截一张看。
 窗口内 0 但历史有过 = 行为问题；历史也是 0 = 能力或教法问题。
 
 验证探针留下的两行账本（`probe-cap`、`probe-cap2`）已从 `promises.jsonl` 删除，文件属主补回 10001。
+
+## Telegram 当第二条聊天入口（M3.26 第一步，2026-11-16，`b512bdd`）
+
+**为什么是它**：QQ 那条腿的可用性绑在 NapCat 的登录态上——整机重启必掉、掉完只能人工扫码
+（`docs/deploy-vps.md` §9 写过整机重启与容器重启的区别）。Telegram 的 token 是一个静态字符串，
+进程起来就能收，所以这条路的定位不是「再开一个渠道」，而是**NapCat 挂了还能不能跟她说话**。
+
+**这一版只做私聊文字**，三条理由：群判据（`group_gate`）整套是照 OneBot 的字段写的，两种平台的
+语义混进一个判据就是下一条 bug；图片/文件/语音在 `bot_media` 里走 NapCat 的 `get_msg`/`get_image`，
+Telegram 的 `file_id` 要另取一遍再下载；表情/引用/分条产出的是 OneBot 的段，发出去前用
+`bot_segments.strip` 把标记摘掉（摘掉以后是纯文字，不会被当成内容念出来）。
+
+**怎么接的**：`app/bot/telegram.py` 的 `normalise()` 把 update 变成与 `bot_onebot.parse_event()`
+同形的事件（`kind`/`qq`/`chat`/`text`/`message_id`），然后复用已有的一切——`bot_chat.route/reply/split`、
+`tasks_entry.handle`（`/new`、`确认 <码>`）、`bot_chat.mark_seen`（去重键 `tg:<update_id>`）。
+命令仍打本进程的 8010，`/reset` 这条 `answer()` 不管，所以在 `handle()` 里补了与 `ingress` 相同的一句。
+**两个线程**（长轮询 + 单 worker）而不是把整条链改 async：`bot_chat`/`tasks_entry`/`bot_onebot`
+全是同步 urllib，改 async 的风险远大于收益；单 worker 保证回话顺序。`serve.py` 起它，并把
+`telegram` 报进 bot 的 `/health`。
+
+**白名单默认拒绝**：只认 `TELEGRAM_CHAT_ID` 与 `BOT_TELEGRAM_ALLOWED`（逗号分隔，允许空格）。
+Telegram 的 bot 是公开可搜的——「配了 token 谁都能聊」等于把私聊机器人变成公开客服。
+
+**启用顺序**（env 改了必须 `--force-recreate`，`up -d` 不会重建容器）：
+
+```bash
+# 1. @BotFather 建 bot，token 写进 .env；TELEGRAM_CHAT_ID 先留空
+# 2. 重建 bot → 给 bot 发一条消息 → 读 chat id
+docker compose up -d --force-recreate bot
+curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getUpdates" | head -40   # message.chat.id
+# 3. chat id 写回 TELEGRAM_CHAT_ID，再 force recreate 一次
+```
+
+日志里应出现 `Telegram 入口起来了（白名单 N 人）`；bot `/health` 的 `telegram` 组件报
+「最近一次拉取 N 秒前；收到 A 条、答了 B 条、忽略 C 条、失败 D 条」。没配 token 时它报
+「没配 TELEGRAM_BOT_TOKEN，这条路不启动」且 `ok=true`——**没配不是坏**，不该把整页染红。
+
+**这一版没做**（要就说）：图片/文件/语音、群聊、戳一戳、语音回复、`[[分条]]`。
+
+**离线测法**：冒烟节「Telegram 第二条聊天入口」用假 update 验归一化（私聊/群/引用/媒体）、
+白名单三种输入、`BOT_TELEGRAM=0` 与没 token 两种关闭态，**一个网络请求都不发**；
+`PASS 1993`（VPS，`b512bdd`）。
