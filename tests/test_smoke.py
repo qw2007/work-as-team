@@ -7392,6 +7392,24 @@ finally:
     _bp_p2._APPROVALS.update(_ap_orig_state)
 
 
+# --- 终态任务不再规划（409 潮前移的守卫） ------------------------------------
+# 2026-11-16 实测：父任务已终态时仍被规划，派出的子任务每条批准都撞
+# `_resolve()` 的 409，用户看到「点不动」。判定前移到 should_plan()。
+from app import dispatch  # noqa: E402
+_tp = db.create_task_with_event(
+    title=f"smoke-plan-{os.urandom(4).hex()}", brief="plan-guard", template="default",
+    budget_usd=0.02, created_by="smoke-plan", daily_limit=None, queue_max=None, budget_cap=None,
+)["task"]
+for _st in ("failed", "cancelled", "done"):
+    with db.get_pool().connection() as _c:
+        with _c.cursor() as _cur:
+            _cur.execute("UPDATE tasks SET status = %s WHERE id = %s", (_st, _tp["id"]))
+    _row = db.get_task(_tp["id"])
+    assert dispatch.should_plan(_row) is False, f"{_st} 的任务不该再规划"
+    assert db.children(_tp["id"]) == [], f"{_st} 的任务不该有子任务"
+    checks += 2
+print("  - 终态任务不规划：failed/cancelled/done 三种都挡在派发口")
+
 # --- NUL 字节：Postgres 的 text 不能存 \x00 -----------------------------------
 # 11-15 的真事故：#3851 的门禁输出里带了 \x00，`add_gate_run` 抛
 # `DataError: PostgreSQL text fields cannot contain NUL (0x00) bytes`，
