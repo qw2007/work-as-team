@@ -2558,7 +2558,8 @@ def create_task_with_event(
                     "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                     (f"wat:create:{created_by}",),
                 )
-            # 幂等：同一个人、同一个标题、窗口内已有任务 → 返回既有那条（契约 §3）。
+            # 幂等：同一个人、同一个标题、窗口内**还活着**的任务 → 返回既有那条（契约 §3）。
+            # 排除终态：取消/失败/完成后，用户想在窗口内用同一个标题重来，不能被旧行挡住。
             if dedupe_minutes and created_by:
                 cur.execute(
                     """
@@ -2567,6 +2568,7 @@ def create_task_with_event(
                      WHERE created_by = %s
                        AND lower(btrim(title)) = lower(btrim(%s))
                        AND created_at > now() - make_interval(secs => %s)
+                       AND status NOT IN ('cancelled', 'failed', 'done')
                      ORDER BY id DESC
                      LIMIT 1
                     """,
