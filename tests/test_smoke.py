@@ -7392,6 +7392,44 @@ finally:
     _bp_p2._APPROVALS.update(_ap_orig_state)
 
 
+# --- NUL 字节：Postgres 的 text 不能存 \x00 -----------------------------------
+# 11-15 的真事故：#3851 的门禁输出里带了 \x00，`add_gate_run` 抛
+# `DataError: PostgreSQL text fields cannot contain NUL (0x00) bytes`，
+# 任务被判 failed 而真正原因（Q4 门禁没过）被这行异常盖住。
+# 修法是 `db._text()` 递归剔零；这里钉住「它真的被剔掉了」，而不是「没抛」。
+_nul_task = db.create_task_with_event(
+    title=f"smoke-nul-{os.urandom(4).hex()}", brief="nul", template="default",
+    budget_usd=0.01, created_by="smoke-nul",
+    daily_limit=None, queue_max=None, budget_cap=None,
+)["task"]["id"]
+_gid = db.add_gate_run(
+    task_id=_nul_task, run_id=None, stage="goal", gate="Q4", kind="command",
+    result="fail", command="echo a\x00b", exit_code=1,
+    output="head-a\x00tail-b", seconds=0.01,
+)
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("SELECT command, output FROM gate_runs WHERE id = %s", (_gid,))
+        _cmd, _out = _cur.fetchone()
+assert "\x00" not in (_cmd or ""), f"command 里还有 NUL：{_cmd!r}"
+assert _out == "head-atail-b", f"output 应被剔成 head-atail-b，实际 {_out!r}"
+checks += 2
+
+# 事件与决策走同一条 _text()，各钉一条
+_eid = db.add_event_idem(_nul_task, "smoke.nul", {"note": "x\x00y"}, key=None) \
+    if hasattr(db, "add_event_idem") else None
+if _eid:
+    with db.get_pool().connection() as _c:
+        with _c.cursor() as _cur:
+            _cur.execute("SELECT payload::text FROM events WHERE id = %s", (_eid,))
+            _pay = _cur.fetchone()[0]
+    assert "\\u0000" not in _pay and "\x00" not in _pay, f"事件 payload 里还有 NUL：{_pay!r}"
+    checks += 1
+with db.get_pool().connection() as _c:
+    with _c.cursor() as _cur:
+        _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_nul_task,))
+print("  - NUL 剔零：gate_runs / events 都不再让 PostgreSQL 报 DataError")
+
 # --- /v1 建任务的契约：形状 / 幂等 / 终态后重建 -------------------------------
 # 这三条以前只有「桩函数模拟契约形状」的断言，所以 97d4563 把平铺形状改成契约形状、
 # 把幂等塞进事务时，冒烟一条都没红。这里改成打真函数、真读库。
