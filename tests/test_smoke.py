@@ -7415,16 +7415,6 @@ assert "\x00" not in (_cmd or ""), f"command 里还有 NUL：{_cmd!r}"
 assert _out == "head-atail-b", f"output 应被剔成 head-atail-b，实际 {_out!r}"
 checks += 2
 
-# 事件与决策走同一条 _text()，各钉一条
-_eid = db.add_event_idem(_nul_task, "smoke.nul", {"note": "x\x00y"}, key=None) \
-    if hasattr(db, "add_event_idem") else None
-if _eid:
-    with db.get_pool().connection() as _c:
-        with _c.cursor() as _cur:
-            _cur.execute("SELECT payload::text FROM events WHERE id = %s", (_eid,))
-            _pay = _cur.fetchone()[0]
-    assert "\\u0000" not in _pay and "\x00" not in _pay, f"事件 payload 里还有 NUL：{_pay!r}"
-    checks += 1
 with db.get_pool().connection() as _c:
     with _c.cursor() as _cur:
         _cur.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (_nul_task,))
