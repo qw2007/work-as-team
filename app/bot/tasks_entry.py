@@ -270,8 +270,14 @@ def _create(ev: dict, title: str, template: str, *, via: str) -> str:
         data = api_client.post("/v1/tasks", payload)
     except Exception as exc:  # noqa: BLE001
         return _create_refusal(exc)
-    task = data.get("task") or {}
-    if not task.get("id"):
+    task = data.get("task") if isinstance(data, dict) else None
+    # 两种形状都认：契约写的是 `{"task": {…}, "event_id": N}`，而 2026-11-16
+    # 面板线实际回的是平铺的 `{"id": …, "status": …}`（`app/api_v1.py` 的
+    # `v1_create_task`）。只认契约形状会让 `/new` 一直回「主系统没给回任务号」，
+    # 而冒烟里的桩回的是契约形状——所以它一条都没抓住。
+    if not task and isinstance(data, dict) and data.get("id"):
+        task = data
+    if not (task or {}).get("id"):
         return f"主系统没给回任务号（{str(data)[:120]}），这次没建。"
     _remember_created(chat, title, task["id"])
     return (f"任务 #{task['id']} 已排队（{doc['id']}，预算上限 ${budget:.2f}）\n"
