@@ -49,6 +49,12 @@ def should_plan(task: dict) -> bool:
         return False
     if planner.budget_for(task) <= 0:
         return False
+    # 终态任务不再规划：否则会派出一批「父任务已死」的子任务，
+    # 之后每条子任务的批准都撞上 `_resolve()` 的 409 守卫（2026-11-16 实测的 409 潮）。
+    # 把判定前移到派发口，409 就只在真正并发竞态时出现。
+    if (task.get("status") or "") in ("done", "failed", "cancelled"):
+        print(f"[plan] 任务 #{task.get('id')} 已 {task.get('status')}，不规划", flush=True)
+        return False
     return not db.children(int(task["id"]))
 
 
