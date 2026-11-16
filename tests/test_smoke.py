@@ -7318,6 +7318,13 @@ check("approval.expired" in _pa_text,
       "每条清理都要留痕（approval.expired）")
 check((_R / "scripts/prune-approvals.sh").exists(),
       "清理脚本要有一行入口（container 里才有 DATABASE_URL）")
+_prune_sh = (_R / "scripts/prune-approvals.sh").read_text(encoding="utf-8")
+check("python -m app.alerts" in _prune_sh and '"prune.failed"' in _prune_sh,
+      "清理失败要发告警（cron 只写日志，而日志没有人看）")
+check('--dedup-key "prune-approvals/$(date' in _prune_sh and "--silence 720" in _prune_sh,
+      "告警按天去重 + 12 小时静默：同一件事一天最多叫一次")
+check('exit "$status"' in _prune_sh and "set -euo pipefail" not in _prune_sh,
+      "要接住子进程退出码再决定叫不叫：`set -e` 会提前退出，告警失败也不许覆盖原退出码")
 
 # 观测脚本读不到要叫得响：cron 只写日志，而日志没有人看。
 _obs_text = (_R / "scripts/observe.sh").read_text(encoding="utf-8")
