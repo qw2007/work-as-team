@@ -547,6 +547,13 @@ services:
       # 步 2：NapCat 的 httpClients.url 指到这里，入站口与主动说话一起搬过来。
       BOT_INGRESS: "1"
       BOT_TICK: "1"
+      # ---- Telegram：第二条聊天入口（M3.26）----
+      # 为什么单独一条腿：QQ 那条绑在 NapCat 登录态上（整机重启必掉、要人工扫码），
+      # Telegram 的 token 是静态字符串，进程起来就能收。只做私聊文字。
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      BOT_TELEGRAM: ${BOT_TELEGRAM:-}
+      BOT_TELEGRAM_ALLOWED: ${BOT_TELEGRAM_ALLOWED:-}
     volumes:
       # config 要可写：二级口令词表、表情清单都在这里。
       # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
