@@ -1039,6 +1039,17 @@ check(all(kill._matches(r, 424242, "eng") for r in WIDE_ROWS),
 check(not kill._matches({"scope": "nonsense", "target": None}, 1, "dev"),
       "不认识的作用域一律不命中（宁可不停，也不要在判据上猜）")
 
+# 急停是整棵树：父任务被拆成子任务之后，只停父行等于没停（#4006 现场：
+# stopped 0、父任务卡在 waiting_children、子任务还在烧预算、有一个已经弹出审批卡）。
+check(kill._matches(TASK_ROW, 8, "dev", {7}),
+      "父任务上的旗子要管得到子任务（传了上级链才算命中）")
+check(not kill._matches(TASK_ROW, 8, "dev", {9}),
+      "不是自己祖先的任务不受影响（别把整棵树做成全停）")
+check(kill._matches(TASK_ROW, 8, "dev") is False,
+      "不传上级链时只管目标那一行——老的纯判据不变")
+for name in ("subtree_ids", "ancestor_ids", "reopen_parent"):
+    check(name in dir(db), f"db.{name} 必须存在（急停要按子树停、按上级链判、恢复要成对）")
+
 
 def refuses_kill(**kwargs) -> bool:
     try:

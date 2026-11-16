@@ -481,6 +481,51 @@ def children(parent_id: int, *, timeout: float = 3.0) -> list[dict]:
     ]
 
 
+def subtree_ids(task_id: int, *, timeout: float = 3.0) -> list[int]:
+    """这个任务和它所有子孙的 id（含自己）。
+
+    急停的语义是「这棵树停下」，不是「停这一行」——#4006 现场：父任务被拆成
+    #4007/#4008 之后，只停父行会让两个子任务继续烧预算、还会弹出审批卡。
+    层级上限是 3（迁移 006），递归 CTE 一条查询拿全，不做额外防护。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH RECURSIVE t AS (
+                    SELECT id FROM tasks WHERE id = %s
+                    UNION ALL
+                    SELECT c.id FROM tasks c JOIN t ON c.parent_id = t.id
+                )
+                SELECT id FROM t
+                """,
+                (task_id,),
+            )
+            return [int(r[0]) for r in cur.fetchall()]
+
+
+def ancestor_ids(task_id: int, *, timeout: float = 3.0) -> list[int]:
+    """这个任务的上级链（不含自己），由近到远。
+
+    `stop_reason` 用它回答「管住我祖先的那条旗子管不管得到我」——没有它，
+    父任务上的急停对已经在跑的子任务是隐形的。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH RECURSIVE up AS (
+                    SELECT id, parent_id FROM tasks WHERE id = %s
+                    UNION ALL
+                    SELECT p.id, p.parent_id FROM tasks p JOIN up ON p.id = up.parent_id
+                )
+                SELECT id FROM up WHERE id <> %s
+                """,
+                (task_id, task_id),
+            )
+            return [int(r[0]) for r in cur.fetchall()]
+
+
 def children_budget(parent_id: int, *, timeout: float = 3.0) -> float:
     """已经分出去的预算之和。父任务再加子任务前要用它做校验。"""
     with get_pool().connection(timeout=timeout) as conn:
@@ -577,6 +622,28 @@ def settle_parent(parent_id: int, *, timeout: float = 3.0) -> dict | None:
                 (status, total, parent_id),
             )
     return {"status": status, "total": total, "note": note, "children": len(kids)}
+
+
+def reopen_parent(task_id: int, *, timeout: float = 3.0) -> bool:
+    """恢复急停时，把「因为子任务被停而收了口的父任务」放回等待。
+
+    没有它，`kill.cancel` 停掉整棵子树、父任务被 `settle_parent` 判成 failed 之后，
+    一次 `resume` 只会把子任务放回队列，父任务却永远躺在 failed 里——账上就成了
+    「孩子还在跑，父亲已经死了」。只动有子任务且状态是 failed 的行。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE tasks t
+                   SET status = 'waiting_children', waiting_approval = NULL, updated_at = now()
+                 WHERE t.id = %s
+                   AND t.status = 'failed'
+                   AND EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = t.id)
+                """,
+                (task_id,),
+            )
+            return cur.rowcount > 0
 
 
 def rerun_stage(task_id: int, stage: str, *, timeout: float = 3.0) -> bool:
@@ -1476,14 +1543,19 @@ def requeue_cancelled(*, scope: str, target: str | None, since: str | None = Non
     `since` 是这条旗子的插入时间：全体 / 全项目 / 全阶段级的恢复按作用域筛，
     不加时间下界会把历史上早就被别的旗子停掉的任务一起复活（实测：一条
     `system` 级恢复把 23 条旧任务全放回了队列）。
+
+    `task` 级按**子树**恢复：停的时候是整棵停下，恢复时只放回父任务会让它
+    永远收不齐（子任务还躺在 cancelled 里）。
     """
-    where = {
-        "task": "id = %s",
-        "branch": "stage = %s",
-        "project": "true",
-        "system": "true",
-    }[scope]
-    params: tuple = () if where == "true" else (target,)
+    if scope == "task":
+        where, params = "id = ANY(%s)", ([subtree_ids(int(target), timeout=timeout)],)
+    else:
+        where = {
+            "branch": "stage = %s",
+            "project": "true",
+            "system": "true",
+        }[scope]
+        params = () if where == "true" else (target,)
     if since is not None:
         where = f"({where}) AND updated_at >= %s::timestamptz"
         params = params + (since,)
@@ -1503,14 +1575,19 @@ def stop_tasks(*, scope: str, target: str | None, timeout: float = 3.0) -> int:
     只管 `queued` 与 `waiting_approval`：在跑的那一个 worker 手里，它会在下一次
     调用前自己看见旗子并收尾（那里才知道这个阶段已经花了多少钱）。在这里把它改成
     cancelled 会让 worker 的收尾写回一个不一致的状态。
+
+    `task` 级按**子树**停：父任务被拆成子任务之后，只停父行会让子任务继续跑
+    （#4006 现场：`{'stopped': 0}`，两个子任务里还有一个已经弹出审批卡）。
     """
-    where = {
-        "task": "id = %s",
-        "branch": "stage = %s",
-        "project": "true",
-        "system": "true",
-    }[scope]
-    params: tuple = () if where == "true" else (target,)
+    if scope == "task":
+        where, params = "id = ANY(%s)", ([subtree_ids(int(target), timeout=timeout)],)
+    else:
+        where = {
+            "branch": "stage = %s",
+            "project": "true",
+            "system": "true",
+        }[scope]
+        params = () if where == "true" else (target,)
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
             cur.execute(
