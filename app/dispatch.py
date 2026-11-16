@@ -89,7 +89,18 @@ def settle(task_id: int | None) -> dict | None:
     if not row:
         return None
     _propagate()
+    # 诊断（临时）：父任务收口这一步一直是黑盒——#3890 的子任务都 done 了，
+    # 父任务却停在 waiting_children。把「看到什么」和「决定成什么」都打出来，
+    # 一次跑完就能分清是时机早了一拍、parent_id 丢了，还是异常被吞。
+    try:
+        _kids = db.children(int(task_id))
+        print(f"[settle] parent={task_id} kids={[(k['id'], k['status']) for k in _kids]}",
+              flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[settle] parent={task_id} children() 失败：{type(exc).__name__}: {exc}",
+              flush=True)
     out = db.settle_parent(int(task_id))
+    print(f"[settle] parent={task_id} out={out}", flush=True)
     if not out:
         return None
     if out["status"] in ("done", "failed"):
