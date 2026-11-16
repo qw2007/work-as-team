@@ -435,7 +435,8 @@ def v1_create_task(request: Request, body: dict = Body(...)) -> JSONResponse:
     except db.TaskCreateError as exc:
         status = 429 if exc.code in ("daily_limit", "queue_full") else 400
         return JSONResponse(status_code=status, content={"code": exc.code, "message": exc.message})
-    return JSONResponse(status_code=201, content={"id": task["id"], "status": task["status"], "created_by": task["created_by"]})
+    code = 200 if task.get("deduped") else 201
+    return JSONResponse(status_code=code, content={"task": task["task"], "event_id": task.get("event_id"), "deduped": bool(task.get("deduped"))})
 
 @router.get("/tasks/{task_id}/docs")
 def task_docs(request: Request, task_id: int) -> dict:

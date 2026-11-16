@@ -2459,6 +2459,7 @@ def create_task_with_event(
     queue_max: int | None = None,
     budget_cap: float | None = None,
     event_kind: str = "task.created",
+    dedupe_minutes: float = 30.0,
     timeout: float = 5.0,
 ) -> dict:
     """建任务 + 写事件，**一个事务**。额度与队列长度也在同一个事务里算。
@@ -2472,6 +2473,42 @@ def create_task_with_event(
     """
     with get_pool().connection(timeout=timeout) as conn:
         with conn.cursor() as cur:
+            # 计数 + 插入之间的竞态：READ COMMITTED 下两个并发请求都能读到「没超」。
+            # 队列上限是全局量 → 固定 key；日额度是每人一个数 → 按 created_by 分 key。
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended('wat:queue', 0))")
+            if created_by:
+                cur.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (f"wat:create:{created_by}",),
+                )
+            # 幂等：同一个人、同一个标题、窗口内已有任务 → 返回既有那条（契约 §3）。
+            if dedupe_minutes and created_by:
+                cur.execute(
+                    """
+                    SELECT id, title, stage, status, created_by
+                      FROM tasks
+                     WHERE created_by = %s
+                       AND lower(btrim(title)) = lower(btrim(%s))
+                       AND created_at > now() - make_interval(secs => %s)
+                     ORDER BY id DESC
+                     LIMIT 1
+                    """,
+                    (created_by, title, float(dedupe_minutes) * 60.0),
+                )
+                hit = cur.fetchone()
+                if hit:
+                    return {
+                        "deduped": True,
+                        "event_id": None,
+                        "task": {
+                            "id": hit[0],
+                            "title": hit[1],
+                            "stage": hit[2],
+                            "status": hit[3],
+                            "budget_usd": float(budget_usd),
+                            "created_by": hit[4],
+                        },
+                    }
             if daily_limit is not None and created_by:
                 cur.execute(
                     "SELECT count(*) FROM tasks WHERE created_by = %s"
@@ -2497,15 +2534,21 @@ def create_task_with_event(
                 (title, brief, template, budget_usd, created_by),
             )
             task_id, stage = cur.fetchone()
+            event_id = None
             cur.execute(
-                "INSERT INTO events (task_id, kind, payload) VALUES (%s, %s, %s)",
+                "INSERT INTO events (task_id, kind, payload) VALUES (%s, %s, %s) RETURNING id",
                 (task_id, event_kind, Jsonb({"title": title, "template": template, "created_by": created_by})),
             )
+            event_id = cur.fetchone()[0]
     return {
-        "id": task_id,
-        "title": title,
-        "stage": stage,
-        "status": "queued",
-        "budget_usd": float(budget_usd),
-        "created_by": created_by,
+        "deduped": False,
+        "event_id": event_id,
+        "task": {
+            "id": task_id,
+            "title": title,
+            "stage": stage,
+            "status": "queued",
+            "budget_usd": float(budget_usd),
+            "created_by": created_by,
+        },
     }
