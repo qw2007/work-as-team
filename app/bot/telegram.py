@@ -186,6 +186,13 @@ def handle(ev: dict) -> str | None:
         return "图片、文件、语音这条线还看不了——在 QQ 上发我，这边先只会读字。"
     action, says = bot_chat.route(ev)
     if action == "command":
+        # `/reset` 与「重置对话」在 QQ 那条链上是 `ingress` 里单独处理的（`answer()` 不管它），
+        # 这里要补同一句，否则 Telegram 上发 /reset 会走到「不认识的命令」。
+        cmd = (bot_onebot.parse_command(ev.get("text") or "")[0]
+               if bot_onebot.is_command(ev.get("text") or "") else "")
+        if cmd == "reset":
+            dropped = bot_chat.reset(bot_chat.chat_key(ev))
+            return f"好，忘了 {dropped} 条。" if dropped else "本来也没记着什么。"
         actor = os.environ.get("BOT_ACTOR") or os.environ.get("WEB_ACTOR") or "bot"
         try:
             text = bot_onebot.answer(ev, _api(), actor=actor)
