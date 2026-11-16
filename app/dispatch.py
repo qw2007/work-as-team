@@ -76,6 +76,30 @@ def _propagate() -> None:
                              total=out.get("total"))
 
 
+def settle_child(child_id: int | None) -> dict | None:
+    """子任务刚落地时收口它的父任务。
+
+    与 `settle()` 的区别只有一处：入口参数是**孩子自己的 id**，父任务 id 在这里现查。
+    #3890/#3901 的教训：调用方传 `task.get("parent_id")`，一旦那个 dict 里这一格
+    是 None（重构时被 dict 复制丢掉），`settle()` 会静默 return，父任务永远停在
+    `waiting_children`，而且一行日志都不会有——查了两轮才定位。
+    把「查爹」这一步放在这里，调用方只要保证自己是不是子任务。
+    """
+    if not child_id:
+        return None
+    child = db.get_task(int(child_id)) or {}
+    parent_id = child.get("parent_id")
+    print(f"[settle] child={child_id} parent={parent_id} status={child.get('status')}",
+          flush=True)
+    if not parent_id:
+        return None
+    kids = db.children(int(parent_id))
+    print(f"[settle] parent={parent_id} kids={[(k['id'], k['status']) for k in kids]}", flush=True)
+    out = db.settle_parent(int(parent_id))
+    print(f"[settle] parent={parent_id} out={out}", flush=True)
+    return out
+
+
 def settle(task_id: int | None) -> dict | None:
     """某个任务收尾后，尝试收口它的父任务。
 

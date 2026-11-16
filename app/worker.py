@@ -276,7 +276,7 @@ class Worker:
             # P4：这一条如果是子任务，它刚落到终态（done/failed/cancelled 之一），
             # 这时才谈得上「父任务的子任务是不是都齐了」。
             try:
-                dispatch.settle(task.get("parent_id"))
+                dispatch.settle_child(task_id)
             except Exception as exc:  # noqa: BLE001 —— 收口失败不回头改子任务的结论
                 log.warning("任务 %s 的父任务收口失败：%s", task_id, exc)
         self.last_activity = f"task {task_id} → {outcome}"
