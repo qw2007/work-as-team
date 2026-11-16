@@ -30,7 +30,7 @@ import threading
 
 from fastapi import FastAPI
 
-from . import bot_panel, degraded, health, ingress, pages
+from . import bot_panel, degraded, health, ingress, pages, telegram
 
 #: 入站口要不要开。默认开（跟 app 一致），拆开的容器里显式设 0。
 INGRESS = (os.environ.get("BOT_INGRESS") or "1").strip().lower() not in {"0", "false", "no", "off"}
@@ -91,7 +91,8 @@ def create_app() -> FastAPI:
         这个容器说不了实话的部分就不要挂在它的健康上。
         """
         probes: dict[str, dict] = {}
-        for name, fn in (("napcat", health.napcat), ("bot", health.report)):
+        for name, fn in (("napcat", health.napcat), ("bot", health.report),
+                         ("telegram", telegram.state)):
             try:
                 probes[name] = fn()
             except Exception as exc:  # noqa: BLE001 —— 探针不许把 /health 弄成 500
@@ -113,3 +114,5 @@ def create_app() -> FastAPI:
 
 app = create_app()
 _STOP = start_tick()
+# Telegram 第二条入口：没配 token 时 `start()` 返回 None，一行线程都不起。
+_TG_STOP = telegram.start()

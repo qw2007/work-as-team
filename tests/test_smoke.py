@@ -7259,6 +7259,64 @@ _main_gate = (Path(__file__).resolve().parent.parent / "app/main.py").read_text(
 check('request.url.path.startswith("/v1/")' in _main_gate,
       "浏览器的身份闸要放行 /v1：bot 是另一台机器，没有 cookie；不放行会被 303 到登录页且看起来是 200")
 
+# ---- Telegram：第二条聊天入口（M3.26）--------------------------------------
+# 为什么要它：QQ 那条腿绑在 NapCat 的登录态上（整机重启必掉、掉完只能人工扫码）。
+# Telegram 的 token 是静态字符串，进程起来就能收——这条测的是「能收、能归一、能挡人」。
+_tg = _R / "app/bot/telegram.py"
+check(_tg.exists(), "app/bot/telegram.py 必须存在（NapCat 掉登录态时的那条备份路）")
+from app.bot import telegram as _tgm  # noqa: E402 —— 前面的节先把 bot 包导进来了
+
+_private = {"update_id": 11, "message": {
+    "message_id": 3, "chat": {"id": 123, "type": "private"},
+    "from": {"first_name": "Frog", "username": "frog"}, "text": " 在吗 "}}
+_ev_tg = _tgm.normalise(_private)
+check(bool(_ev_tg) and _ev_tg["kind"] == "private" and _ev_tg["qq"] == "123",
+      "Telegram 私聊要归一成内部事件（qq 用 chat id，chat 带 telegram: 前缀）")
+check(_ev_tg["text"] == "在吗", "文本要去前后空白（差别会让去重键与命令解析都不同）")
+check(_ev_tg["message_id"] == "tg:11",
+      "去重键用 update_id：它全局递增且稳定，Telegram 的 message_id 不是")
+check(_tgm.normalise({"update_id": 12, "message": {
+    "chat": {"id": -100, "type": "group"}, "text": "hi"}}) is None,
+      "群消息这一版不接：群判据整套是照 OneBot 的字段写的")
+_quoted = dict(_private, update_id=13)
+_quoted["message"] = dict(_private["message"], reply_to_message={"text": "昨天那句"})
+check("昨天那句" in (_tgm.normalise(_quoted) or {}).get("text", ""),
+      "Telegram 的引用要拼进文本（与 QQ 那条 `quote_note()` 一致）")
+_media = {"update_id": 14, "message": {
+    "chat": {"id": 123, "type": "private"}, "photo": [{"file_id": "x"}]}}
+check(_tgm.normalise(_media).get("media") is True,
+      "带图/文件的 update 要标 media：这边还看不了，得回一句人话而不是空文本调模型")
+
+# 白名单：默认拒绝。Telegram 的 bot 是公开可搜的，「配了 token 谁都能聊」等于公开客服。
+_saved_env = {k: os.environ.get(k) for k in (
+    "TELEGRAM_CHAT_ID", "BOT_TELEGRAM_ALLOWED", "TELEGRAM_BOT_TOKEN", "BOT_TELEGRAM")}
+os.environ["TELEGRAM_CHAT_ID"] = "123"
+os.environ["BOT_TELEGRAM_ALLOWED"] = "456, 789"
+check(_tgm.allowed("123") and _tgm.allowed("789") and not _tgm.allowed("999"),
+      "Telegram 白名单只认 TELEGRAM_CHAT_ID 与 BOT_TELEGRAM_ALLOWED（含逗号+空格的写法）")
+os.environ["TELEGRAM_BOT_TOKEN"] = "test-token"
+os.environ.pop("BOT_TELEGRAM", None)
+check(_tgm.enabled() is True, "有 token 默认就开")
+os.environ["BOT_TELEGRAM"] = "0"
+check(_tgm.enabled() is False, "BOT_TELEGRAM=0 必须能关掉，哪怕 token 配着")
+os.environ.pop("TELEGRAM_BOT_TOKEN", None)
+check(_tgm.enabled() is False, "没有 token 时不许启动（否则每 25 秒一次 401 刷日志）")
+check(_tgm.state()["ok"] is True and "TELEGRAM_BOT_TOKEN" in _tgm.state()["detail"],
+      "没配 token 时 /health 那条要说清「这条路没开」，不该报红（没配不是坏）")
+for _k, _v in _saved_env.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+
+check("telegram.start()" in _srv_tick and '("telegram", telegram.state)' in _srv_tick,
+      "bot 入口要起 Telegram 轮询，并在 /health 里报它")
+check("TELEGRAM_BOT_TOKEN" in _env_bot and "BOT_TELEGRAM_ALLOWED" in _env_bot,
+      "bot 服务要拿到 Telegram 的 token 与白名单（app 那份只喂给告警渠道）")
+check("BOT_TELEGRAM" in _env_bot,
+      "bot 服务要能收 BOT_TELEGRAM=0：关一条入口不该靠删 token")
+
+
 # --- 收口：所有断言跑完之后再报 PASS ---------------------------------------
 # 上面几处 `if failures: sys.exit(1)` 是中途止损；文件尾部还在不断加节，
 # 所以 PASS 与退出码必须放在最后一行之后，否则新加的断言「跑了但不计分」。
