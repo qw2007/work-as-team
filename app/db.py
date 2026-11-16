@@ -538,6 +538,29 @@ def settle_parent(parent_id: int, *, timeout: float = 3.0) -> dict | None:
     pending = [k for k in kids if k["status"] not in ("done", "failed", "cancelled")]
     total = round(sum(k["spent_usd"] for k in kids), 6)
     if pending:
+        # 孩子全都在等人批：父任务不是「还在跑」，而是「卡在人手里」。
+        # 停在 waiting_children 会让人以为它永远不会结束（#3937 现场），
+        # 所以把父任务也标成 waiting_approval，并注明是在等孩子。
+        if not bad and all(k["status"] == "waiting_approval" for k in pending):
+            with get_pool().connection(timeout=timeout) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE tasks
+                           SET status = 'waiting_approval',
+                               waiting_approval = 'children',
+                               spent_usd = greatest(spent_usd, %s),
+                               updated_at = now()
+                         WHERE id = %s AND status NOT IN ('done', 'failed', 'cancelled')
+                        """,
+                        (total, parent_id),
+                    )
+            return {
+                "status": "waiting_approval",
+                "waiting_approval": "children",
+                "pending": len(pending),
+                "total": total,
+            }
         return {"status": "pending", "pending": len(pending), "total": total}
     status = "failed" if bad else "done"
     note = ""
