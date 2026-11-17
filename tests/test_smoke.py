@@ -7020,8 +7020,8 @@ check("class ApiError(Exception)" in _ac_src and "self.code = code" in _ac_src,
       "ApiError 要带 code：404 与 401 必须能分开分支")
 check("TIMEOUT = 3.0" in _ac_src and "RETRIES = 1" in _ac_src,
       "3 秒超时、1 次重试（与 /v1 契约一致）")
-check("if exc.code < 500:" in _ac_src and "raise ApiError(exc.code, detail) from None" in _ac_src,
-      "4xx 是结论、不重试；5xx 与网络才重试")
+check("if err.code and err.code < 500:" in _ac_src and "idempotent: bool | None = None" in _ac_src,
+      "4xx 是结论、不重试；能不能重发看 idempotent（行为在下面的「重试口径」节验）")
 check("SERVICE_TOKEN_PREV" in _ac_src and "Authorization" in _ac_src,
       "令牌从 SERVICE_TOKEN 读，过渡窗口接受 SERVICE_TOKEN_PREV")
 _bp_src = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
