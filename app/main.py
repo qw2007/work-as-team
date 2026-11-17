@@ -694,7 +694,7 @@ def _bg_items() -> list[dict]:
 
 
 def _bg_pick() -> str:
-    return (settings.get("BG_PICK") or "").strip()
+    return (settings.get("BG_NAME") or "").strip()
 
 
 def _sniff_image(data: bytes) -> str | None:

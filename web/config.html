@@ -449,7 +449,7 @@ load().catch((err) => {
     <section class="block" id="bg-block">
       <h2>背景图 <span class="n" id="bg-count"></span></h2>
       <p class="muted">上传的图落在 <code>BG_DIR</code>（默认 <code>/srv/workspaces/.bg</code>），
-        文件名叫 <code>bg-&lt;名字&gt;.扩展名</code>；选中哪张存在 <code>BG_PICK</code>。
+        文件名叫 <code>bg-&lt;名字&gt;.扩展名</code>；选中哪张存在 <code>BG_NAME</code>。
         也可以用配置项 <code>BG_IMAGE</code> 填外链，外链优先。</p>
       <div class="row">
         <label>选择 <select id="bgpick" style="min-width:12rem"></select></label>
@@ -495,12 +495,12 @@ load().catch((err) => {
         if (!r.ok) throw new Error((await r.json()).detail || r.status);
       }
       document.getElementById("bgpick-save").onclick = async () => {
-        try { await save("BG_PICK", pick.value); await save("BG_IMAGE", "");
+        try { await save("BG_NAME", pick.value); await save("BG_IMAGE", "");
           say("已切到 " + pick.value + "，刷新页面看效果"); }
         catch (e) { say("失败：" + e.message); }
       };
       document.getElementById("bgpick-none").onclick = async () => {
-        try { await save("BG_PICK", ""); await save("BG_IMAGE", ""); say("已关闭背景"); }
+        try { await save("BG_NAME", ""); await save("BG_IMAGE", ""); say("已关闭背景"); }
         catch (e) { say("失败：" + e.message); }
       };
       document.getElementById("bgupload").onclick = async () => {
