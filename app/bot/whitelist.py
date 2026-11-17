@@ -160,7 +160,7 @@ def _post(action: str, key: str, number: str, actor: str) -> str:
         "list": "qq" if key == KEY_QQ else "group",
         "number": number,
         "actor": actor,
-    })
+    }, idempotent=True)
     _invalidate()
     return str((data or {}).get("message") or "")
 

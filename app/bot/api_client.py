@@ -6,8 +6,10 @@
 三条规矩（来自 `docs/decoupling-bot-web.md` 与 `docs/v1-bot-data.md`）：
 
 1. 只用 `/v1`。新代码不许再直接摸数据库；存量按 `docs/v1-bot-data.md` 的清单逐步迁。
-2. **4xx 是结论，5xx 与网络是暂时失败**。超时 3 秒、重试 1 次；`ApiError.code` 给调用方
-   分支用（`404` 与 `401` 要分开处理：前者是「没有」，后者是「令牌不对」）。
+2. **4xx 是结论，5xx 与网络是暂时失败**。超时 3 秒；GET 自动重试一次，
+   **POST 默认不重试**——只有服务端确实幂等的那几条（按同键去重、同值覆盖）才显式
+   传 `idempotent=True`。`ApiError.code` 给调用方分支用（`404` 与 `401` 要分开处理：
+   前者是「没有」，后者是「令牌不对」）。
 3. 令牌只从环境读：`SERVICE_TOKEN`，过渡窗口内也接受 `SERVICE_TOKEN_PREV`。
    没配令牌时 `/v1` 整体不注册（面板线的选择），这时调用会得到 404——不是「权限不足」。
 """
@@ -23,6 +25,7 @@ import urllib.request
 
 TIMEOUT = 3.0
 RETRIES = 1
+BACKOFF = 0.2
 
 
 class ApiError(Exception):
@@ -58,9 +61,52 @@ def _detail(raw: bytes, code: int) -> str:
     return str(body)[:200]
 
 
+def _attempt(method: str, url: str, payload: bytes | None,
+             tokens: list[str]) -> tuple[dict | None, "ApiError | None"]:
+    """发一轮：令牌按顺序试，**只有 401/403 才换下一个**。
+
+    换令牌的判据是「这把钥匙过期了」，不是「服务端不高兴」——5xx 换令牌只会把
+    一次故障放大成两次请求，而且第二次大概率同样失败。
+    """
+    last = ApiError(0, "没发出请求")
+    for index, token in enumerate(tokens):
+        req = urllib.request.Request(url, data=payload, method=method)
+        if token:
+            req.add_header("Authorization", "Bearer " + token)
+        if payload is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                return json.loads(resp.read().decode("utf-8") or "{}"), None
+        except urllib.error.HTTPError as exc:
+            err = ApiError(exc.code, _detail(exc.read(), exc.code))
+            if exc.code in (401, 403) and index + 1 < len(tokens):
+                last = err
+                continue
+            return None, err
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            return None, ApiError(0, f"{type(exc).__name__}: {exc}")
+    return None, last
+
+
 def request(method: str, path: str, *, params: dict | None = None,
-            body: dict | None = None) -> dict:
-    """打一次 `/v1`。成功返回解析后的 JSON；失败抛 `ApiError`。"""
+            body: dict | None = None, idempotent: bool | None = None,
+            retries: int | None = None) -> dict:
+    """打一次 `/v1`。成功返回解析后的 JSON；失败抛 `ApiError`。
+
+    `idempotent` 决定「超时/5xx 之后能不能重发」：
+
+    - 默认 **只有 GET 重试**。POST 一律不重发，除非调用方明确说这条是幂等的
+      （服务端按键去重、或同值覆盖）。为什么不是「POST 都重试一次」：语音计数
+      `/v1/bot/groups/{gid}/voice-sent` 是自增的，超时重发就是多记一条配额；这种账
+      错了不会报错，只会某天突然说「今天已经用完了」。宁可失败一次让人看见。
+    - 4xx 是结论（没这个任务、令牌不对、额度满了），**任何方法都不重试**。
+    """
+    safe = (method.upper() == "GET") if idempotent is None else bool(idempotent)
+    tries = RETRIES if safe else 0
+    if retries is not None:
+        tries = max(0, int(retries))
+
     url = base() + path
     if params:
         clean = {k: v for k, v in params.items() if v is not None}
@@ -69,26 +115,15 @@ def request(method: str, path: str, *, params: dict | None = None,
     payload = None if body is None else json.dumps(body).encode("utf-8")
     tokens = _tokens() or [""]
     last = ApiError(0, "没发出请求")
-    for attempt in range(RETRIES + 1):
-        for token in tokens:
-            req = urllib.request.Request(url, data=payload, method=method)
-            if token:
-                req.add_header("Authorization", "Bearer " + token)
-            if payload is not None:
-                req.add_header("Content-Type", "application/json")
-            try:
-                with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-                    return json.loads(resp.read().decode("utf-8") or "{}")
-            except urllib.error.HTTPError as exc:
-                detail = _detail(exc.read(), exc.code)
-                # 4xx 是结论（没这个任务、令牌不对），重试没有意义
-                if exc.code < 500:
-                    raise ApiError(exc.code, detail) from None
-                last = ApiError(exc.code, detail)
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-                last = ApiError(0, f"{type(exc).__name__}: {exc}")
-        if attempt < RETRIES:
-            time.sleep(0.2)
+    for attempt in range(tries + 1):
+        got, err = _attempt(method, url, payload, tokens)
+        if err is None:
+            return got or {}
+        if err.code and err.code < 500:
+            raise err
+        last = err
+        if attempt < tries:
+            time.sleep(BACKOFF * (attempt + 1))
     raise last
 
 
@@ -96,8 +131,10 @@ def get(path: str, **params) -> dict:
     return request("GET", path, params=params)
 
 
-def post(path: str, body: dict) -> dict:
-    return request("POST", path, body=body)
+def post(path: str, body: dict, *, idempotent: bool = False) -> dict:
+    """`/v1` 的写入口。`idempotent=True` 只在服务端真的按同键去重/同值覆盖时才给。"""
+    return request("POST", path, body=body, idempotent=idempotent)
+
 
 
 # —— 已有端点的小包装（只包 bot 真会用的那几个） -------------------------------------

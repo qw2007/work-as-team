@@ -267,7 +267,7 @@ def _create(ev: dict, title: str, template: str, *, via: str) -> str:
 
         payload = {"title": title, "template": doc["id"],
                    "budget_usd": budget, "created_by": actor}
-        data = api_client.post("/v1/tasks", payload)
+        data = api_client.post("/v1/tasks", payload, idempotent=True)
     except Exception as exc:  # noqa: BLE001
         return _create_refusal(exc)
     task = data.get("task") if isinstance(data, dict) else None

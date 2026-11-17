@@ -122,7 +122,8 @@ def _set_setting(key: str, value: str, actor: str) -> None:
     """
     from . import api_client
 
-    api_client.post("/v1/bot/settings", {"key": key, "value": value, "actor": actor})
+    api_client.post("/v1/bot/settings", {"key": key, "value": value, "actor": actor},
+                    idempotent=True)
 
 def _settings_via_v1() -> dict[str, tuple[str, str]]:
     """返回远端开关快照：`GET /v1/bot/settings` → `{key: (值, db|env|default)}`。

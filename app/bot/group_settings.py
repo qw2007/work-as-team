@@ -153,7 +153,7 @@ def set(gid: int, *, images: bool | None = None, voice: bool | None = None,
         body["voice"] = bool(voice)
     if voice_daily is not None:
         body["voice_daily"] = int(voice_daily)
-    api_client.post("/v1/bot/groups", body)
+    api_client.post("/v1/bot/groups", body, idempotent=True)
     invalidate(gid)
     return row(gid)
 

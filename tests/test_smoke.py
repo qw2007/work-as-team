@@ -7370,6 +7370,119 @@ check("db." not in _tp_src,
 check('exc.code == 404' in _tp_src,
       "404 是「这个任务不归我发」，不是重试；缺文档走 missing 不算错误")
 
+# ---- 重试口径：GET 重发一次、POST 默认不重发、4xx 谁都不重发 ------------------
+# 幂等上线（`97d4563` + `abb3445`）之后才敢让写操作重发；但「敢重发」不等于
+# 「都重发」——语音配额那几个端点是自增的，超时重发就是多记一笔。
+import io as _io_retry
+
+_ac_rt = __import__("app.bot.api_client", fromlist=["api_client"])
+_orig_urlopen = _ac_rt.urllib.request.urlopen
+_orig_sleep = _ac_rt.time.sleep
+_env_saved = {k: os.environ.get(k) for k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV")}
+
+
+class _RetryResp:
+    def __init__(self, payload):
+        self._raw = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _retry_calls(status: int, payload: dict | None = None):
+    """造一个「每次都返回这个状态」的 urlopen，并记录调用次数与用的令牌。"""
+    seen = []
+
+    def _fake(req, timeout=None):
+        seen.append((req.method, req.get_header("Authorization")))
+        if status >= 400:
+            raise _ac_rt.urllib.error.HTTPError(
+                req.full_url, status, "boom", {},
+                _io_retry.BytesIO(json.dumps(payload or {"detail": "x"}).encode()))
+        return _RetryResp(payload or {"ok": True})
+
+    return _fake, seen
+
+
+try:
+    _ac_rt.time.sleep = lambda *a, **kw: None
+    _ac_rt.urllib.request.urlopen = lambda req, timeout=None: _RetryResp({"ok": True})
+
+    os.environ.pop("SERVICE_TOKEN_PREV", None)
+    _fake500, _seen_get = _retry_calls(500)
+    _ac_rt.urllib.request.urlopen = _fake500
+    try:
+        _ac_rt.get("/v1/bot/state")
+    except _ac_rt.ApiError:
+        pass
+    check(len(_seen_get) == 2, f"GET 遇到 5xx 要重发一次（实际 {len(_seen_get)} 次）")
+
+    _fake500, _seen_post = _retry_calls(500)
+    _ac_rt.urllib.request.urlopen = _fake500
+    try:
+        _ac_rt.post("/v1/bot/groups/1/voice-sent", {"actor": "bot"})
+    except _ac_rt.ApiError:
+        pass
+    check(len(_seen_post) == 1,
+          f"POST 默认不许重发：自增端点重发就是多记配额（实际 {len(_seen_post)} 次）")
+
+    _fake500, _seen_idem = _retry_calls(500)
+    _ac_rt.urllib.request.urlopen = _fake500
+    try:
+        _ac_rt.post("/v1/tasks", {"title": "x"}, idempotent=True)
+    except _ac_rt.ApiError:
+        pass
+    check(len(_seen_idem) == 2, f"显式幂等的 POST 可以重发一次（实际 {len(_seen_idem)} 次）")
+
+    _fake429, _seen_4xx = _retry_calls(429, {"code": "daily_limit", "message": "满了"})
+    _ac_rt.urllib.request.urlopen = _fake429
+    try:
+        _ac_rt.post("/v1/tasks", {"title": "x"}, idempotent=True)
+        _raised = None
+    except _ac_rt.ApiError as exc:
+        _raised = exc
+    check(len(_seen_4xx) == 1 and _raised is not None and _raised.code == 429,
+          "4xx 是结论：幂等 POST 也不许重发")
+
+    # 令牌轮换：只有 401/403 才换下一把，5xx 不换
+    os.environ["SERVICE_TOKEN"] = "t-new"
+    os.environ["SERVICE_TOKEN_PREV"] = "t-old"
+
+    def _fake401(req, timeout=None):
+        _seen_401.append((req.method, req.get_header("Authorization")))
+        if len(_seen_401) == 1:
+            raise _ac_rt.urllib.error.HTTPError(
+                req.full_url, 401, "unauth", {}, _io_retry.BytesIO(b'{"detail":"bad token"}'))
+        return _RetryResp({"ok": True})
+
+    _seen_401 = []
+    _ac_rt.urllib.request.urlopen = _fake401
+    _ac_rt.get("/v1/bot/state")
+    _tokens_used = [h for _, h in _seen_401]
+    check(len(_seen_401) == 2 and _tokens_used[0].endswith("t-new") and _tokens_used[1].endswith("t-old"),
+          f"401 要换下一把令牌（实际 {_tokens_used}）")
+finally:
+    _ac_rt.urllib.request.urlopen = _orig_urlopen
+    _ac_rt.time.sleep = _orig_sleep
+    for _k, _v in _env_saved.items():
+        if _v is None:
+            os.environ.pop(_k, None)
+        else:
+            os.environ[_k] = _v
+
+_te_src = (_R / "app/bot/tasks_entry.py").read_text(encoding="utf-8")
+check('api_client.post("/v1/tasks", payload, idempotent=True)' in _te_src,
+      "建任务要标 idempotent=True：幂等已在服务端落地（同 created_by+标题 30 分钟回既有那条）")
+check("def post(path: str, body: dict, *, idempotent: bool = False)" in _ac_src,
+      "post() 的默认必须是「不重发」，要重发得显式要")
+
+
 # ---- B2：面板要有个一致的转发目标（/api/bot/groups）------------------------
 _bp_src = (_R / "app/bot/bot_panel.py").read_text(encoding="utf-8")
 check('@router.post("/api/bot/groups")' in _bp_src and "group_settings.set(" in _bp_src,
