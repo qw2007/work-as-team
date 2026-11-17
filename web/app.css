@@ -826,3 +826,19 @@ pre { max-width: 100%; overflow-x: auto; }
 
 /* 讨论页这类单栏页：别居中，左边那条空来自 margin:auto 与侧栏阴影的缝 */
 .wrap.single { margin-left: 0; }
+
+/* 浅色主题下的背景：暗罩会和白卡片打架（变成一层脏灰、正文被压得看不清），
+   所以浅色用白罩把图压淡，底色也换成浅灰而不是 #080a0d。 */
+html[data-theme="light"].has-bg {
+  background-image: linear-gradient(rgba(255, 255, 255, .82), rgba(255, 255, 255, .90)), url("/bg");
+  background-color: #eceff3;
+}
+
+/* 原生下拉的选项面板是操作系统画的，不跟 CSS 变量走：
+   不给 color-scheme，暗色主题里展开后是「白底淡字」看不清。 */
+select, input, textarea { color-scheme: dark; }
+html[data-theme="light"] select,
+html[data-theme="light"] input,
+html[data-theme="light"] textarea { color-scheme: light; }
+select option { background: #14171c; color: #e8ecf1; }
+html[data-theme="light"] select option { background: #ffffff; color: #1f2937; }
