@@ -665,6 +665,47 @@ def health() -> dict:
     }
 
 
+def _sniff_image(data: bytes) -> str | None:
+    """只认魔数，不信文件名也不信 Content-Type。返回扩展名，不认识就 None。"""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
+        return "gif"
+    return None
+
+
+@app.post("/api/config/bg", include_in_schema=False)
+async def api_upload_bg(request: Request) -> dict:
+    """上传一张背景图，落成 `web/bg.<ext>`，并把 `BG_IMAGE` 清空（本地优先）。
+
+    为什么收原始字节而不是 multipart：面板只有这一处收文件，为它引一个表单解析器
+    不值得；前端用 `fetch(url, {body: file})` 即可，浏览器会自己带 Content-Type。
+    校验只认魔数——扩展名与 Content-Type 都能伪造，文件头不能。
+    """
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="空文件")
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="超过 8MB：背景图不需要这么大，压一下再传")
+    ext = _sniff_image(data)
+    if not ext:
+        raise HTTPException(status_code=400, detail="只收 PNG / JPEG / WebP / GIF（按文件头判断）")
+    for old in ("webp", "jpg", "jpeg", "png", "svg", "gif"):
+        (WEB_DIR / f"bg.{old}").unlink(missing_ok=True)
+    target = WEB_DIR / f"bg.{ext}"
+    target.write_bytes(data)
+    # 本地文件优先：不清掉外链，/bg 会一直 302 到旧地址，用户会以为上传没生效
+    try:
+        settings.set("BG_IMAGE", "")
+    except Exception:
+        pass
+    return {"ok": True, "name": target.name, "bytes": len(data), "kind": ext}
+
+
 @app.get("/bgv", include_in_schema=False)
 def app_bg_video():
     """背景视频：web/bg.webm|mp4 有就吐，没有 404。前端用 <video> 试加载来探测。"""
