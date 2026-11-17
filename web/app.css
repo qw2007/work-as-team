@@ -854,3 +854,7 @@ html[data-theme="light"].has-bg .side,
 html[data-theme="light"].has-bg .subtabs {
   background-color: rgba(255, 255, 255, .94);
 }
+
+/* body 自己有一层不透明底色（v2 token 那段），会把 html 的背景图整个盖住——
+   之前「换图没反应」的真因。有背景图时让 body 透明，图才透得出来。 */
+html.has-bg body, html.has-bg main { background: transparent !important; }
