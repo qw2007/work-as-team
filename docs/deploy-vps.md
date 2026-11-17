@@ -1134,3 +1134,48 @@ docker compose exec -T -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 app python tests/t
 ```
 
 `app` 镜像里的 `tests/` 是**打进去的副本**：改了测试必须 `docker compose build app`，否则永远跑旧断言。
+
+## 21. 分组：默认组是面板，bot 组在 `--profile bot` 后面（2026-11-17 实测）
+
+拆组的目的是「面板能单独发布」：`docker compose up -d` 只起面板，bot 整组挂在 profile 上。
+
+| 组 | 服务 | 起法 |
+| --- | --- | --- |
+| 面板（默认） | `postgres redis litellm workspaces-init sandboxd app` | `docker compose up -d` |
+| bot | `redis-bot bot napcat brain stt gsv` | `docker compose --profile bot up -d` |
+| 隧道 | `cloudflared` | `docker compose --profile tunnel up -d` |
+| dsh runner | `dsh-runner` | `docker compose --profile dsh up -d` |
+
+`docker compose config --services` 是**不含 profile** 的那份；`--profile bot config --services`
+才是全量。改完之后 bot 少了两条假依赖（`postgres`、面板的 `redis`）——它自 A4b 起零
+`DATABASE_URL`，状态全在 `redis-bot`；`redis-bot` 自己也进了 bot 组。
+
+### 21.1 两个只在这里才现形的坑
+
+1. **`docker compose --profile bot stop` 会把整栈停掉**，不是只停 bot 组——不带服务名时它停的是
+   「当前激活 profile 的全部服务」，而默认组永远激活。实测：一条命令之后 `app` 也没了，
+   后面的 `docker compose exec -T app …` 直接报 `service "app" is not running`。
+   要点名停：`docker compose stop redis-bot bot napcat brain stt gsv`。
+2. **冒烟读的是镜像里的 `docker-compose.yml`**。改了 compose 但没重建 app 时，那几条分组断言会红，
+   因为 `/srv/docker-compose.yml` 还是旧副本。临时验法：
+
+   ```bash
+   docker compose cp docker-compose.yml app:/srv/docker-compose.yml
+   docker compose cp docs/quickstart-panel.md app:/srv/docs/quickstart-panel.md
+   docker compose cp docs/quickstart-bot.md app:/srv/docs/quickstart-bot.md
+   docker compose exec -T -e PYTHONPATH=/srv app python tests/test_smoke.py | tail -2
+   ```
+
+### 21.2 拆完之后该验的三条（都验过）
+
+```bash
+docker compose config --services | sort | tr '\n' ' '           # 6 个面板服务
+docker compose --profile bot config --services | sort | tr '\n' ' '  # 12 个
+docker compose up -d --dry-run | grep -c 'brain\|napcat'        # 0：默认组不碰 bot
+```
+
+再停 bot 组（点名停）之后：`app` 的 `/health` 里 `degraded` 只多出 `bot/napcat/stt/gsv` 这几项，
+面板组件（`postgres redis sandbox scheduler worker templates tiers intake monitor bus backup
+offsite schema memory litellm digest`）全在；`/bot` 回 `502 bot 容器不可达（PANEL_BOT_UPSTREAM=…）`。
+**这就是「bot 组可以整组摘掉」的判据**，比看容器数靠谱。
+
