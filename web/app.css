@@ -1041,3 +1041,18 @@ html[data-theme="light"].has-bg details.wall-block > summary {
   background: rgba(255, 255, 255, .8) !important;
   border-color: rgba(20, 24, 30, .14) !important;
 }
+
+/* 活体流程图：折叠态彻底不留带子（容器本体在两种状态下都不画面） */
+html.has-bg details.wall-block {
+  background: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: .6rem 0 !important;
+}
+html.has-bg details.wall-block > summary {
+  width: -moz-fit-content !important;
+  width: fit-content !important;
+  background-image: none !important;
+}
