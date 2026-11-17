@@ -753,7 +753,7 @@ async def api_upload_bg(request: Request) -> dict:
     target.write_bytes(data)
     # 本地文件优先：不清掉外链，/bg 会一直 302 到旧地址，用户会以为上传没生效
     try:
-        settings.set("BG_IMAGE", "")
+        settings.set_value("BG_IMAGE", "", actor="panel")
     except Exception:
         pass
     return {"ok": True, "name": target.name, "bytes": len(data), "kind": ext,
@@ -817,7 +817,7 @@ async def api_upload_bgv(request: Request) -> dict:
     target.write_bytes(data)
     # 上传即选中：用户刚传的那条就是他想要的
     try:
-        settings.set("BG_VIDEO", name)
+        settings.set_value("BG_VIDEO", name, actor="panel")
     except Exception:
         pass
     return {"ok": True, "name": name, "file": target.name, "bytes": len(data),
@@ -841,7 +841,7 @@ def api_delete_bgv(name: str = "") -> dict:
         raise HTTPException(status_code=404, detail="没有这条视频")
     if _bgv_pick() == name:
         try:
-            settings.set("BG_VIDEO", "")
+            settings.set_value("BG_VIDEO", "", actor="panel")
         except Exception:
             pass
     return {"ok": True, "removed": removed, "items": _bgv_items(),
@@ -865,7 +865,7 @@ def api_delete_bg(name: str = "") -> dict:
         raise HTTPException(status_code=404, detail="没有这张图")
     if _bg_pick() == name:
         try:
-            settings.set("BG_NAME", "")
+            settings.set_value("BG_NAME", "", actor="panel")
         except Exception:
             pass
     return {"ok": True, "removed": removed, "items": _bg_items(),
