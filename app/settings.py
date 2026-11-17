@@ -69,7 +69,9 @@ def _coerce(key: str, raw: str) -> str:
         # 文本键（主题、外链）：只做长度与协议检查，空串 = 清掉这行、回到 env/缺省。
         if len(text) > 500:
             raise ValueError(f"{key} 太长了（上限 500 字符）")
-        if text and not text.startswith(("http://", "https://", "dark", "light", "/")):
+        # BG_NAME 存的是「上传图的名字」（probe-one），不是网址，不能按 URL 校；
+        # 其余 str 键（BG_IMAGE / BG_VIDEO / UI_THEME …）仍要求 http(s):// 或白名单前缀。
+        if text and key != "BG_NAME" and not text.startswith(("http://", "https://", "dark", "light", "/")):
             raise ValueError(f"{key} 需要 http(s):// 开头的网址")
         return text
     raise ValueError(f"{key} 的类型未知")
