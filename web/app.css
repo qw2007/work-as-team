@@ -1007,3 +1007,37 @@ html[data-theme="light"].has-bg table th,
 html[data-theme="light"].has-bg table td {
   border-bottom: 1px solid rgba(20, 24, 30, .08) !important;
 }
+
+/* ===== 活体流程图：折叠时一行胶囊，展开才铺满 ======================== */
+
+/* 折叠态：容器本体不画面，面交给 summary 的胶囊 */
+html.has-bg details.wall-block:not([open]) {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+html.has-bg details.wall-block > summary {
+  display: inline-flex !important;
+  align-items: baseline;
+  gap: .5rem;
+  width: auto !important;
+  padding: .32rem .7rem !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, .06) !important;
+  border: 1px solid rgba(255, 255, 255, .10) !important;
+  font-size: .84rem;
+  cursor: pointer;
+}
+
+/* 展开态：胶囊变回方块，容器重新有面（这时它确实要占满一行） */
+html.has-bg details.wall-block[open] > summary {
+  border-radius: 10px !important;
+  width: 100% !important;
+}
+
+html[data-theme="light"].has-bg details.wall-block > summary {
+  background: rgba(255, 255, 255, .8) !important;
+  border-color: rgba(20, 24, 30, .14) !important;
+}
