@@ -580,7 +580,7 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
  * 加一层 0.45 的暗罩，保证正文对比度不依赖图片本身的明暗。 */
 html.has-bg {
   background-image: url("/bg");
-  background-size: cover;
+  background-size: contain;
   background-repeat: no-repeat;
   background-repeat: no-repeat;
   background-position: center;
