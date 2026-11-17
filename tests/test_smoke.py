@@ -7243,6 +7243,40 @@ check(str(_env_bot.get("BOT_INGRESS")) in ("1", "True", "true"),
       "步 2 之后 BOT_INGRESS 必须是 1：NapCat 上报给 bot 容器了")
 check(str(_env_app.get("BOT_TICK")) in ("0", "False", "false"),
       "app 不该再轮询主动说话（BOT_TICK=0）：两个进程各推一遍是这一步最容易犯的错")
+
+# ── 分组：默认组是面板，`--profile bot` 才是 bot 组 ────────────────────────────
+# 2026-11-17 拆组时定的：面板组不带 profile（`docker compose up -d` 就该起得动），
+# bot 组整组挂在 `--profile bot` 后面。判据不是「名字好看」，而是两条能起不来的假依赖。
+_bot_deps = set((_bot_svc.get("depends_on") or {}).keys())
+check("postgres" not in _bot_deps,
+      "bot 不许依赖 postgres：A4b 之后它零 DATABASE_URL，这条依赖只会让人以为它需要库")
+check("redis" not in _bot_deps,
+      "bot 不许依赖面板的 redis：它的状态全在 redis-bot 里")
+check("redis-bot" in _bot_deps and "sandboxd" in _bot_deps,
+      "bot 要依赖 redis-bot（自己的状态）与 sandboxd（取二维码）")
+check((_services.get("redis-bot") or {}).get("profiles") == ["bot"],
+      "redis-bot 只在 --profile bot 里起：它的唯一消费者是 bot 容器")
+check((_services.get("app") or {}).get("profiles") in (None, []),
+      "面板组（app）不能挂 profile：`docker compose up -d` 是所有人记在手上的命令")
+check((_bot_svc.get("profiles") or []) == ["bot"],
+      "bot 服务本身要挂在 --profile bot 后面")
+# 两份 quickstart 是「陌生人从零起」的路径，缺了就等于没拆。
+_qs_panel = _R / "docs" / "quickstart-panel.md"
+_qs_bot = _R / "docs" / "quickstart-bot.md"
+check(_qs_panel.exists() and _qs_bot.exists(),
+      "拆组要配套两份 quickstart：docs/quickstart-panel.md 与 docs/quickstart-bot.md")
+if _qs_panel.exists() and _qs_bot.exists():
+    _qs_p = _qs_panel.read_text(encoding="utf-8")
+    _qs_b = _qs_bot.read_text(encoding="utf-8")
+    check("POSTGRES_PASSWORD" in _qs_p and "LITELLM_MASTER_KEY" in _qs_p,
+          "面板 quickstart 要点名仅有的两项硬性变量")
+    check("--profile panel" in _qs_p and "别用" in _qs_p,
+          "面板 quickstart 要写清「不要用 --profile panel」（面板就是默认组）")
+    check("--profile bot" in _qs_b and "qr-url.sh" in _qs_b,
+          "bot quickstart 要给出起法与扫码那一步")
+    check("SERVICE_TOKEN" in _qs_b and "Bearer" in _qs_b,
+          "bot quickstart 要写清 /v1 的鉴权头是 Authorization: Bearer")
+
 check(str(_env_bot.get("BOT_TICK")) in ("1", "True", "true"),
       "收消息的那个进程要自己 tick（bot 的 BOT_TICK=1）")
 _srv_tick = (_R / "app/bot/serve.py").read_text(encoding="utf-8")
