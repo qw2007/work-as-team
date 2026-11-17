@@ -44,6 +44,37 @@ resume by cancel_id: {"changed":true,"cancel_id":23,"back":1}  → cancels.activ
 **未覆盖**：`running` 子任务的「自行收尾」需要真 worker 在跑；本轮造的行没有 worker，
 所以它永远停在 running。这条要靠真任务（约 $0.01）才能验，留作后续。
 
+## 2.1 真任务急停（补测，2026-11-18）
+
+上一条里 `running` 子任务没有 worker 所以验不了「自行收尾」。补测用**真任务**：
+直接插一行 `queued`（`title=killlive-1`，`default` 模板，预算 $0.05），等它真跑起来再 kill。
+
+```
+task=4599
+started_events=1（等了 27s，规划者先跑了一轮）
+kill={"cancel_id":24,"scope":"task","target":"4599","stopped":0,"subtree":1}
+终态 4599:cancelled
+事件序列：
+  22042 budget.key
+  22043 planner.cost
+  22044 planner.fallback
+  22045 stage.start
+  22046 sandbox.run
+  22053 llm.call        ← 急停前那一次调用，没被中断（符合「已花的钱不追回」）
+  22054 task.cancelled  ← 之后没有任何新事件
+花费 0.0013
+```
+
+三条结论：
+
+1. **在检查点停下**：`task.cancelled` 之后事件流终止，没有第二个 `llm.call`、没有 `stage.pass`；
+2. **不中断进行中的那一次**：`22053 llm.call` 在 kill 之前发生并完成（没有对应 error）；
+3. **旗子与账本都在**：`cancels 24|task|4599|killlive|true`，`runs` 记 0.0013。
+
+补充一句：这次查「急停后有没有新调用」的 SQL 写错了列名（`events` 没有 `created_at`），
+所以那条 count 报了错——**结论是从事件 id 序列读出来的**，不是从 count 读出来的。
+下次要用时间过滤得先确认列名（`events` 的时间列不是 `created_at`）。
+
 ## 3. 顺手修掉的一个真 bug
 
 `app/kill.py:86` 原来是：
