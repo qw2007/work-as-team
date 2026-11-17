@@ -1,24 +1,28 @@
-"""sandboxd 的排队代价，以及那把锁到底护住了多宽——不花钱，只起 sleep 容器。
+"""sandboxd 的排队代价 + 那把锁到底护住了多宽——不花钱，只起 sleep 容器。
 
-    docker compose exec -T app python tests/e2e_sandbox_queue.py
+    # 与 sandboxd 的实际并发度一致地跑（必须同时改 sandboxd 的环境变量）
+    docker compose exec -T -e SANDBOX_CONCURRENCY=1 app python tests/e2e_sandbox_queue.py
+    docker compose exec -T -e SANDBOX_CONCURRENCY=2 app python tests/e2e_sandbox_queue.py
 
-两件事，都是「要不要先给 sandboxd 排队/限流」的依据：
+**这个测试要两个数字对上才 PASS**，它们回答的是两个不同的问题：
 
-  1. **串行代价**：8 个任务同时提交，量每个任务从提交到真正开始的等待时间，给
-     p50/p95。`app/sandboxd.py:143` 的 `with _lock:` 把 run→wait→remove 整段串起来，
-     注释写的是「目标机是 agent 并发 1」，所以这个等待会随并发线性上升。
-  2. **锁的范围**：先提一个长跑，1 秒后再提一个短跑。短跑如果被长跑挡到结束才回来，
-     说明 `_lock` 至少护住了 `wait()`；如果它自己 1 秒就回来了，那「并发 1」只是
-     注释的假象，sandboxd 的所有并发判断都要重算。
+1. **并发度是否生效**：N 个 2s 容器同时提交，总墙钟应 ≈ `ceil(N/C) × (2s + 0.3s/容器)`。
+   C=1 时约 18s、C=2 时约 10s——墙钟落不到这个带里，说明配置没生效（compose 不注入
+   环境变量是最常见的坑，见 `docker-compose.yml` 里 sandboxd 的 `SANDBOX_CONCURRENCY`）。
+2. **`wait()` 是否在临界区内**：先占满 C 个槽位（C 个长跑），1 秒后提一个 1s 短跑。
+   - 短跑被挡到长跑结束 → 临界区包含 `wait`（当前实现如此，`with _lock:` 包住
+     `containers.run → wait → remove` 整段）；
+   - 短跑 ~1s 就回来 → **临界区只包了 `run`**，`wait` 在锁外，"agent 并发 C" 是假象，
+     sandboxd 的并发结论要全部重算。
 
-为什么不等真任务：真任务要花模型钱、要过配额（`BOT_TASK_DAILY`），而这里要量的是
-**沙箱层的同一把锁**。sleep 容器和真 agent 容器在 sandboxd 里走同一条
-`execute()`，锁的行为完全一样；真任务的端到端耗时另有一处读（`scripts/observe.sh`
-的延迟分档）。
+第 2 段以前写成「提一个长跑 + 一个短跑」，那是错的：C=1 时短跑必然被挡，
+与「锁护住了哪里」无关；只有**先占满所有槽位**才能区分这两种实现。
 """
 
 from __future__ import annotations
 
+import math
+import os
 import statistics
 import sys
 import threading
@@ -34,6 +38,9 @@ BURST = 8
 BURST_SLEEP = 2.0
 LONG_SLEEP = 20.0
 SHORT_SLEEP = 1.0
+CONTAINER_OVERHEAD = 0.35  # 每次 run→remove 的固定成本（实测：8 个任务多出约 2.4s）
+
+C = max(1, int(os.getenv("SANDBOX_CONCURRENCY", "1") or 1))
 
 
 def run_sleep(seconds: float, box: dict) -> None:
@@ -59,10 +66,18 @@ def pct(values: list[float], q: float) -> float:
 def main() -> int:
     print(f"agent 镜像   {sandbox.get_settings().agent_image}")
     print(f"宿主工作区   {sandbox.host_root()}")
+    print(f"假定并发度   C={C}（必须与 sandboxd 的 SANDBOX_CONCURRENCY 一致）")
     print()
 
-    # --- 1. 串行代价：8 个同时提交 -------------------------------------------
-    print(f"--- 1. 串行代价：{BURST} 个 {BURST_SLEEP:.0f}s 任务同时提交")
+    bad = 0
+
+    # --- 1. 并发度是否生效：8 个同时提交 -------------------------------------
+    rounds = math.ceil(BURST / C)
+    expect_low = BURST_SLEEP * 0.8
+    expect_high = rounds * (BURST_SLEEP + CONTAINER_OVERHEAD) + 2.0
+    print(f"--- 1. 并发：{BURST} 个 {BURST_SLEEP:.0f}s 任务同时提交"
+          f"（预期墙钟 {expect_low:.0f}–{expect_high:.0f}s = {rounds} 轮）")
+
     boxes: list[dict] = [{} for _ in range(BURST)]
     threads = [threading.Thread(target=run_sleep, args=(BURST_SLEEP, b)) for b in boxes]
     wall_start = time.time()
@@ -73,7 +88,6 @@ def main() -> int:
     wall = time.time() - wall_start
 
     waits: list[float] = []
-    bad = 0
     for i, b in enumerate(boxes, 1):
         if "error" in b:
             print(f"  #{i} 失败 {b['error']}")
@@ -81,44 +95,51 @@ def main() -> int:
             continue
         wait = max(0.0, b["elapsed"] - BURST_SLEEP)
         waits.append(wait)
-        print(f"  #{i} exit={b['exit']} 等待 {wait:.1f}s（客户端 {b['elapsed']:.1f}s，服务端 {b.get('server_seconds')}s）")
+        print(f"  #{i} exit={b['exit']} 等待 {wait:.1f}s"
+              f"（客户端 {b['elapsed']:.1f}s，服务端 {b.get('server_seconds')}s）")
 
     if waits:
         print(f"  总墙钟 {wall:.1f}s；等待 p50={pct(waits, 0.5):.1f}s p95={pct(waits, 0.95):.1f}s "
               f"最大={max(waits):.1f}s 均值={statistics.fmean(waits):.1f}s")
-        print(f"  判定：串行了 = {wall > BURST_SLEEP * 1.5:.0f}（8 个 2s 任务若是并行，墙钟应≈2s）")
-        # 判据：串行成立时墙钟≈BURST*2s；并行时≈2s。这条只是把「现在是什么」记下来，
-        # 不设 hard fail —— 排队本身不是 bug，是「并发 1」的直接后果。
-        if wall < BURST_SLEEP * 2:
-            print("  !! 墙钟不到两个任务的时间：sandboxd 现在允许并行，锁的范围变了，先改结论再改代码")
+        if wall < expect_low:
+            print("  !! 墙钟比一轮还短：并发度比声明的 C 更大，先查 sandboxd 的 SANDBOX_CONCURRENCY")
             bad += 1
+        elif wall > expect_high:
+            print(f"  !! 墙钟 {wall:.1f}s 超过 {rounds} 轮的预期上限 {expect_high:.1f}s："
+                  "要么 C 没生效（还是 1），要么单容器变慢")
+            bad += 1
+        else:
+            print(f"  判定：并发度生效（{rounds} 轮，墙钟落在预期带内）")
     else:
         bad += 1
 
-    # --- 2. 锁的范围：长跑挡住短跑 -------------------------------------------
+    # --- 2. 锁的范围：先占满 C 个槽位，再插一个短跑 --------------------------
     print()
-    print(f"--- 2. 锁的范围：先提 {LONG_SLEEP:.0f}s，1 秒后提 {SHORT_SLEEP:.0f}s")
-    long_box: dict = {}
-    long_thread = threading.Thread(target=run_sleep, args=(LONG_SLEEP, long_box))
-    long_thread.start()
+    print(f"--- 2. 锁的范围：先占满 {C} 个槽位（{LONG_SLEEP:.0f}s × {C}），1 秒后插一个 {SHORT_SLEEP:.0f}s")
+    longs = [{} for _ in range(C)]
+    threads = [threading.Thread(target=run_sleep, args=(LONG_SLEEP, b)) for b in longs]
+    for t in threads:
+        t.start()
     time.sleep(1.0)
     short_box: dict = {}
     short_thread = threading.Thread(target=run_sleep, args=(SHORT_SLEEP, short_box))
     short_thread.start()
     short_thread.join()
-    long_thread.join()
+    for t in threads:
+        t.join()
 
     if "error" in short_box:
         print(f"  短任务失败：{short_box['error']}")
         bad += 1
     else:
         short_wait = max(0.0, short_box["elapsed"] - SHORT_SLEEP)
-        print(f"  短任务等待 {short_wait:.1f}s（客户端 {short_box['elapsed']:.1f}s），长任务 {long_box.get('elapsed'):.1f}s")
+        print(f"  短任务等待 {short_wait:.1f}s（客户端 {short_box['elapsed']:.1f}s），"
+              f"长任务 {longs[0].get('elapsed'):.1f}s")
         if short_wait >= LONG_SLEEP * 0.6:
-            print("  判定：wait() 在锁里（短任务被长任务整段挡住）")
+            print("  判定：wait() 在临界区内（槽位被长跑长期占用，与设计一致）")
         else:
-            print("  !! 短任务没被挡住：_lock 只护住了 run，没护住 wait——"
-                  "「agent 并发 1」只是注释，sandboxd 的并发判断要重算")
+            print("  !! 短任务没被挡住：临界区只包了 run、没包 wait——"
+                  "「agent 并发 C」只是注释，sandboxd 的并发结论要重算")
             bad += 1
 
     print()
