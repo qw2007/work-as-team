@@ -819,3 +819,10 @@ pre { max-width: 100%; overflow-x: auto; }
   pre { white-space: pre; -webkit-overflow-scrolling: touch; }
   pre code { white-space: pre; }
 }
+
+/* 总览两栏：当另一栏被页签切走（有 .is-hidden 的兄弟）时，剩下的块占满整行，
+   否则右半边会留一大片空白 */
+.topgrid:has(> .block.is-hidden) > .block:not(.is-hidden) { grid-column: 1 / -1; }
+
+/* 讨论页这类单栏页：别居中，左边那条空来自 margin:auto 与侧栏阴影的缝 */
+.wrap.single { margin-left: 0; }
