@@ -7669,7 +7669,8 @@ _r2 = db.create_task_with_event(
 )
 assert _r2["deduped"] is True, "同人同标题 30 分钟内必须判重"
 assert _r2["task"]["id"] == _r1["task"]["id"], "判重要返回同一条任务"
-assert _r2["event_id"] is None, "判重不该再写事件"
+assert _r2["event_id"] == _r1["event_id"], "判重要回原事件 id（契约 §1），且不新写事件"
+assert abs(float(_r2["task"]["budget_usd"]) - 0.02) < 1e-9, "判重要回命中行的真实预算，不是本次请求的预算"
 checks += 3
 
 # 已取消的任务不该再挡住同名重建（abb3445）
