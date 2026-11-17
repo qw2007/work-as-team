@@ -7707,7 +7707,7 @@ if _cleaned:
 
 # --- 沙箱并发默认值（P6.3.5）-----------------------------------------------
 # 断言读源码而不是 import：app 镜像里没有 docker SDK，import app.sandboxd 会炸。
-_sd = (ROOT / "app" / "sandboxd.py").read_text(encoding="utf-8")
+_sd = (Path(__file__).resolve().parent.parent / "app" / "sandboxd.py").read_text(encoding="utf-8")
 assert 'SANDBOX_CONCURRENCY' in _sd, "沙箱并发默认值：没读到 SANDBOX_CONCURRENCY"
 assert 'os.getenv("SANDBOX_CONCURRENCY", "1")' in _sd, "沙箱并发默认值：缺省必须是 1（改大要显式配）"
 assert "threading.Semaphore(_MAX)" in _sd, "沙箱并发默认值：锁必须是 Semaphore(_MAX)"
