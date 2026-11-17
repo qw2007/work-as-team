@@ -190,6 +190,17 @@ jobs:
             -e AGENT_IMAGE=work-as-team-agent \
             app python tests/e2e_sandbox.py
 
+      # 「同一宿主目录被两个容器同时 rw 挂载」只能直连 docker 验：sandboxd 的 _lock 把
+      # run→wait→remove 串成并发 1，走沙箱接口起两个容器必然是假绿。这个测试自己起容器、
+      # 自己删容器，不经过 sandbox.run/_materialise，所以和生产挂载矩阵互不影响。
+      - name: 跑共享挂载（两个容器抢同一路径）
+        run: |
+          docker compose run --rm --no-deps \
+            -e LITELLM_BASE_URL=http://127.0.0.1:9 \
+            -e AGENT_IMAGE=work-as-team-agent \
+            -e SANDBOX_WORK_ROOT=/srv/workspaces \
+            app python tests/e2e_shared_mount.py
+
       - name: 失败时留日志
         if: failure()
         run: docker compose logs --tail 120
