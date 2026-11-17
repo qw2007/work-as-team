@@ -83,7 +83,7 @@ def cancel(*, scope: str, target: str | None, actor: str, reason: str = "") -> d
     `waiting_children` 收口——否则那条父任务永远停在「等孩子」。
     """
     scope = (scope or "").strip()
-    target = (target or "").strip() or None
+    target = None if target is None else (str(target).strip() or None)
     actor = (actor or "").strip()
     if scope not in SCOPES:
         raise ValueError(f"作用域只能是 {' / '.join(SCOPES)}，收到 {scope!r}")
