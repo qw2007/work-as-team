@@ -676,6 +676,27 @@ def _bg_dir() -> Path:
     return d
 
 
+_BG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+def _bg_items() -> list[dict]:
+    """列出可选的背景图：`bg-<name>.<ext>`（上传的）与 `bg.<ext>`（单张旧约定）。"""
+    out, seen = [], set()
+    for f in sorted(_bg_dir().glob("bg-*.*")):
+        stem, ext = f.stem[len("bg-"):], f.suffix.lstrip(".").lower()
+        if ext not in ("webp", "jpg", "jpeg", "png", "gif") or not _BG_NAME_RE.match(stem):
+            continue
+        if stem in seen:
+            continue
+        seen.add(stem)
+        out.append({"name": stem, "file": f.name, "bytes": f.stat().st_size})
+    return out
+
+
+def _bg_pick() -> str:
+    return (settings.get("BG_PICK") or "").strip()
+
+
 def _sniff_image(data: bytes) -> str | None:
     """只认魔数，不信文件名也不信 Content-Type。返回扩展名，不认识就 None。"""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -687,6 +708,15 @@ def _sniff_image(data: bytes) -> str | None:
     if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
         return "gif"
     return None
+
+
+@app.get("/api/config/bg", include_in_schema=False)
+def api_bg_items() -> dict:
+    """可选背景图清单 + 当前选中的那张。"""
+    return {"items": _bg_items(), "picked": _bg_pick(), "legacy": [
+        f.name for f in _bg_dir().glob("bg.*") if f.suffix.lstrip(".").lower()
+        in ("webp", "jpg", "jpeg", "png", "svg", "gif")
+    ]}
 
 
 @app.post("/api/config/bg", include_in_schema=False)
@@ -706,16 +736,25 @@ async def api_upload_bg(request: Request) -> dict:
     if not ext:
         raise HTTPException(status_code=400, detail="只收 PNG / JPEG / WebP / GIF（按文件头判断）")
     d = _bg_dir()
-    for old in ("webp", "jpg", "jpeg", "png", "svg", "gif"):
-        (d / f"bg.{old}").unlink(missing_ok=True)
-    target = d / f"bg.{ext}"
+    name = (request.query_params.get("name") or "").strip().lower()
+    if name:
+        if not _BG_NAME_RE.match(name):
+            raise HTTPException(status_code=400, detail="名字只许小写字母/数字/连字符，1–32 位")
+        for old in ("webp", "jpg", "jpeg", "png", "gif"):
+            (d / f"bg-{name}.{old}").unlink(missing_ok=True)
+        target = d / f"bg-{name}.{ext}"
+    else:
+        for old in ("webp", "jpg", "jpeg", "png", "svg", "gif"):
+            (d / f"bg.{old}").unlink(missing_ok=True)
+        target = d / f"bg.{ext}"
     target.write_bytes(data)
     # 本地文件优先：不清掉外链，/bg 会一直 302 到旧地址，用户会以为上传没生效
     try:
         settings.set("BG_IMAGE", "")
     except Exception:
         pass
-    return {"ok": True, "name": target.name, "bytes": len(data), "kind": ext}
+    return {"ok": True, "name": target.name, "bytes": len(data), "kind": ext,
+            "pick": name or None, "items": _bg_items()}
 
 
 @app.get("/bgv", include_in_schema=False)
@@ -734,6 +773,12 @@ def app_bg():
     url = (settings.get("BG_IMAGE") or "").strip()
     if url.startswith(("http://", "https://")):
         return RedirectResponse(url, status_code=302)
+    pick = _bg_pick()
+    if pick and _BG_NAME_RE.match(pick):
+        for ext in ("webp", "jpg", "jpeg", "png", "gif"):
+            f = _bg_dir() / f"bg-{pick}.{ext}"
+            if f.is_file():
+                return FileResponse(f)
     for name in ("bg.webp", "bg.jpg", "bg.png", "bg.svg"):
         up = _bg_dir() / name
         if up.is_file():

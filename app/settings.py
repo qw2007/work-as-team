@@ -26,7 +26,8 @@ WHITELIST: dict[str, tuple[str, str, str]] = {
     "SUBMIT_ENABLED": ("bool", "0", "真提交总闸；0 = 只允许 dry_run"),
     "DAILY_SUBMIT_MAX": ("int", "", "每天最多真提交几次（空 = 用比赛自己的上限）"),
     "UI_THEME": ("str", "dark", "主题：dark 或 light"),
-    "BG_IMAGE": ("str", "", "背景图外链（https://…）；空 = 用 web/bg.* 或没有"),
+    "BG_IMAGE",
+    "BG_PICK": ("str", "", "背景图外链（https://…）；空 = 用 web/bg.* 或没有"),
     "BG_VIDEO": ("str", "", "背景视频外链（https://…）；空 = 用 web/bg.webm|mp4"),
     "DAILY_BUDGET_USD": ("float", "0", "日预算上限；0 = 不设闸"),
 }

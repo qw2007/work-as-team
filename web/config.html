@@ -445,5 +445,76 @@ load().catch((err) => {
   });
 })();
 </script>
+
+    <section class="block" id="bg-block">
+      <h2>背景图 <span class="n" id="bg-count"></span></h2>
+      <p class="muted">上传的图落在 <code>BG_DIR</code>（默认 <code>/srv/workspaces/.bg</code>），
+        文件名叫 <code>bg-&lt;名字&gt;.扩展名</code>；选中哪张存在 <code>BG_PICK</code>。
+        也可以用配置项 <code>BG_IMAGE</code> 填外链，外链优先。</p>
+      <div class="row">
+        <label>选择 <select id="bgpick" style="min-width:12rem"></select></label>
+        <button class="btn" id="bgpick-save">用这张</button>
+        <button class="btn" id="bgpick-none">不用背景</button>
+      </div>
+      <div class="row">
+        <label>名字 <input id="bgname" placeholder="例如 aurora" size="14"></label>
+        <input type="file" id="bgfile" accept="image/png,image/jpeg,image/webp,image/gif">
+        <button class="btn" id="bgupload">上传</button>
+      </div>
+      <p class="muted" id="bgmsg"></p>
+    </section>
+    <script>
+    (function () {
+      const pick = document.getElementById("bgpick");
+      const msg = document.getElementById("bgmsg");
+      const say = (t) => { msg.textContent = t || ""; };
+      async function load() {
+        const r = await fetch("/api/config/bg");
+        const j = await r.json();
+        pick.innerHTML = "";
+        const items = j.items || [];
+        document.getElementById("bg-count").textContent = items.length + " 张";
+        if (!items.length) {
+          pick.appendChild(new Option("（还没有上传过）", ""));
+        }
+        items.forEach((it) => {
+          const o = new Option(it.name + "  (" + Math.round(it.bytes / 1024) + " KB)", it.name);
+          if (it.name === j.picked) o.selected = true;
+          pick.appendChild(o);
+        });
+        if (j.legacy && j.legacy.length) {
+          const o = new Option("（旧约定 " + j.legacy.join(", ") + "）", "");
+          pick.appendChild(o);
+        }
+      }
+      async function save(key, value) {
+        const r = await fetch("/api/config/switch", {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: key, value: value }),
+        });
+        if (!r.ok) throw new Error((await r.json()).detail || r.status);
+      }
+      document.getElementById("bgpick-save").onclick = async () => {
+        try { await save("BG_PICK", pick.value); await save("BG_IMAGE", "");
+          say("已切到 " + pick.value + "，刷新页面看效果"); }
+        catch (e) { say("失败：" + e.message); }
+      };
+      document.getElementById("bgpick-none").onclick = async () => {
+        try { await save("BG_PICK", ""); await save("BG_IMAGE", ""); say("已关闭背景"); }
+        catch (e) { say("失败：" + e.message); }
+      };
+      document.getElementById("bgupload").onclick = async () => {
+        const f = document.getElementById("bgfile").files[0];
+        if (!f) return say("先选一张图");
+        const name = (document.getElementById("bgname").value || "").trim().toLowerCase();
+        const url = "/api/config/bg" + (name ? "?name=" + encodeURIComponent(name) : "");
+        const r = await fetch(url, { method: "POST", body: f });
+        if (!r.ok) return say("上传失败：" + ((await r.json()).detail || r.status));
+        say("已上传 " + f.name + (name ? "（名字 " + name + "）" : "") + "，记得点「用这张」");
+        await load();
+      };
+      load();
+    })();
+    </script>
 </body>
 </html>
