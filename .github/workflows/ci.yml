@@ -15,13 +15,18 @@
 
 name: ci
 
-# 只对「会改变运行时行为」的路径跑 CI：文档、人格包、笔记的提交不该占 5 分钟 runner，
-# 也不该让每次 docs 提交都产生一封失败/取消邮件。想验文档就 workflow_dispatch 手动点。
+# 只对「会改变运行时行为」的路径跑 CI：文档、人格包、笔记、**前端资产**的提交
+# 不该占 5 分钟 runner，也不该让每次改 CSS 都产生一封邮件。想验就 workflow_dispatch。
+#
+# 2026-11-17 加 web/**：免费 2000 分钟当月耗尽，而当天十几次提交里绝大多数只改了
+# `web/*.css|html|js`——冒烟的 2004 条断言一条都碰不到前端，等于花 6 分钟买了个
+# 「测试通过」的错觉。前端改动靠 `docs/` 里的手工验收，不靠这条流水线。
 on:
   push:
     branches: [main]
     paths-ignore:
       - "docs/**"
+      - "web/**"
       - "brain/**"
       - "**.md"
       - "AGENTS.md"
@@ -115,7 +120,12 @@ jobs:
   # ---------------------------------------------------------------------------
   e2e-sandbox:
     name: 沙箱挂载矩阵（真起容器）
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # 它要现建 819 MB 的 agent 镜像，是这两个 job 里最贵的一个（约 3–5 分钟）。
+    # 只在三种情况跑：手动触发 / PR / 提交信息里带 [sandbox]（都要动挂载或镜像时）。
+    if: |
+      github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[sandbox]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
