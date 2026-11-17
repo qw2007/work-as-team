@@ -60,8 +60,9 @@
     卡片墙是「系统长什么样」，需要时再展开。渲染仍然在加载时一次做完，
     收起只是隐藏，不是懒加载。
   -->
-  <details class="block wall-block">
-    <summary>活体流程图<span class="n" id="wallMeta">加载中…</span></summary>
+  <details class="block wall-block"
+             style="background:none;background-image:none;border:0;box-shadow:none;padding:0;margin:.6rem 0">
+    <summary style="display:inline-flex;width:fit-content;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);border-radius:999px;padding:.32rem .7rem">活体流程图<span class="n" id="wallMeta">加载中…</span></summary>
     <p class="note">
       每个盒子是一条 registry 记录，绿点=最近有事件，红点=最近出过错。
       点开才看这张墙；L1–L11 的层标题在墙里。
