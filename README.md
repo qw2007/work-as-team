@@ -55,6 +55,18 @@ docker compose exec -T app python tests/e2e_sandbox.py
 
 它会逐个阶段起容器，然后**故意造两次不一致**（声明说可写、实际挂只读；声明说只读、实际挂可写），断言两次都必须失败——一个永远返回 0 的自检也能让「正常用例全过」，所以「检测矩阵写错的机制」本身也得被检测。
 
+**CI 现状（2026-11-18 更正）**：`.github/workflows/ci.yml` 已收窄触发——
+`on.push.paths-ignore` 含 `web/**`、`docs/**` 等纯文档/样式目录；`e2e-sandbox`（真起容器的
+沙箱挂载矩阵）只在 `pull_request`、`workflow_dispatch`，或提交信息带 `[sandbox]` 时才跑。
+原因：GitHub Actions 免费额度 2000 分钟/月被「每次 push 都跑冒烟 + 沙箱矩阵」在一天内跑光。
+下面这段是**收窄之前**的历史描述，仍能说明当时 CI 验到哪一层。
+
+**分组启动（2026-11-18 补）**：`docker compose up -d` 起的是**默认组 = 面板 6 个服务**
+（`postgres`/`redis`/`litellm`/`workspaces-init`/`sandboxd`/`app`）；`app` 以外的 bot 侧
+（`bot`/`napcat`/`brain`/`stt`/`gsv`/`redis-bot`）挂在 `--profile bot`，`cloudflared` 挂
+`--profile tunnel`，`dsh-runner` 挂 `--profile dsh`。**不要给面板组起 profile 名**——
+`docker compose up -d` 若一个服务都不起，所有脚本与肌肉记忆立刻断。
+
 **CI（2026-10-24）**：.github/workflows/ci.yml 在 GitHub 上跑同一份冒烟（.env.example → .env，起 postgres/redis，用 CI 构建的 app 镜像跑 	ests/test_smoke.py），**不起 litellm、不花钱、不建 agent 镜像**——所以它验的是「模板/门禁映射/db/页面/权限」这一层，沙箱矩阵仍归手动或 nightly。冒烟对网关那条断言的写法（ok 为假也算过）就是为这个场景留的。
 
 **门禁（D5）**：`dev` 阶段声明了 `gates: [Q1 … Q9]`，worker 在**这个阶段的内部**循环：跑 → 跑门禁 → 不通就把门禁的原话贴回去再跑一次。门禁是数据（`config/gates.yaml`），Q1–Q7 是一条命令一个容器，Q8 是 `judge` 档位的评审（只许输出 JSON），Q9 是**纯函数**判定：先看命令输出、再看评审意见，不再调一次模型。三种结论 `pass / fail / skip` —— 「不适用」既不算通过也不算失败（压成通过会让「门禁全过」在什么都没检查时也成立）。
