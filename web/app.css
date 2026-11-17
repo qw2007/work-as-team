@@ -1056,3 +1056,18 @@ html.has-bg details.wall-block > summary {
   width: fit-content !important;
   background-image: none !important;
 }
+
+/* 透明元素不该带背景模糊：backdrop-filter 会在壁纸上糊出一条带子，
+   即使 background/border 都是空的也会显形（任务页签、流程图、列表头都中过招）。 */
+html.has-bg .subtabs,
+html.has-bg details.wall-block,
+html.has-bg details.wall-block > summary,
+html.has-bg .rows,
+html.has-bg summary,
+html.has-bg .timeline,
+html.has-bg .docrow,
+html.has-bg .talk-log,
+html.has-bg header {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
