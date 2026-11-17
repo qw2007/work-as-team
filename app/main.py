@@ -760,9 +760,134 @@ async def api_upload_bg(request: Request) -> dict:
             "pick": name or None, "items": _bg_items()}
 
 
+def _bgv_items() -> list[dict]:
+    """列出可选背景视频：`bgv-<name>.<ext>`。"""
+    out, seen = [], set()
+    for f in sorted(_bg_dir().glob("bgv-*.*")):
+        stem, ext = f.stem[len("bgv-"):], f.suffix.lstrip(".").lower()
+        if ext not in ("webm", "mp4") or not _BG_NAME_RE.match(stem):
+            continue
+        if stem in seen:
+            continue
+        seen.add(stem)
+        out.append({"name": stem, "file": f.name, "bytes": f.stat().st_size})
+    return out
+
+
+def _bgv_pick() -> str:
+    return (settings.get("BG_VIDEO") or "").strip()
+
+
+def _sniff_video(data: bytes) -> str | None:
+    """只认文件头：WebM 是 EBML（1A 45 DF A3），MP4 第 4 字节起是 ftyp。"""
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "mp4"
+    return None
+
+
+@app.get("/api/config/bgv", include_in_schema=False)
+def api_bgv_items() -> dict:
+    """可选背景视频清单 + 当前选中项。"""
+    return {"items": _bgv_items(), "picked": _bgv_pick()}
+
+
+@app.post("/api/config/bgv", include_in_schema=False)
+async def api_upload_bgv(request: Request) -> dict:
+    """上传一段背景视频（原始字节，<= 30MB，只认 WebM/MP4 文件头）。"""
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="空文件")
+    if len(data) > 30 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="超过 30MB。手机端流量吃不消，先压一版（建议 <= 15MB / 1080p / 20s 循环）",
+        )
+    ext = _sniff_video(data)
+    if not ext:
+        raise HTTPException(status_code=400, detail="只收 WebM / MP4（按文件头判断）")
+    name = (request.query_params.get("name") or "").strip().lower()
+    if not name or not _BG_NAME_RE.match(name):
+        raise HTTPException(status_code=400, detail="名字只许小写字母/数字/连字符，1-32 位")
+    d = _bg_dir()
+    for old in ("webm", "mp4"):
+        (d / f"bgv-{name}.{old}").unlink(missing_ok=True)
+    target = d / f"bgv-{name}.{ext}"
+    target.write_bytes(data)
+    # 上传即选中：用户刚传的那条就是他想要的
+    try:
+        settings.set("BG_VIDEO", name)
+    except Exception:
+        pass
+    return {"ok": True, "name": name, "file": target.name, "bytes": len(data),
+            "kind": ext, "items": _bgv_items()}
+
+
+@app.delete("/api/config/bgv", include_in_schema=False)
+def api_delete_bgv(name: str = "") -> dict:
+    """删一条背景视频；删的正是当前选中项时，顺手清空 BG_VIDEO。"""
+    name = (name or "").strip().lower()
+    if not name or not _BG_NAME_RE.match(name):
+        raise HTTPException(status_code=400, detail="名字不合法")
+    d = _bg_dir()
+    removed = []
+    for ext in ("webm", "mp4"):
+        f = d / f"bgv-{name}.{ext}"
+        if f.is_file():
+            f.unlink()
+            removed.append(f.name)
+    if not removed:
+        raise HTTPException(status_code=404, detail="没有这条视频")
+    if _bgv_pick() == name:
+        try:
+            settings.set("BG_VIDEO", "")
+        except Exception:
+            pass
+    return {"ok": True, "removed": removed, "items": _bgv_items(),
+            "picked": _bgv_pick()}
+
+
+@app.delete("/api/config/bg", include_in_schema=False)
+def api_delete_bg(name: str = "") -> dict:
+    """删一张背景图；删的正是当前选中项时清空 BG_NAME。"""
+    name = (name or "").strip().lower()
+    if not name or not _BG_NAME_RE.match(name):
+        raise HTTPException(status_code=400, detail="名字不合法")
+    d = _bg_dir()
+    removed = []
+    for ext in ("webp", "jpg", "jpeg", "png", "gif"):
+        f = d / f"bg-{name}.{ext}"
+        if f.is_file():
+            f.unlink()
+            removed.append(f.name)
+    if not removed:
+        raise HTTPException(status_code=404, detail="没有这张图")
+    if _bg_pick() == name:
+        try:
+            settings.set("BG_NAME", "")
+        except Exception:
+            pass
+    return {"ok": True, "removed": removed, "items": _bg_items(),
+            "picked": _bg_pick()}
+
+
 @app.get("/bgv", include_in_schema=False)
 def app_bg_video():
-    """背景视频：web/bg.webm|mp4 有就吐，没有 404。前端用 <video> 试加载来探测。"""
+    """背景视频：选中项 → 上传过的 bgv.* → 内置 web/bg.webm|mp4；都没有 404。"""
+    url = (settings.get("BG_VIDEO") or "").strip()
+    if url.startswith(("http://", "https://")):
+        return RedirectResponse(url, status_code=302)
+    pick = _bgv_pick()
+    if pick and _BG_NAME_RE.match(pick):
+        for ext in ("webm", "mp4"):
+            f = _bg_dir() / f"bgv-{pick}.{ext}"
+            if f.is_file():
+                return FileResponse(f, headers=_BG_NO_STORE)
+    for name in ("bgv.webm", "bgv.mp4"):
+        up = _bg_dir() / name
+        if up.is_file():
+            return FileResponse(up, headers=_BG_NO_STORE)
     for name in ("bg.webm", "bg.mp4"):
         p = WEB_DIR / name
         if p.is_file():
