@@ -100,6 +100,9 @@ services:
   redis-bot:
     image: redis:7-alpine
     restart: unless-stopped
+    # 只在 `--profile bot` 里起：它的唯一消费者是 bot 容器。
+    # 走默认组（面板）时多一个 96m 的空 Redis，只会让人以为「bot 还在」。
+    profiles: ["bot"]
     logging:
       driver: json-file
       options:
@@ -565,13 +568,13 @@ services:
       # bot 的状态在它自己的 Redis 里（聊天记忆、去重、额度、醒着态）。
       redis-bot:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
-      # 面板的 redis 仍然要（/v1 之外只读群语音计数时用不上，但保持与 app 一致）。
-      redis:
-        condition: service_healthy
+      # 二维码要问 sandboxd 取（它才是唯一握着 docker.sock 的那个）。
+      # 注意：这是**跨组依赖**——bot 组是面板组的附加，不是对等的一半；
+      # 反过来面板不依赖 bot（`/bot` 那个反代 `PANEL_BOT_UPSTREAM` 空就不注册）。
       sandboxd:
         condition: service_started
+      # 这里**没有** postgres、也没有面板的 redis：bot 自 A4b 起零 DATABASE_URL，
+      # 数据全走 `/v1`；状态全在 redis-bot。少一条假依赖，就少一次「起不来的理由」。
     healthcheck:
       test:
         - CMD-SHELL
