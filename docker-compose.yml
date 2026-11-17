@@ -239,6 +239,8 @@ services:
     environment:
       AGENT_IMAGE: ${AGENT_IMAGE:-work-as-team-agent}
       SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      # 沙箱层并发度：默认 1 = 一次只跑一个 agent 容器（与历史行为一致）
+      SANDBOX_CONCURRENCY: ${SANDBOX_CONCURRENCY:-1}
       SANDBOX_PORT: "8091"
       SANDBOX_WORK_ROOT: /srv/workspaces
     volumes:
