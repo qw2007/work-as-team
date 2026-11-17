@@ -3545,6 +3545,10 @@ curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getUpdates" | head -40 
 
 **这一版没做**（要就说）：图片/文件/语音、群聊、戳一戳、语音回复、`[[分条]]`。
 
+**2026-11-17 决定：接口保留、暂不启用**。没有 `TELEGRAM_BOT_TOKEN` 时 `telegram.start()` 直接
+返回 `None`——零线程、零网络请求，`/health` 那条报「这条路不启动」且 `ok=true`，所以它现在是
+纯粹的储备件，不影响任何在跑的东西；哪天要用，照上面的启用顺序填 token 即可。
+
 **离线测法**：冒烟节「Telegram 第二条聊天入口」用假 update 验归一化（私聊/群/引用/媒体）、
 白名单三种输入、`BOT_TELEGRAM=0` 与没 token 两种关闭态，**一个网络请求都不发**；
 `PASS 1993`（VPS，`b512bdd`）。
