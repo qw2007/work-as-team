@@ -957,3 +957,53 @@ html[data-theme="light"].has-bg #decisions li:hover,
 html[data-theme="light"].has-bg tbody tr:hover {
   background: rgba(20, 24, 30, .05) !important;
 }
+
+/* ===== 无框形态 第三轮 ================================================ */
+
+/* 1) 页签容器：页签自己有面，容器不该是一条黑带 */
+html.has-bg .subtabs,
+html.has-bg .subtabs[role="tablist"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 2) 「活体流程图」收成一行胶囊：折叠时只占一行，点开再铺开 */
+html.has-bg details.small > summary,
+html.has-bg #flow-block > details > summary {
+  display: inline-flex !important;
+  align-items: center;
+  gap: .4rem;
+  width: auto !important;
+  padding: .3rem .65rem !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, .06) !important;
+  border: 1px solid rgba(255, 255, 255, .10) !important;
+  font-size: .82rem;
+}
+html[data-theme="light"].has-bg details.small > summary,
+html[data-theme="light"].has-bg #flow-block > details > summary {
+  background: rgba(255, 255, 255, .78) !important;
+  border-color: rgba(20, 24, 30, .14) !important;
+}
+html.has-bg details[open] > summary { border-radius: 10px !important; }
+
+/* 3) 列表：隔行极淡底代替分隔线（扫读比悬停可靠） */
+html.has-bg #tasks li:nth-child(odd),
+html.has-bg #decisions li:nth-child(odd) {
+  background: rgba(255, 255, 255, .035) !important;
+}
+html[data-theme="light"].has-bg #tasks li:nth-child(odd),
+html[data-theme="light"].has-bg #decisions li:nth-child(odd) {
+  background: rgba(20, 24, 30, .03) !important;
+}
+
+/* 4) 数据表保留细分隔线：它们靠横向对齐读，无线会串行 */
+html.has-bg table th,
+html.has-bg table td {
+  border-bottom: 1px solid rgba(255, 255, 255, .07) !important;
+}
+html[data-theme="light"].has-bg table th,
+html[data-theme="light"].has-bg table td {
+  border-bottom: 1px solid rgba(20, 24, 30, .08) !important;
+}
