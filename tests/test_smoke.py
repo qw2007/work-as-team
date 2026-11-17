@@ -6791,13 +6791,18 @@ check(isinstance(_pl, dict) and _pl.get("payload_truncated") is True,
       "add_event 落库前就截断（别等查询时才发现一条事件把整页撑爆）")
 
 with db.get_pool().connection() as _c, _c.cursor() as _cur:
-    _cur.execute("select count(*) from events")
+    # 数「id 上界以内」的行，不数全表：bot/worker 随时会往里写新事件，
+    # 全表计数会在干跑前后各变一次，红的是并发不是功能（2026-11-17 真踩过）。
+    _cur.execute("select coalesce(max(id), 0) from events")
+    _max_id = _cur.fetchone()[0]
+    _cur.execute("select count(*) from events where id <= %s", (_max_id,))
     _n_before = _cur.fetchone()[0]
 _dry = _er.prune(dry_run=True, now=__import__("time").time() + 400 * 86400)
 with db.get_pool().connection() as _c, _c.cursor() as _cur:
-    _cur.execute("select count(*) from events")
+    _cur.execute("select count(*) from events where id <= %s", (_max_id,))
     _n_after = _cur.fetchone()[0]
-check(_n_after == _n_before, "干跑一条都不删（--dry-run 是给人先看数的）")
+check(_n_after == _n_before,
+      "干跑一条都不删（--dry-run 是给人先看数的）")
 check(isinstance(_dry, dict), "干跑也返回「会删什么」的清单，而不是只打印")
 _prune_sh = (Path(__file__).resolve().parent.parent / "scripts" / "prune-events.sh").read_text(encoding="utf-8")
 check("python -m app.event_retention" in _prune_sh and "--no-deps" in _prune_sh,
