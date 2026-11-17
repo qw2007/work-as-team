@@ -462,7 +462,28 @@ load().catch((err) => {
         <button class="btn" id="bgupload">上传</button>
       </div>
       <p class="muted" id="bgmsg"></p>
-    </section>
+    
+<section class="block" id="bgv-block">
+  <h2>动态背景 <span class="n" id="bgv-count"></span></h2>
+  <p class="muted">
+    视频落在 <code>BG_DIR</code>，文件名 <code>bgv-&lt;名字&gt;.扩展名</code>；选中项存
+    <code>BG_VIDEO</code>。只收 WebM / MP4，<b>上限 30 MB</b>——手机端流量吃不消。
+    手机浏览器通常不允许自动播放带声音的视频，这里一律静音循环。
+  </p>
+  <div class="row">
+    <label>选择 <select id="bgvpick" style="min-width:12rem"></select></label>
+    <button class="btn" id="bgvpick-save">用这段</button>
+    <button class="btn" id="bgvpick-none">不用背景视频</button>
+    <button class="btn" id="bgvdel">删掉选中的</button>
+  </div>
+  <div class="row">
+    <label>名字 <input id="bgvname" placeholder="例如 snow" size="14"></label>
+    <input type="file" id="bgvfile" accept="video/webm,video/mp4">
+    <button class="btn" id="bgvupload">上传</button>
+  </div>
+  <p class="muted" id="bgv-say"></p>
+</section>
+</section>
     <script>
     (function () {
       const pick = document.getElementById("bgpick");
@@ -516,5 +537,70 @@ load().catch((err) => {
       load();
     })();
     </script>
+<script>
+/* 动态背景：选/传/删都走 /api/config/bgv，删当前选中项时后端会顺手清空 BG_VIDEO */
+(function () {
+  const pick = document.getElementById("bgvpick");
+  if (!pick) return;
+  const say = (t) => { document.getElementById("bgv-say").textContent = t || ""; }
+
+  async function load() {
+    const r = await fetch("/api/config/bgv");
+    const d = await r.json();
+    pick.replaceChildren();
+    if (!d.items.length) pick.appendChild(new Option("（还没有上传过）", ""));
+    for (const it of d.items) {
+      pick.appendChild(new Option(it.name + " · " + Math.round(it.bytes / 1048576 * 10) / 10 + " MB", it.name));
+    }
+    if (d.picked) pick.value = d.picked;
+    document.getElementById("bgv-count").textContent = d.items.length + " 段" + (d.picked ? " · 当前 " + d.picked : "");
+  }
+
+  document.getElementById("bgvpick-save").onclick = async () => {
+    if (!pick.value) return say("先选一段");
+    const r = await fetch("/api/config/switch", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: "BG_VIDEO", value: pick.value, actor: "panel" }),
+    });
+    say(r.ok ? "已切换为 " + pick.value : "切换失败：" + ((await r.json()).detail || r.status));
+    load();
+  };
+
+  document.getElementById("bgvpick-none").onclick = async () => {
+    const r = await fetch("/api/config/switch", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: "BG_VIDEO", value: "", actor: "panel" }),
+    });
+    say(r.ok ? "已关闭动态背景" : "关闭失败");
+    load();
+  };
+
+  document.getElementById("bgvdel").onclick = async () => {
+    if (!pick.value) return say("先选一段");
+    if (!confirm("删掉 " + pick.value + "？文件会从服务器移除")) return;
+    const r = await fetch("/api/config/bgv?name=" + encodeURIComponent(pick.value), { method: "DELETE" });
+    say(r.ok ? "已删除 " + pick.value : "删除失败：" + ((await r.json()).detail || r.status));
+    load();
+  };
+
+  document.getElementById("bgvupload").onclick = async () => {
+    const f = document.getElementById("bgvfile").files[0];
+    if (!f) return say("先选一个视频文件");
+    if (f.size > 30 * 1024 * 1024) return say("超过 30 MB，先压一版");
+    let name = (document.getElementById("bgvname").value || "").trim().toLowerCase();
+    if (name && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) return say("名字只许小写字母/数字/连字符");
+    const url = "/api/config/bgv" + (name ? "?name=" + encodeURIComponent(name) : "?name=" + Date.now());
+    say("上传中…");
+    const r = await fetch(url, { method: "POST", body: f });
+    if (!r.ok) return say("上传失败：" + ((await r.json()).detail || r.status));
+    const d = await r.json();
+    say("已上传 " + d.file + "（" + Math.round(d.bytes / 1048576 * 10) / 10 + " MB），已设为当前");
+    load();
+  };
+
+  load();
+})();
+</script>
+
 </body>
 </html>
