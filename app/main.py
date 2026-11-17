@@ -676,6 +676,9 @@ def _bg_dir() -> Path:
     return d
 
 
+_BG_NO_STORE = {"Cache-Control": "no-store, max-age=0"}
+
+
 _BG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 
@@ -763,7 +766,7 @@ def app_bg_video():
     for name in ("bg.webm", "bg.mp4"):
         p = WEB_DIR / name
         if p.is_file():
-            return FileResponse(p)
+            return FileResponse(p, headers=_BG_NO_STORE)
     raise HTTPException(status_code=404, detail="没有背景视频")
 
 
@@ -778,11 +781,11 @@ def app_bg():
         for ext in ("webp", "jpg", "jpeg", "png", "gif"):
             f = _bg_dir() / f"bg-{pick}.{ext}"
             if f.is_file():
-                return FileResponse(f)
+                return FileResponse(f, headers=_BG_NO_STORE)
     for name in ("bg.webp", "bg.jpg", "bg.png", "bg.svg"):
         up = _bg_dir() / name
         if up.is_file():
-            return FileResponse(up)
+            return FileResponse(up, headers=_BG_NO_STORE)
         p = WEB_DIR / name
         if p.is_file():
             return FileResponse(p)
