@@ -54,7 +54,10 @@ DEFAULT_TIMEOUT = 120
 RESTART_TIMEOUT = 30  # 重启 NapCat 的优雅退出窗口（秒）
 _NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
-_lock = threading.Lock()
+# 沙箱层并发度：默认 1 = 一次只跑一个 agent 容器（与历史行为一致）。
+# 改小不会出问题，改大要自己承担 CPU/内存争抢——`docs/p6-sandbox-concurrency-estimate.md`。
+_MAX = max(1, int(os.getenv("SANDBOX_CONCURRENCY", "1") or 1))
+_lock = threading.Semaphore(_MAX)
 _client = None
 
 
