@@ -862,3 +862,54 @@ html.has-bg body, html.has-bg main { background: transparent !important; }
 
 /* light 主题给 .page 上了 #f6f7f9 !important，dark 的 .page 也是不透明底，两者都会把背景图盖住 */
 html.has-bg .page { background: transparent !important; }
+
+/* ===== 有背景图时：无框 + 玻璃 =====================================
+ * 卡片/区块不再有边框与实底，只留一层薄的半透明面（像边栏那样）；
+ * 表格去掉行线，靠留白和文字层级分组；交互控件仍保留自己的面。
+ */
+html.has-bg .block,
+html.has-bg .card,
+html.has-bg section {
+  background: rgba(13, 16, 20, .45) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(14px) saturate(115%);
+}
+
+html.has-bg table th,
+html.has-bg table td,
+html.has-bg #tasks li,
+html.has-bg #decisions li,
+html.has-bg .docrow > td {
+  border-bottom-color: transparent !important;
+}
+
+/* 交互控件才有面：输入框、下拉、按钮、药丸 */
+html.has-bg input,
+html.has-bg select,
+html.has-bg textarea,
+html.has-bg button,
+html.has-bg .btn {
+  background: rgba(13, 16, 20, .55) !important;
+  border-color: rgba(255, 255, 255, .10) !important;
+}
+
+/* 侧栏与页头：保持"玻璃"，但把厚重的分隔线去掉 */
+html.has-bg .side { border-right-color: transparent !important; }
+html.has-bg header { border-bottom-color: transparent !important; }
+
+/* ===== 浅色：同样无框，玻璃换成白色系，透明度略高一点保证可读 ===== */
+html[data-theme="light"].has-bg .block,
+html[data-theme="light"].has-bg .card,
+html[data-theme="light"].has-bg section {
+  background: rgba(255, 255, 255, .62) !important;
+}
+
+html[data-theme="light"].has-bg input,
+html[data-theme="light"].has-bg select,
+html[data-theme="light"].has-bg textarea,
+html[data-theme="light"].has-bg button,
+html[data-theme="light"].has-bg .btn {
+  background: rgba(255, 255, 255, .78) !important;
+  border-color: rgba(20, 24, 30, .14) !important;
+}
