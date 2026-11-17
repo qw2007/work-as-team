@@ -579,7 +579,7 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
 /* 可选背景图（web/bg.webp|jpg|png）：有就铺满视口，玻璃边栏与卡片浮在上面。
  * 加一层 0.45 的暗罩，保证正文对比度不依赖图片本身的明暗。 */
 html.has-bg {
-  background-image: linear-gradient(rgba(8, 10, 13, .84), rgba(8, 10, 13, .90)), url("/bg");
+  background-image: linear-gradient(rgba(8, 10, 13, .58), rgba(8, 10, 13, .70)), url("/bg");
   background-size: cover, cover;
   background-position: center, 72% center;
   background-attachment: fixed, fixed;
