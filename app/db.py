@@ -2563,7 +2563,7 @@ def create_task_with_event(
             if dedupe_minutes and created_by:
                 cur.execute(
                     """
-                    SELECT id, title, stage, status, created_by
+                    SELECT id, title, stage, status, created_by, budget_usd
                       FROM tasks
                      WHERE created_by = %s
                        AND lower(btrim(title)) = lower(btrim(%s))
@@ -2576,15 +2576,24 @@ def create_task_with_event(
                 )
                 hit = cur.fetchone()
                 if hit:
+                    # 契约要求回「原事件 id」：取该任务最早的 task.created，
+                    # 调用方可以拿它当 /v1/events?since_id= 的起点。
+                    cur.execute(
+                        "SELECT id FROM events WHERE task_id = %s AND kind = 'task.created'"
+                        " ORDER BY id ASC LIMIT 1",
+                        (hit[0],),
+                    )
+                    ev = cur.fetchone()
                     return {
                         "deduped": True,
-                        "event_id": None,
+                        "event_id": ev[0] if ev else None,
                         "task": {
                             "id": hit[0],
                             "title": hit[1],
                             "stage": hit[2],
                             "status": hit[3],
-                            "budget_usd": float(budget_usd),
+                            # 命中行的真实预算，不是本次请求的值
+                            "budget_usd": float(hit[5] or 0.0),
                             "created_by": hit[4],
                         },
                     }
