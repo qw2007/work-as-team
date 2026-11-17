@@ -1087,3 +1087,31 @@ html[data-theme="light"].has-bg #bgv-block {
   background: rgba(255, 255, 255, .82) !important;
   border-color: rgba(20, 24, 30, .12) !important;
 }
+
+/* 面板不再叠模糊：靠不透明度换清晰度 ---------------------------------- */
+/* 线稿壁纸一糊就成灰噪点，字跟着发虚；参照形态是「壁纸锐利 + 面板实一点」。 */
+html.has-bg .block,
+html.has-bg .card,
+html.has-bg .side,
+html.has-bg .subtabs,
+html.has-bg body,
+html.has-bg main,
+html.has-bg .page {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.has-bg .block,
+html.has-bg .card {
+  background: rgba(9, 11, 15, .78) !important;
+}
+html.has-bg .side {
+  background: rgba(9, 11, 15, .88) !important;
+}
+html[data-theme="light"].has-bg .block,
+html[data-theme="light"].has-bg .card {
+  background: rgba(255, 255, 255, .86) !important;
+}
+html[data-theme="light"].has-bg .side {
+  background: rgba(255, 255, 255, .92) !important;
+}
