@@ -3563,3 +3563,50 @@ curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getUpdates" | head -40 
 **离线测法**：冒烟节「Telegram 第二条聊天入口」用假 update 验归一化（私聊/群/引用/媒体）、
 白名单三种输入、`BOT_TELEGRAM=0` 与没 token 两种关闭态，**一个网络请求都不发**；
 `PASS 1993`（VPS，`b512bdd`）。
+
+## 沙箱并发：排队代价、锁的范围、共享挂载（2026-11-17）
+
+两条 e2e，都不花钱（只起 sleep 容器），回答的都是「多盒子之前要不要先给 sandboxd 排队/限流」。
+
+**`tests/e2e_sandbox_queue.py`**（在 app 里跑，走沙箱接口）：
+
+```bash
+docker compose exec -T -e PYTHONPATH=/srv app python tests/e2e_sandbox_queue.py
+```
+
+VPS 实测（8 个 2 秒任务同时提交）：**墙钟 18.3 秒**，每个任务从提交到真正开始的等待
+**p50 = 9.4 秒、p95 = 16.2 秒、最大 16.2 秒**——正好是「(n-1)/2 × 单任务时长」的线性排队。
+第二段「先提 20 秒、1 秒后提 1 秒」：短任务被挡了 **19.6 秒**，说明 `_lock` 护住的是
+`run → wait → remove` 整段，**不只是 `containers.run`**。所以「目标机是 agent 并发 1」是事实，
+不是注释的假象；要给 sandboxd 排队/限流之前，先拿这组数字当基线。
+
+**`tests/e2e_shared_mount.py`**（在 sandboxd 里跑，直连 docker）：
+
+```bash
+docker compose exec -T -e PYTHONPATH=/srv sandboxd python tests/e2e_shared_mount.py
+```
+
+它证明：同一宿主目录被两个 agent 容器同时 rw 挂载时（1）docker 不报 `already allocated`、
+两个容器能同时活着；（2）两个容器写的是同一份实时文件（各 30 行、共 60 行不丢）；（3）
+跨容器 `mkdir` 互斥成立（第一个 0、第二个 9）。
+
+**为什么必须直连 docker**：`app/sandboxd.py:143` 的 `with _lock:` 把整段串行起来，走沙箱接口
+起两个容器，第二个必然等第一个结束——测出来是「互斥成立」的假绿，而那其实只是沙箱不给你并发。
+（也正因如此，`sandbox.run(...)` 不接受 `extra_mounts`：`plan()` 只认目录名、宿主路径由
+`_join(host_root(), …)` 自己拼，客户端传绝对路径会被 `Rejected("目录名不合法")` 打回。）
+
+**三个只在真机才现形的坑**（都已写进脚本注释）：
+
+1. **宿主路径 ≠ 容器路径**。`-v` 的左边由宿主上的 docker daemon 解析，要 `/root/work-as-team/
+   workspaces/shared`；写 `/srv/workspaces/shared`（容器里的视角）会让容器一个都起不来，报的却是
+   「文件不存在」。正解是用 `sandboxd.host_root()`（它就是为这件事写的）。
+2. **agent 镜像是 uid 10001**。`shared/` 若是 `root:755`，两个容器都 `Permission denied`，
+   看起来像「互斥」，其实是两边都没写进去。测试自己 `mkdir(parents=True)` + `chmod(0o777)`，
+   不靠宿主上有人先建好（否则第一次运行永远是红的）。
+3. **`remove=True` + 非零退出会抛 `ContainerError`**，而「退出码 9」正是要断言的结论；
+   用 `detach=True` + `box.wait()` 才拿得到数字。另外 `entrypoint=["sh"]` 时 `command` 只能是
+   `["-c", 脚本]`——多写一个 `"sh"` 会被当成脚本文件名，容器立刻退出。
+
+**跑完必须删容器 + 删 `shared/`**：残留的锁目录会让下一轮 `mkdir` 直接 `File exists`，
+于是设计好的失败被当成 flaky 重跑掉。
+
