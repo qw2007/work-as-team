@@ -579,11 +579,10 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
 /* 可选背景图（web/bg.webp|jpg|png）：有就铺满视口，玻璃边栏与卡片浮在上面。
  * 加一层 0.45 的暗罩，保证正文对比度不依赖图片本身的明暗。 */
 html.has-bg {
-  background-image: linear-gradient(rgba(8, 10, 13, .58), rgba(8, 10, 13, .70)), url("/bg");
-  background-size: cover, cover;
-  background-position: center, 72% center;
-  background-attachment: fixed, fixed;
-  background-repeat: no-repeat, no-repeat;
+  background-image: url("/bg");
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
   background-color: #080a0d;
 }
 
@@ -829,10 +828,7 @@ pre { max-width: 100%; overflow-x: auto; }
 
 /* 浅色主题下的背景：暗罩会和白卡片打架（变成一层脏灰、正文被压得看不清），
    所以浅色用白罩把图压淡，底色也换成浅灰而不是 #080a0d。 */
-html[data-theme="light"].has-bg {
-  background-image: linear-gradient(rgba(255, 255, 255, .82), rgba(255, 255, 255, .90)), url("/bg");
-  background-color: #eceff3;
-}
+html[data-theme="light"].has-bg { background-color: #eceff3; }
 
 /* 原生下拉的选项面板是操作系统画的，不跟 CSS 变量走：
    不给 color-scheme，暗色主题里展开后是「白底淡字」看不清。 */
@@ -842,3 +838,19 @@ html[data-theme="light"] input,
 html[data-theme="light"] textarea { color-scheme: light; }
 select option { background: #14171c; color: #e8ecf1; }
 html[data-theme="light"] select option { background: #ffffff; color: #1f2937; }
+
+/* 有背景图时把面板调实：图只从缝里透出来，正文永远在实底上——
+   这是 DSH 的做法（不靠压暗整张图，靠"内容层不透明"）。 */
+html.has-bg .block,
+html.has-bg .card,
+html.has-bg .side,
+html.has-bg .subtabs {
+  background-color: rgba(13, 16, 20, .92);
+  backdrop-filter: blur(10px);
+}
+html[data-theme="light"].has-bg .block,
+html[data-theme="light"].has-bg .card,
+html[data-theme="light"].has-bg .side,
+html[data-theme="light"].has-bg .subtabs {
+  background-color: rgba(255, 255, 255, .94);
+}
