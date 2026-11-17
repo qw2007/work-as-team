@@ -581,6 +581,7 @@ tr.chip-line:hover td:last-child { color: #d6e4f5; }
 html.has-bg {
   background-image: url("/bg");
   background-size: cover;
+  background-repeat: no-repeat;
   background-position: center;
   background-attachment: fixed;
   background-color: #080a0d;
@@ -858,3 +859,6 @@ html[data-theme="light"].has-bg .subtabs {
 /* body 自己有一层不透明底色（v2 token 那段），会把 html 的背景图整个盖住——
    之前「换图没反应」的真因。有背景图时让 body 透明，图才透得出来。 */
 html.has-bg body, html.has-bg main { background: transparent !important; }
+
+/* light 主题给 .page 上了 #f6f7f9 !important，dark 的 .page 也是不透明底，两者都会把背景图盖住 */
+html.has-bg .page { background: transparent !important; }
