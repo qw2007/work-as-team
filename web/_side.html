@@ -39,12 +39,7 @@
     document.body.classList.add("has-bg");
     // 内联样式，权重高于 CSS 里那几处不透明底的 !important 规则
     const html = document.documentElement;
-    html.style.setProperty("background-image", 'url("/bg")', "important");
-    html.style.setProperty("background-size", "contain", "important");
-    html.style.setProperty("background-position", "center", "important");
-    html.style.setProperty("background-repeat", "no-repeat", "important");
-    html.style.setProperty("background-attachment", "fixed", "important");
-    [document.body, document.querySelector(".page"), document.querySelector("main")]
+                        [document.body, document.querySelector(".page"), document.querySelector("main")]
       .filter(Boolean)
       .forEach((el) => el.style.setProperty("background", "transparent", "important"));
   };

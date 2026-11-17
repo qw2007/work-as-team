@@ -1115,3 +1115,32 @@ html[data-theme="light"].has-bg .card {
 html[data-theme="light"].has-bg .side {
   background: rgba(255, 255, 255, .92) !important;
 }
+
+/* 背景：整图完整 + 两侧虚化外延 ------------------------------------- */
+/* 1:1 素材放进 16:9，单层怎么做都要牺牲：cover 裁切、contain 留白。
+   拆成两层——虚化 cover 填满，锐利 contain 居中——两个诉求同时成立。 */
+html.has-bg { background-image: none !important; background-color: #080a0d; }
+
+html.has-bg body::before,
+html.has-bg body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("/bg");
+  background-repeat: no-repeat;
+}
+/* 填充层：放大铺满 + 模糊 + 压暗，只当背景纹理 */
+html.has-bg body::before {
+  z-index: -2;
+  background-size: cover;
+  background-position: center;
+  filter: blur(28px) saturate(1.05) brightness(.5);
+  transform: scale(1.06);
+}
+/* 主体层：整张图完整、居中、锐利 */
+html.has-bg body::after {
+  z-index: -1;
+  background-size: contain;
+  background-position: center;
+}
