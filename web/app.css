@@ -913,3 +913,47 @@ html[data-theme="light"].has-bg .btn {
   background: rgba(255, 255, 255, .78) !important;
   border-color: rgba(20, 24, 30, .14) !important;
 }
+
+/* ===== 无框形态 第二轮 ================================================
+ * 1) 字糊：backdrop-filter 把后面的壁纸糊成一片亮灰，文字压在上面就"发虚"——
+ *    加不透明度 + 降模糊半径，等于让文字重新站在实底上。
+ * 2) 残留黑框：`.rows`/`details`/`pre` 这些内层容器还有自己的实底，逐层抹掉。
+ */
+html.has-bg .block,
+html.has-bg .card,
+html.has-bg section {
+  background: rgba(10, 12, 16, .62) !important;
+  backdrop-filter: blur(8px) saturate(110%);
+}
+
+html.has-bg .rows,
+html.has-bg details,
+html.has-bg summary,
+html.has-bg .timeline,
+html.has-bg .docrow,
+html.has-bg .talk-log {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+/* 深色下给正文一层极淡的投影：壁纸再花，字的边缘也不会和背景糊在一起 */
+html.has-bg body { text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+html[data-theme="light"].has-bg body { text-shadow: none; }
+
+html[data-theme="light"].has-bg .block,
+html[data-theme="light"].has-bg .card,
+html[data-theme="light"].has-bg section {
+  background: rgba(255, 255, 255, .76) !important;
+}
+
+/* 悬停才显面：静态不画框，指针上去那一行才亮一点，不动布局 */
+html.has-bg #tasks li:hover,
+html.has-bg #decisions li:hover,
+html.has-bg tbody tr:hover {
+  background: rgba(255, 255, 255, .06) !important;
+}
+html[data-theme="light"].has-bg #tasks li:hover,
+html[data-theme="light"].has-bg #decisions li:hover,
+html[data-theme="light"].has-bg tbody tr:hover {
+  background: rgba(20, 24, 30, .05) !important;
+}
