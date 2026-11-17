@@ -665,6 +665,17 @@ def health() -> dict:
     }
 
 
+def _bg_dir() -> Path:
+    """背景图落盘目录。
+
+    `web/` 是**打进镜像**的只读副本（实测 PermissionError: '/srv/web/bg.png'），
+    所以上传必须落到卷里；`/srv/workspaces` 已经是卷，给它一个子目录。
+    """
+    d = Path(os.environ.get("BG_DIR") or "/srv/workspaces/.bg")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def _sniff_image(data: bytes) -> str | None:
     """只认魔数，不信文件名也不信 Content-Type。返回扩展名，不认识就 None。"""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -694,9 +705,10 @@ async def api_upload_bg(request: Request) -> dict:
     ext = _sniff_image(data)
     if not ext:
         raise HTTPException(status_code=400, detail="只收 PNG / JPEG / WebP / GIF（按文件头判断）")
+    d = _bg_dir()
     for old in ("webp", "jpg", "jpeg", "png", "svg", "gif"):
-        (WEB_DIR / f"bg.{old}").unlink(missing_ok=True)
-    target = WEB_DIR / f"bg.{ext}"
+        (d / f"bg.{old}").unlink(missing_ok=True)
+    target = d / f"bg.{ext}"
     target.write_bytes(data)
     # 本地文件优先：不清掉外链，/bg 会一直 302 到旧地址，用户会以为上传没生效
     try:
@@ -723,6 +735,9 @@ def app_bg():
     if url.startswith(("http://", "https://")):
         return RedirectResponse(url, status_code=302)
     for name in ("bg.webp", "bg.jpg", "bg.png", "bg.svg"):
+        up = _bg_dir() / name
+        if up.is_file():
+            return FileResponse(up)
         p = WEB_DIR / name
         if p.is_file():
             return FileResponse(p)
