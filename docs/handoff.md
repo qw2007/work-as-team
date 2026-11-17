@@ -437,6 +437,17 @@ here-string / GBK / BOM 那几条只对 5.1 成立。每条都是真踩过的。
 - 日程到点真触发（`tests/e2e_schedule.py`：真等 cron、真建任务、只建一条、超宽限只记跳过）；
   触屏与「软键盘顶起」用 CDP 触摸事件 + 420px 视口近似验过——**近似，不是真机**。
 - 多实例闸门：租约抢不到的一轮确认为「备用」且不触发（e2e 里两轮扫描验证计数不变）。
+- **CI 现状（2026-11-18 更正）**：`.github/workflows/ci.yml` 已收窄触发——
+`on.push.paths-ignore` 含 `web/**`、`docs/**` 等纯文档/样式目录；`e2e-sandbox`（真起容器的
+沙箱挂载矩阵）只在 `pull_request`、`workflow_dispatch`，或提交信息带 `[sandbox]` 时才跑。
+原因：GitHub Actions 免费额度 2000 分钟/月被「每次 push 都跑冒烟 + 沙箱矩阵」在一天内跑光。
+下面这段是**收窄之前**的历史描述，仍能说明当时 CI 验到哪一层。
+- **分组启动（2026-11-18 补）**：`docker compose up -d` 起的是**默认组 = 面板 6 个服务**
+（`postgres`/`redis`/`litellm`/`workspaces-init`/`sandboxd`/`app`）；`app` 以外的 bot 侧
+（`bot`/`napcat`/`brain`/`stt`/`gsv`/`redis-bot`）挂在 `--profile bot`，`cloudflared` 挂
+`--profile tunnel`，`dsh-runner` 挂 `--profile dsh`。**不要给面板组起 profile 名**——
+`docker compose up -d` 若一个服务都不起，所有脚本与肌肉记忆立刻断。
+
 - **CI（2026-10-24）**：.github/workflows/ci.yml 只跑冒烟：构建 app 镜像（gha 缓存）、cp .env.example .env、起 postgres/redis、用**网关不可达**的 LITELLM_BASE_URL=http://127.0.0.1:9 跑 `tests/test_smoke.py`（本地等价命令实跑 PASS 511 checks，证明不依赖 litellm）；沙箱矩阵与付费 e2e 不进 CI。
 - **M1 公网入口真机打通（2026-10-25）**：panel.example.com → Cloudflare Tunnel → 127.0.0.1:8010；Access\n  登录后应用真验 RS256（cryptography 依赖是那次抓到的真 bug），写操作的身份进 decisions.actor\n  （实测 owner@example.com）；源站 8010 从公网不可达。明细见第九节。\n- **M3 QQ bot 端到端真通（2026-10-25）**：专用小号 `妲霏雨`（100000001）经 NapCat 2.16.0 登录，OneBot v11 上报带 HMAC-SHA1 `X-Signature`；实测「服务端模拟上报 → handled:true → 手机 QQ 收到状态」，加上用户真发 `/status` 收到回复。踩掉三个真 bug：NapCat 发的是 X-Signature 不是 Bearer、白名单空串会把所有人滤掉、同步 urllib 在 async 处理器里堵死事件循环（`TimeoutError: timed out`）。
 - **M4 日常运营 runbook（2026-10-25）**：`scripts/backup.sh` 在 VPS 上真跑，产出 `wat-*.dump` 246K ＋ `config-*.tgz` 81K，`pg_restore --list` 能读；`/etc/cron.d/wat-backup` 每天 03:15 跑；app/litellm/postgres/redis 的 json-file 日志上限 10m×3（`docker inspect` 已确认生效）。恢复/更新/巡检步骤在 `docs/runbook-m4.md`；异地那份（OSS bucket `wat-backup`）也已接通：每日 03:30 把 `/root/backups` 传 OSS（内网 endpoint，不计流量），远端留 30 天，失败时脚本 `exit=1`。
