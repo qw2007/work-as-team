@@ -455,6 +455,7 @@ load().catch((err) => {
         <label>选择 <select id="bgpick" style="min-width:12rem"></select></label>
         <button class="btn" id="bgpick-save">用这张</button>
         <button class="btn" id="bgpick-none">不用背景</button>
+      <button class="btn" id="bgdelete">删掉选中的</button>
       </div>
       <div class="row">
         <label>名字 <input id="bgname" placeholder="例如 aurora" size="14"></label>
@@ -563,6 +564,14 @@ load().catch((err) => {
       body: JSON.stringify({ key: "BG_VIDEO", value: pick.value, actor: "panel" }),
     });
     say(r.ok ? "已切换为 " + pick.value : "切换失败：" + ((await r.json()).detail || r.status));
+    load();
+  };
+  document.getElementById("bgdelete").onclick = async () => {
+    if (!pick.value) return say("先选一张");
+    if (!confirm("删掉 " + pick.value + "？文件会从服务器移除")) return;
+    const r = await fetch("/api/config/bg?name=" + encodeURIComponent(pick.value), { method: "DELETE" });
+    if (!r.ok) return say("删除失败：" + ((await r.json()).detail || r.status));
+    say("已删除 " + pick.value);
     load();
   };
 

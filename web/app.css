@@ -1072,3 +1072,18 @@ html.has-bg header {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* 背景图 / 动态背景：同一层材质（同一区块里的两块，视觉上不该一个轻一个重） */
+html.has-bg #bg-block,
+html.has-bg #bgv-block {
+  background: rgba(10, 12, 16, .55) !important;
+  border: 1px solid rgba(255, 255, 255, .09) !important;
+  border-radius: 10px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme="light"].has-bg #bg-block,
+html[data-theme="light"].has-bg #bgv-block {
+  background: rgba(255, 255, 255, .82) !important;
+  border-color: rgba(20, 24, 30, .12) !important;
+}
