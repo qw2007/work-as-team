@@ -490,7 +490,7 @@ load().catch((err) => {
       async function save(key, value) {
         const r = await fetch("/api/config/switch", {
           method: "PUT", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key: key, value: value }),
+          body: JSON.stringify({ key: key, value: value, actor: "panel" }),
         });
         if (!r.ok) throw new Error((await r.json()).detail || r.status);
       }
