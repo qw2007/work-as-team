@@ -50,6 +50,7 @@ TOP_KEYS = {
     "approvals_extra",
     "budget",
     "hooks",
+    "auto_approve",
 }
 STAGE_KEYS = {
     "id",
@@ -164,6 +165,9 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
     for key in ("id", "name"):
         if not isinstance(doc.get(key), str) or not doc[key]:
             raise TemplateError(f"{source}: {key!r} is required and must be a non-empty string")
+
+    if "auto_approve" in doc and not isinstance(doc["auto_approve"], bool):
+        raise TemplateError(f"{source}: 'auto_approve' must be true/false")
 
     stages = doc.get("stages")
     if stages is None:

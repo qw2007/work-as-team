@@ -1,0 +1,21 @@
+# 压测模板：不加阶段、不换门禁，只把「阶段出口必须有人点」这一条关掉。
+#
+# 与 default 的唯一差别是顶层的 `auto_approve: true`：worker 遇到 stage.approve
+# 指定的 HG 盒子时直接放行并写一条 decision（actor=auto），不再停成 waiting_approval。
+# 生产模板不要开这个开关——它绕过的正是「人看一眼」这个设计。
+#
+# 用它跑批量对照：
+#   POST /v1/tasks {"template": "bench", "budget_usd": 0.015, ...}
+id: bench
+name: 压测主干
+description: 与 default 同一组阶段，但阶段出口自动放行，用于批量/并发对照（不要用于真实交付）。
+auto_approve: true
+stages:
+  - id: goal
+    tier: code-cheap
+    prompt: stages/goal.md
+    accept: 目标与约束写清楚，后续阶段能照着做
+  - id: dev
+    tier: code-cheap
+    prompt: stages/dev.md
+    accept: 有一个能直接运行的产物，并说明怎么跑
