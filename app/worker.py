@@ -865,13 +865,23 @@ class Worker:
             )
 
         hg = stage.get("approve")
+        # 模板声明 auto_approve 时，HG 由系统放行——只给无人值守的场景（压测、批量复跑）。
+        # 与 `accept_ok` 放行不是一回事：那条有验收脚本作证据，这条只有模板里的声明。
+        tpl_auto = bool(templates.load_template(task["template"]).get("auto_approve"))
+        if hg and tpl_auto and not accept_ok:
+            db.add_decision(
+                "approve_auto", "auto",
+                f"模板 {task['template']} 声明了 auto_approve，阶段 {stage['id']} 的 {hg} 由系统放行"
+                "（无人值守场景；生产模板不要开）",
+                task_id=task_id, run_id=run_id,
+            )
         if hg and accept_ok:
             db.add_decision(
                 "approve_auto", "auto",
                 f"阶段 {stage['id']} 验收通过，{hg} 由系统自动放行（证据：stage.accept exit=0）",
                 task_id=task_id, run_id=run_id,
             )
-        if hg and not accept_ok:
+        if hg and not accept_ok and not tpl_auto:
             db.add_event("human.waiting", task_id=task_id, run_id=run_id, box=hg,
                          stage=stage["id"], next=next_stage or "")
             db.add_decision(
