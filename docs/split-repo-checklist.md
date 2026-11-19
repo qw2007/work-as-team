@@ -242,3 +242,27 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 
 **停下来重来的信号**：任何一步需要「两边同时改才能跑」——说明还有没解掉的隐式依赖，
 回去补契约，别硬拆。
+
+### 8.1 第 2、3 步的落地记录（2026-11-20）
+
+**第 2 步：清跨仓挂载**（三处，落地两处半）
+
+| 挂载 | 原来 | 现在 | 依据 |
+| --- | --- | --- | --- |
+| `gsv` | `./:/srv:ro`（整仓只读） | `./scripts/gsv_server.py:/srv/scripts/gsv_server.py:ro` + `./config/bot:/srv/config/bot:ro` | 它只用入口脚本与音色参数；整仓只读在拆仓后等于把两个仓都摊给它 |
+| app 的 `config/bot` | `./config/bot:/srv/config/bot:ro`（整个目录） | `./config/bot/gsv-voice.json:/srv/config/bot/gsv-voice.json:ro`（**一个文件**） | `app/gsv.py:78` 只 `open(profile_path())` 一处，给 `/persona` 报音色档位；目录里其余东西（表情卡、口令词表、人格）都属于 bot 组 |
+| brain 的 `./docs` | `./docs:/docs:ro` | **不动**（唯一剩下的跨仓挂载） | 等面板补 `GET /v1/docs` + `GET /v1/docs/{name}`，见 §7 第 3 条 |
+
+`config/bot` 的「双挂」因此从「目录级两份」变成「bot 一份目录 + app 一份文件」——拆仓那天只把 app 那一行换掉，不再牵动 bot 的目录。
+
+**第 3 步：两份 compose + 两份 env**
+
+- 新 `docker-compose.bot.yml`：**六个服务**（`bot` / `napcat` / `brain` / `stt` / `gsv` / `redis-bot`），`name: wat-bot`；默认网络声明成 `external: true` 的 `work-as-team_default`（与面板共用一张网，bot 才解析得到 `app:8010` / `sandboxd:8091`）；五个命名卷全部 `external: true` 指面板那份卷名（`work-as-team_brain-home` 等）——**换文件不该等于换卷**，登录态与记忆都在卷里。跨组依赖（`app`、`sandboxd`）不写成 `depends_on`（compose 只能看见同一份文件里的服务），改成注释 + 启动顺序「先面板、后 bot」。
+- 新 `.env.bot.example`：只有第二、三区（`SERVICE_TOKEN`/`API_BASE_URL`、QQ 通道、分寸、音色、大脑、Telegram、同机组合项）。**不含** `POSTGRES_PASSWORD` 与 `LITELLM_MASTER_KEY`——那两条是 `${VAR:?}` 形式、整份文件解析，bot 侧永远不该引入。
+- 验证（VPS，未切换生产）：`docker compose -f docker-compose.bot.yml config -q` → OK；`docker compose config -q` → OK；`-f docker-compose.bot.yml config --services` → 恰好那六个；`docker compose --profile bot config --services` → 12 个（面板 6 + bot 6），说明两份文件此刻是同一套事实的两种切法。
+- **生产仍在跑单文件**（`docker-compose.yml` + `--profile bot`）。切换是可回滚的一步，备查：
+  ```bash
+  docker compose --profile bot stop bot napcat brain stt gsv redis-bot   # 点名，别整栈
+  docker compose -f docker-compose.bot.yml up -d                         # 用新文件起 bot 组
+  ```
+  切换前先 `docker compose -f docker-compose.bot.yml config --services` 核服务名；切换后 `bash scripts/smoke-locked.sh` 两半应全绿。注意 `--profile bot stop` **不带服务名**会停整栈（`docs/deploy-vps.md` §21.1）。

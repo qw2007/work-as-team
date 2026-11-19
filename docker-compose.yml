@@ -444,7 +444,10 @@ services:
       # config/providers.env 写。这一挂载同时把镜像里的 config/ 遮掉了，
       # 所以宿主机上的 litellm.yaml / tiers.yaml 改动不用重建镜像即可生效。
       # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
-      - ./config/bot:/srv/config/bot:ro
+      # 进一步收窄（拆仓 §8 步 2）：app 只**读** `gsv-voice.json` 一处
+      # （`app/gsv.py:78`，给 `/persona` 报音色档位），所以按文件挂，
+      # 不再把整个 `config/bot/` 目录交给面板端——那个目录将来属于 bot 仓。
+      - ./config/bot/gsv-voice.json:/srv/config/bot/gsv-voice.json:ro
       # D4b：agent 的工作区。必须是**绑定挂载**——守护进程只在宿主上解析 `-v`
       # 的来源，而 named volume 的 Source 是守护进程内部的路径，挂给兄弟容器
       # 属于未定义行为。实测确认可以直接传宿主 Windows 路径，所以不需要绕。
@@ -748,7 +751,11 @@ services:
       GSV_TOKEN: ${GSV_TOKEN:-}
       TZ: Asia/Shanghai
     volumes:
-      - ./:/srv:ro
+      # 拆仓 §8 步 2：原先挂的是 `./:/srv:ro`（整个仓库只读）。
+      # 它其实只需要两样——入口脚本与音色参数；整仓只读在拆仓后等于
+      # 把面板仓和新 bot 仓的所有东西都摊给它，收窄成两条精确挂载。
+      - ./scripts/gsv_server.py:/srv/scripts/gsv_server.py:ro
+      - ./config/bot:/srv/config/bot:ro
       - /root/gsv:/opt/gsv:ro
     # 不开 ports：只给 compose 内网用（app → http://gsv:7070）。
     # 推理是 CPU 密集的，别把 app/brain 抢干（原 systemd 单元的 Nice/CPUQuota）。

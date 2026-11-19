@@ -1,0 +1,275 @@
+# 拆仓 §8 步 3：bot 那一组服务单独成一份 compose。
+#
+# 它跟 docker-compose.yml 是**互斥的两条路**，不是叠加：
+#   - 面板仓：`docker compose up -d`（默认组，不含 bot）
+#   - bot 仓： `docker compose -f docker-compose.bot.yml up -d`
+# 两份都从仓库根读同一个 `.env`（今天），拆仓之后各读各的 `.env`。
+#
+# 为什么现在就要这份文件：`docker-compose.yml` 里 bot 组靠 `profiles: ["bot"]`
+# 藏起来，拆仓那天得原样搬走——先写出来，才能验证「删掉这一组之后面板仍能起」。
+#
+# 两个前提，缺一就起不来（都写在文件里，不写在脑子里）：
+#   1. `sandboxd` 在面板那一侧（它握 docker.sock，bot 的二维码靠它取）。
+#   2. `app` 在面板那一侧（bot 零 DATABASE_URL，读全走 `/v1`）。
+# 所以启动顺序是「先面板、后 bot」，反向不成立；bot 里所有 `depends_on`
+# 只写本文件内的服务，跨组的依赖用注释写清楚，不写成 compose 依赖——
+# compose 的 depends_on 只能看见同一份文件里的服务。
+
+name: wat-bot
+
+services:
+  # 步 1（拆进程）：bot 自己的容器。镜像与 app 同一个，只换 command——
+  # 页面 `/bot` 与 `/api/bot/*` 由它渲染。
+  #
+  # 三个刻意的选择：
+  # 1. **不挂 docker.sock**：读二维码走 sandboxd 的只读端点（`/napcat-qr`）。
+  # 2. **不给 ports**：入口只有面板的反代 `http://bot:8010`，不开宿主端口。
+  # 3. **`BOT_INGRESS=1`**：NapCat 的 httpClients 已指向这里。
+  bot:
+    build:
+      # bot 自己的 Dockerfile：与 app 各自成镜像，面板线改 web/ 不用重建 bot。
+      context: .
+      dockerfile: Dockerfile.bot
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["uvicorn", "app.bot.serve:app", "--host", "0.0.0.0", "--port", "8010", "--workers", "1"]
+    environment:
+      # A4b：**不持库凭据**——白名单与群设置的表归面板，读写都走 `/v1`。
+      # 少了这行它想偷偷读库也读不到；哪天面板的 schema 变了，它会在 `/v1` 上立刻 400/404。
+      # REDIS 是连发窗口、去重键、口令闸的载体，仍然要。
+      REDIS_URL: "redis://redis-bot:6379/0"
+      APP_VERSION: ${APP_VERSION:-0.1.0-d1}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-}
+      SERVICE_TOKEN_PREV: ${SERVICE_TOKEN_PREV:-}
+      # 页面里的二维码走 sandboxd；它自己握 docker.sock，这个容器不握。
+      SANDBOX_URL: http://sandboxd:8091
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      # `/v1` 的主系统在哪。api_client 的兜底是 `127.0.0.1:8010`，
+      # 那在 app 容器里是「自己」，在 bot 容器里却是 bot 自己——必须写服务名。
+      API_BASE_URL: ${API_BASE_URL:-http://app:8010}
+      # ---- 这批必须与 app 的 BOT_* 一致（冒烟有一条漂移检查）----
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      NAPCAT_REPORT_TOKEN: ${NAPCAT_REPORT_TOKEN:-}
+      NAPCAT_API_URL: ${NAPCAT_API_URL:-http://napcat:3000}
+      NAPCAT_TOKEN: ${NAPCAT_TOKEN:-}
+      BOT_ACTOR: ${BOT_ACTOR:-}
+      BOT_ALLOWED_QQ: ${BOT_ALLOWED_QQ:-}
+      BOT_ALLOWED_GROUPS: ${BOT_ALLOWED_GROUPS:-}
+      BOT_OPERATOR_GROUPS: ${BOT_OPERATOR_GROUPS:-}
+      BOT_CHAT_DAILY_USD: ${BOT_CHAT_DAILY_USD:-0.5}
+      BOT_CHAT_RATE_SECONDS: ${BOT_CHAT_RATE_SECONDS:-5}
+      BOT_GROUP_IMAGES: ${BOT_GROUP_IMAGES:-}
+      BOT_GROUP_VOICE: ${BOT_GROUP_VOICE:-}
+      BOT_GRANT_TTL: ${BOT_GRANT_TTL:-600}
+      BOT_GROUP_TURNS: ${BOT_GROUP_TURNS:-5}
+      BOT_DUP_SECONDS: ${BOT_DUP_SECONDS:-5}
+      BOT_BATCH_SILENCE: ${BOT_BATCH_SILENCE:-5}
+      BOT_BATCH_MAX: ${BOT_BATCH_MAX:-20}
+      BOT_ADMIN_PASSPHRASE: ${BOT_ADMIN_PASSPHRASE:-}
+      BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-10}
+      BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
+      BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
+      BOT_PROACTIVE_DAILY: ${BOT_PROACTIVE_DAILY:-}
+      BOT_PROACTIVE_TASKS: ${BOT_PROACTIVE_TASKS:-}
+      BOT_POKE_MAX: ${BOT_POKE_MAX:-5}
+      BOT_POKE_WINDOW_SECONDS: ${BOT_POKE_WINDOW_SECONDS:-120}
+      STT_URL: ${STT_URL:-http://stt:8070}
+      BOT_VOICE_MAX_CHARS: ${BOT_VOICE_MAX_CHARS:-25}
+      GSV_URL: ${GSV_URL:-}
+      GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
+      GSV_TOKEN: ${GSV_TOKEN:-}
+      BOT_STANDALONE: "1"   # 页面用「← 面板」一个链接，不 include 面板导航
+      BOT_INGRESS: "1"
+      BOT_TICK: "1"
+      # ---- Telegram：第二条聊天入口（M3.26）。没 token 就不启动 ----
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      BOT_TELEGRAM: ${BOT_TELEGRAM:-}
+      BOT_TELEGRAM_ALLOWED: ${BOT_TELEGRAM_ALLOWED:-}
+    volumes:
+      # config 要可写：二级口令词表、表情清单都在这里。
+      # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
+      - ./config/bot:/srv/config/bot:ro
+      # `/backup` 要能回答「最近一份是哪个」；与 app 同一份只读挂载。
+      - ${BACKUP_HOST_DIR:-/root/backups}:/srv/backups:ro
+    mem_limit: 384m
+    depends_on:
+      redis-bot:
+        condition: service_healthy
+      # 跨组（在面板那份 compose 里，必须先起）：
+      #   sandboxd —— 二维码要问它取。
+      # 这里**没有** postgres、也没有面板的 redis：bot 自 A4b 起零 DATABASE_URL。
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import urllib.request as u,sys;
+          sys.exit(0 if u.urlopen('http://127.0.0.1:8010/health',timeout=3).status==200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  # M2（QQ bot）：NapCat = 一个跑在容器里的 QQ 客户端 ＋ OneBot v11 HTTP API。
+  # 端口只绑回环，两个都不经过 Tunnel：WebUI 用 `ssh -L 6099:127.0.0.1:6099` 进来。
+  napcat:
+    image: mlikiowa/napcat-docker:latest
+    restart: unless-stopped
+    environment:
+      NAPCAT_UID: ${NAPCAT_UID:-0}
+      NAPCAT_GID: ${NAPCAT_GID:-0}
+      # 免扫码登录的那把钥匙。镜像的 entrypoint 只读这个环境变量。
+      ACCOUNT: ${NAPCAT_ACCOUNT:-}
+      # 第二把钥匙：登录态失效时用密码登录兜底（只填 MD5）。
+      NAPCAT_QUICK_PASSWORD_MD5: ${NAPCAT_QUICK_PASSWORD_MD5:-}
+      NAPCAT_QUICK_PASSWORD: ${NAPCAT_QUICK_PASSWORD:-}
+    ports:
+      - "127.0.0.1:3000:3000"   # OneBot v11 HTTP（只给 app/bot 用）
+      - "127.0.0.1:6099:6099"   # WebUI（只经 ssh 隧道进来）
+    volumes:
+      # QQ 本体与登录态。删掉 = 重新扫码登录一次，所以单独一个卷。
+      - napcat-qq:/app/.config/QQ
+      - napcat-config:/app/napcat/config
+    mem_limit: 768m
+    # 跨组：上报地址指向 bot 容器（`http://bot:8010/api/bot/onebot`），
+    # 依赖关系写在 NapCat 的配置里，不写在 compose 里。
+
+  # 妲霏雨 的大脑：DSH headless 跑在一个 node sidecar 里。
+  brain:
+    build:
+      context: ./brain
+    restart: unless-stopped
+    environment:
+      DEEPSEEK_API_KEY: ${BRAIN_DEEPSEEK_API_KEY:-${DEEPSEEK_API_KEY:-}}
+      BRAIN_PROFILE: headless
+      BRAIN_PORT: "8080"
+      BRAIN_TIMEOUT_MS: ${BRAIN_TIMEOUT_MS:-90000}
+      TZ: Asia/Shanghai
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      WAT_BASE_URL: ${WAT_BASE_URL:-http://app:8010}
+    volumes:
+      # 权限收口（2026-10-30）：主体只读，只有 memory/ 与 inbox/ 可写。
+      - ./brain:/brain:ro
+      - ./brain/memory:/brain/memory
+      - ./brain/inbox:/brain/inbox
+      # 仓库文档只读挂进 /docs。**拆仓的最后一个跨仓挂载**：等面板提供
+      # `GET /v1/docs` / `GET /v1/docs/{name}` 之后，这条要删（见
+      # `docs/split-repo-checklist.md` §7 第 3 条，bot 侧缓存落 brain-home）。
+      - ./docs:/docs:ro
+      # 人格包源码（阶段 2：从插件仓库搬进 packages/persona）。
+      - ./packages:/packages:ro
+      - brain-home:/home/omo/.dsh
+    mem_limit: 1536m
+    ports:
+      - "127.0.0.1:8088:8080"   # 只给本机调试：curl :8088/health
+
+  # 语音转文字（M3.20）。跑 SenseVoice 的 ONNX 模型，纯 CPU，不联网、不按次收费。
+  stt:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    restart: unless-stopped
+    command: ["python", "-m", "app.stt_server"]
+    environment:
+      STT_MODEL_DIR: /srv/models/sensevoice
+      STT_PORT: "8070"
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+    volumes:
+      - stt-models:/srv/models
+    mem_limit: 1024m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  # 千夏的音色（GPT-SoVITS 克隆）。venv 与模型仍是宿主上的目录（/root/gsv）。
+  gsv:
+    image: python:3.10-slim
+    restart: unless-stopped
+    command: ["python3", "/srv/scripts/gsv_server.py"]
+    environment:
+      GSV_BIND: 0.0.0.0
+      GSV_PORT: "7070"
+      GSV_PROFILE: /srv/config/bot/gsv-voice.json
+      GSV_MODELS: /opt/gsv/models
+      PYTHONPATH: /opt/gsv/venv/lib/python3.10/site-packages
+      GSV_PATH_MAP: /root/gsv:/opt/gsv
+      GSV_TOKEN: ${GSV_TOKEN:-}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./scripts/gsv_server.py:/srv/scripts/gsv_server.py:ro
+      - ./config/bot:/srv/config/bot:ro
+      - /root/gsv:/opt/gsv:ro
+    cpu_shares: 512
+    mem_limit: 3072m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  # bot 自己的状态（聊天记忆、去重、额度、醒着态）：与面板那份分开。
+  redis-bot:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command:
+      - redis-server
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+    volumes:
+      - redis-bot-data:/data
+    mem_limit: 96m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+# 与面板共用同一张 docker 网络：`app`、`sandboxd` 都在这张网上，
+# bot 侧要能解析 `app:8010` / `sandboxd:8091` / `napcat:3000`。
+networks:
+  default:
+    name: work-as-team_default
+    external: true
+
+# 命名卷也用面板那份的名字（`name: work-as-team` 会给卷加这个前缀）：
+# 登录态、记忆、模型都在这几个卷里，换文件不该等于换卷。
+volumes:
+  brain-home:
+    external: true
+    name: work-as-team_brain-home
+  napcat-qq:
+    external: true
+    name: work-as-team_napcat-qq
+  napcat-config:
+    external: true
+    name: work-as-team_napcat-config
+  stt-models:
+    external: true
+    name: work-as-team_stt-models
+  redis-bot-data:
+    external: true
+    name: work-as-team_redis-bot-data
