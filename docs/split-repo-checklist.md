@@ -1,0 +1,213 @@
+# 拆仓 B 的检查单
+
+A 步（单仓双组）已经做完并上线：
+
+- bot 侧：`ced101f`（compose 分组 + 三区 `.env.example` + 两份 quickstart）、`2460931`（部署文档 §21 与两个只在真机现形的坑）
+- 面板侧：`1f8792b`（`WORKER_THREADS=4`、CI 现状、默认组说明）
+
+这篇是 **B 步（真拆两个仓库 + 两套部署）** 的检查单。它不是方案讨论，是「照着勾」的清单：
+每一项都写成「能验证的动作」，并标出现在是什么状态。**没勾完就不要开第二个仓**——
+中途半拆的状态比不拆更难维护（两处 compose、两处镜像、一条 `/v1` 契约漂在两个仓库里）。
+
+---
+
+## 0. 先认账：现在到底是什么形态
+
+| 事实 | 现状 | 出处 |
+| --- | --- | --- |
+| 服务数 | **14 个服务**（`docker compose config --services`） | `docker-compose.yml` |
+| 默认组（面板） | `postgres` `redis` `litellm` `workspaces-init` `sandboxd` `app` | 无 profile |
+| bot 组 | `--profile bot`：`bot` `napcat` `brain` `stt` `gsv` `redis-bot` | 同上 |
+| 隧道 | `--profile tunnel`：`cloudflared` | 同上 |
+| 流水线执行器 | `--profile dsh`：`dsh-runner` | 同上 |
+| 命名卷 | 9 个，其中 `pgdata` / `brain-home` / `napcat-config` **删了就回不来** | 同上 |
+| bot 与面板的数据面 | bot **零 `DATABASE_URL`**，读全走 `/v1` | `ba6d5ae`、`docs/v1-tasks-contract.md` |
+| 面板对 bot 的依赖 | 唯一一处：`PANEL_BOT_UPSTREAM` 存在时 `/bot` 反代（空则不注册，`/bot` 404） | `app/nav.py`、`app/main.py` |
+| CI | 两个 job：`smoke`（每次 push/PR）、`e2e-sandbox`（PR/手动/`[sandbox]`） | `.github/workflows/ci.yml` |
+
+**判断**：数据面已经切开，剩下的都是「同一台机器上的两份部署」这种形态问题。
+
+---
+
+## 1. 文件归属：拆之前先把这张表定死
+
+每个文件必须**只**属于一个仓库，跨仓的那几行要显式写成契约。
+
+### 1.1 面板仓（panel）
+
+- [ ] `app/`（除 `app/bot/` 之外全部）：`main.py` `db.py` `worker.py` `agent.py` `sandbox.py` `sandboxd.py`
+      `api_v1.py` `approvals.py` `kill.py` `schedules.py` `templates.py` `policies.py` `gates.py`
+      `submit.py` `kaggle*.py` `event_retention.py` `prune_approvals.py` `bus.py` `nav.py` `settings.py`
+- [ ] `web/`（除 `web/bot.html` `web/bot.css` `web/bot.js`）
+- [ ] `db/`（`init/` + `migrations/`）、`config/`（除 `config/bot/`）、`templates/`、`prompts/`
+- [ ] `docs/`（除 `docs/quickstart-bot.md`、`docs/bot-*.md` 系列）
+- [ ] `Dockerfile`、`Dockerfile.agent`、`Dockerfile.litellm`
+- [ ] `scripts/` 里与面板有关的：`backup-hourly.sh`、`offsite-backup.sh`、`healthcheck.sh`、`observe.sh`、
+      `prune-events.sh`、`prune-approvals.sh`、`approval-remind.sh`、`prune-journal.sh`、`prune-sessions.sh`、
+      `rotate-token.sh`（见 §3.4，它同时改两边）、`install-*.sh`
+
+### 1.2 bot 仓（bot）
+
+- [ ] `app/bot/**`（全部）、`brain/**`（除 `brain/memory`、`brain/inbox`、`brain/journal`、`brain/sessions`、
+      `brain/vendor` 这些运行时目录，**它们本来就不入库**）
+- [ ] `packages/persona/**`（人格插件已并入本仓，`39e6a0d`）
+- [ ] `config/bot/**`（表情卡、面孔表、触发词、人格、千夏音色配置）
+- [ ] `web/bot.html` `web/bot.css` `web/bot.js`
+- [ ] `Dockerfile.bot`
+- [ ] `scripts/` 里与 bot 有关的：`qr-url.sh`、`promise-stats.sh`、`sticker-stats.sh`、`group-tool-audit.sh`
+      `timing-summary.sh`、`persona-pack.sh`、`persona-api-selfcheck.sh`
+- [ ] `tests/` 里 bot 相关的两节 + Telegram 节（见 §1.4 的最大风险）
+
+### 1.3 谁都不独占的（先解决，再拆）
+
+| 东西 | 现状 | 拆仓前必须怎样 |
+| --- | --- | --- |
+| `config/bot/` | **app 与 bot 双挂**（`docker-compose.yml:447` 与 `:565`） | 复查 app 还需要它做什么；不再需要就删掉 app 那条挂载（否则拆仓后 bot 仓的配置要出现在面板仓里） |
+| `./docs` 挂进 brain（`:682`） | brain 全读面板仓的 `docs/` | 改成 bot 仓内的一份知识拷贝，或把「brain 读 docs」改成经 `/v1` 取（后者要新端点，前者更现实） |
+| `gsv` 挂 `./:/srv:ro`（`:751`） | 千夏 TTS 容器整仓只读挂载 | 收窄成只挂 `config/bot/` 与模型目录 |
+| `tests/test_smoke.py` | 一份文件同时断言两边（约 2 万行） | **拆成两份**，见 §1.4 |
+| `docker-compose.yml` | 一个文件描述 14 个服务 | 拆成两个 compose 文件，共享的只剩「网络名 + 外部卷 + `/v1` 地址」 |
+| `.env.example` | 一份，分三区 | 拆成两份，每份只留自己那组；见 §3.2 的 `:?` 坑 |
+| `docs/v1-endpoints.json` | 契约清单，双向对账 | 归**面板仓**，bot 仓靠一份只读拷贝 + CI 对账（见 §5.2） |
+
+### 1.4 最大风险：冒烟是一份文件
+
+`tests/test_smoke.py` 现在既有面板断言（模板、门禁、审批、迁移）也有 bot 断言（白名单、戳、语音、
+承诺、Telegram）。拆仓时它会变成「两边都要改、两边都不敢删」的文件。
+
+- [ ] 先按「文件名 + 章节前缀」切出 `tests/test_smoke_bot.py`，让 bot 仓的 CI 只跑它
+- [ ] 面板仓保留 `tests/test_smoke.py`，删掉其中 bot 章节
+- [ ] 两边各留一条「对方仓库不该存在的东西」的守卫断言（例如 bot 仓断言 `app/db.py` 不存在、
+      面板仓断言 `app/bot/` 不存在）——**这样谁把代码粘回去，CI 会红**
+
+**顺序很重要**：先把冒烟拆开再拆仓。反过来做，会有一次「两边都红、但不知道红在哪」的窗口。
+
+---
+
+## 2. 构建与镜像
+
+- [ ] 两个镜像各自可独立构建：面板仓 `Dockerfile` + `Dockerfile.agent`，bot 仓 `Dockerfile.bot`
+- [ ] **bot 镜像里不再有面板代码**：现在 `Dockerfile.bot` 仍从同一个 build context 拷 `app/`
+      （先 `COPY app ./app` 再删面板文件的做法不能要）
+- [ ] agent 镜像（819 MB）归面板仓（它跑的是流水线阶段），bot 仓不构建它
+- [ ] 镜像推送：两个仓各自推 tag（`panel-<sha>` / `bot-<sha>`），别再依赖「本机 build 同一个 tag」
+- [ ] 冒烟在 CI 里跑的是**镜像里的** `/srv`，不是工作树——按 §5.3 的验收命令确认
+
+## 3. 配置与密钥
+
+### 3.1 密钥清单（拆开之后每份密钥只有一个主人）
+
+| 变量 | 主人 | 备注 |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | 面板 | bot 不连库，拆仓后 bot 仓**不需要**它 |
+| `LITELLM_MASTER_KEY` | 面板（网关在面板组里） | bot 经 brain → dsh 调模型，不直连网关 |
+| `BOT_TOKEN` / `NAPCAT_REPORT_TOKEN` / `NAPCAT_TOKEN` | bot | 三把钥匙互相独立（`692e76b`） |
+| `SERVICE_TOKEN` / `SERVICE_TOKEN_PREV` | **两边都要** | 面板签发、bot 持有；轮换必须先双令牌并存 |
+| `SANDBOX_TOKEN` | 两边都要 | bot 取二维码走 sandboxd |
+| `ALERT_WEBHOOK_*` / `BOT_ALLOWED_QQ` | 面板 | 告警腿在面板（`app/alerts.py`） |
+
+### 3.2 必须先改掉的两条 `:?`
+
+`docker-compose.yml:34` 与 `:161` 用了 `${POSTGRES_PASSWORD:?…}`、`${LITELLM_MASTER_KEY:?…}`，
+而 compose 是**整份文件**解析——bot 仓的 compose 如果还留着这两行，`--env-file .env.bot` 一样会
+被 `POSTGRES_PASSWORD` 打回。
+
+- [ ] bot 仓的 compose 里**删掉**这两行（bot 不需要）
+- [ ] 面板仓保留，并在 quickstart 里写明「这两个必须非空」
+- [ ] 两仓各跑 `docker compose config -q` 证明自己那份能独立解析
+
+### 3.3 PII
+
+`git grep` 在受跟踪文件里命中 **301 处** PII（两个 QQ、域名、历史 IP、`brain/persona/people.seed.json`、
+`brain/AGENTS.md:5`）。拆出去就等于把面板仓的历史复制一份到 bot 仓。
+
+- [ ] 决定：`git subtree split`（带历史）还是 **orphan 分支 + 一次提交**（不带历史）
+- [ ] 若带历史：先跑一遍 `git filter-repo` 脱敏（QQ 号、IP、`tgz` 里的 token）
+- [ ] 两仓各加一条 `.github/workflows/guard.yml`：命中 `100000000|100000001` 直接失败
+
+### 3.4 轮换脚本会同时改两边
+
+`scripts/rotate-token.sh --bot` 只换 `BOT_TOKEN` 不碰 NapCat；但**改 `.env` 之后必须
+`--force-recreate`**，而两仓部署时 `.env` 已经分家。
+
+- [ ] 轮换脚本拆成两份（或加 `--repo panel|bot`），并分别带 `--force-recreate`
+- [ ] 写进运维文档：轮换顺序是「先面板 `SERVICE_TOKEN_PREV` → 再 bot 新 token → 两天后删 PREV」
+
+## 4. 网络与入口
+
+- [ ] **网络名**：compose 顶部 `name: work-as-team` 会让默认网络叫 `work-as-team_default`。
+      拆成两个 compose 文件后要么两张 compose 共用同一个 external network（推荐，`/v1` 直连最简单），
+      要么走公网 + TLS（不推荐：多一跳、多一份证书）
+- [ ] `cloudflared` 归谁？现在按 `--profile tunnel` 挂在**面板组**，ingress 只有
+      `panel.example.com → app:8010`。拆仓后它有两条候选：跟面板（bot 页面走 `/bot` 反代）
+      或独立第三个仓（`bot` 子域直连 bot）
+      - [ ] 拍板：[ ] 跟面板 / [ ] 跟 bot / [ ] 单独
+- [ ] `PANEL_BOT_UPSTREAM` 在面板仓的 `.env` 里是**跨仓依赖**（填 bot 容器地址）。拆仓后它落在谁家？
+- [ ] `/v1` 的地址、超时、重试口径写进两仓各自的 `docs/`（现在只有面板仓有一份契约）
+
+## 5. 契约与 CI
+
+### 5.1 `/v1` 版本化
+
+现在契约是「只增不改」（`docs/bot-panel-decouple.md` §10）。拆仓后这条要靠**版本号 + 对账**落地：
+
+- [ ] `/v1` 响应加 `schema` 字段或路径版本（`/v1` → `/v2` 只在破坏性变更时）
+- [ ] `docs/v1-endpoints.json` 由面板仓生成，bot 仓存一份只读拷贝
+- [ ] 两边 CI 各跑一次对账：面板仓「实现 ⊆ 清单」，bot 仓「清单 ⊆ 我调用的端点」——
+      **两个方向，少一个方向就有一种错法看不见**
+
+### 5.2 CI 现状（要复制到第二个仓）
+
+- [ ] bot 仓的 CI 只做：`smoke_app`（纯数据断言）、`e2e_shared_mount`（要 agent 镜像 → 可选）
+- [ ] 面板仓的 CI 保留 `smoke` + `e2e-sandbox`
+- [ ] 两仓都必须有「对方不该存在」的守卫（§1.4）
+- [ ] GHA 免费额度：现在每月 2000 分钟，2026-11-17 曾耗尽——拆仓会让提交数翻倍，
+      先决定哪些路径 `paths-ignore`
+
+### 5.3 验收命令（拆完必须能跑通这些）
+
+```bash
+# 面板单独起（不含 bot）
+docker compose up -d && docker compose ps            # 期望 6 个服务在跑
+curl -fsS http://127.0.0.1:8010/health | head -c 300 # 面板组件全绿，bot 相关为「没部署」
+
+# bot 单独起（指向已跑起来的面板）
+docker compose --env-file .env.bot -f docker-compose.bot.yml up -d
+docker compose --env-file .env.bot -f docker-compose.bot.yml ps   # 期望 6 个服务
+curl -fsS http://bot:8010/health                     # bot 组件全绿
+
+# 契约对账
+diff <(面板仓的清单) <(bot 仓的拷贝)
+
+# 冒烟
+docker compose exec -T app python tests/test_smoke.py     # 面板
+docker compose exec -T bot python tests/test_smoke_bot.py # bot
+```
+
+## 6. 数据与备份
+
+- [ ] `pgdata` 归面板；bot 仓零数据库（`ba6d5ae` 之后已是事实，拆仓只是把它变成「不可能」）
+- [ ] `brain-home`、`napcat-config` 归 bot；**这两个卷删了要重新扫码/丢记忆**
+- [ ] 备份：`backup-hourly.sh` 只备份 postgres（面板）；bot 的记忆备份走
+      `scripts/pull-brain-memory.sh`（现在靠人跑，拆仓后要不要 cron 化？）
+- [ ] 恢复演练：按 `docs/deploy-vps.md` 那份三表行数校验（`tasks`/`submissions`/`notifications`）
+
+## 7. 待拍板（我不该单方面定）
+
+1. `cloudflared` 归谁（§4）。
+2. 历史要不要带过去（§3.3）——带就要做脱敏，不带就少一份考古能力。
+3. bot 仓的 `docs/` 知识底座从哪来：拷贝一份（会漂）还是 `/v1` 取（要新端点）。
+4. 两仓的版本对齐方式：bot 记录「兼容的 `/v1` 版本号」，还是记录「面板 sha」。
+5. 镜像推送的目标（GHCR / 私仓 / 仍在本机构建）。
+
+## 8. 建议的动手顺序
+
+1. 拆冒烟（§1.4）——纯本地，可独立验证
+2. 清跨仓挂载（`config/bot` 双挂、`docs`、`gsv` 的 `./`）——仍然单仓，动完照跑冒烟
+3. 拆 `.env.example` + 两份 compose（§3.2、§4 网络名）——单仓里先跑通「两套 env-file」
+4. 建 bot 仓（orphan 分支，不带历史）——CI 先只跑 smoke_bot
+5. 面板仓删 bot 代码 + 加守卫断言
+6. 两仓各跑一次 §5.3 的全套验收，再改生产
+
+**停下来重来的信号**：任何一步需要「两边同时改才能跑」——说明还有没解掉的隐式依赖，
+回去补契约，别硬拆。
