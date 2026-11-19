@@ -1,20 +1,23 @@
-"""冒烟分节归属：每一节属于面板还是 bot。
+"""冒烟拆成两份之后：两份文件各自该有哪些节、合起来有没有少。
 
-为什么需要这张表：`tests/test_smoke.py` 现在是一份 7700 行的平铺脚本，面板与 bot 的
-断言交错在一起。拆仓（`docs/split-repo-checklist.md` §1.4）时最怕的不是切不开，是
-**切开的时候悄悄少了几节**——两边的 CI 都绿，而有一条判据从此没人跑。
+**拆之前**这里是一张归属表（`OWNERS`，101 节：panel 47 / bot 53 / both 1），
+按 `# ---` 分节标记的出现顺序给每一节写明主人——那是「先看清再切」那一步。
+**拆之后**（2026-11-20）它守的是另一件事，因为最容易出的错变成了：
 
-这张表是「切开之前先把每个文件的主人写明」那一步：
-- `OWNERS` 按文件里 `# ---` 分节标记的**出现顺序**给归属，长度必须与标记数相等；
-- `EXPECTED_SHA` 是标记文本的指纹：有人插入/删除/重排分节，指纹变，这条就红，
-  逼着回来重新归类，而不是让归属悄悄错位。
+- 有人把 bot 的一节贴进面板文件（两边 CI 都绿，而那条判据只在 bot 仓之外的地方跑）；
+- 切的时候少搬了一节，谁都没发现。
+
+所以自检比三件事：
+1. `tests/test_smoke.py` 的节数 = panel + both；`tests/test_smoke_bot.py` = bot + both；
+2. `both` 那一节（收口）**两边都有**，而且标题一字不差；
+3. 两份合起来的节标题指纹没变（少一节/改标题/重排都会红）。
+
+`OWNERS` 原样保留：它是这次切分的记录，也是将来再拆、或者把某一节搬回去时的参照。
 
 用法：
     python tests/smoke_owners.py          # 自检（CI 里跑这个）
-    python tests/smoke_owners.py --table  # 打一张表，人眼过一遍
-    python tests/smoke_owners.py --write  # 新增/改动分节后，打印新的 EXPECTED_SHA
-
-归属只有三种：`panel`（面板仓）、`bot`（bot 仓）、`both`（两边各要一份，例如收口那节）。
+    python tests/smoke_owners.py --table  # 打表：每节归谁、现在在哪份文件里
+    python tests/smoke_owners.py --write  # 改过两份文件后，打印新的两处指纹
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ import re
 import sys
 from pathlib import Path
 
-SMOKE = Path(__file__).with_name("test_smoke.py")
+HERE = Path(__file__).resolve().parent
+PANEL = HERE / "test_smoke.py"
+BOT = HERE / "test_smoke_bot.py"
 MARK = re.compile(r"^#\s*-{2,}")
 
 # 与 test_smoke.py 里分节标记一一对应（按出现顺序）。
@@ -142,8 +147,15 @@ OWNERS: list[str] = [
 
 VALID = {"panel", "bot", "both"}
 
-# 标记文本（归一化后）的指纹。改分节就 `--write` 重新生成，别手抄。
-EXPECTED_SHA = "dd1220caeb903e785e545d4fd56df12f6c81ccc2e74715d245f45f747f2b3f90"
+# 切开之前的节数（从 OWNERS 推出来，别手抄）
+N_PANEL = sum(1 for owner in OWNERS if owner == "panel")
+N_BOT = sum(1 for owner in OWNERS if owner == "bot")
+N_BOTH = sum(1 for owner in OWNERS if owner == "both")
+N_ALL = len(OWNERS)
+
+# 两份合起来的节标题指纹：任何一节被删/被改名/被重排都会变。改了就 `--write` 重抄。
+EXPECTED_PANEL_SHA = "ac3ebbad9834851ca642d41494b96aab40d50cf56c4914e9d30d7dc92788494d"
+EXPECTED_BOT_SHA = "0ce2aee4250e26dc6e5fd477c764caae32d5bebf6afaa23599cbbdbcb6c9b27e"
 
 
 def normalise(line: str) -> str:
@@ -153,64 +165,77 @@ def normalise(line: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def markers() -> list[tuple[int, str]]:
-    out: list[tuple[int, str]] = []
-    for number, line in enumerate(SMOKE.read_text(encoding="utf-8").splitlines(), 1):
-        if MARK.match(line):
-            out.append((number, normalise(line)))
-    return out
+def markers(path: Path) -> list[str]:
+    return [normalise(line) for line in path.read_text(encoding="utf-8").splitlines() if MARK.match(line)]
 
 
-def fingerprint(found: list[tuple[int, str]]) -> str:
-    joined = "|".join(text for _, text in found)
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+def fingerprint(found: list[str]) -> str:
+    return hashlib.sha256("|".join(found).encode("utf-8")).hexdigest()
 
 
 def main(argv: list[str]) -> int:
-    found = markers()
     problems: list[str] = []
-
-    if len(found) != len(OWNERS):
-        problems.append(
-            f"分节数和归属表对不上：文件里 {len(found)} 节，OWNERS 里 {len(OWNERS)} 条"
-        )
-        for index in range(min(len(found), len(OWNERS)), max(len(found), len(OWNERS))):
-            where = found[index][0] if index < len(found) else "（表里多出来的）"
-            title = found[index][1] if index < len(found) else f"OWNERS[{index}]={OWNERS[index]}"
-            problems.append(f"  第 {index} 节 @ line {where}: {title}")
-
-    for index, owner in enumerate(OWNERS):
-        if owner not in VALID:
-            problems.append(f"OWNERS[{index}] = {owner!r}，只能是 {sorted(VALID)}")
-
-    digest = fingerprint(found)
-    if EXPECTED_SHA and digest != EXPECTED_SHA:
-        problems.append(
-            "分节指纹变了（有人插入/删除/重排了 `# ---` 节）：\n"
-            f"  现在是 {digest}\n  表里记着 {EXPECTED_SHA}\n"
-            "  确认每一节归属仍然正确，然后 python tests/smoke_owners.py --write 更新指纹"
-        )
-
-    if "--write" in argv:
-        print(f'EXPECTED_SHA = "{digest}"')
-        print(f"# 共 {len(found)} 节")
-
-    if "--table" in argv:
-        width = max((len(text) for _, text in found), default=10)
-        for index, (line, text) in enumerate(found):
-            owner = OWNERS[index] if index < len(OWNERS) else "?"
-            print(f"{index:3d}  line {line:5d}  {owner:5s}  {text:<{width}}")
-        tally = {key: sum(1 for owner in OWNERS if owner == key) for key in sorted(VALID)}
-        print(f"\n合计：{tally}（文件里 {len(found)} 节）")
-
+    for path in (PANEL, BOT):
+        if not path.exists():
+            problems.append(f"缺文件：{path}（拆成两份之后它必须一直在）")
     if problems:
-        print("归一张表：FAIL")
+        print("冒烟分节：FAIL")
         for problem in problems:
             print(f"  - {problem}")
         return 1
 
-    tally = {key: sum(1 for owner in OWNERS if owner == key) for key in sorted(VALID)}
-    print(f"归一张表：PASS（{len(found)} 节 {tally}）")
+    panel = markers(PANEL)
+    bot = markers(BOT)
+    want_panel = N_PANEL + N_BOTH
+    want_bot = N_BOT + N_BOTH
+
+    if len(panel) != want_panel:
+        problems.append(f"{PANEL.name} 有 {len(panel)} 节，应该是 panel {N_PANEL} + both {N_BOTH} = {want_panel}")
+    if len(bot) != want_bot:
+        problems.append(f"{BOT.name} 有 {len(bot)} 节，应该是 bot {N_BOT} + both {N_BOTH} = {want_bot}")
+
+    # both 那节必须两边都有（收口是「所有断言跑完之后再报 PASS」，两边都得跑）
+    shared = [title for title in panel if title in bot]
+    if len(shared) != N_BOTH:
+        problems.append(f"两边共有的节应该有 {N_BOTH} 节，实际上是 {len(shared)} 节：{shared}")
+    if N_BOTH and not shared:
+        problems.append("收口那一节不见了")
+
+    # 合起来不能多、不能少（101 节 = 100 独有 + 1 共有）
+    merged = panel + [t for t in bot if t not in panel]
+    if len(merged) != N_ALL:
+        problems.append(f"两份合起来 {len(merged)} 节，归属表里是 {N_ALL} 节——多半少搬了或重复搬了")
+
+    if EXPECTED_PANEL_SHA and fingerprint(panel) != EXPECTED_PANEL_SHA:
+        problems.append(
+            f"{PANEL.name} 的分节变了：\n  现在 {fingerprint(panel)}\n  记着 {EXPECTED_PANEL_SHA}\n"
+            "  确认没把别家的节搬进来/搬出去，然后 python tests/smoke_owners.py --write 重抄"
+        )
+    if EXPECTED_BOT_SHA and fingerprint(bot) != EXPECTED_BOT_SHA:
+        problems.append(
+            f"{BOT.name} 的分节变了：\n  现在 {fingerprint(bot)}\n  记着 {EXPECTED_BOT_SHA}\n"
+            "  同上：先确认归属，再 --write"
+        )
+
+    if "--write" in argv:
+        print(f'EXPECTED_PANEL_SHA = "{fingerprint(panel)}"')
+        print(f'EXPECTED_BOT_SHA = "{fingerprint(bot)}"')
+        print(f"# panel {len(panel)} 节 / bot {len(bot)} 节 / 共有 {len(shared)} 节")
+
+    if "--table" in argv:
+        print(f"{'#':>3}  {'主人':<5}  标题")
+        for index, owner in enumerate(OWNERS):
+            print(f"{index:3d}  {owner:<5}  ")
+        print(f"\n合计：panel {N_PANEL} / bot {N_BOT} / both {N_BOTH}（共 {N_ALL} 节）")
+        print(f"现在：{PANEL.name} {len(panel)} 节、{BOT.name} {len(bot)} 节、共有 {len(shared)} 节")
+
+    if problems:
+        print(f"冒烟分节：FAIL（{len(problems)} 条）")
+        for problem in problems:
+            print(f"  - {problem}")
+        return 1
+
+    print(f"冒烟分节：PASS（panel {len(panel)} 节 / bot {len(bot)} 节 / 共有 {len(shared)} 节）")
     return 0
 
 

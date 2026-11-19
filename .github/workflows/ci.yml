@@ -108,6 +108,14 @@ jobs:
             -e AGENT_IMAGE=work-as-team-agent \
             app python tests/test_smoke.py
 
+      # 2026-11-20 起冒烟按归属拆成两份；这里各跑一次，两份都绿才算过。
+      - name: 冒烟（bot 那一半）
+        run: |
+          docker compose run --rm --no-deps \
+            -e LITELLM_BASE_URL=http://127.0.0.1:9 \
+            -e AGENT_IMAGE=work-as-team-agent \
+            app python tests/test_smoke_bot.py
+
       - name: 失败时留日志
         if: failure()
         run: docker compose logs --tail 120

@@ -13,8 +13,9 @@
 ## 验证（改完必须跑）
 
 ```powershell
-docker compose exec -T app python tests/test_smoke.py   # 纯数据断言（只有一条到网关 /key/info 的只读 GET），不花钱，约 10 秒
-docker compose exec -T app python tests/e2e_sandbox.py  # 起真容器验挂载矩阵，不花钱
+docker compose exec -T app python tests/test_smoke.py     # 面板那一半（纯数据断言，只有一条到网关 /key/info 的只读 GET，不花钱，约 10 秒）
+docker compose exec -T app python tests/test_smoke_bot.py # bot 那一半（同样纯数据，约 10 秒）
+docker compose exec -T app python tests/e2e_sandbox.py    # 起真容器验挂载矩阵，不花钱
 ```
 
 需要网络与模型的 e2e（会花钱，别默认跑）：
