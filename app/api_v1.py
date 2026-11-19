@@ -370,6 +370,45 @@ def bot_groups(request: Request) -> dict:
     return {"groups": rows, "degraded": any(bool(r.get("degraded")) for r in rows)}
 
 
+@router.get("/templates")
+def templates_list(request: Request) -> dict:
+    """模板清单（给已经独立的 bot 仓用）。
+
+    为什么不给 bot 一份硬编码：模板是**面板资产**，加一个模板不该改两处。
+    bot 侧只拿 `id` 去建任务；`stages` / `auto_approve` 是给它做提示用的，可选读。
+    """
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    items = []
+    for name in templates.list_templates():
+        try:
+            doc = templates.load_template(name)
+        except Exception:  # 单个模板坏掉不该让整张清单 500
+            items.append({"id": name, "name": name, "stages": [], "ok": False})
+            continue
+        items.append({
+            "id": name,
+            "name": doc.get("name") or name,
+            "stages": [str(s.get("id")) for s in doc.get("stages", [])],
+            "auto_approve": bool(doc.get("auto_approve")),
+            "budget_usd": doc.get("budget_usd"),
+            "ok": True,
+        })
+    return {"items": items}
+
+
+@router.get("/docs")
+def docs_catalog(request: Request) -> dict:
+    """八份交接文档的编号 → 文件名。
+
+    与 `GET /v1/tasks/{id}/docs` 返回的 key 是同一套名字；单独给一份清单是为了让
+    bot 在**还不知道任务 id** 的时候就能把「会收到哪八份」写进帮助文案。
+    """
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    return {"items": [{"id": k, "name": v} for k, v in _DOC_NAMES.items()]}
+
+
 def _setting_source(key: str) -> str:
     """这一格的当前来源：库（谁改的）/ env / default。
 
