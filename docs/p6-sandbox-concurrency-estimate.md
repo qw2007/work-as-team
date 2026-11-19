@@ -112,3 +112,64 @@ _lock = threading.Semaphore(_MAX)
 - 不按 CPU 核数自动推 c（`os.cpu_count()` 在容器里看到的是宿主核数，会误导）；
 - 不做「按内存压力动态降 c」——没有可靠的容器内测量点，先手动配；
 - 不在这次改 `sandbox.py`/`worker.py`（编排层并发已经是 4，与沙箱层解耦）。
+
+## 8. 端到端实测：LLM 支配的任务里，c 看不出来（2026-11-19）
+
+上面 §1 的 18.3 → 9.6 s 是**沙箱层**数字。真正要回答的是「开 c=2 之后任务更快了吗」，
+为此用 `templates/bench.yaml`（`auto_approve: true`，两阶段 goal→dev，无人工 HG）跑了批量对照。
+
+### 8.1 为什么要一个 `auto_approve` 模板
+
+第一次尝试用 `default` 模板跑 8 任务批量，**墙钟全被审批支配**——5 个任务在 10–53 s 内落到
+`waiting_approval` 就不动了，测出来的是「我多久点一次批准」，不是沙箱吞吐。
+
+`templates/bench.yaml` 顶层写 `auto_approve: true`，`app/worker.py` 在阶段出口遇到
+`stage.approve` 指定的 HG 盒子时直接放行（写一条 `approve_auto` decision，actor=auto）。
+它与 `accept_ok` 放行**刻意分开**：后者有验收脚本 exit=0 作证据，前者只有模板里的一句声明。
+生产模板一个都没开这个开关。
+
+### 8.2 两臂结果（每臂 5 个任务，同一份 hello 简报，预算 $0.02）
+
+| | c=1 | c=2 | 变化 |
+| --- | --- | --- | --- |
+| done / 总数 | 5 / 5 | 5 / 5 | — |
+| 整臂墙钟（首建 → 末完） | 43.8 s | 42.5 s | −3% |
+| 单任务平均墙钟 | 27.9 s | 24.9 s | −11% |
+| 单任务最长 | 43.5 s | 42.2 s | −3% |
+| 合计花费 | $0.0127 | $0.0113 | −11% |
+
+### 8.3 结论
+
+- 一个「读文档 + 写 hello.py」的任务要 20–25 s，其中沙箱 `run→wait→remove` 只占 1–2 s，
+  **其余全是模型调用**；把沙箱排队减半，摊到 25 s 上只剩 3–11%，落在噪声里；
+- 所以 **c 的收益与「沙箱占每阶段时长」成正比**：Kaggle 那种跑几十秒训练脚本的阶段会明显受益，
+  纯写作/评审阶段没有感觉；
+- 花费不变（每任务仍是固定次数的 LLM 调用），内存也不会成为瓶颈（8 并发峰值 166.8 MiB / 512 MiB）。
+
+### 8.4 现状
+
+- 线上 `SANDBOX_CONCURRENCY=2`，被 `tests/e2e_sandbox_queue.py` 的「墙钟落带 + 占满槽位验锁范围」两条断言守着
+  （c=1 与 c=2 各跑一次都 PASS）；
+- `WORKER_THREADS=4`（编排层），与沙箱层解耦——调它不会线性增容器，只增「同时想用沙箱」的队头数。
+
+### 8.5 复现
+
+```bash
+# 两臂各 5 个任务（bench 模板，无人工审批）
+sed -i 's/^SANDBOX_CONCURRENCY=.*/SANDBOX_CONCURRENCY=1/' .env && docker compose up -d sandboxd
+# ……建 5 个 {"template":"bench","budget_usd":0.02} 的任务，等全部 done……
+sed -i 's/^SANDBOX_CONCURRENCY=.*/SANDBOX_CONCURRENCY=2/' .env && docker compose up -d sandboxd
+# ……再建 5 个……
+docker compose exec -T postgres psql -U wat -d wat -c \
+  "select split_part(title,'-',1) arm, count(*), round(sum(spent_usd),4),
+          round(extract(epoch from max(updated_at)-min(created_at)),1) wall_s
+     from tasks where title like 'z%' or title like 'w%' group by 1"
+```
+
+### 8.6 两次失败留下的教训（都花钱买了）
+
+1. **批量对照必须先关掉「需要人点」的关卡**，否则测的是人的反应时间；
+2. **预算低于规划者的 `MIN_SUBTASK_USD` 会让任务停在 `waiting_approval(planner)`**——
+   这类任务表现为「0 花费、几秒钟就卡住」，看起来像并发没生效，实际是预算配置问题；
+3. `templates/*.yaml` 的 `prompt` **只允许 `prompts/` 下的路径**，写成 `stages/xxx.md` 会以
+   `PromptError: prompt 路径越界` 直接失败（0.6 s、0 花费），从 `events.kind='error'` 才看得到。
