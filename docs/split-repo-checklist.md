@@ -266,3 +266,11 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
   docker compose -f docker-compose.bot.yml up -d                         # 用新文件起 bot 组
   ```
   切换前先 `docker compose -f docker-compose.bot.yml config --services` 核服务名；切换后 `bash scripts/smoke-locked.sh` 两半应全绿。注意 `--profile bot stop` **不带服务名**会停整栈（`docs/deploy-vps.md` §21.1）。
+
+**当场发现、留给第 4 步的一条**：app 镜像里**仍然烤着一整份 `config/bot/`**——`Dockerfile:22` 是 `COPY . .`，而 `.dockerignore` 没排除它。所以做完挂载收窄之后，`docker compose exec app ls /srv/config/bot` 还能看到表情卡、`bot-persona.md`、`bot-triggers.json`（那是镜像层里的副本，不是挂载）。拆仓时二选一：`.dockerignore` 里排掉 `config/bot`，或面板镜像改成逐目录 `COPY`。**这不只是干净问题**——`brain/persona/people.seed.json`、`config/bot/*` 都在那 301 处 PII 里，镜像推到任何 registry 就等于把 PII 一起推出去。
+
+**第 3 步的真机验证（2026-11-20，未切生产）**
+- `docker compose up -d app` 重建后 `docker inspect work-as-team-app-1`：`/root/work-as-team/config/bot/gsv-voice.json -> /srv/config/bot/gsv-voice.json`（只这一个文件）。
+- `docker compose --profile bot up -d gsv` 重建后：三条挂载 `scripts/gsv_server.py`、`config/bot`、`/root/gsv`——`./:/srv:ro` 已消失。
+- `/health`：`gsv ok 在，模型未加载（第一条要等加载）`、`stt ok 在，模型已进内存`、`bot ok`；唯一红是 `napcat`（整机重启后掉登录态，等扫码）。
+- `bash scripts/smoke-locked.sh` 退出码 0（面板 1009 + bot 1005）。
