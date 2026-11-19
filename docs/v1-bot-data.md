@@ -54,14 +54,20 @@ bot 包内 10 个文件、38 处直读 `db.`，`/v1` 调用 0 处（除刚加的
 两条扩展也已完成：`GET /v1/events` 支持 `?kind=` 过滤（`health.report()` 只关心 `bot.report`），
 `GET /v1/tasks/{id}` 已补 `created_by` 与 `docs`（`task_push` 发交付物要用）。
 
-## 必须先定口径的两件事
+## 两条口径：已定（2026-11-19）
 
-1. **原子性**：`tasks_entry` 现在「建任务 + 写 `task.created` 事件」在**一个事务**里；
-   拆成两次 HTTP 后要明确「哪些写必须原子」。建议：主系统提供 `POST /v1/tasks` 时
-   顺手写事件，bot 不再自己写，避免半成功。
-2. **谁做决策**：额度（`BOT_TASK_DAILY` / 队列长度）现在在 bot 侧算。
-   改成 `/v1` 后建议由主系统在 `POST /v1/tasks` 里拒绝（`429` + `code:"daily_limit"`），
-   否则两处各算一次、口径一定会分叉。
+1. **原子性**：`POST /v1/tasks` 在**一个事务**里「建任务 + 写 `task.created`」，
+   bot 不再自己写事件；去重命中时不写第二条、不回放 `event_id`，只返回原任务与那条事件 id。
+   实现见 `app/db.py::create_task_with_event`，冒烟里锁了四件事：形状（`{task, event_id, deduped}`）、
+   幂等（同标题同 `created_by` 24h 内命中）、终态重建（`cancelled/failed/done` 后同标题可再建）、
+   以及去重命中返回**原任务**的 `budget_usd` 与 `event_id`（不是本次请求值）。
+2. **额度谁算**：**主系统算，bot 不预检**。三条都在 `create_task_with_event` 里硬拒绝（不截断）：
+   - 每人每日按 `created_by` 数滚动 24h **创建**数（`BOT_TASK_DAILY`，取消/失败也算）→ `429 daily_limit`；
+   - 全局 `status='queued'` 行数（`BOT_TASK_QUEUE_MAX`）→ `429 queue_full`；
+   - 单任务 `budget_usd` 上限（`BOT_TASK_BUDGET_CAP`）→ `400 budget_cap`。
+
+   原子性靠同一连接同一事务 + `pg_advisory_xact_lock(hashtextextended('wat:queue',0))` 与
+   `wat:create:<created_by>`，**锁在 count 之前拿**；bot 侧只按 4xx 的 `code` 分支、不重试、不预检。
 
 ## 迁移顺序（每步都以「冒烟绿 + 双远端同步」为终点）
 
