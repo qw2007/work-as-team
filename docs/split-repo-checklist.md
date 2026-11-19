@@ -138,10 +138,16 @@ A 步（单仓双组）已经做完并上线：
 - [ ] **网络名**：compose 顶部 `name: work-as-team` 会让默认网络叫 `work-as-team_default`。
       拆成两个 compose 文件后要么两张 compose 共用同一个 external network（推荐，`/v1` 直连最简单），
       要么走公网 + TLS（不推荐：多一跳、多一份证书）
-- [ ] `cloudflared` 归谁？现在按 `--profile tunnel` 挂在**面板组**，ingress 只有
-      `panel.example.com → app:8010`。拆仓后它有两条候选：跟面板（bot 页面走 `/bot` 反代）
-      或独立第三个仓（`bot` 子域直连 bot）
-      - [ ] 拍板：[ ] 跟面板 / [ ] 跟 bot / [ ] 单独
+- [ ] `cloudflared` **不在任何一个仓里**（2026-11-19 核实）：VPS 上跑的是宿主 systemd 单元
+      （`systemctl is-active cloudflared` → `active`，`docker ps` 里**没有** cloudflared 容器），
+      ingress 在宿主 `/etc/cloudflared/config.yml`，两条 hostname：
+      `ssh.example.com → tcp://127.0.0.1:2222`、`panel.example.com → http://127.0.0.1:8010`，
+      末尾 `http_status:404` 兜底。
+      - [x] 归属：**宿主资产，不属于两仓任何一边**，拆仓不需要动它
+      - [ ] `docker-compose.yml:603-610` 那段 `--profile tunnel` 的 `cloudflared` 是**从未启用的备选**：
+            建议删掉（`CF_TUNNEL_TOKEN` 为空时它只会起一个跑不起来的容器，后来人会以为隧道在 compose 里）
+      - [ ] bot 若要有独立子域：在**同一个隧道**的 `config.yml` 里加一段 ingress（并把 bot 端口发布到
+            某个 127.0.0.1 端口），不需要第二个隧道、也不需要搬 cloudflared
 - [ ] `PANEL_BOT_UPSTREAM` 在面板仓的 `.env` 里是**跨仓依赖**（填 bot 容器地址）。拆仓后它落在谁家？
 - [ ] `/v1` 的地址、超时、重试口径写进两仓各自的 `docs/`（现在只有面板仓有一份契约）
 
@@ -194,7 +200,7 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 
 ## 7. 待拍板（我不该单方面定）
 
-1. `cloudflared` 归谁（§4）。
+1. ~~`cloudflared` 归谁（§4）~~ —— 2026-11-19 核实为**宿主 systemd 资产**，不在任何仓里，这条不用拍了。
 2. 历史要不要带过去（§3.3）——带就要做脱敏，不带就少一份考古能力。
 3. bot 仓的 `docs/` 知识底座从哪来：拷贝一份（会漂）还是 `/v1` 取（要新端点）。
 4. 两仓的版本对齐方式：bot 记录「兼容的 `/v1` 版本号」，还是记录「面板 sha」。
