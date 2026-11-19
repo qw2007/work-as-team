@@ -13,9 +13,9 @@ auto_approve: true
 stages:
   - id: goal
     tier: code-cheap
-    prompt: stages/goal.md
+    prompt: prompts/01-goal.md
     accept: 目标与约束写清楚，后续阶段能照着做
   - id: dev
     tier: code-cheap
-    prompt: stages/dev.md
+    prompt: prompts/04-dev.md
     accept: 有一个能直接运行的产物，并说明怎么跑
