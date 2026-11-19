@@ -274,3 +274,40 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 - `docker compose --profile bot up -d gsv` 重建后：三条挂载 `scripts/gsv_server.py`、`config/bot`、`/root/gsv`——`./:/srv:ro` 已消失。
 - `/health`：`gsv ok 在，模型未加载（第一条要等加载）`、`stt ok 在，模型已进内存`、`bot ok`；唯一红是 `napcat`（整机重启后掉登录态，等扫码）。
 - `bash scripts/smoke-locked.sh` 退出码 0（面板 1009 + bot 1005）。
+
+### 8.2 第 4 步：bot 仓已建（2026-11-20，orphan 首提交 `59c3dc3`）
+
+**仓在哪**
+
+| 名称 | 地址 | 说明 |
+| --- | --- | --- |
+| 本地工作树 | `D:\DSh\work-AS-team-bot` | 独立目录，与面板仓无 git 关系 |
+| `origin` | `D:\DSh\repos\work-as-team-bot.git`（裸库） | 本机备份 + 局域网克隆源 |
+| `github` | `git@github.com:example-owner/parter-bot.git`（private） | 远端；`HEAD = origin/main = github/main = 59c3dc3` |
+
+**怎么建的**：`.stage/build_bot_repo.py` 从面板仓拷 `app/bot/**`、`brain/**`、`packages/persona/**`、`config/bot/**`、`web/bot.*`、`Dockerfile.bot`、`requirements.txt`、`docker-compose.bot.yml`、`.env.bot.example`、`tests/{test_smoke_bot.py,smoke_common.py}` 与九个 bot 脚本，然后按下面的表切断六处 `from ..`、把 228 处 PII 换成占位；仓内 **170 文件 / 1.77 MB**。
+
+**切断的六处**（每一处都写了理由，理由比代码重要）
+
+| 原依赖 | 改成 | 为什么 |
+| --- | --- | --- |
+| `from .. import agent`（`bot_chat.py:32`） | 删掉兜底，改一句 fail-closed 失败话术 | 独立仓没有备用模型；静默换模型会让人格、额度、记账三件事都不可追溯 |
+| `from .. import templates`（`tasks_entry.py:26`） | `app/bot/template_catalog.py`：先问 `GET /v1/templates`，失败退 `("default","kaggle","conflict")` 与 `BOT_TASK_DEFAULT_BUDGET`（20.0） | 模板是面板的资产；但有兜底才不至于面板一抖就谁都建不了任务 |
+| `from .. import nav`（`pages.py:18`） | `web.env.globals["nav_items"] = lambda: []` | 独立仓不嵌在面板导航里 |
+| `from .. import bot_push`（`bot_panel.py:38`） | 本仓 `app/bot/token_check.py`（`hmac.compare_digest`） | 那是个 12 行的鉴权函数，不值得跨仓 |
+| `from . import db`（`bus.py`） | 重写成 `POST /v1/events` 客户端，只收 `bot./group./whitelist.` 前缀 | bot 早就不带 `DATABASE_URL`，但 `bus` 一 import 就把面板 db 层拉进来了——**这是最隐蔽的一条**，靠 `import` 静态检查看不出来，只有打镜像后才显形 |
+| `config`/`file_text`/`tts`/`gsv`/`auth` | 随仓带走（整份复制） | 它们只被 bot 用，或 bot 需要独立读盘/鉴权 |
+
+**脱敏**：`100000001→1000100010`、`100000000→1000100011`、`100000002→1000100012`、`100000000→2000100010`、`100000001→2000100011`、`panel.example.com→wat.example.invalid`、`203.0.113.10` 与五段历史 IP → `203.0.113.10–16`；复查残留 **0**。
+
+**验收（都在 VPS 上做的，本机 Docker Desktop 当时没起）**
+
+1. `git clone -b main /root/parter-bot.bundle /root/parter-bot` → `git log --oneline -1` = `59c3dc3`。
+2. 用**既有镜像**挂载新仓跑 import：19 个 bot 模块全部 `ok`，`bad: 0`——六处切断没有漏掉目标（`app.bus` 落在 `app/bus.py`，不是 `app/bot/bus.py`）。
+3. `docker compose -f docker-compose.bot.yml config -q` → 0；`config --services` → 恰好六个。
+4. 真打镜像：`docker compose -f docker-compose.bot.yml build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bot` → 成功（默认 `pypi.org` 在这台机器上慢到 8 分钟还在下 19 MB 的 `jieba`，换镜像源 3 分钟内完事）。
+5. 新镜像内含**只有 bot 那一半**：`python /check.py` → `bot modules ok`、`panel modules present: []`（`app.worker`/`app.api_v1`/`app.bot_panel`/`app.kill`/`app.nav` 都不在）、`templates: ['default','kaggle','conflict']`。
+
+**v0 已知缺口（写进了 bot 仓 README）**：`GET /v1/templates`、`GET /v1/docs`、进程内 `bus` 只在本进程（跨仓订阅要靠 `/v1/events` 轮询）、bot 仓还没有 CI、`COPY . .` 未瘦身（镜像里还带着 `tests/`、`Dockerfile.bot`）。
+
+**这一步没动的**：生产仍是单仓单文件（`docker-compose.yml` + `--profile bot`）；面板仓的 bot 代码一行没删——那是第 5 步，删之前先把守卫断言写好（`grep -rn "from \.bot\|import bot" app/` 必须为空、`app/bot/` 目录不存在、`/bot` 页消失）。
