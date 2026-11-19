@@ -46,6 +46,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 拆仓前置（docs/split-repo-checklist.md §1.4）：每一节冒烟都必须在
+      # tests/smoke_owners.py 里写明归面板还是 bot。它不碰容器、纯文本校验，
+      # 所以放在最前面——归属表都错了，不值得再花 5 分钟构建镜像。
+      - name: 冒烟分节归属
+        run: python3 tests/smoke_owners.py
+
       # gha 缓存要 buildx 的容器驱动，默认 docker 驱动不支持 cache-to=type=gha。
       - name: 准备构建缓存
         uses: docker/setup-buildx-action@v3

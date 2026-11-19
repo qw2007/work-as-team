@@ -75,7 +75,15 @@ A 步（单仓双组）已经做完并上线：
 `tests/test_smoke.py` 现在既有面板断言（模板、门禁、审批、迁移）也有 bot 断言（白名单、戳、语音、
 承诺、Telegram）。拆仓时它会变成「两边都要改、两边都不敢删」的文件。
 
-- [ ] 先按「文件名 + 章节前缀」切出 `tests/test_smoke_bot.py`，让 bot 仓的 CI 只跑它
+- [x] **第一步已落（2026-11-19）**：`tests/smoke_owners.py` 是归属表——按 `# ---` 分节的
+      出现顺序，给 101 节逐节标 `panel` / `bot` / `both`（当前 **bot 53 / panel 47 / both 1**），
+      并用分节指纹兜住「有人插了一节但没归类」。CI 里第一步就跑它（不碰容器，纯文本）。
+      - 命令：`python tests/smoke_owners.py`（自检）、`--table`（打表人眼过）、`--write`（改表后重算指纹）
+      - 已实测：插入一节 → 立刻红（节数不符 + 指纹变了），删回去 → 绿
+- [ ] 切文件（下一步）：按这张表把 bot 的 53 节移到 `tests/test_smoke_bot.py`，
+      两边共用的开头（imports + `check()` + 计数）抽到 `tests/smoke_common.py`
+- [ ] **已知坑**：`# --- 收口：所有断言跑完之后再报 PASS ---`（line 7359）今天**不在文件末尾**，
+      它后面还有 9 节。切文件时收口要挪到各自文件真末尾，否则「PASS」会在还有断言没跑时就打出来
 - [ ] 面板仓保留 `tests/test_smoke.py`，删掉其中 bot 章节
 - [ ] 两边各留一条「对方仓库不该存在的东西」的守卫断言（例如 bot 仓断言 `app/db.py` 不存在、
       面板仓断言 `app/bot/` 不存在）——**这样谁把代码粘回去，CI 会红**
@@ -121,9 +129,13 @@ A 步（单仓双组）已经做完并上线：
 `git grep` 在受跟踪文件里命中 **301 处** PII（两个 QQ、域名、历史 IP、`brain/persona/people.seed.json`、
 `brain/AGENTS.md:5`）。拆出去就等于把面板仓的历史复制一份到 bot 仓。
 
-- [ ] 决定：`git subtree split`（带历史）还是 **orphan 分支 + 一次提交**（不带历史）
-- [ ] 若带历史：先跑一遍 `git filter-repo` 脱敏（QQ 号、IP、`tgz` 里的 token）
-- [ ] 两仓各加一条 `.github/workflows/guard.yml`：命中 `100000000|100000001` 直接失败
+- [x] 决定（2026-11-19 用户拍板）：**不带历史** —— bot 仓用 **orphan 分支 + 一次提交**
+      （git checkout --orphan bot-main → 只 git add bot 那些文件 → 一条初始提交）
+- [x] 因此**不需要** git filter-repo（没有历史可脱敏）
+- [ ] 但**当前工作树的文件本身**仍带 PII（git grep 301 处）：orphan 首提交前要过一遍
+      rain/AGENTS.md、rain/persona/people.seed.json、config/bot/*，把 QQ 号/IP 换成占位
+- [ ] 两仓各加一条 .github/workflows/guard.yml：命中 100000000|100000001 直接失败
+      （不带历史也值得加：防止以后又把号写回去）
 
 ### 3.4 轮换脚本会同时改两边
 
@@ -201,8 +213,15 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 ## 7. 待拍板（我不该单方面定）
 
 1. ~~`cloudflared` 归谁（§4）~~ —— 2026-11-19 核实为**宿主 systemd 资产**，不在任何仓里，这条不用拍了。
-2. 历史要不要带过去（§3.3）——带就要做脱敏，不带就少一份考古能力。
-3. bot 仓的 `docs/` 知识底座从哪来：拷贝一份（会漂）还是 `/v1` 取（要新端点）。
+2. ~~历史要不要带过去（§3.3）~~ —— 2026-11-19 拍板：**不带**（orphan 首提交）。
+3. ~~bot 仓的 `docs/` 知识底座从哪来~~ —— 2026-11-19 拍板：**经 `/v1` 取，不拷贝**。
+   这要求面板仓先确认两件事：
+   - [ ] 现有 `/v1` 能不能只读地给「某一类文档」：现在只有 `GET /v1/tasks/{id}/docs`（交接文档）；
+         bot 的 brain 要读的是 `docs/*.md`（`brain/AGENTS.md` 里那套 runbook 的来源）
+   - [ ] 新增端点形状建议 `GET /v1/docs`（列表：`name/size/mtime/sha256`）+
+         `GET /v1/docs/{name}`（正文，带 `If-None-Match` 用 sha256 做缓存），
+         只读、只要 `SERVICE_TOKEN`、路径白名单限定在 `docs/` 下、`name` 走 `[A-Za-z0-9._/-]` 校验
+   - [ ] bot 侧缓存写在 `brain-home` 卷里（不进 git），失效靠 sha256 比对；**`./docs:/docs:ro` 那条挂载拆仓后要删**
 4. 两仓的版本对齐方式：bot 记录「兼容的 `/v1` 版本号」，还是记录「面板 sha」。
 5. 镜像推送的目标（GHCR / 私仓 / 仍在本机构建）。
 
