@@ -1,64 +1,6 @@
 [
   {
     "method": "GET",
-    "path": "/v1/health",
-    "required": [],
-    "response_keys": [
-      "status",
-      "degraded",
-      "version"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/tasks",
-    "required": [],
-    "response_keys": [
-      "tasks"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/tasks/{task_id}",
-    "required": [],
-    "response_keys": [
-      "task",
-      "docs",
-      "events",
-      "gates",
-      "decisions"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/tasks/{task_id}/docs",
-    "required": [],
-    "response_keys": [
-      "task_id",
-      "docs",
-      "missing"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/tasks/{task_id}/docs/{name}",
-    "required": [],
-    "response_keys": []
-  },
-  {
-    "method": "POST",
-    "path": "/v1/tasks",
-    "required": [
-      "title"
-    ],
-    "response_keys": [
-      "id",
-      "status",
-      "created_by"
-    ]
-  },
-  {
-    "method": "GET",
     "path": "/v1/approvals",
     "required": [],
     "response_keys": [
@@ -66,76 +8,36 @@
     ]
   },
   {
-    "method": "POST",
-    "path": "/v1/tasks/{task_id}/approve",
-    "required": [],
-    "response_keys": [
-      "ok"
-    ]
-  },
-  {
-    "method": "POST",
-    "path": "/v1/tasks/{task_id}/reject",
-    "required": [],
-    "response_keys": [
-      "ok"
-    ]
-  },
-  {
     "method": "GET",
-    "path": "/v1/kills",
+    "path": "/v1/bot/groups",
     "required": [],
     "response_keys": [
-      "kills"
+      "groups"
     ]
   },
   {
     "method": "POST",
-    "path": "/v1/kill",
+    "path": "/v1/bot/groups",
     "required": [
-      "scope",
-      "target"
+      "gid",
+      "actor"
     ],
     "response_keys": [
-      "cancel_id",
-      "stopped"
+      "gid",
+      "images",
+      "voice",
+      "voice_daily"
     ]
   },
   {
     "method": "POST",
-    "path": "/v1/kill/{cancel_id}/resume",
+    "path": "/v1/bot/groups/{gid}/voice-sent",
     "required": [],
     "response_keys": [
-      "changed"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/events",
-    "required": [],
-    "response_keys": [
-      "events",
-      "next_since_id"
-    ]
-  },
-  {
-    "method": "POST",
-    "path": "/v1/events",
-    "required": [
-      "kind",
-      "payload"
-    ],
-    "response_keys": [
-      "id",
-      "duplicate"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/bot/state",
-    "required": [],
-    "response_keys": [
-      "switches"
+      "gid",
+      "used_today",
+      "voice_daily",
+      "left"
     ]
   },
   {
@@ -144,6 +46,25 @@
     "required": [],
     "response_keys": [
       "settings"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/bot/settings",
+    "required": [
+      "key",
+      "value"
+    ],
+    "response_keys": [
+      "ok"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/bot/state",
+    "required": [],
+    "response_keys": [
+      "switches"
     ]
   },
   {
@@ -173,46 +94,141 @@
   },
   {
     "method": "GET",
-    "path": "/v1/bot/groups",
+    "path": "/v1/docs",
     "required": [],
     "response_keys": [
-      "groups"
+      "items"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/events",
+    "required": [],
+    "response_keys": [
+      "events",
+      "next_since_id"
     ]
   },
   {
     "method": "POST",
-    "path": "/v1/bot/groups",
+    "path": "/v1/events",
     "required": [
-      "gid",
-      "actor"
+      "kind",
+      "payload"
     ],
     "response_keys": [
-      "gid",
-      "images",
-      "voice",
-      "voice_daily"
+      "id",
+      "duplicate"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/health",
+    "required": [],
+    "response_keys": [
+      "status",
+      "degraded",
+      "version"
     ]
   },
   {
     "method": "POST",
-    "path": "/v1/bot/settings",
+    "path": "/v1/kill",
     "required": [
-      "key",
-      "value"
+      "scope",
+      "target"
     ],
+    "response_keys": [
+      "cancel_id",
+      "stopped"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/kill/{cancel_id}/resume",
+    "required": [],
+    "response_keys": [
+      "changed"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/kills",
+    "required": [],
+    "response_keys": [
+      "kills"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tasks",
+    "required": [],
+    "response_keys": [
+      "tasks"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tasks",
+    "required": [
+      "title"
+    ],
+    "response_keys": [
+      "id",
+      "status",
+      "created_by"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tasks/{task_id}",
+    "required": [],
+    "response_keys": [
+      "task",
+      "docs",
+      "events",
+      "gates",
+      "decisions"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tasks/{task_id}/approve",
+    "required": [],
     "response_keys": [
       "ok"
     ]
   },
   {
-    "method": "POST",
-    "path": "/v1/bot/groups/{gid}/voice-sent",
+    "method": "GET",
+    "path": "/v1/tasks/{task_id}/docs",
     "required": [],
     "response_keys": [
-      "gid",
-      "used_today",
-      "voice_daily",
-      "left"
+      "task_id",
+      "docs",
+      "missing"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/tasks/{task_id}/docs/{name}",
+    "required": [],
+    "response_keys": []
+  },
+  {
+    "method": "POST",
+    "path": "/v1/tasks/{task_id}/reject",
+    "required": [],
+    "response_keys": [
+      "ok"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/templates",
+    "required": [],
+    "response_keys": [
+      "items"
     ]
   }
 ]
