@@ -13,6 +13,8 @@ venv/
 # 但模板要入库——它是给人看的说明书，不是秘密。原先被上面那条连带挡住，
 # 于是新克隆的仓库里根本没有 .env.example，而 README 让人照着它配环境。
 !.env.example
+# bot 组那份模板同理（拆仓 §8 步 3：两份 env 各管一组）。
+!.env.bot.example
 *.key
 *.pem
 # provider 真实 Key。控制台第 ⑤ 页「Key 输入」写它，docker-compose 用 env_file
