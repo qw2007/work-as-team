@@ -3610,3 +3610,37 @@ docker compose exec -T -e PYTHONPATH=/srv sandboxd python tests/e2e_shared_mount
 **跑完必须删容器 + 删 `shared/`**：残留的锁目录会让下一轮 `mkdir` 直接 `File exists`，
 于是设计好的失败被当成 flaky 重跑掉。
 
+## 冒烟拆成两份（2026-11-20，拆仓 §1.4 那一步）
+
+拆仓的第一块骨牌是那份 7716 行、同时断言面板与 bot 的 `tests/test_smoke.py`。现在它是两份：
+
+| 文件 | 节数 | checks | 跑什么 |
+| --- | --- | --- | --- |
+| `tests/test_smoke.py` | 48（panel 47 + both 1） | 1009 | 模板 / 契约 / 网关 / 挂载 / 门禁 / 审批 / 迁移 / `/v1` 提供方 |
+| `tests/test_smoke_bot.py` | 54（bot 53 + both 1） | 1005 | 入口面 / 消息形态 / 记忆与人格 / 群聊 / 承诺 / 推送 / `/v1` 消费方 |
+| `tests/smoke_common.py` | — | — | 地基：路径、`check()`/`bump()`、失败汇总、聊天额度原值还原 |
+
+**验收判据**：1009 + 1005 = **2014**，等于拆之前那一份的总数。这条等式是这次拆分的全部意义——
+两份都绿但总数少了几条，等于悄悄卸掉了几条判据。
+
+三个只在真机/真跑才现形的坑：
+
+1. **顶格的 `checks += N`**（`app/smoke` 里那 5 行，2+4+3+2+3）没被替换成 `bump(N)`。它们加的是
+   各模块自己的副本，`finish()` 打的是 `smoke_common` 里的数 → 总数正好少 14。第一版生成器的正则
+   要求行首有缩进，这五行是顶格的。
+2. **跨节的 stdlib import**：`datetime`/`timezone`/`timedelta` 是原来「日程」那一节（panel 属）才 import 的，
+   切完之后 bot 文件里没有这个名字，先是 `NameError` 被一段 `try` 吞掉并打出「这一轮跳过」，
+   再由后面的断言以 `IndexError` 的形状炸出来。`smoke_common.py` 现在把这些名字一并 export。
+3. **`docker compose run` 建的是新容器**：`docker compose cp` 进常驻 app 的那份测试文件不在新容器里，
+   报的是 `can't open file '/srv/tests/test_smoke_bot.py'`。要么 `exec` 进常驻容器、要么 `build app`。
+
+守卫：`python tests/smoke_owners.py`（CI 已跑）比两边节数、比 `both` 那节是不是两边都在、比两份文件各自的
+分节指纹——把 bot 的一节贴进面板文件会立刻红。`OWNERS`（101 节，panel 47 / bot 53 / both 1）保留在文件里，
+它是这次切分的记录，也是将来把某一节搬回去时的参照。
+
+跑法变成两条（`AGENTS.md`、`scripts/smoke-locked.sh`、CI、快速上手都已同步）：
+
+```powershell
+docker compose exec -T app python tests/test_smoke.py
+docker compose exec -T app python tests/test_smoke_bot.py
+```

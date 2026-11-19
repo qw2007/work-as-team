@@ -28,8 +28,9 @@ fi
   fi
 
   echo "[smoke] 拿到锁开始：$(date '+%F %T')"
-  docker compose exec -T app python tests/test_smoke.py
-  code=$?
+  code=0
+  docker compose exec -T app python tests/test_smoke.py || code=$?
+  docker compose exec -T app python tests/test_smoke_bot.py || code=$?
   echo "[smoke] 结束：$(date '+%F %T')，退出码 $code"
   exit "$code"
 } 9>"$LOCK"

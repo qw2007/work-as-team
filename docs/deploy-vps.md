@@ -98,6 +98,7 @@ docker build -f Dockerfile.agent -t work-as-team-agent \
 
 ```bash
 docker compose exec -T app python tests/test_smoke.py
+docker compose exec -T app python tests/test_smoke_bot.py   # bot 那一半
 # 预期最后一行：PASS  507 checks, 3 templates, all references resolve
 
 docker compose exec -T app python tests/e2e_sandbox.py
@@ -1164,6 +1165,7 @@ docker compose exec -T -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 app python tests/t
    docker compose cp docs/quickstart-panel.md app:/srv/docs/quickstart-panel.md
    docker compose cp docs/quickstart-bot.md app:/srv/docs/quickstart-bot.md
    docker compose exec -T -e PYTHONPATH=/srv app python tests/test_smoke.py | tail -2
+   docker compose exec -T -e PYTHONPATH=/srv app python tests/test_smoke_bot.py | tail -2
    ```
 
 ### 21.2 拆完之后该验的三条（都验过）

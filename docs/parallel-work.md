@@ -17,7 +17,7 @@
 ## 2. 两件必须串行的事
 
 1. **冒烟**：用 `bash scripts/smoke-locked.sh`（文件锁，默认最多等 15 分钟）。
-   直接 `docker compose exec -T app python tests/test_smoke.py` 只允许一个人在做时用——
+   直接 `docker compose exec -T app python tests/test_smoke.py`（和 `tests/test_smoke_bot.py`）只允许一个人在做时用——
    它会清 `wat:bot:*` 键、写 `smoke.*` 事件、吃 brain 当日额度，并行跑结论不可信。
 2. **VPS 部署**：`build --no-cache` + `up -d` 同一时刻只允许一路。另一路在等，否则
    两边的镜像/容器互相覆盖，「谁在跑什么代码」说不清。

@@ -80,13 +80,18 @@ A 步（单仓双组）已经做完并上线：
       并用分节指纹兜住「有人插了一节但没归类」。CI 里第一步就跑它（不碰容器，纯文本）。
       - 命令：`python tests/smoke_owners.py`（自检）、`--table`（打表人眼过）、`--write`（改表后重算指纹）
       - 已实测：插入一节 → 立刻红（节数不符 + 指纹变了），删回去 → 绿
-- [ ] 切文件（下一步）：按这张表把 bot 的 53 节移到 `tests/test_smoke_bot.py`，
-      两边共用的开头（imports + `check()` + 计数）抽到 `tests/smoke_common.py`
-- [ ] **已知坑**：`# --- 收口：所有断言跑完之后再报 PASS ---`（line 7359）今天**不在文件末尾**，
-      它后面还有 9 节。切文件时收口要挪到各自文件真末尾，否则「PASS」会在还有断言没跑时就打出来
-- [ ] 面板仓保留 `tests/test_smoke.py`，删掉其中 bot 章节
-- [ ] 两边各留一条「对方仓库不该存在的东西」的守卫断言（例如 bot 仓断言 `app/db.py` 不存在、
-      面板仓断言 `app/bot/` 不存在）——**这样谁把代码粘回去，CI 会红**
+- [x] **切文件（2026-11-20 做完）**：`tests/test_smoke.py`（面板，48 节 / 1009 checks）与
+      `tests/test_smoke_bot.py`（bot，54 节 / 1005 checks），地基搬到 `tests/smoke_common.py`
+      （路径、`check()`/`bump()`、失败汇总、额度原值还原；两边 `from smoke_common import *`）。
+      生成器是 `.stage/split_smoke.py`（读 `.stage/test_smoke.orig.py` 的备份，可重复生成）。
+- [x] **验收判据**：两半加起来 **2014 = 拆之前那份的总数**。第一次切完只有 2000（少 14），
+      原因是 5 行顶格的 `checks += N` 没被换成 `bump(N)`——它们加的是各自模块里的副本。
+- [x] **收口那一节**（`both`）两边都保留，各自 `finish()` 打 PASS；`# --- 收口` 原来夹在中间也不算问题了。
+- [ ] 面板仓删掉 bot 章节：**这一步已经等于做完了**（面板文件里没有 bot 的节，见 `tests/smoke_owners.py` 的守卫）
+- [ ] 两边各加一条「对方仓库不该有的东西」断言：bot 侧不许 import `app/db.py`、面板侧不许 import
+      `app/bot/`。**等拆仓落地那天加**——同一份工作树里两边都会在，现在加会误报。
+- [x] **守卫**：`python tests/smoke_owners.py`（CI 已跑）——比两边节数（panel 47+both / bot 53+both）、
+      `both` 那节两边都在、以及两份文件各自的节标题指纹。把一节贴回错的文件会立刻红。
 
 **顺序很重要**：先把冒烟拆开再拆仓。反过来做，会有一次「两边都红、但不知道红在哪」的窗口。
 
@@ -199,6 +204,7 @@ diff <(面板仓的清单) <(bot 仓的拷贝)
 
 # 冒烟
 docker compose exec -T app python tests/test_smoke.py     # 面板
+docker compose exec -T app python tests/test_smoke_bot.py # bot
 docker compose exec -T bot python tests/test_smoke_bot.py # bot
 ```
 

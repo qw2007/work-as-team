@@ -68,7 +68,8 @@ curl -s http://127.0.0.1:8010/health | python -m json.tool
 ## 5. 冒烟
 
 ```bash
-docker compose exec -T app python tests/test_smoke.py
+docker compose exec -T app python tests/test_smoke.py      # 面板那一半
+docker compose exec -T app python tests/test_smoke_bot.py  # bot 那一半（要 bot 组起着）
 ```
 
 期望最后一行 `PASS <n> checks`。冒烟只用数据断言，不花钱、不联网（除了一条到网关 `/key/info`
