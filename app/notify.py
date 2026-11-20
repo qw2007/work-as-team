@@ -311,7 +311,7 @@ def dispatch(alert_id: int, message: str, *, severity: str = "warn") -> list[dic
                 status, note = _post(text)
         elif channel == "qq":
             if not qq_ready:
-                status, note = ("skipped", "没配 BOT_ALLOWED_QQ / NAPCAT_API_URL")
+                status, note = ("skipped", "没配 BOT_SAY_URL（QQ 腿在 bot 仓）")
             else:
                 status, note = _post_qq(text)
         else:  # webhook
