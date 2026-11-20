@@ -343,10 +343,12 @@ class Monitor:
             # 每轮扫一遍任务的地方。单独 try：说一句话失败不该算「监控坏了」，
             # 更不能让监控线程退出。
             try:
-                _bot = optional.bot()
-                # 谁收消息谁说话：步 2 之后入站口在 bot 容器，app 拿到 BOT_TICK=0。
-                if _bot is not None and _bot.tick_enabled():
-                    _bot.tick()
+                # 谁收消息谁说话：拆仓之后入站口在 bot 容器，面板默认**不再 tick**
+                # （`BOT_TICK_IN_PANEL=0`）。单仓部署把 bot 装在本进程里时才需要打开它。
+                if os.environ.get("BOT_TICK_IN_PANEL", "0") == "1":
+                    _bot = optional.bot()
+                    if _bot is not None and _bot.tick_enabled():
+                        _bot.tick()
             except Exception as exc:  # noqa: BLE001
                 log.warning("主动说话这一轮失败：%s: %s", type(exc).__name__, exc)
             self._stop.wait(self._interval)
