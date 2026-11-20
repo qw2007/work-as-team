@@ -1090,6 +1090,9 @@ check(notify.channels() == list(notify.CHANNELS), "channels() 是「认识的」
 check(notify.channels() is not notify.channels(), "channels() 返回副本，调用方改不坏模块状态")
 saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
                                         "BOT_ALLOWED_QQ", "NAPCAT_API_URL",
+                                        # 拆仓后 QQ 腿走 bot 的 /api/bot/say；不清掉它，
+                                        # 「什么都没配」「只配一半」这些场景就全是假的。
+                                        "BOT_SAY_URL",
                                         # A1 之后：这条也进 enabled。不清掉它，「什么都没配」
                                         # 这个场景就是假的（真机上 feishu 一直配着）。
                                         "ALERT_WEBHOOK_URL", "ALERT_WEBHOOK_STYLE",
