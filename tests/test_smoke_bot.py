@@ -1707,7 +1707,9 @@ print("== 千夏的音色（GSV） ==")
 from app import gsv  # noqa: E402
 
 _gsv_saved = {k: __import__("os").environ.get(k) for k in ("GSV_URL", "GSV_TIMEOUT", "GSV_PROFILE")}
-__import__("os").environ["GSV_PROFILE"] = str(prompts.ROOT / "config" / "bot" / "gsv-voice.json")
+# 2026-11-20：文件从 config/bot/ 挪到 config/（第 5 步删目录的前置），
+# 这里指新位置；指老位置会让 tiers() 读不到 → 下面按 [0]/[-1] 取值时 IndexError。
+__import__("os").environ["GSV_PROFILE"] = str(prompts.ROOT / "config" / "gsv-voice.json")
 __import__("os").environ["GSV_URL"] = ""
 check(gsv.ready() is False, "没配 GSV_URL 就是「用微软音色」")
 check(gsv.state()["ok"] is False, "面板上看得出没接")
