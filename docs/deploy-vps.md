@@ -1151,7 +1151,7 @@ docker compose exec -T -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 app python tests/t
 才是全量。改完之后 bot 少了两条假依赖（`postgres`、面板的 `redis`）——它自 A4b 起零
 `DATABASE_URL`，状态全在 `redis-bot`；`redis-bot` 自己也进了 bot 组。
 
-### 21.1 两个只在这里才现形的坑
+### 21.1 三个只在这里才现形的坑
 
 1. **`docker compose --profile bot stop` 会把整栈停掉**，不是只停 bot 组——不带服务名时它停的是
    「当前激活 profile 的全部服务」，而默认组永远激活。实测：一条命令之后 `app` 也没了，
@@ -1167,6 +1167,17 @@ docker compose exec -T -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 app python tests/t
    docker compose exec -T -e PYTHONPATH=/srv app python tests/test_smoke.py | tail -2
    docker compose exec -T -e PYTHONPATH=/srv app python tests/test_smoke_bot.py | tail -2
    ```
+
+3. **单文件绑定的源不存在时，Docker 不报错，而是在宿主上建一个同名空目录**（2026-11-20 实测）。
+   现场：`gsv-voice.json` 从 `config/bot/` 挪到 `config/`，compose 还指着老路径 → app 重建时
+   宿主多出 `config/bot/gsv-voice.json/`（目录）；gsv 容器照 `GSV_PROFILE` 读它 →
+   `IsADirectoryError: [Errno 21] Is a directory: '/srv/config/bot/gsv-voice.json'`，
+   合成服务起不来，`/health` 只报一句「gsv 连不上合成服务」。
+   两条规矩：①**挪被挂载的文件时，同一提交里改挂载与 `GSV_PROFILE`**；②单文件挂载前先
+   `test -f`（`docker compose config -q` **查不出来**，它只校验语法）。
+   恢复步骤（照做即可）：`rmdir config/bot/gsv-voice.json` → `docker compose up -d --force-recreate app`
+   → `docker compose --profile bot up -d --force-recreate gsv` → 看
+   `docker logs gsv` 打的是 `profile=/srv/config/gsv-voice.json`。
 
 ### 21.2 拆完之后该验的三条（都验过）
 
