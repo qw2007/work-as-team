@@ -331,3 +331,62 @@ cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
 两个坑：入站闸认 `NAPCAT_REPORT_TOKEN`（拿 `BOT_TOKEN` 去探会 401）；`docker exec` 看环境变量只看长度，别把值打到命令行。
 
 **要点**：现在**同一套 bot 语义跑在两处代码上**——面板仓 `app/bot/**` 还躺着（不再运行），生产跑的是 bot 仓镜像。所以第 5 步之前，谁去面板仓跑 `docker compose --profile bot up -d` 就会多起一个 `work-as-team-bot-1`，两个容器各回一句。要起就点名服务，别整组。
+
+### 8.4 交接给面板线：第 5 步与三条接口（2026-11-20）
+
+bot 仓那一半的准备工作到此为止——**冒烟在重建后的镜像里 `PASS 897 checks`**（`cfff77b`），
+`/health` 自己报 `stt`/`gsv`，写事件走 `/v1/events`，读全走 `/v1`。所以第 5 步可以交给面板线做，
+但**必须按下面的顺序**，因为它同时动运行中的服务。
+
+#### A. 面板线要做的删除（一次提交一件事）
+
+| 删什么 | 先确认 | 删完的判据 |
+| --- | --- | --- |
+| `app/bot/**`（27 个 py） | `python -c "from app import optional; print(optional.bot())"` 在删前应返回 `<module 'app.bot'>`（说明加载器还活着），删后返回 `None` | `grep -rn "from \.bot\|from app\.bot" app/ \| grep -v "app/optional.py"` 为空 |
+| `web/bot.html`、`web/bot.css`、`web/bot.js` | `/bot` 由 bot 容器出页、面板只反代 | `app/bot_proxy.py` 的 40 行保留、`/bot` 仍 200（经反代） |
+| `config/bot/**` | **`config/bot/gsv-voice.json` 不能一起删**：`app/gsv.py:78` 在读它 | 先把该文件挪到 `config/gsv-voice.json`，改 `app/gsv.py` 的 `DEFAULT_PROFILE` 与 compose 的单文件挂载，再删目录 |
+| `tests/test_smoke_bot.py`、`tests/smoke_common.py`、`tests/smoke_owners.py` | bot 仓已有自己那份（897 条） | 面板 CI 只剩 `tests/test_smoke.py` 一条命令 |
+| `docker-compose.yml` 的 `bot` 服务与 `.env.example` 的 bot 区 | 生产 bot 已由 `docker-compose.bot.yml` 起 | `docker compose config --services` 少一个；`--profile bot` 不再存在 |
+| `.github/workflows/ci.yml` 的 bot 那一步 | 上面删完 | CI 里只有面板冒烟 + e2e-sandbox |
+
+**四个调用点**（面板侧已经改好三个，别改回去）：
+`app/notify.py` 的 `_post_qq()` 走 `BOT_SAY_URL` + `X-Bot-Token`（收件人由 bot 定）；
+`app/monitor.py` 的 tick 用 `BOT_TICK_IN_PANEL=0` 关掉；
+`app/worker.py` 走 `bot_push.forward()` → `POST {bot}/api/bot/task-push`（bot 仓 `bot_panel.py:517` 已有这个口）；
+剩下的 `app/notify.py:61` 的 `bot.whitelist_qqs()` 要改成读 `app/bot_store.py`。
+
+**守卫断言**（和删除同一次提交，否则删早了没人发现）：
+`app/bot/` 不存在、`from .bot` 为空、`/bot` 仍可经反代访问、`BOT_SAY_URL` 在 `.env.example` 的面板区里。
+
+#### B. 面板线的三条接口（bot 侧正在等它们，缺了只是降级不是故障）
+
+1. `GET /v1/templates` —— bot 的 `app/bot/template_catalog.py` 先问它，失败退 `("default","kaggle","conflict")`。
+   形状建议：`{"templates": [{"id": "default", "name": "默认", "budget": {"usd": 20}, "stages": [...]}]}`。
+2. `GET /v1/docs` + `GET /v1/docs/{name}` —— brain 的 `./docs:/docs:ro` 就等这个才能拆；
+   建议 `{"docs": [{"name","size","mtime","sha256"}]}`，正文带 `If-None-Match`，`name` 限 `[A-Za-z0-9._/-]`。
+3. `POST /v1/events` 的**按 `client_id` 幂等** —— bot 的 `bus.publish(..., client_id=…)` 会带同一个键重发；
+   服务端不去重的话，一次超时重发就记两条 `bot.reply`。
+
+另两条已提过、仍开放：`/v1/tasks` 去重命中时 `event_id` 回原事件 id（现在回 `null`）、
+`budget_usd` 按命中行取（现在回本次请求的值）。
+
+#### C. 不交给面板的三件
+
+1. **NapCat 登录态**：只能人工扫码（宿主 `scripts/qr-url.sh --refresh --png`），与两仓都无关。
+2. **bot 仓自己的 CI 与镜像瘦身**：`Dockerfile.bot` 还是 `COPY . .`（带着 `tests/`），bot 仓也还没有 workflow——这是 bot 仓的事。
+3. **宿主 cron / 备份 / 隧道**：`cloudflared` 是宿主 systemd 资产（`docs/split-repo-checklist.md` §4），两仓都不持有。
+
+#### D. 交接后的验收（面板线删完自己跑一遍）
+
+```bash
+docker compose config -q && docker compose --profile bot config -q   # 后者应当只剩极少服务或直接报未知 profile
+docker compose up -d app && bash scripts/smoke-locked.sh             # 面板那份应全绿（bot 那一半已随代码删除）
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8010/bot   # 200：反代仍然通
+docker exec work-as-team-app-1 python -c "from app import optional; print(optional.bot())"   # None
+```
+
+bot 仓那份的验收（我自己跑）：
+
+```bash
+cd /root/parter-bot && docker exec wat-bot-bot-1 python tests/test_smoke_bot.py   # PASS 897
+```
