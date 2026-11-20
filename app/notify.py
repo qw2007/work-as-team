@@ -52,11 +52,10 @@ def _telegram_ready() -> bool:
 
 
 def _qq_target() -> str:
-    """告警推给谁：白名单里的**第一个** QQ 号。
+    """告警推给谁：白名单里的**第一个** QQ 号（只用于页面展示）。
 
-    只推私聊、只推一个人——告警是「叫你」用的，不是广播。群里必须 @ 机器人才回，
-    告警不该反过来打破那条纪律（一次告警在群里 @ 你，和广告没区别）。
-    `ponytail:` 不按人轮换也不看在线状态，多号需求出现时再说。
+    拆分之后「发给谁」是 bot 的决定（它拿自己的白名单），面板这里只负责把「大概是谁」
+    显示成后四位，方便你对一眼。`app.bot` 不在时（拆仓后的常态）返回空串，不抛。
     """
     bot = optional.bot()
     qqs = bot.whitelist_qqs() if bot is not None else []
@@ -71,14 +70,12 @@ def _webhook_ready() -> bool:
 
 
 def _qq_ready() -> bool:
-    """能推 QQ 的条件：
+    """能推 QQ 的条件只剩一条：`BOT_SAY_URL` 指向 bot 的 `/api/bot/say`。
 
-    - 拆仓后：`BOT_SAY_URL` 指向 bot 的 `/api/bot/say` 就算就绪（收件人由 bot 定）；
-    - 拆仓前：有人可推 ＋ NapCat 的 HTTP 地址在。token 可以空（内网无鉴权）。
+    收件人由 bot 定、`retcode` 由 bot 判，面板这边没有第二个判据可加——
+    这也是「面板不该有能力给任意 QQ 发消息」的直接后果。
     """
-    if _bot_say_url():
-        return True
-    return bool(_qq_target() and os.environ.get("NAPCAT_API_URL"))
+    return bool(_bot_say_url())
 
 
 def channels() -> list[str]:
@@ -109,10 +106,8 @@ def state() -> dict:
     qq = _qq_target()
     if _qq_ready():
         qq_detail = "已配置（走 bot 的 /api/bot/say，收件人由 bot 定）"
-    elif qq:
-        qq_detail = "缺 NAPCAT_API_URL"
     else:
-        qq_detail = "没配 BOT_ALLOWED_QQ，告警不会推到 QQ"
+        qq_detail = "没配 BOT_SAY_URL（QQ 腿在 bot 仓，面板不再自己发）"
     hook = _webhook_url()
     hook_host = urllib.parse.urlsplit(hook).hostname if hook else ""
     if _webhook_ready():
@@ -259,36 +254,34 @@ def _bot_say_url() -> str:
 def _post_qq(text: str) -> tuple[str, str]:
     """发一条 QQ 私聊。返回 (status, note)。
 
-    两条路：
-    1. 拆仓后（`BOT_SAY_URL` 有值）→ `POST {BOT_SAY_URL}` 带 `X-Bot-Token`，**收件人由 bot 定**
-       （白名单第一个私聊），面板连号码都不用知道——这样面板手里没有「能给任意 QQ 发消息」的能力；
-    2. 拆仓前（单仓跑）→ `bot_onebot.send`，它会校验 `retcode`。NapCat 是「HTTP 200 ＋ retcode≠0」
-       报错，自己拼一份就会把「没发出去」记成 `sent`，而那正是这张表最没用的一种谎。
+    只剩一条路：`POST {BOT_SAY_URL}` 带 `X-Bot-Token`，**收件人由 bot 定**（白名单第一个私聊）。
+    面板侧不再 import `app.bot`，也不再自己拼 NapCat——拆仓之后面板手里没有
+    「能给任意 QQ 发消息」的能力，这正是这条窄口存在的理由。
+
+    为什么不在面板里判 `retcode`：NapCat 是「HTTP 200 ＋ retcode≠0」报错，
+    自己拼一份就会把「没发出去」记成 `sent`，而那正是这张表最没用的一种谎。
+    这个判断现在归 bot：它回 `{"sent": true}` 才算送达。
     """
     url = _bot_say_url()
+    if not url:
+        return "skipped", "没配 BOT_SAY_URL（QQ 腿由 bot 仓提供）"
     try:
-        if url:
-            body = json.dumps({"text": text[:TEXT_LIMIT]}, ensure_ascii=False).encode("utf-8")
-            req = urllib.request.Request(url, data=body, headers={
-                "Content-Type": "application/json; charset=utf-8",
-                "X-Bot-Token": os.environ.get("NAPCAT_REPORT_TOKEN") or "",
-            }, method="POST")
-            try:
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    payload = json.loads(resp.read().decode("utf-8") or "{}")
-                    code = resp.status
-            except urllib.error.HTTPError as exc:
-                return "failed", f"bot HTTP {exc.code}"
-            if code // 100 == 2 and payload.get("sent"):
-                return "sent", f"bot HTTP {code}"
-            return "failed", f"bot HTTP {code} sent={bool(payload.get('sent'))}"
-        bot = optional.bot()
-        if bot is None:
-            return "skipped", "既没有 BOT_SAY_URL 也没装 bot"
-        bot.send_qq(_qq_target(), text[:TEXT_LIMIT])
+        body = json.dumps({"text": text[:TEXT_LIMIT]}, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Bot-Token": os.environ.get("NAPCAT_REPORT_TOKEN") or "",
+        }, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                payload = json.loads(resp.read().decode("utf-8") or "{}")
+                code = resp.status
+        except urllib.error.HTTPError as exc:
+            return "failed", f"bot HTTP {exc.code}"
+        if code // 100 == 2 and payload.get("sent"):
+            return "sent", f"bot HTTP {code}"
+        return "failed", f"bot HTTP {code} sent={bool(payload.get('sent'))}"
     except Exception as exc:  # noqa: BLE001 —— 投递失败只写一行，不影响告警成立
         return "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
-    return "sent", "NapCat retcode 0"
 
 
 def dispatch(alert_id: int, message: str, *, severity: str = "warn") -> list[dict]:

@@ -1110,8 +1110,8 @@ try:
     check(empty["telegram"]["ok"] is False, "没配时 telegram.ok 必须是 False")
     check("没配" in empty["telegram"]["detail"], "没配时要说清是没配，不是『正常』")
     check(empty["enabled"] == ["web"], "没配时只有 web 能投递")
-    check(empty["qq"]["ok"] is False and "BOT_ALLOWED_QQ" in empty["qq"]["detail"],
-          "没配白名单时 qq 渠道必须说清缺哪一项")
+    check(empty["qq"]["ok"] is False and "BOT_SAY_URL" in empty["qq"]["detail"],
+          "没配 BOT_SAY_URL 时 qq 渠道必须说清缺哪一项")
 
     # 后面几条仍要按 env 里的 BOT_ALLOWED_QQ 走（A4 之后白名单读口是 /v1，冒烟里打不通）
     os.environ["TELEGRAM_BOT_TOKEN"] = "123456:AAH-secret-token"
@@ -1142,8 +1142,8 @@ try:
 
     os.environ.pop("NAPCAT_API_URL", None)
     half_qq = notify.state()
-    check(half_qq["qq"]["ok"] is False and "NAPCAT_API_URL" in half_qq["qq"]["detail"],
-          "QQ 只配一半（缺 NapCat 地址）也要说出来")
+    check(half_qq["qq"]["ok"] is False and "BOT_SAY_URL" in half_qq["qq"]["detail"],
+          "拆仓后 QQ 腿只看 BOT_SAY_URL：清掉它就必须说不ok")
 finally:
     for key, value in saved.items():
         if value is None:
