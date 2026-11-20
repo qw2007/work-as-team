@@ -310,4 +310,24 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 
 **v0 已知缺口（写进了 bot 仓 README）**：`GET /v1/templates`、`GET /v1/docs`、进程内 `bus` 只在本进程（跨仓订阅要靠 `/v1/events` 轮询）、bot 仓还没有 CI、`COPY . .` 未瘦身（镜像里还带着 `tests/`、`Dockerfile.bot`）。
 
-**这一步没动的**：生产仍是单仓单文件（`docker-compose.yml` + `--profile bot`）；面板仓的 bot 代码一行没删——那是第 5 步，删之前先把守卫断言写好（`grep -rn "from \.bot\|import bot" app/` 必须为空、`app/bot/` 目录不存在、`/bot` 页消失）。
+**这一步没动的**：面板仓的 bot 代码一行没删——那是第 5 步，删之前先把守卫断言写好（`grep -rn "from \.bot\|import bot" app/` 必须为空、`app/bot/` 目录不存在、`/bot` 页消失）。
+
+### 8.3 第 4 步之后的真机切换：生产 bot 已改由 bot 仓镜像来跑（2026-11-20）
+
+按「① NapCat 登录恢复 → ② bot 仓接真实消息跑一轮 → ③ 再删面板那份」的顺序做。② 的结果：
+
+```bash
+cd /root/work-as-team && docker compose stop bot           # 停面板那份
+cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
+  --env-file /root/work-as-team/.env up -d --no-deps bot    # 起 bot 仓那份，--no-deps 复用现有 redis-bot
+```
+
+| 证据 | 读数 |
+| --- | --- |
+| 新容器 | `wat-bot-bot-1 Up (healthy)`，`docker logs` 里 `POST /api/bot/onebot 200` 与 `brain 答完 total=3413ms boot=1707ms first=3335ms rounds=1 replies=8` |
+| NapCat | `18:21:55 妲霏雨 \| 发送 -> 私聊 在了，自检收到。` |
+| `events` 表 | `23721 bot.message {"chat":"private:…","msg_kind":"private"}` / `23722 bot.reply {…,"pieces":1}`——**经 `POST /v1/events` 写入**，证明重写后的 `app/bus.py` 在真机可用 |
+
+两个坑：入站闸认 `NAPCAT_REPORT_TOKEN`（拿 `BOT_TOKEN` 去探会 401）；`docker exec` 看环境变量只看长度，别把值打到命令行。
+
+**要点**：现在**同一套 bot 语义跑在两处代码上**——面板仓 `app/bot/**` 还躺着（不再运行），生产跑的是 bot 仓镜像。所以第 5 步之前，谁去面板仓跑 `docker compose --profile bot up -d` 就会多起一个 `work-as-team-bot-1`，两个容器各回一句。要起就点名服务，别整组。
