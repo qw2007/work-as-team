@@ -2821,8 +2821,12 @@ check(bool(_cb["services"].get("redis-bot")), "compose 里要有 bot 自己的 r
 check(_cb["services"]["bot"]["environment"].get("REDIS_URL", "").startswith("redis://redis-bot:"),
       "bot 要连自己那个 Redis")
 # 步骤 4：bot 专属配置收进 config/bot/
-for _name in ("stickers.json", "bot-faces.json", "bot-triggers.json", "bot-persona.md", "gsv-voice.json"):
+# 例外：gsv-voice.json 在 2026-11-20 挪到 config/（要跟着第 5 步一起离开本仓）
+for _name in ("stickers.json", "bot-faces.json", "bot-triggers.json", "bot-persona.md"):
     check((_root_b2 / "config/bot" / _name).exists(), f"bot 专属配置要在 config/bot/{_name}")
+check((_root_b2 / "config" / "gsv-voice.json").exists(), "音色档位文件在 config/gsv-voice.json")
+check(not (_root_b2 / "config" / "bot" / "gsv-voice.json").exists(),
+      "别在 config/bot/ 再留一份：单文件绑定缺源时 Docker 会建空目录")
 check((_root_b2 / "config/bot/stickers").is_dir(), "表情卡片目录也在 config/bot 下")
 _check_compose_bot = __import__("yaml").safe_load((_root_b2 / "docker-compose.yml").read_text(encoding="utf-8"))
 check(_check_compose_bot["services"]["bot"]["build"].get("dockerfile") == "Dockerfile.bot",
