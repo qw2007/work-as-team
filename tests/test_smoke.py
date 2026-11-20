@@ -3274,4 +3274,27 @@ assert "threading.Semaphore(_MAX)" in _sd, "沙箱并发默认值：锁必须是
 bump(3)
 
 
+# --- 拆仓前置：面板不再依赖 app.bot 包 ---------------------------------------
+# 1) 监控线程默认不 tick（入站口在 bot 容器）；单仓部署用 BOT_TICK_IN_PANEL=1 打开。
+_mon = (Path(__file__).resolve().parent.parent / "app" / "monitor.py").read_text(encoding="utf-8")
+assert 'BOT_TICK_IN_PANEL' in _mon, "拆仓前置：monitor 必须用 BOT_TICK_IN_PANEL 关掉默认 tick"
+assert 'os.environ.get("BOT_TICK_IN_PANEL", "0") == "1"' in _mon, \
+    "拆仓前置：默认必须是关（拆仓后 app 里没有 bot 包）"
+
+from app import optional  # noqa: E402 —— 只为验「包不在时安静返回 None」
+
+# 2) 包缺失时 optional.bot() 必须安静返回 None，而不是把启动路径拖崩。
+#    sys.modules[name] = None 会让下一次 import_module 抛 ImportError——正是拆仓后的状态。
+import sys as _sys
+_saved = _sys.modules.get("app.bot", "MISSING")
+_sys.modules["app.bot"] = None
+try:
+    assert optional.bot() is None, "拆仓前置：app.bot 不在时 optional.bot() 必须返回 None"
+finally:
+    if _saved == "MISSING":
+        _sys.modules.pop("app.bot", None)
+    else:
+        _sys.modules["app.bot"] = _saved
+bump(2)
+
 finish(f", {len(list_templates())} templates, all references resolve")
