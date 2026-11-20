@@ -357,6 +357,9 @@ services:
       BOT_ACTOR: ${BOT_ACTOR:-}
       BOT_ALLOWED_QQ: ${BOT_ALLOWED_QQ:-}
       BOT_ALLOWED_GROUPS: ${BOT_ALLOWED_GROUPS:-}
+      # 拆仓后 QQ 告警腿走 bot 仓的 /api/bot/say（收件人由 bot 定，面板只发）；
+      # 留空则回退到旧的 in-process `app.bot.onebot` 路径。
+      BOT_SAY_URL: ${BOT_SAY_URL:-}
       # M3.10 群分权：留空 = 白名单里的群都能动手；填了 = 只有这些群能批/停，
       # 其余群降级只看。两边都空 → 谁都不能动手（白名单已经先拦一道）。
       BOT_OPERATOR_GROUPS: ${BOT_OPERATOR_GROUPS:-}
