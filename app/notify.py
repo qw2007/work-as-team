@@ -71,7 +71,13 @@ def _webhook_ready() -> bool:
 
 
 def _qq_ready() -> bool:
-    """能推 QQ 的条件：有人可推 ＋ NapCat 的 HTTP 地址在。token 可以空（内网无鉴权）。"""
+    """能推 QQ 的条件：
+
+    - 拆仓后：`BOT_SAY_URL` 指向 bot 的 `/api/bot/say` 就算就绪（收件人由 bot 定）；
+    - 拆仓前：有人可推 ＋ NapCat 的 HTTP 地址在。token 可以空（内网无鉴权）。
+    """
+    if _bot_say_url():
+        return True
     return bool(_qq_target() and os.environ.get("NAPCAT_API_URL"))
 
 
@@ -102,7 +108,7 @@ def state() -> dict:
         detail = "没配 Telegram，告警只落在第 ④ 页"
     qq = _qq_target()
     if _qq_ready():
-        qq_detail = "已配置（NapCat 在线与否由投递结果决定）"
+        qq_detail = "已配置（走 bot 的 /api/bot/say，收件人由 bot 定）"
     elif qq:
         qq_detail = "缺 NAPCAT_API_URL"
     else:
@@ -245,16 +251,40 @@ def _post_webhook(text: str) -> tuple[str, str]:
     return "sent", f"{host} HTTP {status}"
 
 
+def _bot_say_url() -> str:
+    """拆仓后的新路径：QQ 腿由 bot 仓提供，面板只发不选人。"""
+    return (os.environ.get("BOT_SAY_URL") or "").rstrip("/")
+
+
 def _post_qq(text: str) -> tuple[str, str]:
     """发一条 QQ 私聊。返回 (status, note)。
 
-    不自己拼 HTTP：`bot_onebot.send` 已经会校验 `retcode`——NapCat 是「HTTP 200 ＋
-    retcode≠0」报错，自己写一份就会把「没发出去」记成 `sent`，而那正是这张表最没用的一种谎。
+    两条路：
+    1. 拆仓后（`BOT_SAY_URL` 有值）→ `POST {BOT_SAY_URL}` 带 `X-Bot-Token`，**收件人由 bot 定**
+       （白名单第一个私聊），面板连号码都不用知道——这样面板手里没有「能给任意 QQ 发消息」的能力；
+    2. 拆仓前（单仓跑）→ `bot_onebot.send`，它会校验 `retcode`。NapCat 是「HTTP 200 ＋ retcode≠0」
+       报错，自己拼一份就会把「没发出去」记成 `sent`，而那正是这张表最没用的一种谎。
     """
+    url = _bot_say_url()
     try:
+        if url:
+            body = json.dumps({"text": text[:TEXT_LIMIT]}, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers={
+                "Content-Type": "application/json; charset=utf-8",
+                "X-Bot-Token": os.environ.get("NAPCAT_REPORT_TOKEN") or "",
+            }, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8") or "{}")
+                    code = resp.status
+            except urllib.error.HTTPError as exc:
+                return "failed", f"bot HTTP {exc.code}"
+            if code // 100 == 2 and payload.get("sent"):
+                return "sent", f"bot HTTP {code}"
+            return "failed", f"bot HTTP {code} sent={bool(payload.get('sent'))}"
         bot = optional.bot()
         if bot is None:
-            return "skipped", "没装 bot"
+            return "skipped", "既没有 BOT_SAY_URL 也没装 bot"
         bot.send_qq(_qq_target(), text[:TEXT_LIMIT])
     except Exception as exc:  # noqa: BLE001 —— 投递失败只写一行，不影响告警成立
         return "failed", f"{type(exc).__name__}: {str(exc)[:200]}"
