@@ -1129,18 +1129,18 @@ try:
     check(half["telegram"]["ok"] is False and "只配了一半" in half["telegram"]["detail"],
           "只配一半必须说出来，而不是当作已配置")
 
-    # qq 渠道：白名单里有号 + NapCat 地址在，才算能投递。只配一半仍要说清缺什么。
+    # qq 渠道：拆仓后唯一判据是 BOT_SAY_URL（收件人与 retcode 都归 bot）。
     os.environ["BOT_ALLOWED_QQ"] = "100000000,10001"
-    os.environ["NAPCAT_API_URL"] = "http://napcat:3000"
+    os.environ["BOT_SAY_URL"] = "http://bot:8011/api/bot/say"
     qq = notify.state()
-    check(qq["qq"]["ok"] is True, "白名单 + NapCat 地址都在时 qq 才能投递")
+    check(qq["qq"]["ok"] is True, "配了 BOT_SAY_URL 时 qq 就能投递")
     check("qq" in qq["enabled"], "配好之后 qq 进 enabled")
     check(qq["qq"]["target"] == "…1158", "QQ 号也只留后四位")
     check("100000000" not in json.dumps(qq, ensure_ascii=False),
           "白名单里的号不许原样出现在页面说明里")
     check(notify._qq_target() == "100000000", "推给白名单里的第一个号，不是全部")
 
-    os.environ.pop("NAPCAT_API_URL", None)
+    os.environ.pop("BOT_SAY_URL", None)
     half_qq = notify.state()
     check(half_qq["qq"]["ok"] is False and "BOT_SAY_URL" in half_qq["qq"]["detail"],
           "拆仓后 QQ 腿只看 BOT_SAY_URL：清掉它就必须说不ok")
