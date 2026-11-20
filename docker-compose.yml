@@ -438,6 +438,10 @@ services:
       GSV_TIMEOUT: ${GSV_TIMEOUT:-90}
       # 合成服务如果配了 GSV_TOKEN，这边要带同一个值（见 gsv 服务）。
       GSV_TOKEN: ${GSV_TOKEN:-}
+      # 音色档位文件的容器内位置（宿主上是 `config/gsv-voice.json`）。
+      # 不设也能跑——`app/gsv.py` 的 DEFAULT_PROFILE 就是这条路径；写出来是为了
+      # 「文件去哪了」在 compose 里能一眼看见。
+      GSV_PROFILE: /srv/config/gsv-voice.json
     ports:
       # 只绑回环：公网入口只有 Cloudflare Tunnel 一条（M0）。裸 8010 暴露在
       # 公网上时，`/api/kill` 是不需要登录的真按钮。
@@ -448,9 +452,13 @@ services:
       # 所以宿主机上的 litellm.yaml / tiers.yaml 改动不用重建镜像即可生效。
       # 只给它自己那份：面板的 gates/litellm/tiers 与它无关，别一起挂进去。
       # 进一步收窄（拆仓 §8 步 2）：app 只**读** `gsv-voice.json` 一处
-      # （`app/gsv.py:78`，给 `/persona` 报音色档位），所以按文件挂，
-      # 不再把整个 `config/bot/` 目录交给面板端——那个目录将来属于 bot 仓。
-      - ./config/bot/gsv-voice.json:/srv/config/bot/gsv-voice.json:ro
+      # （`app/gsv.py`，给 `/persona` 报音色档位），所以按文件挂，
+      # 不再把整个 `config/bot/` 目录交给面板端——那个目录属于 bot 仓。
+      # 2026-11-20：文件已挪到 `config/gsv-voice.json`（§8.4 第 5 步的前置），
+      # 挂载与 `GSV_PROFILE` 一起改；**单文件绑定的源不存在时 Docker 会建一个空目录**，
+      # 于是 gsv 起来就 `IsADirectoryError: /srv/config/bot/gsv-voice.json`——
+      # 挪文件与改 compose 必须同一次部署。
+      - ./config/gsv-voice.json:/srv/config/gsv-voice.json:ro
       # D4b：agent 的工作区。必须是**绑定挂载**——守护进程只在宿主上解析 `-v`
       # 的来源，而 named volume 的 Source 是守护进程内部的路径，挂给兄弟容器
       # 属于未定义行为。实测确认可以直接传宿主 Windows 路径，所以不需要绕。
@@ -744,8 +752,8 @@ services:
     environment:
       GSV_BIND: 0.0.0.0
       GSV_PORT: "7070"
-      # 配置进了 config/bot/（步 4）：仍然是整仓只读挂载，路径跟着挪。
-      GSV_PROFILE: /srv/config/bot/gsv-voice.json
+      # 音色档位文件（2026-11-20 从 `config/bot/` 挪到 `config/`，见挂载处注释）。
+      GSV_PROFILE: /srv/config/gsv-voice.json
       GSV_MODELS: /opt/gsv/models
       PYTHONPATH: /opt/gsv/venv/lib/python3.10/site-packages
       # 配置里存的是宿主路径，容器里要翻译成挂载点（见 gsv_server.profile()）。
@@ -758,7 +766,7 @@ services:
       # 它其实只需要两样——入口脚本与音色参数；整仓只读在拆仓后等于
       # 把面板仓和新 bot 仓的所有东西都摊给它，收窄成两条精确挂载。
       - ./scripts/gsv_server.py:/srv/scripts/gsv_server.py:ro
-      - ./config/bot:/srv/config/bot:ro
+      - ./config/gsv-voice.json:/srv/config/gsv-voice.json:ro
       - /root/gsv:/opt/gsv:ro
     # 不开 ports：只给 compose 内网用（app → http://gsv:7070）。
     # 推理是 CPU 密集的，别把 app/brain 抢干（原 systemd 单元的 Nice/CPUQuota）。
