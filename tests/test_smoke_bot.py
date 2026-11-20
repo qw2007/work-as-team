@@ -3967,7 +3967,9 @@ _SHARED = {"SERVICE_TOKEN", "SERVICE_TOKEN_PREV", "REDIS_URL",
            "SANDBOX_URL", "SANDBOX_TOKEN", "STT_URL", "GSV_URL", "GSV_TOKEN"}
 # 方向性的变量不进这份「同源」清单：`BOT_HEALTH_URL` 是 app 指向 bot 的探针地址，
 # bot 自己不能再探自己（会递归），所以它只该出现在 app 的 env 里。
-_DIRECTIONAL = {"BOT_HEALTH_URL"}
+# `BOT_SAY_URL` 同理、方向相反：app 拿它 POST /api/bot/say（告警的 QQ 腿），
+# bot 是接收方——它要是也有这个变量，只会变成「自己调自己」。
+_DIRECTIONAL = {"BOT_HEALTH_URL", "BOT_SAY_URL"}
 _shared_keys = {k for k in _env_app
                 if (k.startswith(("BOT_", "NAPCAT_")) or k in _SHARED) and k not in _DIRECTIONAL}
 _missing = sorted(_shared_keys - set(_env_bot))
