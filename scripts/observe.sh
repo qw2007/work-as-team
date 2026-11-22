@@ -14,6 +14,15 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+# brain 的落盘位置：拆仓后 memory 跟着 bot 仓走（/root/parter-bot/brain）。
+# 解析顺序：显式 $BRAIN_DIR → 同级 parter-bot 检出 → 本仓 brain。
+# 写死本仓 brain 的后果不是报错，而是**读数冻在迁移那一刻**（2026-11-22 才想到）。
+_BRAIN_PARTER="$(cd .. 2>/dev/null && pwd)/parter-bot/brain"
+if [ -n "${BRAIN_DIR:-}" ]; then BRAIN="$BRAIN_DIR"
+elif [ -d "$_BRAIN_PARTER/memory" ]; then BRAIN="$_BRAIN_PARTER"
+else BRAIN="$PWD/brain"; fi
+export BRAIN_MEM="$BRAIN/memory"
+
 DAYS="${SINCE_DAYS:-7}"
 NOW="$(date '+%Y-%m-%d %H:%M')"
 declare -a NOTES=()
@@ -67,7 +76,7 @@ if [ -z "$VOICE_MAX" ]; then
 else
   hint "当前上限：${VOICE_MAX} 字/条"
   python3 - "$DAYS" "$VOICE_MAX" <<'PY'
-import glob, re, sys, datetime
+import glob, os, re, sys, datetime
 
 days = int(sys.argv[1])
 limit = int(float(sys.argv[2] or 0))
@@ -76,7 +85,7 @@ cutoff = datetime.date.today() - datetime.timedelta(days=days)
 head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
 want = re.compile(r"\[\[\s*(语音|voice)\s*\]\]", re.IGNORECASE)
 sizes, lines, total = [], 0, 0
-for path in sorted(glob.glob("brain/memory/journal/*.md")):
+for path in sorted(glob.glob(os.path.join(os.environ["BRAIN_MEM"], "journal", "*.md"))):
     for line in open(path, encoding="utf-8"):
         if "[private:probe" in line:  # 探针自己造的读数不算数
             continue
@@ -121,7 +130,7 @@ fi
 # 这一节只回答第二件事——历史上到底有没有用过、最近一次是哪天。
 section "⑥ 历史对照（窗口内 0 不等于从来没发生）"
 python3 - "$DAYS" <<'PY'
-import glob, re, sys, datetime
+import glob, os, re, sys, datetime
 
 days = int(sys.argv[1])
 cutoff = datetime.date.today() - datetime.timedelta(days=days)
@@ -129,7 +138,7 @@ head = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
 marks = {"表情卡": re.compile(r"\[\[\s*(图|sticker)\s*:"), "语音": re.compile(r"\[\[\s*(语音|voice)\s*\]\]"),
          "分条": re.compile(r"\[\[\s*分条\s*\]\]"), "承诺工具": re.compile(r"promise\(")}
 hits = {k: [] for k in marks}
-for path in sorted(glob.glob("brain/memory/journal/*.md")):
+for path in sorted(glob.glob(os.path.join(os.environ["BRAIN_MEM"], "journal", "*.md"))):
     for line in open(path, encoding="utf-8"):
         if "[private:probe" in line:  # 探针自己造的读数不算数
             continue

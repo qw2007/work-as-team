@@ -26,9 +26,16 @@
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SINCE="${SINCE:-7d}"
+# brain 的落盘位置（拆仓后 memory 跟着 bot 仓走：/root/parter-bot/brain）。
+# 解析顺序：显式 $BRAIN_DIR → 同级 parter-bot 检出 → 本仓 brain。
+# 写死 `$REPO/brain` 的后果不是报错，而是**读数冻在迁移那一刻**（2026-11-22 迁完才想到）。
+_BRAIN_PARTER="$(cd "$REPO/.." 2>/dev/null && pwd)/parter-bot/brain"
+if [ -n "${BRAIN_DIR:-}" ]; then BRAIN="$BRAIN_DIR";
+elif [ -d "$_BRAIN_PARTER/memory" ]; then BRAIN="$_BRAIN_PARTER";
+else BRAIN="$REPO/brain"; fi
 MIN_N="${MIN_N:-5}"          # 每档少于此数就只说「样本不足」，不硬判
 MODE="${1:-}"
-JSONL="${JSONL:-$REPO/brain/memory/timing.jsonl}"
+JSONL="${JSONL:-$BRAIN/memory/timing.jsonl}"
 
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT

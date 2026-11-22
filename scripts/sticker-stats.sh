@@ -12,13 +12,18 @@ cd "$(dirname "$0")/.."
 DAYS="${SINCE_DAYS:-7}"
 
 python3 - "$DAYS" <<'PY'
+import os
 import re, sys
 from datetime import date, timedelta
 from pathlib import Path
 
 days = int(sys.argv[1])
 since = date.today() - timedelta(days=days)
-jd = Path("brain/memory/journal")
+# BRAIN_MEM 指向 memory 根（不是 journal 本身）；缺目录要说话，别静默报「0 条」
+_mem = Path(os.environ.get("BRAIN_MEM", "brain/memory"))
+jd = _mem / "journal"
+if not jd.is_dir():
+    sys.exit(f"读不到 journal 目录：{jd}（BRAIN_MEM={_mem}）——拆仓后它在 /root/parter-bot/brain/memory")
 # 日志头是「- 2026/11/7 19:32:」——月日不补零，别按两位数字收
 pat = re.compile(r"^- (\d{4})/(\d{1,2})/(\d{1,2}) ")
 mark = re.compile(r"\[\[图[:：]\s*([^\]]+?)\]\]")

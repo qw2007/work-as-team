@@ -15,10 +15,17 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
+# brain 的落盘位置（拆仓后 memory 跟着 bot 仓走：/root/parter-bot/brain）。
+# 解析顺序：显式 $BRAIN_DIR → 同级 parter-bot 检出 → 本仓 brain。
+# 写死 `$REPO/brain` 的后果不是报错，而是**读数冻在迁移那一刻**（2026-11-22 迁完才想到）。
+_BRAIN_PARTER="$(cd "$REPO/.." 2>/dev/null && pwd)/parter-bot/brain"
+if [ -n "${BRAIN_DIR:-}" ]; then BRAIN="$BRAIN_DIR";
+elif [ -d "$_BRAIN_PARTER/memory" ]; then BRAIN="$_BRAIN_PARTER";
+else BRAIN="$REPO/brain"; fi
 
 SINCE_DAYS="${SINCE_DAYS:-7}"
-LEDGER="$REPO/brain/memory/promises.jsonl"
-JOURNAL_DIR="$REPO/brain/memory/journal"
+LEDGER="$BRAIN/memory/promises.jsonl"
+JOURNAL_DIR="$BRAIN/memory/journal"
 
 if [ ! -d "$JOURNAL_DIR" ] && [ ! -f "$LEDGER" ]; then
   echo "找不到账本与 journal（$LEDGER / $JOURNAL_DIR）：这份读数必须在有 brain/memory 的那台机器上跑。" >&2

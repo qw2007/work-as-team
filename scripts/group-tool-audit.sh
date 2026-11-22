@@ -18,8 +18,15 @@
 #   出现 ≥1 次 → 说明光靠规矩不够，那时再上 --patch 那层硬边界（见 docs/handoff.md）。
 set -uo pipefail
 
-REPO=${REPO:-/root/work-as-team}
-JOURNAL_DIR=${JOURNAL_DIR:-$REPO/brain/memory/journal}
+REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+# brain 的落盘位置（拆仓后 memory 跟着 bot 仓走：/root/parter-bot/brain）。
+# 解析顺序：显式 $BRAIN_DIR → 同级 parter-bot 检出 → 本仓 brain。
+# 写死 `$REPO/brain` 的后果不是报错，而是**读数冻在迁移那一刻**（2026-11-22 迁完才想到）。
+_BRAIN_PARTER="$(cd "$REPO/.." 2>/dev/null && pwd)/parter-bot/brain"
+if [ -n "${BRAIN_DIR:-}" ]; then BRAIN="$BRAIN_DIR";
+elif [ -d "$_BRAIN_PARTER/memory" ]; then BRAIN="$_BRAIN_PARTER";
+else BRAIN="$REPO/brain"; fi
+JOURNAL_DIR=${JOURNAL_DIR:-$BRAIN/memory/journal}
 SINCE_DAYS=${SINCE_DAYS:-7}
 # 可选的时间下限/上限（HH:MM，按 journal 里的本地时间比）——用来回答
 # 「规矩是今天 12:11 加的，从那之后群里有没有越界」这种半天粒度的问题。
