@@ -390,3 +390,61 @@ bot 仓那份的验收（我自己跑）：
 ```bash
 cd /root/parter-bot && docker exec wat-bot-bot-1 python tests/test_smoke_bot.py   # PASS 897
 ```
+
+### 8.5 生产已经切过去了：六个服务全归 bot 仓（2026-11-22）
+
+§8.2 之前只验过「`bot` 一个服务来自 bot 仓」，`napcat/brain/stt/gsv/redis-bot` 还在面板 compose 里。
+22:28 整机重启把 NapCat 打掉登录态（**扫码无论如何要做**），于是顺手把剩下五个一起切了——
+这是零额外代价的窗口：掉线期间没有消息在跑。
+
+**切换动作**（宿主，按这个顺序）：
+
+```bash
+# 1) 面板那边点名停（不能整组停，--profile bot stop 会连默认组一起停）
+cd /root/work-as-team && docker compose stop redis-bot napcat brain stt gsv
+
+# 2) bot 仓这边起来，复用面板那份 .env（不复制，免得两处漂）
+cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
+    --env-file /root/work-as-team/.env up -d redis-bot napcat brain stt gsv
+```
+
+结果：`wat-bot-{bot,brain,napcat,stt,gsv,redis-bot}-1` 六个都在 `wat-bot` 项目下；
+面板只剩 `app/postgres/redis/litellm/sandboxd/dsh-runner`。**§8 那张「bot 组可整组独立起」的表到这一刻才真的成立。**
+
+**记忆跟着过来了（有备份）**：
+
+```bash
+tar czf /root/wip-cutover/brain-runtime-20261121-223243.tgz -C /root/work-as-team/brain memory persona   # 88 KB
+rsync -a /root/work-as-team/brain/memory/ /root/parter-bot/brain/memory/
+chown -R 10001:10001 /root/parter-bot/brain/memory /root/parter-bot/brain/inbox
+```
+
+- `brain/persona/*` 逐个比过 md5：`appraisal.md`/`memory.md`/`pack.json`/`voice.md` 相同；
+  **`people.seed.json` 故意没同步**（面板那份带真实号码，那是入库文件）→ 回滚成 bot 仓的脱敏版。
+  运行时数据在 `people/*.md` 里，不受影响。
+- `brain/inbox` 在 VPS 检出里不存在（gitignore）→ 手动 `mkdir -p` 再 chown。
+
+**三条只在真机出现的教训**：
+
+1. **构建必须带镜像源参数**。`build brain` 第一轮 70 分钟没走完——默认 `deb.debian.org` 卡在
+   `libicu72`(9.4 MB)。Dockerfile 早有 `ARG APT_MIRROR`，加上就好：
+   `--build-arg APT_MIRROR=mirrors.cloud.aliyuncs.com --build-arg NPM_REGISTRY=https://registry.npmmirror.com`；
+   bot 镜像同理用 `--build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`（8 分钟 → 3 分钟）。
+2. **抽仓漏了 `brain/vendor/crop-zoom-src.tar.gz`**（18 KB）→ `failed to compute cache key`。
+   `.gitignore` 本来就给它留了例外，是文件没跟着搬。
+3. **观测脚本的 brain 路径写死在 `$REPO/brain`**——记忆搬走之后它们读的是一个不再更新的目录，
+   症状不是报错而是**读数冻住**（窗口内永远 0）。已改成 `BRAIN_DIR` → 同级 `parter-bot/brain` → 本仓 `brain`，
+   并让缺目录直接报错（`9825c5c`）；bot 仓那份按本仓容器名取样（`f079fcd`）。
+
+**回滚**（30 秒，随时可用）：
+
+```bash
+cd /root/parter-bot && docker compose -f docker-compose.bot.yml stop napcat brain stt gsv redis-bot
+cd /root/work-as-team && docker compose up -d redis-bot napcat brain stt gsv
+```
+
+**切完之后还欠的**：面板线仍要做 §8.4 的删除（现在 `app/bot/**` 躺在那里不运行，谁误起整组就会多一个
+`work-as-team-bot-1` 抢消息）；三条接口（`/v1/templates`、`/v1/docs`、`/v1/events` 幂等）仍等面板；
+`scripts/observe.sh` 与另外四个统计脚本现在两仓各有一份（面板那份靠 `BRAIN_DIR` 读 bot 的记忆，读数是对的），
+等 §8.4 删完再统一收进 bot 仓。
+
