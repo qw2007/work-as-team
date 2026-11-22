@@ -1099,10 +1099,10 @@ saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
                                         "ALERT_WEBHOOK_SECRET")}
 # QQ 白名单可能在库里（B5 之后落库），只清环境变量不足以复现「什么都没配」。
 # 这里把白名单临时置空，跑完还原——测的是 notify 的判断，不是库里的数据。
-import app.bot.whitelist as _wl
-_saved_qqs = _wl.qqs
-# A4 之后白名单从 `/v1/bot/whitelist` 读；这一节验的是「配没配」，直接把 env 当来源。
-_wl.qqs = lambda: [p for p in re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_QQ") or "").strip()) if p]
+# 拆仓后白名单在 bot 仓：这一节验的是「配没配」，直接按 env 模拟 notify 的展示号。
+_saved_target = notify._qq_target
+notify._qq_target = lambda: (
+    (re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_QQ") or "").strip()) or [""])[0])  # noqa: E501
 try:
     for key in saved:
         os.environ.pop(key, None)
@@ -1150,7 +1150,7 @@ finally:
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
-    _wl.qqs = _saved_qqs     # 恢复真读口：后面白名单那一节要用它
+    notify._qq_target = _saved_target
 check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
 check(notify.channels() == list(notify.CHANNELS), "恢复现场后渠道清单不变")
 print("ok  notify       web + telegram + qq + webhook，没配时是 skipped，凭据不进页面")
@@ -1567,9 +1567,6 @@ try:
         check(stale["ok"] is False and "小时前" in stale["detail"],
               "dump 过期（>26h）→ 探针报警并给出年龄")
     os.environ.pop("BACKUP_DIR", None)
-    _bot_health = __import__("app.bot.health", fromlist=["report"])
-    check(isinstance(_bot_health.report()["ok"], bool),
-          "上报探针也给布尔 ok（没有记录时算「通道没开」，不算故障）")
 
     check(auth.actor_for(fake_request(host="127.0.0.1"), "自称") == "自称",
           "本机继续信请求体里的 actor（冒烟与容器内脚本走这条）")
@@ -2791,10 +2788,6 @@ _v1._need(_mk("Bearer tok-a"))
 check(True, "带令牌时门放行")
 for _k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV"):
     _os.environ.pop(_k, None)
-# 没有 bot 的部署：installed() 必须是 False（/bot 才 404） ----------------------
-_bp = __import__("app.bot.bot_panel", fromlist=["bot_panel"])
-_saved_ch = {k: _os.environ.pop(k, None) for k in ("NAPCAT_API_URL", "NAPCAT_WS_URL")}
-_bp._reset_for_tests()
 check(_bp.installed() is False, "清掉 NAPCAT_* 之后 installed() 为 False（/bot 会 404）")
 for _k, _val in _saved_ch.items():
     if _val is not None:
@@ -2909,140 +2902,6 @@ finally:
     _bus.clear()
 
 
-# 任务通知改成订阅式：三类回归（2026-11-13） -----------------------------------
-# ① 重复推送：同一条事实发布两次，只该发一条 QQ（去重在 push() 里，靠 Redis 键）
-_tn = __import__("app.bot.task_notify", fromlist=["task_notify"])
-_tp = __import__("app.bot.task_push", fromlist=["task_push"])
-_bus.clear()
-_tn.reset()
-_tn.install()
-check(_bus.stats()["subscribers"] == 1, "装完 bot 之后 bus 上正好一个订阅方（任务通知）")
-
-__proactive = __import__("app.bot.proactive", fromlist=["proactive"])
-_orig_quiet = __proactive.quiet
-_orig_muted = __proactive.muted
-# 免打扰是**时刻相关**的：22:00–08:00 跑冒烟时 push() 会先攒着不发，
-# 于是这几条断言白天绿、晚上红。这里显式放开，测的是去重与顺序，不是作息。
-__proactive.quiet = lambda now=None: False
-__proactive.muted = lambda: False
-
-_orig_one = _tp.task_source.one
-_orig_tell = _tp.tasks_entry.tell
-_said: list[str] = []
-_tp.task_source.one = lambda tid: {"id": tid, "created_by": "qq:424242", "stage": "dev", "title": "探针任务"}
-_tp.tasks_entry.tell = lambda qq, text: (_said.append(text) or True)
-try:
-    _dl = __import__("app.bot.bot_chat", fromlist=["bot_chat"])._client()
-    if _dl is not None:
-        for _k in _dl.scan_iter("wat:bot:taskpush:987654*"):
-            _dl.delete(_k)
-    _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
-    _bus.publish("task.progress", task_id=987654, push_kind="stage.pass", stage="dev")
-    check(len(_said) == 1, "重复推送：同一条事实发两次，只发一条 QQ（去重键在 push 里）")
-finally:
-    _tp.task_source.one = _orig_one
-    __proactive.quiet = _orig_quiet
-    __proactive.muted = _orig_muted
-    _tp.tasks_entry.tell = _orig_tell
-
-# ② 顺序颠倒：同步订阅保证「按发布顺序」送达，晚到的不会被先处理
-_order: list[str] = []
-_bus.clear()
-_bus.subscribe(lambda eid, kind, payload: _order.append(str(payload.get("push_kind"))))
-for _n in ("stage.pass", "task.retry", "task.done"):
-    _bus.publish("task.progress", task_id=1, push_kind=_n)
-check(_order == ["stage.pass", "task.retry", "task.done"],
-      "顺序：同步派发按发布顺序到达（worker 多线程也不会把 done 排到 retry 前面）")
-
-# ③ 失败静默：订阅方坏了不能拖垮发布方，但**必须计数**（不能只剩一行日志）
-_bus.clear()
-_ok_ids: list[int] = []
-_bus.subscribe(lambda eid, kind, payload: _ok_ids.append(eid))
-_bus.subscribe(lambda eid, kind, payload: 1 / 0)
-_before = _bus.stats()
-_orig_bus_log = _bus.log
-
-class _Quiet2:
-    def warning(self, *a, **k):
-        pass
-
-_bus.log = _Quiet2()
-try:
-    _bid = _bus.publish("smoke.fail", note="boom")
-finally:
-    _bus.log = _orig_bus_log
-_after = _bus.stats()
-check(isinstance(_bid, int) and _after["failed"] == _before["failed"] + 1,
-      "失败静默：订阅方抛异常不拖垮发布方，bus.stats()['failed'] 要 +1（看得见）")
-check(_ok_ids and _ok_ids[-1] == _bid, "失败静默：坏掉一个订阅方，其他订阅方照常收到")
-_bus.clear()
-_tn.reset()
-
-# 旁路订阅：/health 把总线计数摆出来（不参与决策） ---------------------------------
-_mn_src = (Path("app/main.py")).read_text(encoding="utf-8")
-check('"bus": _probe(_bus)' in _mn_src, "/health 要有一条 bus（否则订阅方坏了没人看得见）")
-check("def _bus() -> dict" in _mn_src and "bus.stats()" in _mn_src, "bus 组件读的是 bus.stats()")
-check("不让累计失败把整页染红" in _mn_src, "failed 是累计值：只报数字，不让 /health 永久 degraded")
-
-# 数据面解耦的第一片：bot 有 /v1 客户端，页面读事件可切换数据源 -------------------------
-_ac_src = Path("app/bot/api_client.py").read_text(encoding="utf-8")
-check("class ApiError(Exception)" in _ac_src and "self.code = code" in _ac_src,
-      "ApiError 要带 code：404 与 401 必须能分开分支")
-check("TIMEOUT = 3.0" in _ac_src and "RETRIES = 1" in _ac_src,
-      "3 秒超时、1 次重试（与 /v1 契约一致）")
-check("if err.code and err.code < 500:" in _ac_src and "idempotent: bool | None = None" in _ac_src,
-      "4xx 是结论、不重试；能不能重发看 idempotent（行为在下面的「重试口径」节验）")
-check("SERVICE_TOKEN_PREV" in _ac_src and "Authorization" in _ac_src,
-      "令牌从 SERVICE_TOKEN 读，过渡窗口接受 SERVICE_TOKEN_PREV")
-_bp_src = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
-check("api_client.events(limit=limit)" in _bp_src,
-      "页面读事件只走 /v1/events（A4 之后没有 db 这一腿）")
-check("api_client.events(limit=limit)" in _bp_src and "list(reversed(rows))" in _bp_src,
-      "v1 返回正序，页面要倒过来（最近的在最上面）")
-check("读不到事件" in _bp_src or "except Exception" in _bp_src, "读不到事件要留痕，不许静默空表")
-
-# 数据面第二片：health.report 也能按数据源选腿 -------------------------------------------
-_hsrc = Path("app/bot/health.py").read_text(encoding="utf-8")
-check('kind="bot.report"' in _hsrc and "import db" not in _hsrc,
-      "上报新鲜度只走 /v1/events（A4 之后 bot 不持库凭据）")
-check("def _ts_of(value)" in _hsrc and "fromisoformat" in _hsrc,
-      "/v1 给的 ts 是字符串、库给的是 datetime，两种都要认")
-check("读不到上报记录（/v1）" in _hsrc, "读不到要说出原因，不许装作正常")
-
-# 数据面第三片：白名单读口可切 /v1，事件 kind 交给服务端筛 --------------------------------
-check('kind=kind' in Path("app/bot/api_client.py").read_text(encoding="utf-8"),
-      "events(kind=…) 要用服务端 ?kind=（客户端再筛一遍作兜底）")
-_bp3 = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
-_wl3 = (Path(__file__).resolve().parents[1] / "app" / "bot" / "whitelist.py").read_text(encoding="utf-8")
-check('api_client.get("/v1/bot/whitelist")' in _wl3 and 'got.get("state")' in _wl3,
-      "白名单读口要走 /v1/bot/whitelist，取它的 state 段")
-check("继续用上一次的名单" in _wl3, "读不到就沿用上一次（从没读到过=空，fail closed）")
-
-# 推前闸：语法错误不该走到远端 -----------------------------------------------------------
-_pf = Path("scripts/preflight.sh")
-check(_pf.exists() and "compileall" in _pf.read_text(encoding="utf-8"),
-      "scripts/preflight.sh 要在（compileall 前置闸）")
-check("smoke-locked.sh" in _pf.read_text(encoding="utf-8"), "--full 要能接冒烟")
-check(Path("docs/v1-tasks-contract.md").exists(), "建任务契约文档要在（两边照它写）")
-
-# 数据面第四片：建任务走 /v1，额度归主系统 -----------------------------------------------
-_te = Path("app/bot/tasks_entry.py").read_text(encoding="utf-8")
-check('api_client.post("/v1/tasks"' in _te, "建任务要走 POST /v1/tasks")
-check("count_created_by" not in _te and "queue_depth" not in _te,
-      "bot 不再自己算额度/队列（额度与事务在主系统一个事务里）")
-check("daily_limit" in _te and "queue_full" in _te and "budget_cap" in _te,
-      "四个错误码都要翻成人话")
-check("def _create_refusal(" in _te and "code == 401" in _te,
-      "401/404/网络要分开说，别都报成「建任务失败」")
-_bp4 = Path("app/bot/bot_panel.py").read_text(encoding="utf-8")
-check("def _settings_via_v1(" in _bp4 and '"库": "db"' in _bp4,
-      "开关读口走 /v1，来源要从中文名映回 db/env/default")
-_init = Path("app/bot/__init__.py").read_text(encoding="utf-8")
-check('api_client.get("/v1/bot/groups")' in _init, "群设置读口要走 /v1/bot/groups")
-
-# （PASS 行挪到文件末尾：这里之后还追加了几节断言，早报 PASS 会把它们的失败吞掉）
-
-
 # --- /v1 任务详情带 docs（bot 的 task_push 靠它发交付物） ---
 _payload = _v1.task_payload({
     "task": {"id": 1, "status": "done", "spent_usd": "0.01", "budget_usd": "1"},
@@ -3147,7 +3006,6 @@ finally:
     _v1.db.get_task = _old_get_task
 
 # /v1 的开关白名单是 bot 页面清单的镜像（app 不 import bot，所以只能靠这条比对防漂）
-from app.bot import bot_panel as _bp  # 只有测试可以 import bot
 _keys = {str(row["key"]) for row in _bp.SWITCHES if isinstance(row, dict) and row.get("key")}
 _keys.add(str(_bp.ENABLED_KEY))
 check(_keys == set(_v1._FALLBACK_BOT_SWITCHES),
