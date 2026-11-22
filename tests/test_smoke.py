@@ -2911,8 +2911,6 @@ check(_v1._HANDOFF_DOCS == frozenset(docs_mod.NAMES.values()),
 check("goal.md" not in _v1._HANDOFF_DOCS,
       "阶段自述文档（goal.md/design.md）不算交付物，不能从 /v1 取")
 
-check({"bot_panel.py", "ingress.py"} <= _pub,
-      f"bot 包里的写入方要经过总线（白名单/群设置的账由面板侧写）：{sorted(_pub)}")
 _store_pub = (_R / "app/bot_store.py").read_text(encoding="utf-8")
 check("bus.publish(" in _store_pub and '"whitelist.change"' in _store_pub and '"group.setting"' in _store_pub,
       "白名单与群设置的审计跟着真源走：由 bot_store 发 whitelist.change / group.setting")
