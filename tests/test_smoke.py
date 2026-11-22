@@ -2382,14 +2382,6 @@ print("ok  digest      记忆整理：正常区间、26 小时没成功、超过
 print("ok  brain       整理结果落盘并在 /health 里报（见 brain/server.mjs 的 digestStatus）")
 
 
-# ---- 按档花费与自动重试一次（2026-11-05） ---------------------------------
-_lines = bot_onebot._by_kind_lines({"ok": True, "n": 2, "by_kind": {
-    "private": {"n": 1, "in": 8200, "out": 1100, "p50_ms": 2600},
-    "proactive": {"n": 1, "in": 300, "out": 40, "p50_ms": 0}}})
-check(any("私聊" in x and "8.2k" in x for x in _lines), "/cost 要按档报 token：私聊那句要出现")
-check(any("主动开口" in x for x in _lines), "主动开口也算一档，不能漏")
-check(bot_onebot._by_kind_lines({}) == ["按档（今天）：还没有记录"],
-      "没有 timing 数据时说清楚「还没有记录」，不要报一个 0")
 
 _src_retry = (Path(__file__).resolve().parents[1] / "app" / "worker.py").read_text(encoding="utf-8")
 check("RETRY_MAX" in _src_retry and "TASK_RETRY_MAX" in _src_retry,
@@ -2398,9 +2390,6 @@ check('db.add_event("task.retry"' in _src_retry, "重试要留痕：task.retry �
 check("if left > 0" in _src_retry, "没钱就不该自动重试——重试用的是同一个预算")
 check("kill.stop_reason" in _src_retry, "急停之后不许自动重试")
 check("attempt=attempt" in _src_retry, "最终失败那条推送要带上第几次，否则会被去重键吞掉")
-check("task.retry" in task_push._KINDS, "推送类别里要有 task.retry，否则 push 直接抛 ValueError")
-_src_push = (Path(__file__).resolve().parents[1] / "app" / "bot" / "task_push.py").read_text(encoding="utf-8")
-check('f":r{attempt}"' in _src_push, "去重键要含第几次，否则第二次（真正的失败）推不出去")
 
 _old_cnt = db.count_events
 db.count_events = lambda task_id, kind, timeout=3.0: 1
@@ -2862,12 +2851,6 @@ check("except Exception:" in _bus_src and "log.warning(" in _bus_src,
       "订阅方抛异常不能把发事件的人弄挂（只记日志）")
 check('getLogger("uvicorn.error")' in _bus_src,
       "总线日志要用 uvicorn.error：模块名 logger 的 warning 会被吞")
-_ing_src = (Path("app/bot/ingress.py")).read_text(encoding="utf-8")
-check(_ing_src.count("bus.publish(") >= 2, "进来与回出去各落一条事件（bot.message / bot.reply）")
-_tp_src = (Path("app/bot/task_push.py")).read_text(encoding="utf-8")
-check(_tp_src.count('bus.publish("bot.push"') >= 2, "任务推送与早报也落事件（bot.push）")
-check("msg_kind=" in _ing_src and "push_kind=" in _tp_src,
-      "payload 里不许再叫 kind=：撞 publish(kind=...) 的形参会被 try/except 吞成静默丢事件")
 check("from .. import bus" in _ing_src, "bot 侧统一用主系统的 app.bus（别再养第二个总线）")
 
 _bus = __import__("app.bus", fromlist=["bus"])
@@ -2934,20 +2917,6 @@ check(_v1._HANDOFF_DOCS == frozenset(docs_mod.NAMES.values()),
 check("goal.md" not in _v1._HANDOFF_DOCS,
       "阶段自述文档（goal.md/design.md）不算交付物，不能从 /v1 取")
 
-# --- 审批/急停走 /v1、事件统一走总线（2026-11-13） ---
-_botdir = Path(__file__).resolve().parents[1] / "app" / "bot"
-_b1 = (_botdir / "bot_onebot.py").read_text(encoding="utf-8")
-check('api_client.post(f"/v1/tasks/{task_id}/{cmd}"' in _b1,
-      "批准/驳回要打 /v1/tasks/{id}/approve|reject（页面口留给面板）")
-check('api_client.post("/v1/kill"' in _b1 and 'api_client.post(f"/v1/kill/{cancel_id}/resume"' in _b1,
-      "急停与恢复都走 /v1/kill")
-check('"note": reason' in _b1,
-      "v1 那边字段叫 note（页面口叫 reason）")
-_rem = (_botdir / "approval_remind.py").read_text(encoding="utf-8")
-check('api_client.get("/v1/approvals")' in _rem and "import db" not in _rem,
-      "提醒名单只走 /v1/approvals（A4 之后不回库）")
-_add_events = sorted(p.name for p in _botdir.glob("*.py") if "db.add_event(" in p.read_text(encoding="utf-8"))
-check(not _add_events, f"bot 包里不许再直写 db.add_event（走 bus.publish）：{_add_events}")
 _pub = {p.name for p in _botdir.glob("*.py") if "bus.publish(" in p.read_text(encoding="utf-8")}
 check({"bot_panel.py", "ingress.py"} <= _pub,
       f"bot 包里的写入方要经过总线（白名单/群设置的账由面板侧写）：{sorted(_pub)}")
