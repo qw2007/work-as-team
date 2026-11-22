@@ -53,10 +53,6 @@ from app.worker import entry_box  # noqa: E402,F401
 # 冒烟里一律直读库：`/v1` 在这台机器上是活的（app 与冒烟同容器），
 # 各节用 `db.xxx = lambda …` 打的桩会被真实数据绕过、断言随机红。
 os.environ["BOT_DATA_SOURCE"] = "db"
-from app.bot import api_client, bot_chat, bot_onebot, ingress as ingressmod, tasks_entry  # noqa: E402,F401
-from app.bot import approval_remind  # noqa: E402,F401 —— B4：超时提醒
-from app.bot import task_push  # noqa: E402,F401 —— B2：任务进展推送
-from app.bot.tasks_entry import approval_code  # noqa: E402,F401
 
 failures: list[str] = []
 checks = 0
