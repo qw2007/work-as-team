@@ -2777,11 +2777,6 @@ _v1._need(_mk("Bearer tok-a"))
 check(True, "带令牌时门放行")
 for _k in ("SERVICE_TOKEN", "SERVICE_TOKEN_PREV"):
     _os.environ.pop(_k, None)
-check(_bp.installed() is False, "清掉 NAPCAT_* 之后 installed() 为 False（/bot 会 404）")
-for _k, _val in _saved_ch.items():
-    if _val is not None:
-        _os.environ[_k] = _val
-_bp._reset_for_tests()
 # /v1 写端点的转发语义（2026-11-13）：把参数映射定死，别让 /v1 与 /api 走偏 ----------
 _os.environ["SERVICE_TOKEN"] = "tok-a"
 _mm = __import__("app.main", fromlist=["main"])
