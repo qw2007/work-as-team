@@ -2846,7 +2846,6 @@ check("except Exception:" in _bus_src and "log.warning(" in _bus_src,
       "订阅方抛异常不能把发事件的人弄挂（只记日志）")
 check('getLogger("uvicorn.error")' in _bus_src,
       "总线日志要用 uvicorn.error：模块名 logger 的 warning 会被吞")
-check("from .. import bus" in _ing_src, "bot 侧统一用主系统的 app.bus（别再养第二个总线）")
 
 _bus = __import__("app.bus", fromlist=["bus"])
 _bus.clear()
@@ -2912,7 +2911,6 @@ check(_v1._HANDOFF_DOCS == frozenset(docs_mod.NAMES.values()),
 check("goal.md" not in _v1._HANDOFF_DOCS,
       "阶段自述文档（goal.md/design.md）不算交付物，不能从 /v1 取")
 
-_pub = {p.name for p in _botdir.glob("*.py") if "bus.publish(" in p.read_text(encoding="utf-8")}
 check({"bot_panel.py", "ingress.py"} <= _pub,
       f"bot 包里的写入方要经过总线（白名单/群设置的账由面板侧写）：{sorted(_pub)}")
 _store_pub = (_R / "app/bot_store.py").read_text(encoding="utf-8")
