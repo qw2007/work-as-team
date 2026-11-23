@@ -298,7 +298,7 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 | `from . import db`（`bus.py`） | 重写成 `POST /v1/events` 客户端，只收 `bot./group./whitelist.` 前缀 | bot 早就不带 `DATABASE_URL`，但 `bus` 一 import 就把面板 db 层拉进来了——**这是最隐蔽的一条**，靠 `import` 静态检查看不出来，只有打镜像后才显形 |
 | `config`/`file_text`/`tts`/`gsv`/`auth` | 随仓带走（整份复制） | 它们只被 bot 用，或 bot 需要独立读盘/鉴权 |
 
-**脱敏**：`100000001→1000100010`、`100000000→1000100011`、`100000002→1000100012`、`100000000→2000100010`、`100000001→2000100011`、`panel.example.com→wat.example.invalid`、`203.0.113.10` 与五段历史 IP → `203.0.113.10–16`；复查残留 **0**。
+**脱敏**：`100000001→1000100010`、`100000000→1000100011`、`100000002→1000100012`、`1000001→2000100010`、`1000002→2000100011`、`panel.example.com→wat.example.invalid`、`203.0.113.10` 与五段历史 IP → `203.0.113.10–16`；复查残留 **0**。
 
 **验收（都在 VPS 上做的，本机 Docker Desktop 当时没起）**
 

@@ -2,7 +2,7 @@
 
 > **2026-10-25 已按本清单在真机上走完一遍**：域名 example.com，团队域 example-team.cloudflareaccess.com，站点 panel.example.com；实际执行时 B1 走的是 apt 仓库（GitHub 直链在这台机器上超时），D 步策略里同时放了两个邮箱（登录身份是 CF 账号邮箱 owner@example.com，不是 outlook 那个）。勾选状态反映真实执行结果。
 
-目标：让 `http://app:8010` 只能通过 `https://wat.<你的域名>.com` 访问，而进入这个域名必须
+目标：让 `http://app:8010` 只能通过 `https://panel.example.com` 访问，而进入这个域名必须
 先过 Cloudflare Access 登录；应用只认 Access 边缘签过名的邮箱，并把它写进 `decisions` 账本的
 `actor` 列。
 
@@ -81,8 +81,8 @@ cloudflared tunnel create wat
 - [x] 给 tunnel 起一个指向本服务的 DNS 记录（把 `<你的域名>` 换成真实的）：
 
 ```bash
-cloudflared tunnel route dns wat wat.<你的域名>.com
-# 预期：Added CNAME wat.<你的域名>.com which will route to this tunnel
+cloudflared tunnel route dns wat panel.example.com
+# 预期：Added CNAME panel.example.com which will route to this tunnel
 ```
 
 - [x] 取 token（B1 安装服务或 `.env` 的 `CF_TUNNEL_TOKEN` 都要它）：
@@ -98,7 +98,7 @@ cloudflared tunnel token wat
 tunnel: <UUID>
 credentials-file: /root/.cloudflared/<UUID>.json
 ingress:
-  - hostname: wat.<你的域名>.com
+  - hostname: panel.example.com
     service: http://127.0.0.1:8010
   - service: http_status:404
 ```
@@ -117,7 +117,7 @@ journalctl -u cloudflared -n 30 --no-pager | grep -i "registered\|error"
 
 - [x] Zero Trust → **Access → Applications → Add an application → Self-hosted**：
   - Application name：`wat`
-  - Application domain：`wat.<你的域名>.com`（如果要覆盖整个域，用 `*.` 也行，但这里建议只绑定这台）
+  - Application domain：`panel.example.com`（如果要覆盖整个域，用 `*.` 也行，但这里建议只绑定这台）
 - [x] 在 **Policies** 里加一条，动作 `Allow`：
   - Include → `Emails` → 你的邮箱（例如 `Wang.qian__@outlook.com`）——**只放这一个，别放 Everyone**。
 - [x] 保存后，在应用 **Overview** 页底部复制 **Application Audience (AUD)**：
@@ -126,9 +126,9 @@ journalctl -u cloudflared -n 30 --no-pager | grep -i "registered\|error"
 xxxxx-xxxxxxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
-- [x] Zero Trust 控制台左上角记下 **Team domain**（形如 `wat.cloudflareaccess.com`）。
+- [x] Zero Trust 控制台左上角记下 **Team domain**（形如 `example-team.cloudflareaccess.com`）。
 
-> 这一步完成后，`https://wat.<你的域名>.com` 在**没登录的浏览器**里应当先跳到
+> 这一步完成后，`https://panel.example.com` 在**没登录的浏览器**里应当先跳到
 > `<team>.cloudflareaccess.com/cdn-cgi/access/login/...`，这是 Access 在起作用，
 > 与应用无关——这一步就能单独验收。
 
@@ -137,7 +137,7 @@ xxxxx-xxxxxxxx-xxxx-xxxx-xxxxxxxxxxxx
 - [x] 云主机上编辑 `.env`（**只在云主机上**，别把值提交进仓库）：
 
 ```bash
-CF_ACCESS_TEAM_DOMAIN=wat.cloudflareaccess.com
+CF_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com
 CF_ACCESS_AUD=<D 步复制的 AUD>
 CF_TUNNEL_TOKEN=<C 步的 token>        # 仅 B2 装法需要
 WEB_USER=wang.qian
@@ -161,7 +161,7 @@ ss -ltnp | grep 8010     # 预期：只有 127.0.0.1:8010
 
 ## F. 验收（按顺序打勾，每条都给预期）
 
-- [x] **F1 未登录**：在**没登录的隐私窗口**打开 `https://wat.<你的域名>.com/` →
+- [x] **F1 未登录**：在**没登录的隐私窗口**打开 `https://panel.example.com/` →
       应当先看到 Cloudflare Access 的登录页（OTP 邮箱验证码）。
 - [x] **F2 登录后**：收验证码登录 → 回到面板首页，页头出现「已同步 N 轮 · 监控已扫 M 轮」。
 - [x] **F3 身份进账本**：随便批一个在等审批的任务（或 `/approve` 从页面点一次），然后：

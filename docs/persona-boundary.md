@@ -77,7 +77,7 @@ work-as-team/                    一次发布、一个仓库、一个负责人
 ```js
 // ① 这一段进模型上下文的内容（包含纪律、voice、state、facts、人物档案、群/解锁过滤）
 context({
-  chat: 'private:100000000' | 'group:100000000',
+  chat: 'private:100000000' | 'group:1000001',
   from: '100000000' | '',      // 说话人（群聊时是成员，不是群号）
   unlocked: false,              // 活跃态（10 分钟口令窗口）
   first: true,                  // 是否会话第一轮：决定"贴全文"还是"只提醒别重读"

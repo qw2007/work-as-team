@@ -27,6 +27,7 @@ ALLOW=()
 if [ -f "$ALLOW_FILE" ]; then
   while IFS= read -r line; do
     [ -z "$line" ] && continue
+    line=${line%$'\r'}   # CRLF 的 \r 会让 *"$a"* 永远不命中
     case "$line" in \#*) continue ;; esac
     ALLOW+=("$line")
   done < "$ALLOW_FILE"
@@ -54,8 +55,8 @@ RE_QQ='(^|[^0-9A-Za-z_#.:-])(1[3-9][0-9]{9}|[1-9][0-9]{8,10})([^0-9A-Za-z_#.:-]|
 # 2) 邮箱，排除 example.com
 RE_MAIL='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # 3) 带 scheme 的真实域名（https://xxx.yyy），排除公共站与占位域
-RE_URL='https?://[A-Za-z0-9._-]+'
-URL_ALLOW='example\.com|example\.org|github\.com|githubusercontent\.com|pypi\.org|npmjs\.com|registry\.npmjs|docker\.com|aliyuncs\.com|mirrors\.|cloudflare\.com|cloudflareaccess\.com|python\.org|kaggle\.com|deepseek\.com|localhost|127\.0\.0\.1|schemas\.|w3\.org|json-schema|://(sandboxd|bot|napcat|brain|stt|gsv|redis|postgres|litellm|app|cloudflared|workspaces-init|host\.docker\.internal)\b'
+RE_URL='https?://[A-Za-z0-9._-]*[A-Za-z0-9]'
+URL_ALLOW='example\.com|xxx\.yyy|://txz\b|ifconfig\.me|eogee\.com|ithome\.com|aideepthink\.cn|example\.org|github\.com|githubusercontent\.com|pypi\.org|npmjs\.com|registry\.npmjs|docker\.com|aliyuncs\.com|mirrors\.|cloudflare\.com|cloudflareaccess\.com|python\.org|kaggle\.com|deepseek\.com|localhost|127\.0\.0\.1|schemas\.|w3\.org|json-schema|://(sandboxd|bot|napcat|brain|stt|gsv|redis|postgres|litellm|app|cloudflared|workspaces-init|host\.docker\.internal)\b|nodejs\.org|telegram\.org|modelscope\.cn|ti\.qq\.com|googleapis\.com|gtimg\.cn|ipinfo\.io|feishu\.cn|arxiv\.org|alicdn\.com|txz\.qq\.com|npmmirror\.com|tsinghua\.edu\.cn|://(x|env)\b|://172\.18\.0\.1|://dsh-runner'
 
 echo "[pii-scan] 模式=$MODE 文件=${#FILES[@]} 形状=on 硬名单=$([ -f "$HARD_FILE" ] && echo on || echo off)"
 
@@ -63,10 +64,10 @@ for f in ${FILES[@]+"${FILES[@]}"}; do
   [ -f "$ROOT/$f" ] || continue
   while IFS= read -r hit; do
     report "$f" "${hit%%:*}" shape "${hit#*:}"
-  done < <(grep -nE "$RE_QQ|$RE_MAIL" "$ROOT/$f" 2>/dev/null | grep -vE '@example\.(com|org)')
+  done < <(grep -anE "$RE_QQ|$RE_MAIL" "$ROOT/$f" 2>/dev/null | grep -vE '@example\.(com|org)')
   while IFS= read -r hit; do
     report "$f" "${hit%%:*}" url "${hit#*:}"
-  done < <(grep -noE "$RE_URL" "$ROOT/$f" 2>/dev/null | grep -vE "$URL_ALLOW")
+  done < <(grep -anoE "$RE_URL" "$ROOT/$f" 2>/dev/null | grep -vE "$URL_ALLOW")
 done
 
 # 4) 硬名单：真实值逐条字面匹配

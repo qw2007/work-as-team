@@ -1404,7 +1404,7 @@ P6 把「她是谁」从 `brain/AGENTS.md` 搬进了 `brain/persona/{voice,memor
 真机验过（2026-10-30 21:13，VPS `a78cdd6`）：
 
 ```
-GET /memory                      → {"ok":true,"missing":[],"expected_missing":[],"people":["100000000.md","999888777.md"]}
+GET /memory                      → {"ok":true,"missing":[],"expected_missing":[],"people":["100000000.md","100000003.md"]}
 把 persona/memory.md 挪开         → {"ok":true,"missing":[],"expected_missing":["persona/memory.md"], …}
 /health 的 memory 组件            → ok True, detail「记忆文件齐（people 2 份）；期望的 persona/memory.md 缺失（只降级，不报红）」
 入站一句话                        → handled, mode=chat；journal「wiring 自检：一句话回我 ｜ 妲霏雨：线通着，我在。」
@@ -2350,7 +2350,7 @@ app 传清单、brain 拼规矩）。
 13:42:59 私聊 /白名单 加 qq 1000000009 → 加好了：1000000009。现在是 100000000、1000000009
 13:43:07 私聊 /白名单              → 私聊：100000000、1000000009 · 来源 库（wang.qian 改）
 13:43:15 私聊 /白名单 删 qq 1000000009 → 删掉了：1000000009。现在是 100000000
-13:43:54 群 100000000 @她 /白名单  → mode=group-locked，群里不查这些
+13:43:54 群 1000001 @她 /白名单  → mode=group-locked，群里不查这些
 ```
 
 `settings` 表留下两行审计：
@@ -2361,8 +2361,8 @@ app 传清单、brain 拼规矩）。
 ('whitelist.change', {list: qq, action: removed, before: …, after: 100000000, …})
 ```
 
-另外这一天把群 `100000001` 加进了 `BOT_ALLOWED_GROUPS`（`.env` 里变成
-`100000000,100000001`，`--force-recreate` 后才生效——env 改了不重建，容器里还是旧值）。
+另外这一天把群 `1000002` 加进了 `BOT_ALLOWED_GROUPS`（`.env` 里变成
+`1000001,1000002`，`--force-recreate` 后才生效——env 改了不重建，容器里还是旧值）。
 新群**只验到 `allowed()` 认它、群设置默认「图关·语音关」**，没在里面发测试消息。
 
 冒烟 `PASS 1466`。顺带修掉三处**假红**（都不是功能坏了）：
@@ -2549,7 +2549,7 @@ node --test（packages/persona）     158 条全绿
 `seed.js` 的 `favorites[{qq,…}]` **保留 `qq`**——它是字段名不是对外话术，改名要连 `people.seed.json`
 一起迁，收益为零、风险是把三份真实档案写坏。
 
-还有一件不属于本任务但核对过的事：`brain/memory/people/100000002.md` 是真人（群 `100000001`，
+还有一件不属于本任务但核对过的事：`brain/memory/people/100000002.md` 是真人（群 `1000002`，
 昵称 `before.`、自称钱旺），11-08 要过一次「服务器数据」、递过一次口令没解开（她没给），不是谁造的。
 
 ## 换一套人格终于有入口了（P7–P9，2026-11-10，`39e6a0d`）
@@ -2581,8 +2581,8 @@ bash scripts/persona-pack.sh import <同一包>        导入前后 md5 三处�
 /ask「你现在叫什么名字」→「妲霏雨。以前叫 omo，后来改的。」2868ms
 ```
 
-`doctor` 顺带暴露一条数据卫生问题：`999888777` 这个探针号在 `people/` 里攒到 344 次对话、熟悉度 26.51——
-探针用的是真上报路径，所以它也真被当成一个人记了下来。不影响功能，但要清就清 `brain/memory/people/999888777.md`。
+`doctor` 顺带暴露一条数据卫生问题：`100000003` 这个探针号在 `people/` 里攒到 344 次对话、熟悉度 26.51——
+探针用的是真上报路径，所以它也真被当成一个人记了下来。不影响功能，但要清就清 `brain/memory/people/100000003.md`。
 
 ## 备份从「一天一次」变成「一小时一次」（2026-11-11）
 
@@ -2777,8 +2777,8 @@ switch  BOT_POKE_MAX=6 → 200 value 6 source db
         清空         → 200 value 5 source env      （库为空就退回 env，符合 settings.get）
         非法键 PATH   → 400 不认识这个键：PATH（只收页面清单里的 15 个）
         非法值 abc    → 400 BOT_POKE_MAX 只收数字
-whitelist 加 1000000099 → 200 加好了…现在是 100000000、100000001、1000000099
-          删 1000000099 → 200 删掉了…现在是 100000000、100000001
+whitelist 加 100000004 → 200 加好了…现在是 1000001、1000002、100000004
+          删 100000004 → 200 删掉了…现在是 1000001、1000002
           号码 12      → 400 这不像一个 QQ 号或群号：'12'（要 5–12 位数字）
 mute     on → {'ok': True, 'muted': True}；off → {'ok': True, 'muted': False}
 restart  ask → {'ok': True, 'code': '0F872A', 'expires_in': 180}
@@ -3127,7 +3127,7 @@ A4b 搬写（白名单与群设置，要先把「存储归谁」定下来）。
 
 **验证**（`203.0.113.10`，`e98595c`）：
 
-- `/v1/bot/whitelist` → `qq ['100000000']、groups ['100000000','100000001']，
+- `/v1/bot/whitelist` → `qq ['100000000']、groups ['1000001','1000002']，
   来源「库（panel:wang.qian 改）」`；`/v1/bot/groups` → 两个群、`voice_daily 3`、`used_today 0`
 - bot 容器里 `whitelist.qqs()` 14ms、`task_source.recent(3)` 2ms、`/v1/bot/whitelist` 1ms
 - 一条真上报走 `bot:8010`：`200 {"ok":true,"handled":true,"mode":"chat","buffered":true}`，
@@ -3178,10 +3178,10 @@ A4a 把 bot 的**读**搬到了 `/v1`，写还留着两处（白名单、群设�
 ### 验收（VPS `203.0.113.10`，`8f0f995`）
 
 - `docker compose exec bot printenv | grep -c '^DATABASE_URL='` → **0**。
-- bot 里读白名单（走 `/v1`）：`['100000000'] ['100000000', '100000001']`。
+- bot 里读白名单（走 `/v1`）：`['100000000'] ['1000001', '1000002']`。
 - 面板 `/v1` 写：`POST /v1/bot/whitelist` 加 `1000000009` → 「加好了：…现在是 100000000、1000000009」，
   紧接着 `remove` 回 `['100000000']`。
-- 群设置写：`POST /v1/bot/groups {gid:100000001, voice_daily:3}` → `updated_by: "probe"`。
+- 群设置写：`POST /v1/bot/groups {gid:1000002, voice_daily:3}` → `updated_by: "probe"`。
 - `/bot`（bot 容器内）→ 200、18 767 字节、`<nav` 计数 **0**、`standalone-nav` 在、15 个开关。
 - 真机一条聊天（NapCat 已上报到 `bot:8010`）→ `{"ok":true,"handled":true,"mode":"chat"}`，
   她的回复经 NapCat 发出（`发送 -> 私聊 … 名单那边我不谈。我自己认得出你，qw。`）。

@@ -82,7 +82,7 @@ bot 现在会写 `bot.message`、`bot.reply`、`bot.report`、`bot.mute`、`bot.
 **请求**
 
 ```json
-{"action": "add", "list": "qq", "number": "1000000099", "actor": "wang.qian"}
+{"action": "add", "list": "qq", "number": "100000004", "actor": "wang.qian"}
 ```
 
 - `action`：`add` | `remove`（只认这两个词，别名在 bot 里翻译完再传）。
@@ -93,7 +93,7 @@ bot 现在会写 `bot.message`、`bot.reply`、`bot.report`、`bot.mute`、`bot.
 **200** —— 形状与现有 `GET /v1/bot/whitelist` 一致
 
 ```json
-{"qq": ["100000000"], "groups": ["100000000", "100000001"],
+{"qq": ["100000000"], "groups": ["1000001", "1000002"],
  "source": {"qq": "库（wang.qian 改）", "groups": "env"}}
 ```
 
@@ -118,7 +118,7 @@ bot 现在会写 `bot.message`、`bot.reply`、`bot.report`、`bot.mute`、`bot.
 **请求**
 
 ```json
-{"gid": "100000000", "images": false, "voice": true, "voice_daily": 3,
+{"gid": "1000001", "images": false, "voice": true, "voice_daily": 3,
  "actor": "wang.qian", "via": "bot"}
 ```
 
@@ -130,7 +130,7 @@ bot 现在会写 `bot.message`、`bot.reply`、`bot.report`、`bot.mute`、`bot.
 **200**：该群的当前状态（形状同 `GET /v1/bot/groups` 里那一项）
 
 ```json
-{"gid": "100000000", "images": false, "voice": true, "voice_daily": 3,
+{"gid": "1000001", "images": false, "voice": true, "voice_daily": 3,
  "updated_by": "wang.qian", "updated_at": "2026-11-13T14:20:00+00:00"}
 ```
 
@@ -165,11 +165,11 @@ curl -s -X POST http://127.0.0.1:8010/v1/events \
 # 3. 白名单加一个号再读回来（记得删掉）
 curl -s -X POST http://127.0.0.1:8010/v1/bot/whitelist \
   -H "Authorization: Bearer $SERVICE_TOKEN" -H 'content-type: application/json' \
-  -d '{"action":"add","list":"qq","number":"1000000099","actor":"contract-check"}'
+  -d '{"action":"add","list":"qq","number":"100000004","actor":"contract-check"}'
 ```
 
 期望：1 有 `kills` 数组（可以是空）；2 回 `{"id": N}` 且 `SELECT kind,payload FROM events WHERE id=N`
-能看到刚才那条；3 回 200 且 `qq` 里多了 `1000000099`，再删一次回 200。
+能看到刚才那条；3 回 200 且 `qq` 里多了 `100000004`，再删一次回 200。
 
 **反向用例也要验**：错令牌 → 401；`{"kind":"stage.pass"}` → 400 `bad_kind`；
 `{"number":"12"}` → 400 `bad_number`。
