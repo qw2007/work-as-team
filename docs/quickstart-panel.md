@@ -68,12 +68,36 @@ curl -s http://127.0.0.1:8010/health | python -m json.tool
 ## 5. 冒烟
 
 ```bash
-docker compose exec -T app python tests/test_smoke.py      # 面板那一半
-docker compose exec -T app python tests/test_smoke_bot.py  # bot 那一半（要 bot 组起着）
+docker compose exec -T -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 app python tests/test_smoke.py
 ```
 
 期望最后一行 `PASS <n> checks`。冒烟只用数据断言，不花钱、不联网（除了一条到网关 `/key/info`
-的只读 GET）。
+的只读 GET）。两个细节：
+
+- **`BOT_BRAIN_URL` 必须给一个打不通的地址**（上面是 `127.0.0.1:9`）。不给的话冒烟会在
+  `brain.ask` 那一步抛 `RuntimeError`——没启 bot 组时这是预期行为，不是冒烟坏了。
+- bot 那一半冒烟**不在这个仓**（`tests/test_smoke_bot.py` 已随拆仓删除），在 bot 仓里跑。
+
+## 6. 开发前置：装 pre-commit（只对要提交的人）
+
+提交前会跑一次 PII 扫描，命中就拦下来。**每个新克隆都得装一次**——`.git/hooks` 不随仓库走，
+不装就等于这道闸不存在：
+
+```bash
+python -m pip install pre-commit
+python -m pre_commit install        # 写 .git/hooks/pre-commit
+```
+
+跑一次看它灵不灵（暂存区为空时应当是 `Passed`）：
+
+```bash
+python -m pre_commit run pii-scan
+```
+
+要临时绕过：`git commit --no-verify`（**别养成习惯**，那是唯一挡真实 IP/号码进仓库的东西）。
+
+扫描器本身在 `scripts/pii-scan.sh`，真实值放在 `.pii-hard.local`（`.gitignore` 已排除、不进仓库）。
+新克隆没有这个文件时，它会退化成「只做形状扫描」并打一行 `warn`——照着 `.pii-hard.example` 重建即可。
 
 ## 常见错误
 
