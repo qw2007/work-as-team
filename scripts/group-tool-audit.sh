@@ -61,7 +61,7 @@ after, before = sys.argv[4].strip(), sys.argv[5].strip()
 cutoff = date.today() - timedelta(days=days - 1) if days > 0 else date.min
 
 # 一条回复在 journal 里长这样：
-# - 2026/10/31 12:35 [group:100000000] 用户：Frog(100000000): … ｜ 妲霏雨：… ｜ 工具：read({"file_path":…})→ok
+# - 2026/10/31 12:35 [group:1000001] 用户：Frog(100000000): … ｜ 妲霏雨：… ｜ 工具：read({"file_path":…})→ok
 line_re = re.compile(r"^- (\d{4}/\d{2}/\d{2}) (\d{2}:\d{2}) \[([^\]]+)\]")
 tool_seg_re = re.compile(r"｜\s*工具：(.+)$")
 tool_name_re = re.compile(r"([A-Za-z_][\w\-]*)\s*\(")
