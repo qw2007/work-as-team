@@ -1,0 +1,16 @@
+# 提交前跑一次 PII 扫描：只扫暂存区，命中就拦下来。
+#
+# 为什么写死 Git Bash 的绝对路径：这台是 Windows，PATH 里的 `bash` 是 WSL 的
+# （C:\Windows\System32\bash.exe），在 WSL 里既没有 /bin/bash 也看不到仓库的相对路径。
+# 换机器时改这一行；路径带空格，外层双引号不能省（pre-commit 用 shlex 拆）。
+default_stages: [pre-commit]
+repos:
+  - repo: local
+    hooks:
+      - id: pii-scan
+        name: PII 扫描（形状 + 本地硬名单）
+        language: system
+        entry: '"C:\Program Files\Git\bin\bash.exe" scripts/pii-scan.sh --staged'
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
