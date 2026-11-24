@@ -14,9 +14,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HARD_FILE="$ROOT/.pii-hard.local"
 ALLOW_FILE="$ROOT/.pii-allow"
 MODE=all
+STRICT=${STRICT:-0}
 for a in "$@"; do
   case "$a" in
     --staged) MODE=staged ;;
+    --strict) STRICT=1 ;;
     --all|"") MODE=all ;;
     -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "未知参数：$a" >&2; exit 2 ;;
@@ -83,6 +85,10 @@ if [ -f "$HARD_FILE" ]; then
     done
   done < "$HARD_FILE"
 else
+  if [ "$STRICT" = "1" ]; then
+    echo "[pii-scan] strict: 缺 .pii-hard.local —— CI 里不允许降级（本地开发可以不带 --strict）" >&2
+    exit 2
+  fi
   echo "[pii-scan] warn: 没有 .pii-hard.local，本次只做形状扫描（真实 IP/域名/号码查不出来）"
 fi
 

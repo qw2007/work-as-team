@@ -10,7 +10,7 @@ repos:
       - id: pii-scan
         name: PII 扫描（形状 + 本地硬名单）
         language: system
-        entry: '"C:\Program Files\Git\bin\bash.exe" scripts/pii-scan.sh --staged'
+        entry: '"C:\Program Files\Git\bin\bash.exe" scripts/pii-scan.sh --staged --strict'
         pass_filenames: false
         always_run: true
         stages: [pre-commit]
