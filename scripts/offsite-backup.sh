@@ -98,7 +98,7 @@ CUTOFF="$(date -d "-${KEEP_DAYS} days" +%Y%m%d)"
     url = $NF
     n = split(url, parts, "/")
     name = parts[n]
-    # name 形如 wat-20260101-000000.dump / config-20261025-210427.tgz
+    # name 形如 wat-20260101-000000.dump / config-20260101-000000.tgz
     if (match(name, /-[0-9]{8}-/)) {
       stamp = substr(name, RSTART + 1, 8)
       if (stamp != "" && stamp < cutoff) print url
