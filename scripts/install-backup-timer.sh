@@ -21,7 +21,7 @@ if ! command -v systemctl >/dev/null 2>&1; then
   exit 1
 fi
 
-# 异地那份要的 BUCKET 以前写在 cron 行首（`30 3 * * * root BUCKET=wat-backup …`），
+# 异地那份要的 BUCKET 以前写在 cron 行首（`30 3 * * * root BUCKET=<你的bucket> …`），
 # systemd 没有那个位置，所以落到一个 EnvironmentFile 里；已存在就不覆盖（免得把
 # 换过的 bucket 改回去）。
 ENV_FILE="${ENV_FILE:-/etc/wat-backup.env}"
@@ -29,7 +29,7 @@ if [ ! -f "$ENV_FILE" ]; then
   cat >"$ENV_FILE" <<EOF
 # systemd 读它（wat-backup.service 的 EnvironmentFile）。
 # BUCKET 空着 = 只做本地备份、跳过异地，不会让整个作业失败。
-BUCKET=${BUCKET:-wat-backup}
+BUCKET="${BUCKET:-}"
 KEEP_DAYS=${KEEP_DAYS:-30}
 EOF
   chmod 600 "$ENV_FILE"
