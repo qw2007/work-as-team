@@ -22,6 +22,10 @@ cryptography
 # E2：真提交走 kaggle CLI（SUBMIT_CMD）。不装的表现是：开关打开、门禁全过，
 # 提交命令起不来 → 每次提交都记 failed，看起来像「平台拒绝」。
 kaggle>=2.0,<3
+# 2026-11-24：kaggle 2.x 在 import 阶段就会 `import six`（`kaggle/models/upload_file.py:22`），
+# 但它没把 six 声进依赖。缺了的表现是 `ModuleNotFoundError: No module named 'six'`，
+# 而 `kaggle competitions list` 一敲就炸 —— 提交门禁于是永远 failed。
+six
 # M3.19：PDF 抽正文。docx/xlsx/pptx 不用库（它们就是 zip+XML，标准库够用），
 # 但 PDF 有自己的对象结构，解不了。纯 python、0.39 MB，走已有的 PIP_INDEX_URL。
 # 为什么不用 poppler 的 pdftotext：app 镜像没有 brain 那套 APT_MIRROR 开关，
