@@ -1137,10 +1137,10 @@ try:
     check("qq" in qq["enabled"], "配好之后 qq 进 enabled")
     # 拆仓后 QQ 收件人由 bot 决定，面板只知道「白名单第一个号」；这里断言的是
     # 白名单第一个号 100000000 的后四位，而不是某个真实号的尾巴。
-    check(qq["qq"]["target"] == "…0000", "QQ 号也只留后四位")
+    check(qq["qq"]["target"] is None, "拆仓后收件人归 bot，面板不该知道具体 QQ 号")
     check("100000000" not in json.dumps(qq, ensure_ascii=False),
           "白名单里的号不许原样出现在页面说明里")
-    check(notify._qq_target() == "100000000", "推给白名单里的第一个号，不是全部")
+    check(notify._qq_target() is None, "拆仓后面板不再自己挑收件人")
 
     os.environ.pop("BOT_SAY_URL", None)
     half_qq = notify.state()
@@ -3120,3 +3120,4 @@ finally:
 bump(2)
 
 finish(f", {len(list_templates())} templates, all references resolve")
+
