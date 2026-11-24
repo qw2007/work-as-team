@@ -3,7 +3,7 @@
 `scripts/backup.sh` 每天 03:15 跑一次（**systemd timer `wat-backup.timer`**，见文末「为什么从 cron 换成 timer」），产出
 `/root/backups/wat-<stamp>.dump`（`pg_dump -Fc`）与 `config-<stamp>.tgz`（`.env`、
 `docker-compose.yml`、`config/*.yaml`），本地保留 30 天；03:30 的
-`scripts/upload-offsite.sh` 再把这两份传到 OSS（bucket `wat-backup`，前缀
+`scripts/upload-offsite.sh` 再把这两份传到 OSS（bucket `wat-backup-<你的bucket>`，前缀
 `offsite/wat/`，远端保留 30 天）。
 
 **「备份脚本退出码 0」不等于「备份能恢复」**。`scripts/restore-drill.sh` 补的就是这一段：

@@ -149,12 +149,12 @@ BUCKET=wat-backup-xxxx /usr/local/bin/ossutil ls oss://wat-backup-xxxx/wat/ | he
 cat /var/log/wat-backup.log                           # 看 03:15 与 03:30 两段
 ```
 
-### 6.4 实测记录（2026-10-25，wat-backup）
+### 6.4 实测记录（2026-10-25，wat-backup-<你的bucket>）
 
-- bucket `wat-backup`（华东 1 杭州，私有，服务端加密 OSS 完全托管）；RAM 子账号 `wat-backup`，只授
+- bucket `wat-backup-<你的bucket>`（华东 1 杭州，私有，服务端加密 OSS 完全托管）；RAM 子账号 `wat-backup`，只授
   `oss:PutObject/GetObject/ListObjects/DeleteObject` 于该 bucket。
 - `setup-offsite.sh` 一次通过：探针文件上传删除成功，`/root/.ossutilconfig` 为 600。
-- 手动同步：2 个对象（`config-*.tgz` 82 KB、`wat-*.dump` 251 KB），`ossutil ls oss://wat-backup/wat/` 可见。
+- 手动同步：2 个对象（`config-*.tgz` 82 KB、`wat-*.dump` 251 KB），`ossutil ls oss://wat-backup-<你的bucket>/wat/` 可见。
 - cron 两行：`15 3` 本地备份 → `30 3` 传 OSS（都在 `/etc/cron.d/wat-backup`）。
 - 失败路径：用不存在的 bucket 跑，脚本 `exit=1`，错误进 `/tmp/offsite-fail.log`；cron 里它会进
   `/var/log/wat-backup.log`，不会静默成功。

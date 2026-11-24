@@ -9,7 +9,7 @@
 2. Access → Applications → `wat` → **Authentication → MFA**：打开 `One-time PIN` 或
    `Authenticator application`（族里已经配了邮箱验证的话，前者最省事）。
 3. 同一页面 **Session Duration** 改成 **8 hours**（现在是 24 小时）。
-4. Applications → `wat` → Policies → `for gatedship`：`Include → Emails` 只留你自己的邮箱。
+4. Applications → `wat` → Policies → `for <你的域名>`：`Include → Emails` 只留你自己的邮箱。
 
 **2026-10-26 实际状态（按控制台截图核对）**：Cloudflare 账号 2FA 已开（My Profile →
 Authentication → Mobile App Authentication: A TOTP method has been added）；Access settings 里

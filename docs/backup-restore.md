@@ -9,7 +9,7 @@
 | --- | --- | --- | --- | --- |
 | 数据库 + 配置 | `scripts/backup.sh`（`wat-backup.service`，每天 03:15） | `/root/backups/wat-YYYYMMDD-HHMMSS.dump`、`config-*.tgz` | 每天一次 | 本地 30 天 |
 | 小时快照 | `scripts/backup-hourly.sh`（`wat-backup-hourly.timer`） | `/root/backups/hourly-YYYYMMDD-HH.dump` | 每小时 | 本地 48 份（`KEEP_HOURLY=48`） |
-| 异地 | `scripts/offsite-backup.sh`（同一个 unit 的第二个 `ExecStart`） | `oss://wat-backup/wat/` | 每天一次（跟着 backup.sh 跑） | 远端 30 天 |
+| 异地 | `scripts/offsite-backup.sh`（同一个 unit 的第二个 `ExecStart`） | `oss://wat-backup-<你的bucket>/wat/` | 每天一次（跟着 backup.sh 跑） | 远端 30 天 |
 
 两个 unit 的关系：
 
@@ -26,7 +26,7 @@ EnvironmentFile=-/etc/wat-backup.env
 
 ```bash
 # 1) /etc/wat-backup.env
-BUCKET=wat-backup
+BUCKET=wat-backup-<你的bucket>
 KEEP_DAYS=30
 
 # 2) /root/.ossutilconfig（OSS AK，只落在服务器上，不进仓库）
@@ -46,7 +46,7 @@ bash /root/work-as-team/scripts/offsite-backup.sh
 [offsite] uploaded 2026-11-24T21:52:01+08:00
 [offsite] ok 2026-11-24T21:52:01+08:00 (keep 30d)
 cat /root/backups/.offsite.json
-# {"state":"ok","detail":"已上传到 oss://wat-backup/wat/（本机 76 个文件，远端留 30 天）","ok":true}
+# {"state":"ok","detail":"已上传到 oss://wat-backup-<你的bucket>/wat/（本机 76 个文件，远端留 30 天）","ok":true}
 ```
 
 `/health` 的 `offsite` 组件读的就是这个 `.offsite.json`：状态戳只有三种值——`ok` / `unconfigured` / `failed`，面板上看到 `degraded` 里带 `offsite`，先去读这个文件，不要先怀疑网络。
@@ -89,7 +89,7 @@ run2 → 零删除（幂等）
 
 ```bash
 cat /root/backups/.offsite.json                                 # state 必须是 ok
-ossutil ls oss://wat-backup/wat/ | grep -c 'oss://'          # 对象数要随备份增长
+ossutil ls oss://wat-backup-<你的bucket>/wat/ | grep -c 'oss://'          # 对象数要随备份增长
 ```
 
 `.offsite.json` 存在的原因就是这个：把「静默成功」变成一条可读的状态。
