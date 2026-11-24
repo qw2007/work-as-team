@@ -97,7 +97,43 @@ python -m pre_commit run pii-scan
 要临时绕过：`git commit --no-verify`（**别养成习惯**，那是唯一挡真实 IP/号码进仓库的东西）。
 
 扫描器本身在 `scripts/pii-scan.sh`，真实值放在 `.pii-hard.local`（`.gitignore` 已排除、不进仓库）。
-新克隆没有这个文件时，它会退化成「只做形状扫描」并打一行 `warn`——照着 `.pii-hard.example` 重建即可。
+
+### 6.1 新克隆 / 换机器：先重建 `.pii-hard.local`
+
+`.pii-hard.local` 不在仓库里，所以**每个新克隆都必须重建一次**，否则扫描器的「硬名单」是关的，
+只能查号码/IP/域名的形状（真实值一个都查不出来）。照 `.pii-hard.example` 填四类：
+
+```bash
+cp .pii-hard.example .pii-hard.local
+chmod 600 .pii-hard.local
+# 填：网络标识（IP / 面板域名 / 隧道域名 / CF 团队前缀）
+#    资源标识（bucket 裸名 / 真 dump 名前缀）
+#    人的标识（主号 / bot / 群号 / 邮箱）
+$EDITOR .pii-hard.local
+```
+
+两点经验：
+
+- **资源标识写裸名**（`wat-backup-<你的bucket>`，不是 `oss://wat-backup-<你的bucket>`）——裸名最容易被抄进
+  `BUCKET=${BUCKET:-…}` 这类默认值；
+- **域名写完整域名**（`wat.example.com`），别写裸二级域——`gatedship` 这种词会把正常英文词拦进来。
+
+### 6.2 用严格模式验收一次
+
+```bash
+scripts/pii-scan.sh --strict     # 缺 .pii-hard.local → exit 2，不允许降级
+scripts/pii-scan.sh              # 本地开发可以不严格：缺文件只 warn
+```
+
+`pre-commit` 用的就是 `--strict`。所以「本地跑出干净」有两种含义，别混：
+
+| 输出 | 含义 |
+| --- | --- |
+| `形状=on 硬名单=on` + `干净` | 真值也没出现（等价于 CI） |
+| `形状=on 硬名单=off` + `warn` + `干净` | **只**代表形状层面干净（= 没做过真值检查） |
+
+**要不要临时绕过**：`git commit --no-verify`（**别养成习惯**，那是唯一挡真实 IP/号码进仓库的东西）。
+
 
 ## 常见错误
 
