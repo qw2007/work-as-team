@@ -22,7 +22,7 @@ function toolsOf(config) {
   return registered
 }
 
-const PRIVATE_FACT = '- 2026-10-27 机器是 root@10.0.0.1，别记死 <!-- subj=机器.host pred=ip val=10.0.0.1 imp=7 -->'
+const PRIVATE_FACT = '- 2026-10-27 机器是 root@203.0.113.10，别记死 <!-- subj=机器.host pred=ip val=203.0.113.10 imp=7 -->'
 const PUBLIC_FACT = '- 2026-10-31 群里聊技术，用中文就行 <!-- subj=群.lang pred=zh val=中文 imp=5 -->'
 
 function sandbox() {
@@ -59,7 +59,7 @@ test('群聊注入里不许出现私聊 facts（public 版不存在时也不回�
   const root = sandbox()
   const out = withEnv('group:123456', '在吗', () => buildInjection({ root }))
   assert.ok(out.includes('在跟'), '群聊该有注入')
-  assert.ok(!out.includes('root@10.0.0.1'), '私聊 facts 泄露进了群聊')
+  assert.ok(!out.includes('root@203.0.113.10'), '私聊 facts 泄露进了群聊')
   assert.ok(!out.includes('长期事实'), '不该有 facts 段')
 })
 
@@ -68,9 +68,9 @@ test('群聊只注入 public 版；私聊注入两份里只有 facts', () => {
   writeFileSync(join(root, 'facts.public.md'), `# 可以公开的\n${PUBLIC_FACT}\n`, 'utf8')
   const group = withEnv('group:123456', '在吗', () => buildInjection({ root }))
   assert.ok(group.includes('群里聊技术'), 'public 版该进群聊')
-  assert.ok(!group.includes('root@10.0.0.1'), '私聊 facts 进了群聊')
+  assert.ok(!group.includes('root@203.0.113.10'), '私聊 facts 进了群聊')
   const priv = withEnv('private:100000000', '在吗', () => buildInjection({ root }))
-  assert.ok(priv.includes('root@10.0.0.1'), '私聊照旧读 facts.md')
+  assert.ok(priv.includes('root@203.0.113.10'), '私聊照旧读 facts.md')
   assert.ok(!priv.includes('群里聊技术'), 'public 版不该混进私聊')
 })
 
