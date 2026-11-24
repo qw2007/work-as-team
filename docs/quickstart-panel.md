@@ -116,7 +116,7 @@ $EDITOR .pii-hard.local
 
 - **资源标识写裸名**（`wat-backup-<你的bucket>`，不是 `oss://wat-backup-<你的bucket>`）——裸名最容易被抄进
   `BUCKET=${BUCKET:-…}` 这类默认值；
-- **域名写完整域名**（`wat.example.com`），别写裸二级域——`gatedship` 这种词会把正常英文词拦进来。
+- **域名写完整域名**（`wat.example.com`），别把裸二级域当词条——它会把正常英文词拦进来，而且本身就是半个标识。
 
 ### 6.2 用严格模式验收一次
 
