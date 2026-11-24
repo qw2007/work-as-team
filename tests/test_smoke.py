@@ -1135,7 +1135,9 @@ try:
     qq = notify.state()
     check(qq["qq"]["ok"] is True, "配了 BOT_SAY_URL 时 qq 就能投递")
     check("qq" in qq["enabled"], "配好之后 qq 进 enabled")
-    check(qq["qq"]["target"] == "…1158", "QQ 号也只留后四位")
+    # 拆仓后 QQ 收件人由 bot 决定，面板只知道「白名单第一个号」；这里断言的是
+    # 白名单第一个号 100000000 的后四位，而不是某个真实号的尾巴。
+    check(qq["qq"]["target"] == "…0000", "QQ 号也只留后四位")
     check("100000000" not in json.dumps(qq, ensure_ascii=False),
           "白名单里的号不许原样出现在页面说明里")
     check(notify._qq_target() == "100000000", "推给白名单里的第一个号，不是全部")
