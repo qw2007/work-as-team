@@ -71,12 +71,25 @@ fi
 }
 
 # 1) 上传（--update 只传比远端新的，重跑不重传）
-if ! "$OSSUtil" cp -r "$SRC/" "oss://$BUCKET/$PREFIX" --update -f; then
+#    hourly-* 排除在外：它们每小时一份，全推的话 30 天 ≈ 720 个对象，
+#    而小时级快照的价值只在「当天最早那一份」。下面单独推每天的第一份。
+if ! "$OSSUtil" cp -r "$SRC/" "oss://$BUCKET/$PREFIX" --update -f --exclude "hourly-*"; then
   echo "[offsite] 上传失败" >&2
   stamp failed "ossutil cp 失败（看日志）" false
   exit 1
 fi
 echo "[offsite] uploaded $(date -Is)"
+
+# 1b) hourly：每天只推最早的一份（00 点那份可能不存在，取当天最小 HH）
+for day in $(ls -1 "$SRC" | grep -oE '^hourly-[0-9]{8}' | cut -d- -f2 | sort -u); do
+  first="$(ls -1 "$SRC"/hourly-"$day"-*.dump 2>/dev/null | sort | head -1)"
+  [ -n "$first" ] || continue
+  if "$OSSUtil" cp -f "$first" "oss://$BUCKET/$PREFIX" >/dev/null 2>&1; then
+    echo "[offsite] hourly first-of-day: $(basename "$first")"
+  else
+    echo "[offsite] hourly 上传失败：$first" >&2
+  fi
+done
 
 # 2) 远端只留 KEEP_DAYS 天：文件名里的 YYYYMMDD 拿来和截止日比字符串
 CUTOFF="$(date -d "-${KEEP_DAYS} days" +%Y%m%d)"
@@ -97,5 +110,26 @@ CUTOFF="$(date -d "-${KEEP_DAYS} days" +%Y%m%d)"
 done
 
 FILES="$(ls -1 "$SRC" | grep -vc '^\.' || true)"
+
+# 3) 远端同一天里除「本机保留的第一份」外的 hourly 删掉
+#    判据用**本机**的文件名，不用远端最小值：远端可能还留着更早小时的陈旧对象，
+#    拿远端算最小值会把刚上传的「本机第一份」当成多余的删掉（2026-11-24 踩过一次）。
+KEEP_LIST="$(mktemp)"
+trap 'rm -f "$KEEP_LIST"' EXIT
+for day in $(ls -1 "$SRC" | grep -oE '^hourly-[0-9]{8}' | cut -d- -f2 | sort -u); do
+  ls -1 "$SRC"/hourly-"$day"-*.dump 2>/dev/null | sort | head -1 | xargs -r -n1 basename >> "$KEEP_LIST"
+done
+"$OSSUtil" ls "oss://$BUCKET/$PREFIX" 2>/dev/null | awk -v keepfile="$KEEP_LIST" '
+  BEGIN { while ((getline line < keepfile) > 0) keep[line] = 1 }
+  /oss:\/\/.*\/hourly-[0-9]{8}-[0-9]{2}\.dump$/ {
+    url = $NF
+    n = split(url, parts, "/")
+    if (!(parts[n] in keep)) print url
+  }' | while read -r url; do
+  [ -n "$url" ] || continue
+  "$OSSUtil" rm "$url" -f >/dev/null 2>&1
+  echo "[offsite] removed extra hourly: $url"
+done
+
 stamp ok "已上传到 oss://$BUCKET/$PREFIX（本机 $FILES 个文件，远端留 ${KEEP_DAYS} 天）" true
 echo "[offsite] ok $(date -Is) (keep ${KEEP_DAYS}d)"
