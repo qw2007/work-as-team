@@ -92,6 +92,24 @@ else
   echo "[pii-scan] warn: 没有 .pii-hard.local，本次只做形状扫描（真实 IP/域名/号码查不出来）"
 fi
 
+# 3b) 示例文件（*.example）默认被排除在文件清单外，但它们也在仓库里：
+#     里面若抄了真值，等于换个地方泄露一次（2026-11-24 面板与 bot 仓各踩一次）。
+#     所以硬名单要单独再扫一遍这些文件。
+if [ -f "$HARD_FILE" ]; then
+  while IFS= read -r pat; do
+    case "$pat" in ''|\#*) continue ;; esac
+    example_hits="$(git -C "$ROOT" ls-files '*.example' | while IFS= read -r f; do
+      n="$(grep -cF -- "$pat" "$ROOT/$f" 2>/dev/null || true)"
+      [ "${n:-0}" -gt 0 ] && echo "$f"
+    done)"
+    if [ -n "$example_hits" ]; then
+      for f in $example_hits; do
+        echo "$f  （示例文件里出现硬名单值，改成编的形状）" >&2
+      done
+      HITS=$((HITS + 1))
+    fi
+  done < "$HARD_FILE"
+fi
 if [ "$HITS" -gt 0 ]; then
   echo "[pii-scan] 命中 $HITS 处 —— 编出来的值加进 .pii-allow；真实的必须改掉" >&2
   exit 1
