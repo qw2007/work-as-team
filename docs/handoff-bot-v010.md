@@ -111,6 +111,15 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8010/v1/templates | h
 # 期望：{"items":[{"id":"default",...,"budget":{"usd":...}}]}
 ```
 
+### B.5 顺手加一行：开关白名单
+
+`app/api_v1.py:331 _bot_switch_keys()` 是个显式列表，bot 侧新增的 `BOT_BALANCE_MIN_CNY`
+不在里面，所以 `/bot` 页面改余额阈值会回 `400 {"detail":"HTTP 400: BOT_BALANCE_MIN_CNY 不在可写名单里"}`。
+加一行即可，行为由 bot 侧负责（`health.floor_cny()` 已经走 `bot_panel._value()` 读库）。
+
+> 顺带说一个设计取向：这个白名单**应该显式列**，不要改成「凡是 `BOT_` 开头就放行」——
+> 放行的语义是「页面能改」，而 `BOT_TOKEN`、`NAPCAT_REPORT_TOKEN` 这种也是 `BOT_` 开头。
+
 ---
 
 ## C. （可选，往后放）`GET /v1/docs` + `GET /v1/docs/{name}`
