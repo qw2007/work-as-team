@@ -1,0 +1,157 @@
+# 面板线交接单：bot 仓已到 v0.1.0，剩下这几件在面板仓
+
+写这份的时候，bot 那一半已经独立成仓并打了 tag：
+
+- 仓：`qw2007/parter-bot`（本地远端 `D:\DSh\repos\work-as-team-bot.git`），`HEAD = v0.1.0`（`2541ce5`）
+- 部署：VPS 上六个服务（`bot` / `brain` / `napcat` / `stt` / `gsv` / `redis-bot`）全由那仓的
+  `docker-compose.bot.yml` 起，容器名 `wat-bot-*`
+- 面板这一半只剩六个：`app` / `postgres` / `redis` / `litellm` / `sandboxd` / `dsh-runner`
+- 与面板之间只有三张契约：读 `GET /v1/*`、写事件 `POST /v1/events`、面板推任务 `POST /api/bot/task-push`
+
+下面四件事，按「影响面」排序。**A、B 是收尾；C、D 是可以往后放的。**
+
+---
+
+## A. 删掉面板仓里已经不跑的 bot 代码（1 小时，机械）
+
+### A.1 为什么现在才删
+
+`app/bot/` 那 27 个 py 文件**现在没有任何 import 指向它们**——`app/optional.py` 是
+`importlib.import_module("app.bot")` 动态加载的，`BOT_ENABLED=0`（现在就是 0，因为 bot 已从
+bot 仓的容器提供）时整条不挂。
+
+也就是说：**删它们不会改变任何运行时行为**，只是让「面板仓里还有 bot 代码」这个错觉消失。
+留着反而危险——某天谁在面板仓改了一行，线上不会生效（跑的是 bot 仓镜像），排障时会被带偏。
+
+### A.2 删除清单
+
+| 删什么 | 备注 |
+| --- | --- |
+| `app/bot/**`（27 个 py） | 唯一入口 `app/optional.py` 会 `bot()` 返回 `None`，页面按「没装 bot」走 |
+| `web/bot.html`、`web/bot.css`、`web/bot.js` | `/bot` 仍存在，但由反代转给 bot 容器（见 A.3） |
+| `tests/test_smoke_bot.py`、`tests/smoke_common.py`、`tests/smoke_owners.py` | bot 冒烟已经在 bot 仓里跑（917 条） |
+| `config/bot/**`（整个目录） | **`config/gsv-voice.json` 不动**——`app/gsv.py:78` 在读它（给 `/persona` 报音色档位），它已经在 `config/` 下了 |
+| `docker-compose.yml` 里的 `bot` / `napcat` / `brain` / `stt` / `gsv` / `redis-bot` 六个服务 | 这六个已由 bot 仓的 compose 提供；面板这份留着只会让人 `--profile bot up` 起出重名容器 |
+| `.env.example` 的 bot 区（`BOT_*`、`NAPCAT_*`、`TELEGRAM_*`） | 移交给 bot 仓的 `.env.bot.example` |
+| `.github/workflows/ci.yml` 里跑 bot 冒烟那一步 | 同上 |
+
+**必须留着的**（删了会坏）：
+
+- `app/bot_proxy.py`（`/bot` 反向代理）——她是唯一人可见入口，`PANEL_BOT_UPSTREAM=http://bot:8010`
+- `app/bot_push.py`（面板 → bot 的任务推送桥，`X-Bot-Token`）
+- `app/bot_store.py`（白名单/群设置/开关的表读写，`/v1` 端点用它）
+- `app/gsv.py`（`/persona` 的音色档位）+ `config/gsv-voice.json`
+- compose 顶部的 `name: work-as-team` 与 `networks.default.name` —— **bot 仓那份 compose 的默认网络是
+  `external: work-as-team_default`**，删了这条两个仓就接不上了
+- `app/notify.py` 的 `BOT_SAY_URL` 那条腿（QQ 告警经 bot 的 `POST /api/bot/say` 发）
+
+### A.3 四条守卫断言（防「删了又长回来」）
+
+写进面板仓冒烟（`tests/test_smoke.py`）：
+
+1. `_R / "app" / "bot"` **不存在**——删干净了。
+2. `optional.bot()` 是 `None`——动态加载不报错、也能正确表示「没有 bot」。
+3. 源码里不许出现 `from .bot` / `import app.bot`（`grep -rn` 为空）。
+4. `/bot` 仍返回 200 或 303（反代那条路还在），且 `PANEL_BOT_UPSTREAM` 非空时导航里能看到入口。
+
+### A.4 验收
+
+```bash
+docker compose config -q                       # 少了六个服务仍要能过
+docker compose up -d                           # 只起六个
+docker compose ps --format '{{.Name}}' | sort  # 六个，没有 bot/napcat/brain/stt/gsv/redis-bot
+bash scripts/smoke-locked.sh                   # 面板冒烟全绿
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8010/bot   # 200/303
+```
+
+---
+
+## B. `GET /v1/templates`（半天，唯一真正的接口缺口）
+
+### B.1 现在 bot 怎么凑合
+
+`app/bot/template_catalog.py` 里写死三个兜底：
+
+```python
+DEFAULT_TEMPLATES = ("default", "kaggle", "conflict")
+DEFAULT_BUDGET = float(os.environ.get("BOT_TASK_DEFAULT_BUDGET") or 20.0)
+FALLBACK_STAGES = ["goal", "design", "prototype", "dev", "eng", "deliver"]
+```
+
+后果：新建任务的预算一律 20 美元（真实模板可能是别的数），模板清单也不会随 `templates/*.yaml` 变化。
+
+### B.2 要的接口
+
+```
+GET /v1/templates            Authorization: Bearer <SERVICE_TOKEN>
+200 {"items": [
+      {"id": "default", "name": "默认流水线",
+       "budget": {"usd": 20.0},
+       "stages": ["goal", "design", "prototype", "dev", "eng", "deliver"]},
+      ...
+    ]}
+```
+
+- **字段名固定成 `budget.usd`**（bot 那边已经按这个形状解析，`app/bot/tasks_entry.py:259` 是
+  `float((doc.get("budget") or {}).get("usd") or 0.0)`；给裸数字会 `AttributeError`，这个坑 bot 侧踩过一次）
+- `stages` 可以只给 id 列表，bot 现在不用它、只往页面展示
+- 只读、只要 `SERVICE_TOKEN`、条目顺序按 `templates/*.yaml` 的文件名
+
+### B.3 上线之后 bot 侧怎么退兜底
+
+bot 仓会把 `template_catalog.load_template()` 的 `except` 分支保留（网络抖时仍要能建任务），
+但 `DEFAULT_TEMPLATES` 常量与 `BOT_TASK_DEFAULT_BUDGET` 的用途会缩到「只在这条接口全挂时才用」。
+那一步在 bot 仓，不需要你们动。
+
+### B.4 验收
+
+```bash
+TOKEN=$(docker compose exec -T app printenv SERVICE_TOKEN)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8010/v1/templates | head -c 400
+# 期望：{"items":[{"id":"default",...,"budget":{"usd":...}}]}
+```
+
+---
+
+## C. （可选，往后放）`GET /v1/docs` + `GET /v1/docs/{name}`
+
+bot 的 `brain` 目前仍挂 `./docs:/docs:ro`，读的是**面板仓的 docs**。拆完之后这是跨仓依赖，
+两仓各自独立时就断了。要的接口：
+
+```
+GET /v1/docs                          → {"items":[{"name":"handoff.md","size":123,"mtime":"…","sha256":"…"}]}
+GET /v1/docs/{name}                   → 正文（text/markdown），ETag = sha256，支持 If-None-Match
+```
+
+只读、只要 `SERVICE_TOKEN`、`name` 只许 `[A-Za-z0-9._/-]`、路径锁在 `docs/` 里。
+bot 侧拿到后会缓存到 `brain-home`（不进 git），然后删掉那条挂载。
+
+---
+
+## D. （你们自己的活）面板仓历史清洗
+
+bot 仓已经洗过：两轮 `filter-repo`（值形态 + 转义形态），25 → 24 个提交，读数四条全绿。
+面板仓还没洗，扫描命中是主号 60 个提交、群号 35、bot 号 17、域名 13。
+
+配方（bot 仓里那两个脚本可以直接抄）：`scripts/pii-scan.sh` 形状判据 + `.pii-hard.local` 存真值、
+`scripts/history-scan.sh` 逐条查（`git log --all -S`，别按「类」数正则）、
+`scripts/pii-scan-selftest.sh` 自检（注入必须红、还原必须绿）。
+**洗之前先扫 tip**：tip 不干净，洗完又会脏。
+
+---
+
+## 不交的部分（明确不归你们）
+
+| 事 | 归谁 |
+| --- | --- |
+| NapCat 扫码恢复登录态（重启必掉） | bot 侧 / 宿主 |
+| bot 仓的 CI、镜像瘦身、依赖锁 | bot 侧（已收） |
+| 宿主 cron（`wat-observe`、`wat-prune-approvals`、`wat-memory-backup`）、备份、隧道 | 宿主 |
+
+---
+
+## 交付后请回三句
+
+1. A 删完没有（`docker compose ps` 六个、`optional.bot() is None`）。
+2. B 的 `GET /v1/templates` 上线没有（一条 curl 的输出）。
+3. C、D 排进哪个周期（或明确不做）。
