@@ -65,3 +65,29 @@ cd /root/work-as-team && git filter-repo --replace-text /root/scrub-rules.txt --
 - **§3 文档脱敏、§4 LICENSE/CHANGELOG、gitleaks 卡新增**都还没做；
 - **所有旧克隆已失效**：本机 `D:\DSh\work-AS-team` 已 `reset --hard github/main` 对齐，
   其他机器/目录上的副本要重新克隆，否则一旦从那头 push，就会把旧历史再推回来。
+
+## 6. 第二轮（2026-11-26）：逐值验收 + 真把值洗掉
+
+第一轮的验收是 `git grep` 在**当前树**上数的——树干净不等于历史干净，实测 9 条硬名单值里有 7 条仍在 `git log --all -S` 里。两个叠加原因：
+
+1. `git filter-repo --replace-text` 对规则文件做**字面量替换**，而第一轮规则里写了 `wat\.gatedship\.com` 这类正则转义 → 大部分规则空转；
+2. 洗完之后又有提交把真值写回文档（`dce589d` 备份手册等），`205617a` 只修了 tip。
+
+第二轮的规则改为纯字面量、长串在前，并在 `--no-local` 克隆里先验：
+
+| 检查 | 结果 |
+| --- | --- |
+| 提交数 | 913 → 913（重写，无丢失；`main` 可达 910） |
+| 新 HEAD | `f49f8e1` |
+| 逐值 `-S`（9 条，离线对 bundle 跑） | **命中 0**（`scripts/history-value-check.sh`） |
+| 双远端 | `github` 与本地裸镜像均 force-push 到 `f49f8e1`，标签一并重写 |
+| 裸库 / 本机 / VPS | 三处 `reflog expire` + `gc --prune=now` |
+| VPS | `reset --hard origin/main` 后 `PASS 966 / 11 模板`，`/health` 200 |
+
+复验命令（离线、不占服务器）：
+
+```bash
+git clone <bundle> /tmp/v && cd /tmp/v && git checkout main
+cp .pii-hard.local /tmp/v/ && bash scripts/history-value-check.sh /tmp/v
+# → [history-check] 逐值检查 9 条，命中 0 条
+```
