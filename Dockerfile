@@ -19,7 +19,10 @@ RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r requirements.txt
 # 整个仓库（排除清单在 .dockerignore）。为什么不再逐个列目录：测试要读
 # brain/server.mjs、scripts/prune-sessions.sh 这类「不在运行路径上，但断言要看」的文件，
 # 列目录的写法注定漏——镜像里的世界和仓库不一致时，红的不是代码而是清单。
-COPY . .
+# --chown 是必须的：构建上下文里带着 config/providers.env（gitignored，但服务器上有），
+# 它若以 root:root 600 进镜像，非 root 的 app 读不到——配置页会 500，冒烟直接卡在
+# `PermissionError: '/srv/config/providers.env'`（2026-11-26 在 VPS 上实测）。
+COPY --chown=app:app . .
 
 USER app
 EXPOSE 8010
