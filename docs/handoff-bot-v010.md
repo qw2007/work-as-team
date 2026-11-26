@@ -154,18 +154,35 @@ curl -s -X POST ... -d '{"key":"BOT_ADMIN_PASSPHRASE",...}'   # 400 不在可写
 
 ---
 
-## C. （可选，往后放）`GET /v1/docs` + `GET /v1/docs/{name}`
+## C. `GET /v1/docs` + `GET /v1/docs/{name}`（已交付 2026-11-26）
 
-bot 的 `brain` 目前仍挂 `./docs:/docs:ro`，读的是**面板仓的 docs**。拆完之后这是跨仓依赖，
-两仓各自独立时就断了。要的接口：
+bot 的 `brain` 目前仍挂 `./docs:/docs:ro`，读的是**面板仓的 docs**；两仓独立后这条挂载就断了。
+接口已按下面形状实现（`app/api_v1.py` 的 `docs_catalog` / `docs_file`）：
 
 ```
-GET /v1/docs                          → {"items":[{"name":"handoff.md","size":123,"mtime":"…","sha256":"…"}]}
-GET /v1/docs/{name}                   → 正文（text/markdown），ETag = sha256，支持 If-None-Match
+GET /v1/docs      → {"items":[{"id":"DOC1","name":"handoff.md"}, …],      # 原有八份编号清单，不动
+                     "files":[{"name":"handoff.md","size":123,"mtime":"2026-11-26T11:00:00+00:00",
+                               "sha256":"…64 位 hex…"}, …]}              # 新增：docs/ 顶层 md 清单
+GET /v1/docs/{name} → 正文（text/markdown），响应头 ETag = 正文 sha256（带引号），
+                      另带 X-Content-Sha256；If-None-Match 命中回 304（无正文）
 ```
 
-只读、只要 `SERVICE_TOKEN`、`name` 只许 `[A-Za-z0-9._/-]`、路径锁在 `docs/` 里。
-bot 侧拿到后会缓存到 `brain-home`（不进 git），然后删掉那条挂载。
+实测（VPS，`Authorization: Bearer $SERVICE_TOKEN`）：
+
+| 请求 | 结果 |
+| --- | --- |
+| `GET /v1/docs` | `items 8`、`files 65`；首项 `CHANGELOG.md 3119 <sha256 前 12 位>` |
+| `GET /v1/docs/handoff.md` | `HTTP/1.1 200`、`etag: "5fa229…5245"`、正文首行 `# 交接文档` |
+| 同上带 `If-None-Match: "5fa229…5245"` | **304** |
+| `GET /v1/docs/..%2Fapp%2Fmain.py` | **404**（编码过的 `..` 在路由层就不匹配；直接调函数会 400） |
+| 不带令牌 | **401** |
+
+实现要点，bot 侧照这个用：
+
+- **`files` 只列 `docs/` 顶层的 `*.md`**（65 份），不是八份交接文档；八份编号映射仍在 `items`。要按编号取就 `items` → `name` → `GET /v1/docs/{name}`；
+- `name` 只许 `[A-Za-z0-9._/-]` 且不许 `..`，解析后还要 `relative_to(docs/)`，逃逸回 400；
+- **缓存策略**：先 `GET /v1/docs` 比 `sha256`，变了再取正文；取正文时带上一次的 `ETag`（`If-None-Match`），没变就是 304 + 空 body——别每次轮询都拉全文；
+- 冒烟已钉 6 条（`files` 字段固定、sha256 64 位 hex、`handoff.md` 200 且以 `#` 开头、ETag 等于正文摘要、304、三种逃逸都 400），本轮 `PASS 994 / 11 模板`。
 
 ---
 
