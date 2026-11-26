@@ -334,6 +334,20 @@ cd /root/parter-bot && docker compose -f docker-compose.bot.yml \
 
 ### 8.4 交接给面板线：第 5 步与三条接口（2026-11-20）
 
+> **状态（2026-11-26）：A/B/C/D 全部已交付，本节保留作「为什么这么删」的依据，不再是待办。**
+>
+> | 项 | 交付 | 证据 |
+> | --- | --- | --- |
+> | A 删面板仓 bot 代码 | `app/bot/**`、`web/bot.{html,css,js}`、`tests/test_smoke_bot.py`、`config/bot/**` 均已删；`docker-compose.yml` 无 `bot:` 服务；`config/gsv-voice.json` 已挪到 `config/` | 工作树实测；生产只剩六个面板容器，没有多出 `work-as-team-bot-1` |
+> | B `GET /v1/templates` | 上线 | bot 实测 `items 11`（每项带 `budget.usd`，可为 `null`） |
+> | B `GET /v1/docs` + `/v1/docs/{name}` | 上线（`006d5c9` 修掉 `:path` 让契约清单与实际路径一致） | bot 实测 `items 8 / files 65`，65 份 sha256 与正文一致；`If-None-Match` 304、越界 404、无令牌 401 都验过 |
+> | B `POST /v1/events` 按 `client_id` 幂等 | 上线 | bot 的 `bus.publish(..., client_id=…)` 重发不再记两条 |
+> | C 不交的三件 | 未动（本来就是宿主/bot 仓的事） | — |
+> | D 验收 | `/bot` 走反代仍 303→登录、`/api/bot/state` 401、bot 冒烟 942 绿 | 2026-11-26 复核 |
+>
+> 三条接口上线之后 bot 侧已经用上：文档缓存把 65 份拉进 `docs-cache/`，`brain` 的
+> `./docs:/docs:ro` 已换成 `./docs-cache:/docs:ro`（拆仓最后一个跨仓挂载到此结束，`a8f5eef`）。
+
 bot 仓那一半的准备工作到此为止——**冒烟在重建后的镜像里 `PASS 897 checks`**（`cfff77b`），
 `/health` 自己报 `stt`/`gsv`，写事件走 `/v1/events`，读全走 `/v1`。所以第 5 步可以交给面板线做，
 但**必须按下面的顺序**，因为它同时动运行中的服务。
@@ -353,7 +367,8 @@ bot 仓那一半的准备工作到此为止——**冒烟在重建后的镜像�
 `app/notify.py` 的 `_post_qq()` 走 `BOT_SAY_URL` + `X-Bot-Token`（收件人由 bot 定）；
 `app/monitor.py` 的 tick 用 `BOT_TICK_IN_PANEL=0` 关掉；
 `app/worker.py` 走 `bot_push.forward()` → `POST {bot}/api/bot/task-push`（bot 仓 `bot_panel.py:517` 已有这个口）；
-剩下的 `app/notify.py:61` 的 `bot.whitelist_qqs()` 要改成读 `app/bot_store.py`。
+`app/notify.py:61` 的 `bot.whitelist_qqs()` 现在走 `optional.bot()`，拆仓后返回 `None` → 收件人显示为空串
+（**只影响页面展示**，真正发不发由 `BOT_SAY_URL` 与 bot 自己的白名单决定；想让页面显示号码才需要读 `app/bot_store.py`）。
 
 **守卫断言**（和删除同一次提交，否则删早了没人发现）：
 `app/bot/` 不存在、`from .bot` 为空、`/bot` 仍可经反代访问、`BOT_SAY_URL` 在 `.env.example` 的面板区里。
@@ -443,8 +458,9 @@ cd /root/parter-bot && docker compose -f docker-compose.bot.yml stop napcat brai
 cd /root/work-as-team && docker compose up -d redis-bot napcat brain stt gsv
 ```
 
-**切完之后还欠的**：面板线仍要做 §8.4 的删除（现在 `app/bot/**` 躺在那里不运行，谁误起整组就会多一个
-`work-as-team-bot-1` 抢消息）；三条接口（`/v1/templates`、`/v1/docs`、`/v1/events` 幂等）仍等面板；
-`scripts/observe.sh` 与另外四个统计脚本现在两仓各有一份（面板那份靠 `BRAIN_DIR` 读 bot 的记忆，读数是对的），
-等 §8.4 删完再统一收进 bot 仓。
+**切完之后还欠的（2026-11-26 更新）**：§8.4 的删除与三条接口都已完成（见该节顶部状态表）——
+`app/bot/**` 不在仓里，也就不会有 `work-as-team-bot-1` 抢消息这条路；
+`/v1/templates`、`/v1/docs`、`/v1/events` 幂等均已上线，bot 侧已接。
+`scripts/observe.sh` 与另外四个统计脚本仍两仓各有一份（面板那份靠 `BRAIN_DIR` 读 bot 的记忆，
+读数是对的；bot 仓那份按本仓容器名取样）——这是**刻意保留**的，不是待办：两边跑的读法本就不同。
 
