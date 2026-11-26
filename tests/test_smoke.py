@@ -3201,5 +3201,63 @@ try:
 finally:
     _v1._authorised = _old_auth
 
+    # 守卫：/health 的 guard 组件（scripts/guard.sh + 状态戳）
+    from pathlib import Path as _P
+    import json as _json, time as _time
+    gsh = _P("scripts/guard.sh")
+    check(gsh.exists(), "守护脚本 scripts/guard.sh 必须在")
+    bump(1)
+    gtxt = gsh.read_text(encoding="utf-8") if gsh.exists() else ""
+    check("history-value-check.sh" in gtxt and "pii-scan.sh" in gtxt,
+          "guard.sh 必须同时跑 pii-scan 与 history-value-check")
+    bump(1)
+    _main = importlib.import_module("app.main")
+    import os as _os, tempfile as _tf
+    _old = _os.environ.get("GUARD_STATE")
+    try:
+        with _tf.TemporaryDirectory() as _td:
+            missing = _P(_td) / "none.json"
+            _os.environ["GUARD_STATE"] = str(missing)
+            r = _main._guard()
+            check(r["ok"] is True and "还没跑过" in r["detail"],
+                  "没有状态戳时应为 ok=True 并说明「还没跑过」")
+            bump(1)
+
+            fresh = _P(_td) / "ok.json"
+            fresh.write_text(_json.dumps({"at": _time.time(), "took_seconds": 3,
+                                          "pii_ok": True, "history_ok": True,
+                                          "pii": "干净", "history": "0 条"}),
+                             encoding="utf-8")
+            _os.environ["GUARD_STATE"] = str(fresh)
+            r = _main._guard()
+            check(r["ok"] is True and "全绿" in r["detail"], "最新一次全绿时应 ok=True")
+            bump(1)
+
+            bad = _P(_td) / "bad.json"
+            bad.write_text(_json.dumps({"at": _time.time(), "took_seconds": 3,
+                                        "pii_ok": False, "history_ok": True,
+                                        "pii": "命中 1 处", "history": "0 条"}),
+                           encoding="utf-8")
+            _os.environ["GUARD_STATE"] = str(bad)
+            r = _main._guard()
+            check(r["ok"] is False and "有失败" in r["detail"] and "命中 1 处" in r["detail"],
+                  "任一检查失败时必须 ok=False 并把失败原文带出来")
+            bump(1)
+
+            stale = _P(_td) / "stale.json"
+            stale.write_text(_json.dumps({"at": _time.time() - 72 * 3600, "took_seconds": 3,
+                                          "pii_ok": True, "history_ok": True}),
+                             encoding="utf-8")
+            _os.environ["GUARD_STATE"] = str(stale)
+            r = _main._guard()
+            check(r["ok"] is False and "小时没跑" in r["detail"],
+                  "超过 48 小时没跑必须 ok=False（否则 cron 停了也没人知道）")
+            bump(1)
+    finally:
+        if _old is None:
+            _os.environ.pop("GUARD_STATE", None)
+        else:
+            _os.environ["GUARD_STATE"] = _old
+
 finish(f", {len(list_templates())} templates, all references resolve")
 

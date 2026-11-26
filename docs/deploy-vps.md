@@ -1192,3 +1192,27 @@ docker compose up -d --dry-run | grep -c 'brain\|napcat'        # 0：默认组�
 offsite schema memory litellm digest`）全在；`/bot` 回 `502 bot 容器不可达（PANEL_BOT_UPSTREAM=…）`。
 **这就是「bot 组可以整组摘掉」的判据**，比看容器数靠谱。
 
+## 22. 守卫 cron：把「两条收尾检查」放到不花 Actions 额度的地方（2026-11-26）
+
+`scripts/guard.sh` 一次跑两条检查并写状态戳：
+
+```bash
+bash scripts/guard.sh            # 默认写 /srv/workspaces/.guard/state.json
+```
+
+宿主 crontab（`crontab -e`）：
+
+```cron
+20 4 * * * cd /root/work-as-team && GUARD_STATE=/srv/workspaces/.guard/state.json /bin/bash scripts/guard.sh >> /var/log/wat-guard.log 2>&1
+```
+
+`/health` 的 `components.guard` 三种颜色：
+
+| 状态 | detail |
+| --- | --- |
+| 绿 | `上次 2026-11-26 04:21 全绿（耗时 132s；pii=干净 history=逐值检查 8 条，命中 0 条）` |
+| 红 | `上次检查（…）有失败：history_ok；pii=干净 history=仍在历史里：…` |
+| 红 | `已经 55 小时没跑（阈值 48）` —— cron 被删/机器重启没起来时靠这条发现 |
+
+为什么不用 `guard.yml`（GHA）：额度耗尽后工作流**完全不跑**，页面上和「通过」没有区别；
+放本机 cron，跑没跑、过没过都在 `/health` 里。
