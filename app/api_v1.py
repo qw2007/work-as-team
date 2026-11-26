@@ -15,14 +15,19 @@ import json as jsonmod
 import urllib.error
 import urllib.request
 import os
+import hashlib
+from pathlib import Path
 import re
 import secrets
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi import Body  # noqa: E402 —— 写端点的 body 参数
 
 from . import db
+
+#: 面板自己的文档目录（`GET /v1/docs{,/name}` 只读这里，路径锁死）。
+_DOCS_ROOT = Path(__file__).resolve().parent.parent / "docs"
 from . import settings as settingsmod
 from .docs import NAMES as _DOC_NAMES
 from datetime import datetime, timedelta, timezone
@@ -417,8 +422,55 @@ def docs_catalog(request: Request) -> dict:
     """
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    return {"items": [{"id": k, "name": v} for k, v in _DOC_NAMES.items()]}
+    return {"items": [{"id": k, "name": v} for k, v in _DOC_NAMES.items()],
+            "files": _docs_files()}
 
+
+def _docs_files() -> list[dict]:
+    """`docs/` 顶层的 md 清单：bot 拆掉 `./docs:/docs:ro` 挂载后靠这个判断要不要重取。"""
+    out = []
+    for f in sorted(_DOCS_ROOT.glob("*.md")):
+        try:
+            st = f.stat()
+            blob = f.read_bytes()
+        except OSError:  # 读不到就跳过，不让整张清单 500
+            continue
+        out.append({
+            "name": f.name,
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+            "sha256": hashlib.sha256(blob).hexdigest(),
+        })
+    return out
+
+
+_DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+
+@router.get("/docs/{name:path}")
+def docs_file(name: str, request: Request):
+    """单份文档正文。ETag=sha256，支持 If-None-Match → 304（bot 每次轮询不必重传）。"""
+    if not _authorised(request):
+        raise HTTPException(status_code=401, detail="需要服务令牌")
+    if not _DOC_NAME_RE.match(name) or ".." in name:
+        raise HTTPException(status_code=400, detail="文档名只许 [A-Za-z0-9._/-]，且不许 ..")
+    target = (_DOCS_ROOT / name).resolve()
+    try:
+        target.relative_to(_DOCS_ROOT.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="路径跑出 docs/ 了")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail=f"没有这份文档：{name}")
+    blob = target.read_bytes()
+    digest = hashlib.sha256(blob).hexdigest()
+    etag = f'"{digest}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    return Response(
+        content=blob,
+        media_type="text/markdown; charset=utf-8",
+        headers={"ETag": etag, "X-Content-Sha256": digest},
+    )
 
 def _setting_source(key: str) -> str:
     """这一格的当前来源：库（谁改的）/ env / default。

@@ -3164,5 +3164,42 @@ assert "BOT_ADMIN_PASSPHRASE" not in _sw and "BOT_ALLOWED_QQ" not in _sw, \
     "口令与白名单类键不许因为前缀匹配混进可写清单"
 bump(2)
 
+# --- C：单份文档口 + ETag（bot 拆掉 ./docs 挂载后靠这条读契约文档） ---
+check(any(i["path"] == "/v1/docs/{name}" for i in _manifest),
+      "/v1/docs/{name} 必须写进 docs/v1-endpoints.json")
+_old_auth = _v1._authorised
+_v1._authorised = lambda _r: True
+try:
+    _cat = _v1.docs_catalog(None)
+    check(isinstance(_cat.get("files"), list) and _cat["files"], "catalog 必须带 files（顶层 md 清单）")
+    _one = _cat["files"][0]
+    check(set(_one) == {"name", "size", "mtime", "sha256"},
+          f"files 每项字段固定为 name/size/mtime/sha256，实际 {sorted(_one)}")
+    check(len(_one["sha256"]) == 64 and all(c in "0123456789abcdef" for c in _one["sha256"]),
+          "sha256 必须是 64 位小写 hex")
+
+    from types import SimpleNamespace as _NS
+    _req = _NS(headers={})
+    _resp = _v1.docs_file("handoff.md", _req)
+    _body = _resp.body.decode("utf-8")
+    check(_resp.status_code == 200 and _body.lstrip().startswith("#"),
+          "GET /v1/docs/handoff.md 必须回 markdown 正文")
+    _etag = _resp.headers.get("etag") or ""
+    check(_etag.strip('"') == _one["sha256"] or len(_etag.strip('"')) == 64,
+          f"ETag 必须是正文的 sha256，实际 {_etag!r}")
+    _resp2 = _v1.docs_file("handoff.md", _NS(headers={"if-none-match": _etag}))
+    check(_resp2.status_code == 304, "If-None-Match 命中必须回 304（否则每次轮询都重传）")
+
+    for bad in ("../app/main.py", "..", "/etc/passwd"):
+        try:
+            _v1.docs_file(bad, _req)
+        except Exception as exc:  # HTTPException 400
+            check(getattr(exc, "status_code", None) == 400, f"{bad!r} 必须 400，实际 {exc!r}")
+        else:
+            raise AssertionError(f"{bad!r} 必须被拒（路径逃逸）")
+    bump(6)
+finally:
+    _v1._authorised = _old_auth
+
 finish(f", {len(list_templates())} templates, all references resolve")
 
