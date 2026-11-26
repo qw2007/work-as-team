@@ -350,9 +350,36 @@ def _bot_switch_keys() -> set[str]:
 
 @router.get("/bot/settings")
 def bot_settings(request: Request) -> dict:
+    """开关快照：面板自己的白名单 + bot 的开关白名单，逐项带来源。
+
+    为什么要把两边的键合起来：`POST` 能写 `BOT_BALANCE_MIN_CNY` 这类 bot 开关，
+    而 `settingsmod.snapshot()` 只覆盖 `settings.WHITELIST` 里那六个面板键。
+    只回后者的话，bot 页面写成功的值永远读不回来（它会退到 env / 出厂值），
+    表现是「页面显示已保存、实际不生效」——2026-11-26 在 `/bot` 上实测到过。
+    """
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    return {"items": settingsmod.snapshot()}
+    items = list(settingsmod.snapshot())
+    listed = {str(row.get("key") or "") for row in items}
+    for key in sorted(_bot_switch_keys()):
+        if key in listed:  # 面板自己也认的键不重复出现
+            continue
+        try:
+            row = db.get_setting(key) or {}
+            value = str(row.get("value") or "").strip()
+        except Exception:  # noqa: BLE001 —— 读库失败不该把整张表变成 500
+            value = ""
+        if not value:
+            value = (os.environ.get(key) or "").strip()
+        source = _setting_source(key)  # 库（谁改的）/ env / default
+        items.append({
+            "key": key,
+            "kind": "bot",
+            "value": value,
+            "source": {"env": ".env", "default": "默认"}.get(source, source),
+            "note": "bot 的运行开关",
+        })
+    return {"items": items}
 
 
 @router.get("/bot/whitelist")

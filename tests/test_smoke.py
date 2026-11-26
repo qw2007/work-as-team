@@ -3164,6 +3164,24 @@ assert "BOT_ADMIN_PASSPHRASE" not in _sw and "BOT_ALLOWED_QQ" not in _sw, \
     "口令与白名单类键不许因为前缀匹配混进可写清单"
 bump(2)
 
+# GET /v1/bot/settings 必须把两边的键并成一张表。
+# 2026-11-26 实测的 bug：只回 settings.snapshot()（面板六键）时，bot 页面写成功的
+# `BOT_*` 永远读不回来（它退到 env/出厂值），表现是「页面显示已保存、实际不生效」。
+_saved_auth = _v1mod._authorised
+_v1mod._authorised = lambda _r: True
+try:
+    _bs = _v1mod.bot_settings(None)
+finally:
+    _v1mod._authorised = _saved_auth
+_bs_keys = {row.get("key"): row for row in _bs["items"]}
+check("BOT_BALANCE_MIN_CNY" in _bs_keys,
+      "GET /v1/bot/settings 必须带上 bot 的开关键（否则页面改了读不回来）")
+check(bool({k for k in _bs_keys} & set(__import__("app.settings", fromlist=["WHITELIST"]).WHITELIST)),
+      "GET /v1/bot/settings 也必须保留面板自己的白名单键")
+_src = str((_bs_keys.get("BOT_BALANCE_MIN_CNY") or {}).get("source") or "")
+check(_src.startswith("库") or _src in {".env", "默认"},
+      f"开关来源只能是 库（谁改）/.env/默认，实际 {_src!r}")
+
 # --- C：单份文档口 + ETag（bot 拆掉 ./docs 挂载后靠这条读契约文档） ---
 check(any(i["path"] == "/v1/docs/{name}" for i in _manifest),
       "/v1/docs/{name} 必须写进 docs/v1-endpoints.json")
