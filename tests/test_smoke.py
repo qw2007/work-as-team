@@ -1099,10 +1099,8 @@ saved = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
                                         "ALERT_WEBHOOK_SECRET")}
 # QQ 白名单可能在库里（B5 之后落库），只清环境变量不足以复现「什么都没配」。
 # 这里把白名单临时置空，跑完还原——测的是 notify 的判断，不是库里的数据。
-# 拆仓后白名单在 bot 仓：这一节验的是「配没配」，直接按 env 模拟 notify 的展示号。
-_saved_target = notify._qq_target
-notify._qq_target = lambda: (
-    (re.split(r"[,\s]+", (os.environ.get("BOT_ALLOWED_QQ") or "").strip()) or [""])[0])  # noqa: E501
+# 拆仓后白名单在 bot 仓：面板不再自己挑收件人，这一节验的是「配没配」。
+# 不要再 monkeypatch notify._qq_target 去伪造展示号——那会让下面两条断言测的是假对象。
 try:
     for key in saved:
         os.environ.pop(key, None)
@@ -1135,12 +1133,12 @@ try:
     qq = notify.state()
     check(qq["qq"]["ok"] is True, "配了 BOT_SAY_URL 时 qq 就能投递")
     check("qq" in qq["enabled"], "配好之后 qq 进 enabled")
-    # 拆仓后 QQ 收件人由 bot 决定，面板只知道「白名单第一个号」；这里断言的是
-    # 白名单第一个号 100000000 的后四位，而不是某个真实号的尾巴。
+    # 拆仓后 QQ 收件人完全由 bot 决定：面板既报不出 target，也不该把 env 里的
+    # BOT_ALLOWED_QQ 泄漏到页面上（那张白名单是 bot 的，面板只判断「配没配」）。
     check(qq["qq"]["target"] is None, "拆仓后收件人归 bot，面板不该知道具体 QQ 号")
     check("100000000" not in json.dumps(qq, ensure_ascii=False),
           "白名单里的号不许原样出现在页面说明里")
-    check(notify._qq_target() is None, "拆仓后面板不再自己挑收件人")
+    check(not notify._qq_target(), "拆仓后面板不再自己挑收件人（空串/None 都算）")
 
     os.environ.pop("BOT_SAY_URL", None)
     half_qq = notify.state()
@@ -1152,7 +1150,6 @@ finally:
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
-    notify._qq_target = _saved_target
 check(notify.TEXT_LIMIT <= 4096, "Telegram 单条上限 4096，截断阈值不能超过它")
 check(notify.channels() == list(notify.CHANNELS), "恢复现场后渠道清单不变")
 print("ok  notify       web + telegram + qq + webhook，没配时是 skipped，凭据不进页面")
