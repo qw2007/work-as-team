@@ -3119,5 +3119,25 @@ finally:
         _sys.modules["app.bot"] = _saved
 bump(2)
 
+# 3) 目录守卫：拆仓后面板仓里不该再有 bot 包（目录没了，剩一个空壳也算没删干净）。
+_root = Path(__file__).resolve().parent.parent
+assert not (_root / "app" / "bot").exists(), "拆仓前置：app/bot 目录必须已删除"
+assert not (_root / "config" / "bot").exists(), "拆仓前置：config/bot 目录必须已删除"
+for _f in ("web/bot.html", "web/bot.css", "web/bot.js"):
+    assert not (_root / _f).exists(), f"拆仓前置：{_f} 必须已删除"
+bump(5)
+
+# 4) 源码守卫：主系统不许再从面板内部 import bot 包（bot_proxy/bot_push/bot_store 不在此列）。
+_import_re = re.compile(r"^\s*(?:from\s+\.?\s*bot\b|import\s+app\.bot\b)", re.M)
+_offenders = [str(_p.relative_to(_root)) for _p in (_root / "app").rglob("*.py")
+              if _import_re.search(_p.read_text(encoding="utf-8"))]
+assert not _offenders, f"拆仓前置：app/ 下仍有源码 import bot 包：{_offenders}"
+bump(1)
+
+# 5) 入口守卫：/bot 仍是人可见的唯一入口（不许随 bot 包一起被删掉）。
+_main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
+assert '"/bot"' in _main_src or "'/bot'" in _main_src, "拆仓前置：/bot 路由必须保留"
+bump(1)
+
 finish(f", {len(list_templates())} templates, all references resolve")
 
