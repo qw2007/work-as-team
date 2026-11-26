@@ -111,11 +111,43 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8010/v1/templates | h
 # 期望：{"items":[{"id":"default",...,"budget":{"usd":...}}]}
 ```
 
-### B.5 顺手加一行：开关白名单
+### B.4.1 已交付（2026-11-26，面板侧）
 
-`app/api_v1.py:331 _bot_switch_keys()` 是个显式列表，bot 侧新增的 `BOT_BALANCE_MIN_CNY`
-不在里面，所以 `/bot` 页面改余额阈值会回 `400 {"detail":"HTTP 400: BOT_BALANCE_MIN_CNY 不在可写名单里"}`。
-加一行即可，行为由 bot 侧负责（`health.floor_cny()` 已经走 `bot_panel._value()` 读库）。
+实测读数（VPS，`Authorization: Bearer $SERVICE_TOKEN`）：
+
+```json
+{"items":[
+  {"id":"bench","budget":{"usd":null},"ok":true},
+  {"id":"default","budget":{"usd":20.0},"stages":["goal","design","prototype","dev","eng","deliver"],"ok":true},
+  {"id":"ping","budget":{"usd":0.05},"ok":true}
+]}
+```
+
+两个口径，bot 侧按这个写不用改第二次：
+
+1. **`budget.usd` 可能是 `null`**：`bench` / `noop` 是面板自己的压测与空模板，yaml 里没有 `budget`，
+   这里给 `null` 而不编一个数。解析建议 `float((doc.get("budget") or {}).get("usd") or 0.0)`，
+   已经是这样写的就不用动；别把 `null` 当异常。
+2. **兼容字段 `budget_usd` 同时保留**（老客户端读它）。新代码只读 `budget.usd`。
+
+冒烟现在双钉这个形状：每项 `budget` 必须是对象且含 `usd`、`default.budget.usd` 必须是正 float；
+`_bot_switch_keys()` 必须含 `BOT_BALANCE_MIN_CNY` 且**不含** `BOT_ADMIN_PASSPHRASE`/`BOT_ALLOWED_QQ`。
+
+### B.5 开关白名单（已加）
+
+`app/api_v1.py` 的 `_FALLBACK_BOT_SWITCHES` 已加入 `BOT_BALANCE_MIN_CNY`。实测：
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"key":"BOT_BALANCE_MIN_CNY","value":"3","actor":"smoke-b"}' \
+  http://127.0.0.1:8010/v1/bot/settings
+# {"ok":true,...,"source":"库（smoke-b 改）","changed":{...}}
+curl -s -X POST ... -d '{"key":"BOT_ADMIN_PASSPHRASE",...}'   # 400 不在可写名单里
+```
+
+注意**写口与读口不同源**：`/v1/bot/settings` 的 `items` 只列 `app/settings.py` 白名单里的六个面板开关，
+`BOT_BALANCE_MIN_CNY` 写成功也不会出现在那个列表里；读回它走 `db.get_setting()`（bot 的
+`bot_panel._value()` 已经这么读）。
 
 > 顺带说一个设计取向：这个白名单**应该显式列**，不要改成「凡是 `BOT_` 开头就放行」——
 > 放行的语义是「页面能改」，而 `BOT_TOKEN`、`NAPCAT_REPORT_TOKEN` 这种也是 `BOT_` 开头。
