@@ -391,9 +391,10 @@ def templates_list(request: Request) -> dict:
             continue
         # budget 必须是对象：bot 侧读的是 `(doc.get("budget") or {}).get("usd")`，
         # 裸数字会在那边 AttributeError（tasks_entry.py:259）。budget_usd 保留给老客户端。
+        # 模板 yaml 里的写法是 `budget: {usd: 20.0}`；老字段 budget_usd 只是兼容读法。
         try:
-            _usd = float(doc.get("budget_usd"))
-        except (TypeError, ValueError):
+            _usd = float((doc.get("budget") or {}).get("usd", doc.get("budget_usd")))
+        except (TypeError, ValueError, AttributeError):
             _usd = None
         items.append({
             "id": name,
