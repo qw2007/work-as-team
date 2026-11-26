@@ -97,7 +97,8 @@
     "path": "/v1/docs",
     "required": [],
     "response_keys": [
-      "items"
+      "items",
+      "files"
     ]
   },
   {
@@ -230,5 +231,12 @@
     "response_keys": [
       "items"
     ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/docs/{name}",
+    "required": [],
+    "response_keys": [],
+    "note": "单份文档正文，ETag=sha256，If-None-Match 命中回 304"
   }
 ]
