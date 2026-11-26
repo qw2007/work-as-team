@@ -3136,5 +3136,33 @@ _main_src = (_root / "app" / "main.py").read_text(encoding="utf-8")
 assert '"/bot"' in _main_src or "'/bot'" in _main_src, "拆仓前置：/bot 路由必须保留"
 bump(1)
 
+# --- B：/v1/templates 的 budget 是对象；开关白名单里有 BOT_BALANCE_MIN_CNY ----------
+# bot 侧 `tasks_entry.py:259` 是 `(doc.get("budget") or {}).get("usd")`——裸数字会在那边
+# AttributeError，而且是在它自己仓里炸，面板这边看不见。这条断言把形状钉在这里。
+from app import api_v1 as _v1mod  # noqa: E402
+
+_saved_auth = _v1mod._authorised
+_v1mod._authorised = lambda _r: True
+try:
+    _tl = _v1mod.templates_list(None)
+finally:
+    _v1mod._authorised = _saved_auth
+
+_ids = [i.get("id") for i in _tl["items"]]
+assert "default" in _ids, f"/v1/templates 里必须有 default，实际 {_ids}"
+for _i in _tl["items"]:
+    assert isinstance(_i.get("budget"), dict), f"{_i.get('id')}: budget 必须是对象，实际 {_i.get('budget')!r}"
+    assert "usd" in _i["budget"], f"{_i.get('id')}: budget 里必须有 usd"
+_default = next(i for i in _tl["items"] if i["id"] == "default")
+assert isinstance(_default["budget"]["usd"], float) and _default["budget"]["usd"] > 0, \
+    f"default 的 budget.usd 必须是正 float，实际 {_default['budget']['usd']!r}"
+bump(2)
+
+_sw = _v1mod._bot_switch_keys()
+assert "BOT_BALANCE_MIN_CNY" in _sw, "BOT_BALANCE_MIN_CNY 必须在可写开关清单里"
+assert "BOT_ADMIN_PASSPHRASE" not in _sw and "BOT_ALLOWED_QQ" not in _sw, \
+    "口令与白名单类键不许因为前缀匹配混进可写清单"
+bump(2)
+
 finish(f", {len(list_templates())} templates, all references resolve")
 

@@ -329,6 +329,8 @@ _FALLBACK_BOT_SWITCHES = frozenset({
     "BOT_CHAT_DAILY_USD", "BOT_CHAT_RATE_SECONDS", "BOT_BATCH_SILENCE", "BOT_BATCH_MAX",
     "BOT_GROUP_TURNS", "BOT_UNLOCK_MINUTES", "BOT_DUP_SECONDS",
     "BOT_POKE_MAX", "BOT_POKE_WINDOW_SECONDS", "BOT_PROACTIVE_DAILY", "BOT_VOICE_MAX_CHARS",
+    # 余额下限：bot 侧按它决定「还够不够再跑一轮」；显式列举，前缀匹配一律不放行。
+    "BOT_BALANCE_MIN_CNY",
 })
 
 
@@ -384,14 +386,22 @@ def templates_list(request: Request) -> dict:
         try:
             doc = templates.load_template(name)
         except Exception:  # 单个模板坏掉不该让整张清单 500
-            items.append({"id": name, "name": name, "stages": [], "ok": False})
+            items.append({"id": name, "name": name, "stages": [],
+                          "budget": {"usd": None}, "ok": False})
             continue
+        # budget 必须是对象：bot 侧读的是 `(doc.get("budget") or {}).get("usd")`，
+        # 裸数字会在那边 AttributeError（tasks_entry.py:259）。budget_usd 保留给老客户端。
+        try:
+            _usd = float(doc.get("budget_usd"))
+        except (TypeError, ValueError):
+            _usd = None
         items.append({
             "id": name,
             "name": doc.get("name") or name,
             "stages": [str(s.get("id")) for s in doc.get("stages", [])],
             "auto_approve": bool(doc.get("auto_approve")),
-            "budget_usd": doc.get("budget_usd"),
+            "budget": {"usd": _usd},
+            "budget_usd": _usd,
             "ok": True,
         })
     return {"items": items}
