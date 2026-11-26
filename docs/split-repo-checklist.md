@@ -221,13 +221,15 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 1. ~~`cloudflared` 归谁（§4）~~ —— 2026-11-19 核实为**宿主 systemd 资产**，不在任何仓里，这条不用拍了。
 2. ~~历史要不要带过去（§3.3）~~ —— 2026-11-19 拍板：**不带**（orphan 首提交）。
 3. ~~bot 仓的 `docs/` 知识底座从哪来~~ —— 2026-11-19 拍板：**经 `/v1` 取，不拷贝**。
-   这要求面板仓先确认两件事：
-   - [ ] 现有 `/v1` 能不能只读地给「某一类文档」：现在只有 `GET /v1/tasks/{id}/docs`（交接文档）；
-         bot 的 brain 要读的是 `docs/*.md`（`brain/AGENTS.md` 里那套 runbook 的来源）
-   - [ ] 新增端点形状建议 `GET /v1/docs`（列表：`name/size/mtime/sha256`）+
-         `GET /v1/docs/{name}`（正文，带 `If-None-Match` 用 sha256 做缓存），
-         只读、只要 `SERVICE_TOKEN`、路径白名单限定在 `docs/` 下、`name` 走 `[A-Za-z0-9._/-]` 校验
-   - [ ] bot 侧缓存写在 `brain-home` 卷里（不进 git），失效靠 sha256 比对；**`./docs:/docs:ro` 那条挂载拆仓后要删**
+   2026-11-26 已完成，三条子项逐条结账：
+   - [x] 面板补了 `GET /v1/docs`（列表：`name/size/mtime/sha256`）+ `GET /v1/docs/{name}`
+         （正文，`If-None-Match`/`If-Match` 走 sha256），只读、只要 `SERVICE_TOKEN`、
+         路径锁在 `docs/` 下。`006d5c9` 把路由的 `:path` 去掉——带转换器的 `route.path` 会保留
+         后缀，契约清单与实际路径永远对不上（他们自己踩到并写了进去）。
+   - [x] bot 侧缓存写在 `docs-cache/`（宿主目录、不进 git，容器内 `/srv/docs-cache`），
+         失效靠 sha256 比对：清单一致就只发一个请求，变了才取正文。`a8f5eef`。
+   - [x] **`./docs:/docs:ro` 已删**：brain 现在挂 `./docs-cache:/docs:ro`（只读）。
+         拆仓的最后一个跨仓挂载到此结束。
 4. 两仓的版本对齐方式：bot 记录「兼容的 `/v1` 版本号」，还是记录「面板 sha」。
 5. 镜像推送的目标（GHCR / 私仓 / 仍在本机构建）。
 
@@ -245,13 +247,13 @@ docker compose exec -T bot python tests/test_smoke_bot.py # bot
 
 ### 8.1 第 2、3 步的落地记录（2026-11-20）
 
-**第 2 步：清跨仓挂载**（三处，落地两处半）
+**第 2 步：清跨仓挂载**（三处，**全部落地，2026-11-26 收口**）
 
 | 挂载 | 原来 | 现在 | 依据 |
 | --- | --- | --- | --- |
 | `gsv` | `./:/srv:ro`（整仓只读） | `./scripts/gsv_server.py:/srv/scripts/gsv_server.py:ro` + `./config/bot:/srv/config/bot:ro` | 它只用入口脚本与音色参数；整仓只读在拆仓后等于把两个仓都摊给它 |
 | app 的 `config/bot` | `./config/bot:/srv/config/bot:ro`（整个目录） | `./config/bot/gsv-voice.json:/srv/config/bot/gsv-voice.json:ro`（**一个文件**） | `app/gsv.py:78` 只 `open(profile_path())` 一处，给 `/persona` 报音色档位；目录里其余东西（表情卡、口令词表、人格）都属于 bot 组 |
-| brain 的 `./docs` | `./docs:/docs:ro` | **不动**（唯一剩下的跨仓挂载） | 等面板补 `GET /v1/docs` + `GET /v1/docs/{name}`，见 §7 第 3 条 |
+| brain 的 `./docs` | `./docs:/docs:ro` | `./docs-cache:/docs:ro`（**已换，2026-11-26**） | 面板交付 `/v1/docs` 后，bot 侧 `app/bot/docs_cache.py` 把 65 份拉到 `docs-cache/`；跨仓依赖变成「一份本地缓存」 |
 
 `config/bot` 的「双挂」因此从「目录级两份」变成「bot 一份目录 + app 一份文件」——拆仓那天只把 app 那一行换掉，不再牵动 bot 的目录。
 
