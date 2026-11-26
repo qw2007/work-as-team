@@ -620,6 +620,34 @@ def _bus() -> dict:
                          s.get("failed"), s.get("subscribers"))}
 
 
+def _guard() -> dict:
+    """每天一次的两条收尾检查（PII 扫描 + 历史逐值）跑到哪一步了。
+
+    为什么不放 CI：Actions 按分钟计费，额度耗尽后 CI 直接不跑，而「没跑」
+    在页面上和「通过」长得一样。`scripts/guard.sh` 由宿主 cron 每天跑一次，
+    这里只读它写的状态戳：没跑过 / 有失败 / 超过 48 小时没跑，都要看得见。
+    """
+    stamp = Path(os.environ.get("GUARD_STATE") or "/srv/workspaces/.guard/state.json")
+    if not stamp.exists():
+        return {"ok": True, "detail": (
+            "守卫还没跑过（%s 不在）。装上 cron 后每天一次；`GUARD_STATE` 可改路径" % stamp)}
+    try:
+        data = json.loads(stamp.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "detail": "状态戳读不出来（%s: %s）" % (type(exc).__name__, exc)}
+    at = float(data.get("at") or 0)
+    age_h = (time.time() - at) / 3600 if at else 1e9
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(at)) if at else "未知"
+    bad = [k for k in ("pii_ok", "history_ok") if not data.get(k)]
+    if bad:
+        return {"ok": False, "detail": "上次检查（%s）有失败：%s；pii=%s history=%s" % (
+            when, "、".join(bad), data.get("pii") or "-", data.get("history") or "-")}
+    if age_h > 48:
+        return {"ok": False, "detail": "已经 %.0f 小时没跑（阈值 48）；看 cron 或 `scripts/guard.sh`" % age_h}
+    return {"ok": True, "detail": "上次 %s 全绿（耗时 %ss；pii=%s history=%s）" % (
+        when, data.get("took_seconds"), data.get("pii") or "-", data.get("history") or "-")}
+
+
 @app.get("/health")
 def health() -> dict:
     components = {
@@ -649,6 +677,8 @@ def health() -> dict:
         "sandbox": _probe(_sandbox),
     # 事件总线：只报计数，不让累计失败把整页染红
     "bus": _probe(_bus),
+    # 守卫：PII 与历史逐值两条收尾检查，每天由宿主 cron 跑一次
+    "guard": _probe(_guard),
     }
     # bot 的组件由它自己报（`napcat`：登录态、`bot`：最后一次上报）——
     # 名字与探测逻辑都跟着 bot 走，没装 bot 时 `/health` 里就没有这两条。
