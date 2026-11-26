@@ -447,7 +447,7 @@ def _docs_files() -> list[dict]:
 _DOC_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 
 
-@router.get("/docs/{name:path}")
+@router.get("/docs/{name}")
 def docs_file(name: str, request: Request):
     """单份文档正文。ETag=sha256，支持 If-None-Match → 304（bot 每次轮询不必重传）。"""
     if not _authorised(request):
