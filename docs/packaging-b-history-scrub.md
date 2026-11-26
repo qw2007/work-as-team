@@ -91,3 +91,29 @@ git clone <bundle> /tmp/v && cd /tmp/v && git checkout main
 cp .pii-hard.local /tmp/v/ && bash scripts/history-value-check.sh /tmp/v
 # → [history-check] 逐值检查 9 条，命中 0 条
 ```
+## 7. tag 也是引用面（2026-11-26 补）
+
+第二轮 `filter-repo` 只重写并 force-push 了 `main`，三个 tag 仍指向改写前的提交：
+
+| tag | 旧目标 | 内容 |
+| --- | --- | --- |
+| `persona-baseline-2026-10-30` | `b6ce1b2` → `9447488` | 拆仓前基线 |
+| `v0.2.0` | `fcedb49` → `445d465` | 单机自用可用 |
+| `v0.3.0` | `8884ab4` → `05fd588` | 自动提交/换赛题/会话安全 |
+
+后果：`main` 干净，但 `git log --all -S<值>` 仍命中——`history-value-check.sh` 报 5 条，`merge-base --is-ancestor` 全部 false，只有 `git tag --contains` 能看出归属。离线 bundle 只含 `main`，所以当时「9 条 0 命中」是范围假绿。
+
+处置（选删除，因三者都是开发期快照、未对外发布）：
+
+```bash
+git tag -d persona-baseline-2026-10-30 v0.2.0 v0.3.0
+git push origin --delete persona-baseline-2026-10-30 v0.2.0 v0.3.0
+git push github --delete persona-baseline-2026-10-30 v0.2.0 v0.3.0
+git reflog expire --expire=now --all && git gc --prune=now
+```
+
+VPS 与裸镜像同样清：VPS 还有 `docs`/`fix`/`incoming*`/`stash` 等陈旧本地引用（`git for-each-ref refs/heads refs/stash` 逐个 `update-ref -d`），裸镜像只剩 `main`。
+
+复验：本机 `逐值检查 9 条，命中 0 条`、rc=0；VPS `8 条，命中 0 条`、rc=0；`pii-scan --strict` 仍干净；`git count-objects -v` → `count: 0 / size-garbage: 0`。
+
+**教训**：清理历史时，「引用面」＝分支 + tag + stash + 远端跟踪分支；只重写 `main` 不够，验收要用 `--all` 而不是 `main`。
