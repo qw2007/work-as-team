@@ -8,15 +8,18 @@
 # cron 上，跑没跑、过没过，都能在 /health 里看见。
 #
 # 用法：
-#   scripts/guard.sh                 # 默认写 /srv/workspaces/.guard/state.json
+#   scripts/guard.sh                 # 默认写 workspaces/.guard/state.json（挂进容器的就是它）
 #   GUARD_STATE=/tmp/g.json scripts/guard.sh
+#
+# 注意默认值必须是**仓库内的** workspaces/：app 容器把 `./workspaces` 挂到
+# `/srv/workspaces`，写宿主 `/srv/...` 容器里根本看不见（踩过一次）。
 #
 # 退出码：0 全绿；1 有失败；2 脚本本身跑不起来（缺依赖/缺硬名单）。
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-STATE="${GUARD_STATE:-/srv/workspaces/.guard/state.json}"
+STATE="${GUARD_STATE:-$PWD/workspaces/.guard/state.json}"
 mkdir -p "$(dirname "$STATE")" 2>/dev/null || true
 
 started=$(date +%s)

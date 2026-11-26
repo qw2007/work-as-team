@@ -3211,7 +3211,8 @@ finally:
     check("history-value-check.sh" in gtxt and "pii-scan.sh" in gtxt,
           "guard.sh 必须同时跑 pii-scan 与 history-value-check")
     bump(1)
-    _main = importlib.import_module("app.main")
+    import importlib as _il
+    _main = _il.import_module("app.main")
     import os as _os, tempfile as _tf
     _old = _os.environ.get("GUARD_STATE")
     try:

@@ -1197,13 +1197,13 @@ offsite schema memory litellm digest`）全在；`/bot` 回 `502 bot 容器不�
 `scripts/guard.sh` 一次跑两条检查并写状态戳：
 
 ```bash
-bash scripts/guard.sh            # 默认写 /srv/workspaces/.guard/state.json
+bash scripts/guard.sh            # 默认写 /root/work-as-team/workspaces/.guard/state.json
 ```
 
 宿主 crontab（`crontab -e`）：
 
 ```cron
-20 4 * * * cd /root/work-as-team && GUARD_STATE=/srv/workspaces/.guard/state.json /bin/bash scripts/guard.sh >> /var/log/wat-guard.log 2>&1
+20 4 * * * cd /root/work-as-team && GUARD_STATE=/root/work-as-team/workspaces/.guard/state.json /bin/bash scripts/guard.sh >> /var/log/wat-guard.log 2>&1
 ```
 
 `/health` 的 `components.guard` 三种颜色：
