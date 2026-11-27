@@ -1251,7 +1251,9 @@ docker buildx build --provenance=false \
 （`--build-arg PIP_INDEX_URL` 必须显式给：ssh 非交互 shell 读不到 `.env`，会回落到 pypi.org，构建从 1 分钟变成 10 分钟以上。）
 
 **CI 侧的对应关系**：`.github/workflows/ci.yml` 的 `image-check` job 只在 `workflow_dispatch` 跑——GHA 免费额度耗尽后工作流根本不启动，把「没跑」当「通过」是这套系统最不该犯的错，所以镜像验证走手动触发，读数留在 run 页面。
-5. **回滚前先确认没有运行中的任务**：重建 app 容器会杀掉正在跑的阶段进程，启动时 `db.abandon_running()` 会把它们标成 `failed`（账本里留下一条「被重启打断」的失败）。查一眼再动手：
+### 23.0 回滚前先确认没有运行中的任务
+
+**为什么**：重建 app 容器会杀掉正在跑的阶段进程，启动时 `db.abandon_running()` 会把它们标成 `failed`（账本里留下一条「被重启打断」的失败）。查一眼再动手：
 
 ```bash
 docker compose exec -T postgres psql -U wat -d wat -At -c "select count(*) from tasks where status='running'"
