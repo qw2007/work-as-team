@@ -6,7 +6,7 @@
 #   NAPCAT_TOKEN        app → NapCat（NapCat `httpServers[0].token`）
 #   NAPCAT_REPORT_TOKEN NapCat → app 的上报签名（NapCat `httpClients[0].token`）
 #
-# 后两把写在 NapCat 的配置里（`onebot11_100000001.json`），它只在启动时读那份文件；
+# 后两把写在 NapCat 的配置里（`onebot11_<账号号>.json`，脚本会自动找那唯一一份），它只在启动时读那份文件；
 # app 也只在进程启动时读 `.env`。所以换后两把 = 改两处 + 重启两个容器。
 #
 # 默认**不动手**：只打印计划、影响面、备份位置。加 `--apply` 才真换。
@@ -32,7 +32,28 @@ set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO" || exit 1
 
-NAP_CONFIG_PATH="/app/napcat/config/onebot11_100000001.json"
+# NapCat 的配置文件名带账号号（`onebot11_<账号号>.json`），这里不写死：
+#   1. 显式给了 NAP_CONFIG_PATH 就用它；
+#   2. 给了 NAPCAT_ACCOUNT 就用 `onebot11_<账号>.json`；
+#   3. 否则在容器里找唯一一份 `onebot11_*.json`，多于一份就要求指定。
+NAP_CONFIG_PATH="${NAP_CONFIG_PATH:-}"
+resolve_nap_config() {
+    [ -n "$NAP_CONFIG_PATH" ] && return 0
+    if [ -n "${NAPCAT_ACCOUNT:-}" ]; then
+        NAP_CONFIG_PATH="/app/napcat/config/onebot11_${NAPCAT_ACCOUNT}.json"
+        return 0
+    fi
+    local found n
+    found="$(docker compose exec -T napcat sh -c \
+        'ls /app/napcat/config/onebot11_*.json 2>/dev/null' | tr -d '\r' | sed '/^$/d')" || true
+    n="$(printf '%s\n' "$found" | sed '/^$/d' | wc -l | tr -d ' ')"
+    case "$n" in
+        1) NAP_CONFIG_PATH="$found" ;;
+        0) echo "容器里没有 onebot11_*.json：先让 NapCat 登录一次（扫码），或设 NAPCAT_ACCOUNT=账号号" >&2; return 1 ;;
+        *) echo "找到多份 NapCat 配置，用 NAPCAT_ACCOUNT 指定账号号：" >&2
+           printf '  %s\n' $found >&2; return 1 ;;
+    esac
+}
 ENV_FILE="$REPO/.env"
 ACTION="plan"
 # 三把钥匙分开控制。默认换「要动 NapCat 的那两把」；BOT_TOKEN 要显式点名才换，
@@ -128,6 +149,9 @@ fi
 
 # ---- 计划 --------------------------------------------------------------------
 if [ "$ACTION" = "plan" ]; then
+    if [ "$TOUCH_NAPCAT" = 1 ]; then
+        resolve_nap_config || NAP_CONFIG_PATH="（--apply 时自动找 onebot11_*.json，找不到会中止）"
+    fi
     cat <<EOF
 计划（现在什么都没改）：
   会改 .env：$( [ "$DO_NAPCAT" = 1 ] && printf ' NAPCAT_TOKEN' )$( [ "$DO_REPORT" = 1 ] && printf ' NAPCAT_REPORT_TOKEN' )$( [ "$DO_BOT" = 1 ] && printf ' BOT_TOKEN' )
@@ -149,7 +173,8 @@ cp "$ENV_FILE" "$BK/.env" || exit 1
 say "备份：$BK"
 
 if [ "$TOUCH_NAPCAT" = 1 ]; then
-    say "取 NapCat 配置（容器 → 宿主）…"
+    resolve_nap_config || exit 1
+    say "取 NapCat 配置（$NAP_CONFIG_PATH，容器 → 宿主）…"
     docker compose cp "napcat:$NAP_CONFIG_PATH" "$BK/onebot11.json" || {
         echo "拿不到 NapCat 配置，中止（什么都没改）" >&2; exit 1; }
 fi
