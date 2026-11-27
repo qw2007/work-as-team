@@ -3278,5 +3278,30 @@ finally:
         else:
             _os.environ["GUARD_STATE"] = _old
 
+    # bot 的守卫读数转录进 `bot` 组件：只认 ok/detail，未知键必须忽略
+    from app import bot_probe as _bp
+    base = {"ok": True, "detail": "最后上报 2 分钟前"}
+    check(_bp.guard_note({}) == (None, ""), "bot 没报 guard 时应回 (None, '')")
+    bump(1)
+    check(_bp.guard_note({"guard": {"detail": "没有 ok"}}) == (None, ""),
+          "guard 缺 ok 字段时不能当失败，也不能当干净——直接不转录")
+    bump(1)
+    h = {"bot": base, "guard": {"ok": True, "detail": "干净，用时 1s",
+                                "first": "随便一个扩展字段", "extra": 123}}
+    merged = _bp._with_guard(base, h)
+    check(merged["ok"] is True and "bot 守卫" in merged["detail"] and "干净" in merged["detail"],
+          "bot 守卫干净时：ok 保持 True，detail 追加一句")
+    bump(1)
+    check("2 分钟前" in merged["detail"], "追加不能把原来的 detail 覆盖掉")
+    bump(1)
+    h_bad = {"bot": base, "guard": {"ok": False, "detail": "命中 2 处"}}
+    bad_merged = _bp._with_guard(base, h_bad)
+    check(bad_merged["ok"] is False and "命中 2 处" in bad_merged["detail"],
+          "bot 守卫红了必须把 bot 这条也判红（否则 /health 全绿是在骗人）")
+    bump(1)
+    untouched = _bp._with_guard(base, {"bot": base})
+    check(untouched["detail"] == base["detail"], "没有 guard 组件时不能改写 detail")
+    bump(1)
+
 finish(f", {len(list_templates())} templates, all references resolve")
 
