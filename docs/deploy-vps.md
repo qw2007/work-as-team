@@ -1251,3 +1251,26 @@ docker buildx build --provenance=false \
 （`--build-arg PIP_INDEX_URL` 必须显式给：ssh 非交互 shell 读不到 `.env`，会回落到 pypi.org，构建从 1 分钟变成 10 分钟以上。）
 
 **CI 侧的对应关系**：`.github/workflows/ci.yml` 的 `image-check` job 只在 `workflow_dispatch` 跑——GHA 免费额度耗尽后工作流根本不启动，把「没跑」当「通过」是这套系统最不该犯的错，所以镜像验证走手动触发，读数留在 run 页面。
+### 23.1 GHA 额度耗尽时的替代读数
+
+2026-11-27 起，本仓的 GitHub Actions 免费额度（私有仓 2000 分钟 / 按 ubuntu 2× 折算 ≈ 1000 分钟）已用尽。特征是 **run 在 2–4 秒内 failure，所有 job 都没开始**，annotation 固定为：
+
+```text
+The job was not started because recent account payments have failed
+or your spending limit needs to be increased. Please check the 'Billing & plans'
+section in your settings
+```
+
+看到这行就是额度问题，**不是代码坏了**；`workflow_dispatch` 手动触发也一样跑不了。
+
+额度恢复（12-01 重置，或在 Billing 里把 spending limit 设为非 0）之前，`image-check` 的等价读数在本机/VPS 手跑这三条：
+
+```bash
+REG=crpi-9akuruochb61ocri-vpc.cn-hangzhou.personal.cr.aliyuncs.com
+printf '%s' "$ACR_PASS" | docker login -u "$ACR_USER" --password-stdin "$REG"
+docker pull $REG/qwspace/qw:v0.4.0
+docker run --rm -e PYTHONPATH=/srv -e BOT_BRAIN_URL=http://127.0.0.1:9/v1 \
+  --entrypoint python $REG/qwspace/qw:v0.4.0 tests/test_smoke.py
+```
+
+2026-11-27 的实跑读数：`PASS 1009 checks, 11 templates, all references resolve`（跑的就是 ACR 里那个 `v0.4.0` 镜像）。
