@@ -11,7 +11,7 @@
 | 值 | 谁在用 | 写在哪 | 轮换的代价 |
 |---|---|---|---|
 | `BOT_TOKEN` | app 的 bot 身份（`X-Bot-Token`，本机脚本/API 调 app 用） | 只有 app 的 `.env` | **只 `--force-recreate` app**，NapCat 一动不动 |
-| `NAPCAT_TOKEN` | app → NapCat 调接口时带 `Authorization: Bearer` | NapCat 卷里 `onebot11_100000001.json` 的 `network.httpServers[0].token` ＋ app `.env` | app 与 NapCat 都要重启 → **可能要求扫码** |
+| `NAPCAT_TOKEN` | app → NapCat 调接口时带 `Authorization: Bearer` | NapCat 卷里 `onebot11_<账号号>.json` 的 `network.httpServers[0].token` ＋ app `.env` | app 与 NapCat 都要重启 → **可能要求扫码** |
 | `NAPCAT_REPORT_TOKEN` | NapCat → app 上报时算 `X-Signature`（HMAC-SHA1 的密钥，`httpClients[0].token`） | 同一份 JSON 的 `network.httpClients[0].token` ＋ app `.env` | 同上：NapCat 只在启动时读配置 |
 
 拆分之前 `BOT_TOKEN` 一钥双职：app 拿它验上报，脚本拿它调 app 自己的 API。于是「想换 app 的身份」
@@ -47,7 +47,7 @@ bash scripts/rotate-token.sh --apply --bot    # 只换 BOT_TOKEN：不碰 NapCat
 
 `--apply` 的顺序（顺序本身是设计的一部分）：
 
-1. 备份 `.env` 与 NapCat 的 `onebot11_100000001.json` 到 `/root/wat-rotate-<时间戳>/`。
+1. 备份 `.env` 与 NapCat 的 `onebot11_<账号号>.json` 到 `/root/wat-rotate-<时间戳>/`。
 2. 生成新值（`openssl rand -hex 32`，没有就 `secrets.token_hex(32)`）。
 3. **先两边都改完再重启**——只改一边会留下「app 拿旧 token 调新 NapCat」这种半状态。
    （只换 `BOT_TOKEN` 时第 1、3 步里碰 NapCat 的部分整段跳过。）
@@ -83,7 +83,7 @@ bash scripts/rotate-token.sh --rollback /root/wat-rotate-<时间戳>
 1. 脚本自己回滚过 → 看输出最后一行，若提示要二维码，扫码即可。
 2. 脚本没回滚成功（比如 `docker compose cp` 失败）→ 手动：
    `cp /root/wat-rotate-<时间戳>/.env .env`，
-   `docker compose cp /root/wat-rotate-<时间戳>/onebot11.json NapCat:/app/napcat/config/onebot11_100000001.json`，
+   `docker compose cp /root/wat-rotate-<时间戳>/onebot11.json NapCat:/app/napcat/config/<容器内实际文件名>`，
    `docker compose up -d app && docker compose restart NapCat`。
 
 ## 五、做不到的事（别指望）
@@ -135,7 +135,7 @@ bash scripts/rotate-token.sh --rollback /root/wat-rotate-<时间戳>
 - `bash scripts/rotate-token.sh --apply` → 两边都写新值、重启 app 与 napcat、轮询 120 秒后
   判定 `down`（未登录，端口不监听），**没有回滚**，退出码 0。
   备份目录 `/root/wat-rotate-20261026-200729/`（`.env` + `onebot11.json`，旧值 `8a4163ae8d…` / `109f69d36c…`）。
-- 复核：`.env` 与容器内 `onebot11_100000001.json` 的 `httpServers[0].token` / `httpClients[0].token`
+- 复核：`.env` 与容器内 `onebot11_<账号号>.json` 的 `httpServers[0].token` / `httpClients[0].token`
   两边一致（`acb14e2e6f…` / `6495fbfecb…`），app 起在 `healthy`。
 - 扫码阶段被**账号侧**挡住，与本脚本无关：
   ```
