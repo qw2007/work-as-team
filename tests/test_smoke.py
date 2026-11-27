@@ -939,7 +939,8 @@ check(refuses_kill(scope="branch", target="", actor="me"), "branch 级急停必�
 check(refuses_kill(scope="task", target="not-a-number", actor="me"),
       "task 级目标必须是任务 id —— 写成别的会「成功地什么都停不了」")
 
-for name in ("add_cancel", "active_cancels", "resume_cancel", "requeue_cancelled", "stop_tasks"):
+for name in ("add_cancel", "active_cancels", "cancels_list", "resume_cancel",
+             "requeue_cancelled", "stop_tasks"):
     check(name in dir(db), f"db.{name} 必须存在（急停的存储层）")
 check(hasattr(worker.Worker, "_cancel"), "worker 要有一个把任务停在原地并记账的方法")
 for path in ("/kill", "/api/kill", "/api/kill/{cancel_id}/resume"):
@@ -2764,8 +2765,26 @@ if failures:
     sys.exit(1)
 # /v1 写端点：路由在、门也在（2026-11-13） -----------------------------------
 _v1_paths = {getattr(r, "path", "") for r in _v1.router.routes}
-for _want in ("/v1/tasks/{task_id}/approve", "/v1/tasks/{task_id}/reject", "/v1/kill", "/v1/kill/{cancel_id}/resume"):
+for _want in ("/v1/tasks/{task_id}/approve", "/v1/tasks/{task_id}/reject", "/v1/kill",
+              "/v1/kill/{cancel_id}/resume", "/v1/kill/{cancel_id}/requeue", "/v1/kills"):
     check(_want in _v1_paths, f"/v1 写端点 {_want} 已注册")
+
+# 急停的两件事必须分家（v0.4.2）：撤旗不碰任务状态，回队是另一个动作 --------------
+import inspect as _insp
+_kill = __import__("app.kill", fromlist=["kill"])
+_resume_sig = _insp.signature(_kill.resume)
+check("also_requeue" in _resume_sig.parameters,
+      "kill.resume 要收 also_requeue（过渡参数，默认 False）")
+check(_resume_sig.parameters["also_requeue"].default is False,
+      "also_requeue 的默认值必须是 False —— True 会把『只撤旗』重新变成隐式回队")
+check(hasattr(_kill, "requeue"), "kill.requeue 必须单独存在（显式回队）")
+_kills_sig = _insp.signature(_v1.v1_kills)
+check(_kills_sig.parameters["limit"].default == 100,
+      "/v1/kills 的 limit 默认值必须是 100（旧值 20 会把新旗子截在页外）")
+check("target" in _kills_sig.parameters, "/v1/kills 要能按 target 过滤")
+_v1_src = _insp.getsource(_v1.v1_resume)
+check("or \"service\"" not in _v1_src,
+      "/v1/kill/{{id}}/resume 不许再把 actor 兜底成 service（那是匿名操作）")
 _os.environ["SERVICE_TOKEN"] = "tok-a"
 try:
     _v1._need(_mk(""))

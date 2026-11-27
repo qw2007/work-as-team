@@ -134,13 +134,14 @@ async function stop() {
   }
 }
 
-async function resume(id) {
+async function resume(id, alsoRequeue) {
   const actor = $("#actor").value.trim();
   if (!actor) { showError("先写你是谁：恢复也是一次决定。"); return; }
   const button = document.querySelector('#activeRows button[data-cancel="' + id + '"]');
   if (button) button.disabled = true;
   try {
-    const res = await fetch("/api/kill/" + id + "/resume", {
+    const url = "/api/kill/" + id + "/resume" + (alsoRequeue ? "?also_requeue=true" : "");
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ actor: actor, reason: "" }),
@@ -148,11 +149,30 @@ async function resume(id) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
     clearError();
-    $("#pulse").textContent = "放回队列 " + (data.back || 0) + " 个";
+    $("#pulse").textContent = alsoRequeue
+      ? "已撤旗，放回队列 " + (data.requeued || 0) + " 个"
+      : "已撤旗（任务仍停着，要重跑再点「回队」）";
     tick();
   } finally {
     if (button) button.disabled = false;
   }
+}
+
+async function requeue(id) {
+  const actor = $("#actor").value.trim();
+  if (!actor) { showError("先写你是谁：回队也是一次决定。"); return; }
+  try {
+    const res = await fetch("/api/kill/" + id + "/requeue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actor: actor, reason: "" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { showError(data.detail || ("HTTP " + res.status)); return; }
+    clearError();
+    $("#pulse").textContent = "放回队列 " + (data.requeued || 0) + " 个";
+    tick();
+  } finally { /* 没有可禁用的按钮：历史行没有 dataset */ }
 }
 
 function renderActive(rows) {
@@ -169,10 +189,16 @@ function renderActive(rows) {
     tr.appendChild(el("td", "detail", r.reason || "—"));
     tr.appendChild(el("td", "detail", hhmmss(r.ts)));
     const cell = document.createElement("td");
-    const btn = el("button", null, "恢复");
-    btn.dataset.cancel = r.id;
-    btn.onclick = () => resume(r.id);
-    cell.appendChild(btn);
+    const drop = el("button", null, "撤旗");
+    drop.dataset.cancel = r.id;
+    drop.title = "只撤旗：任务仍停着，之后可以再点「回队」";
+    drop.onclick = () => resume(r.id, false);
+    const both = el("button", null, "撤旗并回队");
+    both.dataset.cancel = r.id;
+    both.title = "撤旗并把被停下的任务放回队列（旧行为）";
+    both.onclick = () => resume(r.id, true);
+    cell.appendChild(drop);
+    cell.appendChild(both);
     tr.appendChild(cell);
     body.appendChild(tr);
   }
@@ -193,6 +219,16 @@ function renderHistory(rows) {
     tr.appendChild(state);
     tr.appendChild(el("td", "detail", r.active ? "—"
       : (r.resume_actor || "?") + " · " + hhmmss(r.resumed_at)));
+    const cell = document.createElement("td");
+    if (!r.active) {
+      const btn = el("button", null, "回队");
+      btn.title = "把这条旗子停下的任务放回队列";
+      btn.onclick = () => requeue(r.id);
+      cell.appendChild(btn);
+    } else {
+      cell.textContent = "—";
+    }
+    tr.appendChild(cell);
     body.appendChild(tr);
   }
 }

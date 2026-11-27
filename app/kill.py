@@ -115,33 +115,78 @@ def cancel(*, scope: str, target: str | None, actor: str, reason: str = "") -> d
             "stopped": stopped, "subtree": tree}
 
 
-def resume(cancel_id: int, *, actor: str) -> dict:
-    """撤销一条旗子，并把被它停下的任务放回队列。
+def _find(cancel_id: int) -> dict:
+    row = next((r for r in db.recent_cancels(500) if int(r["id"]) == int(cancel_id)), None)
+    if row is None:
+        raise LookupError(f"没有 id 为 {cancel_id} 的终止记录")
+    return row
+
+
+def _scope_requeue(row: dict) -> int:
+    """把一条旗子作用域内被停下的任务放回队列。
 
     恢复**不重跑失败过的**（`failed` / `done` 不动）：恢复的意思是「继续之前被我叫停
     的事」。把失败过的也放回去，会让一次手滑的急停变成一串重试账单。
     """
-    actor = (actor or "").strip()
-    if not actor:
-        raise ValueError("必须写清楚是谁恢复的")
-    row = next((r for r in db.recent_cancels(100) if r["id"] == cancel_id), None)
-    if row is None:
-        raise LookupError(f"没有 id 为 {cancel_id} 的终止记录")
-    if not db.resume_cancel(cancel_id, actor=actor):
-        return {"changed": False, "cancel_id": cancel_id, "back": 0,
-                "detail": "这条旗子本来就不在生效（可能已经被别人恢复）"}
     back = db.requeue_cancelled(scope=row["scope"], target=row["target"], since=row["ts"])
     if row["scope"] == "task" and back and row.get("target"):
-        # 停的时候整棵子树一起停、父任务被收口成 failed；恢复也得成对——否则
+        # 停的时候整棵子树一起停、父任务被收口成 failed；回队也得成对——否则
         # 孩子回到队列、父亲还躺在 failed 里。
         for pid in [int(row["target"]), *db.ancestor_ids(int(row["target"]))]:
             db.reopen_parent(pid)
+    return back
+
+
+def _actor(actor: str) -> str:
+    actor = (actor or "").strip()
+    if not actor:
+        raise ValueError("actor_required")
+    return actor
+
+
+def resume(cancel_id: int, *, actor: str, also_requeue: bool = False) -> dict:
+    """撤销一条旗子。
+
+    v0.4.2 起**默认只撤旗、不碰任何任务状态**——要让被停下的任务重新跑，得另外调
+    `requeue()`。这么拆是因为旧版把两件事揉在一起：想「只是别拦了」的调用会把
+    cancelled 的任务全部放回队列，一次误操作就是一笔重试账单。
+
+    `also_requeue=True` 是过渡用的：一条调用完成旧行为，v0.5.0 删。
+    """
+    actor = _actor(actor)
+    row = _find(cancel_id)
+    resumed = db.resume_cancel(cancel_id, actor=actor)
+    back = _scope_requeue(row) if (resumed and also_requeue) else 0
+    label = f"{row['scope']} {row['target'] or '全部'}"
     db.add_decision(
-        "resume", actor, f"恢复 {row['scope']} {row['target'] or '全部'}",
-        cancel_id=cancel_id, back=back,
+        "resume", actor, f"撤旗 {label}" + ("（并回队）" if also_requeue else ""),
+        cancel_id=cancel_id, requeued=back,
     )
-    db.add_event("kill.resume", box="KS", cancel_id=cancel_id, back=back)
-    return {"changed": True, "cancel_id": cancel_id, "back": back}
+    db.add_event("kill.resume", box="KS", cancel_id=cancel_id, requeued=back,
+                 also_requeue=bool(also_requeue))
+    return {"resumed": bool(resumed), "already_resumed": not resumed,
+            "requeued": back, "cancel_id": cancel_id, "scope": row["scope"],
+            "target": row["target"]}
+
+
+def requeue(cancel_id: int, *, actor: str) -> dict:
+    """把一条**已经撤销**的旗子停下的任务放回队列。
+
+    旗子还生效时拒绝（400 `kill_still_active`）：这时候回队，worker 的下一次检查点
+    会立刻再把任务停掉，等于白回一次队、账单照付。
+    """
+    actor = _actor(actor)
+    row = _find(cancel_id)
+    if int(row.get("active") or 0):
+        raise PermissionError("kill_still_active")
+    back = _scope_requeue(row)
+    db.add_decision(
+        "requeue", actor, f"回队 {row['scope']} {row['target'] or '全部'}",
+        cancel_id=cancel_id, requeued=back,
+    )
+    db.add_event("kill.requeue", box="KS", cancel_id=cancel_id, requeued=back)
+    return {"requeued": back, "cancel_id": cancel_id, "scope": row["scope"],
+            "target": row["target"]}
 
 
 def state() -> dict:

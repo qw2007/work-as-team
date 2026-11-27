@@ -305,10 +305,48 @@ def v1_kill(request: Request, body: dict = Body(...)) -> dict:
 
 @router.post("/kill/{cancel_id}/resume")
 def v1_resume(cancel_id: int, request: Request, body: dict = Body(...)) -> dict:
+    """撤一条旗子。
+
+    v0.4.2 起**默认只撤旗**，不碰任何任务状态；要让任务重新跑，另外调
+    `POST /kill/{cancel_id}/requeue`（或过渡期传 `also_requeue: true` 一次做完）。
+    `actor` 必填：没有它，`decisions` 里就分不清「谁解的」，而那正是账本存在的理由。
+    """
     _need(request)
     from . import kill as killmod
 
-    return killmod.resume(cancel_id, actor=str(body.get("actor") or "service"))
+    actor = str(body.get("actor") or "").strip()
+    if not actor:
+        raise HTTPException(status_code=400, detail="actor_required")
+    try:
+        return killmod.resume(cancel_id, actor=actor,
+                              also_requeue=bool(body.get("also_requeue")))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/kill/{cancel_id}/requeue")
+def v1_requeue(cancel_id: int, request: Request, body: dict = Body(...)) -> dict:
+    """把一条**已撤销**的旗子停下的任务放回队列。
+
+    旗子还生效时返回 403 `kill_still_active`：那时回队，worker 的下一个检查点会立刻
+    再停一次，账单照付。
+    """
+    _need(request)
+    from . import kill as killmod
+
+    actor = str(body.get("actor") or "").strip()
+    if not actor:
+        raise HTTPException(status_code=400, detail="actor_required")
+    try:
+        return killmod.requeue(cancel_id, actor=actor)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="kill_still_active") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
 
 @router.get("/events")
 def events(request: Request, since_id: int | None = None, limit: int = 50, kind: str | None = None) -> dict:
@@ -601,28 +639,34 @@ def task_doc(request: Request, task_id: int, name: str) -> PlainTextResponse:
         raise HTTPException(status_code=404, detail="doc_not_found") from None
 
 @router.get("/kills")
-def v1_kills(request: Request, active: int = 1, limit: int = 20) -> dict:
-    """急停清单（bot 的 /resume 靠它拿 cancel_id）。"""
+def v1_kills(request: Request, active: int = 1, limit: int = 100,
+             target: str | None = None) -> dict:
+    """急停清单（bot 的 `/resume` 与 `/requeue` 靠它拿 cancel_id）。
+
+    **默认只回生效中的、倒序（新→旧）、limit 默认 100（上限 500）**。这三条都是
+    2026-11-27 真机暴露出来的：旧版走 `active_cancels()`（正序、无 limit）再 `[:20]`
+    截断，新旗子排在最后被截掉，客户端看到的结果是「刚 kill 完，它说没有生效中的急停」。
+
+    `active=-1` 表示两种都要；`target` 按作用对象过滤；一页装不下时 `truncated: true`
+    ——客户端要据此说「还有更多」，而不是「没有」。
+    """
     if not _authorised(request):
         raise HTTPException(status_code=401, detail="需要服务令牌")
-    n = max(1, min(int(limit), 200))
-    rows = db.active_cancels() if int(active) else db.recent_cancels(n)
-    out = []
-    for r in rows[:n]:
-        item = dict(r)
-        item["active"] = item.get("ended_at") is None
-        item["resumed_at"] = item.get("ended_at")
-        out.append({
-            "id": int(item["id"]),
-            "scope": item.get("scope"),
-            "target": item.get("target"),
-            "reason": item.get("reason") or "",
-            "actor": item.get("actor") or "",
-            "created_at": _iso(item.get("ts")),
-            "active": item["active"],
-            "resumed_at": _iso(item["resumed_at"]),
-        })
-    return {"kills": out}
+    n = max(1, min(int(limit), 500))
+    want = None if int(active) < 0 else bool(int(active))
+    rows = db.cancels_list(active=want, target=(target or None), limit=n + 1)
+    truncated = len(rows) > n
+    out = [{
+        "id": int(r["id"]),
+        "scope": r.get("scope"),
+        "target": r.get("target"),
+        "reason": r.get("reason") or "",
+        "actor": r.get("actor") or "",
+        "created_at": _iso(r.get("ts")),
+        "active": bool(r.get("active")),
+        "resumed_at": _iso(r.get("resumed_at")),
+    } for r in rows[:n]]
+    return {"kills": out, "truncated": truncated, "limit": n}
 
 
 @router.post("/events")
