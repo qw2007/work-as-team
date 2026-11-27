@@ -37,14 +37,36 @@ cd "$REPO" || exit 1
 #   2. 给了 NAPCAT_ACCOUNT 就用 `onebot11_<账号>.json`；
 #   3. 否则在容器里找唯一一份 `onebot11_*.json`，多于一份就要求指定。
 NAP_CONFIG_PATH="${NAP_CONFIG_PATH:-}"
+
+# NapCat 拆仓后不一定还在 main compose 里（bot 栈是 `docker-compose.bot.yml`）。
+# NAP_COMPOSE_FILE 显式指定；否则先看 main，再看 bot 栈，都没有就用默认（让报错更直白）。
+detect_nap_compose() {
+    [ -n "${NAP_COMPOSE_FILE:-}" ] && return 0
+    if docker compose ps --format '{{.Service}}' 2>/dev/null | grep -qx napcat; then
+        NAP_COMPOSE_FILE="docker-compose.yml"
+    elif [ -f docker-compose.bot.yml ] && \
+         docker compose -f docker-compose.bot.yml ps --format '{{.Service}}' 2>/dev/null | grep -qx napcat; then
+        NAP_COMPOSE_FILE="docker-compose.bot.yml"
+    else
+        NAP_COMPOSE_FILE=""
+    fi
+}
+napc() {
+    if [ -n "${NAP_COMPOSE_FILE:-}" ]; then
+        docker compose -f "$NAP_COMPOSE_FILE" "$@"
+    else
+        docker compose "$@"
+    fi
+}
 resolve_nap_config() {
     [ -n "$NAP_CONFIG_PATH" ] && return 0
+    detect_nap_compose
     if [ -n "${NAPCAT_ACCOUNT:-}" ]; then
         NAP_CONFIG_PATH="/app/napcat/config/onebot11_${NAPCAT_ACCOUNT}.json"
         return 0
     fi
     local found n
-    found="$(docker compose exec -T napcat sh -c \
+    found="$(napc exec -T napcat sh -c \
         'ls /app/napcat/config/onebot11_*.json 2>/dev/null' | tr -d '\r' | sed '/^$/d')" || true
     n="$(printf '%s\n' "$found" | sed '/^$/d' | wc -l | tr -d ' ')"
     case "$n" in
@@ -120,10 +142,10 @@ if [ "$ACTION" = "rollback" ]; then
     cp "$BACKUP/.env" "$ENV_FILE" || exit 1
     if [ -f "$BACKUP/onebot11.json" ]; then
         say "回滚 NapCat 配置 ← $BACKUP/onebot11.json"
-        docker compose cp "$BACKUP/onebot11.json" "napcat:$NAP_CONFIG_PATH" || exit 1
+        napc cp "$BACKUP/onebot11.json" "napcat:$NAP_CONFIG_PATH" || exit 1
     fi
     docker compose up -d --force-recreate app >/dev/null 2>&1
-    docker compose restart napcat >/dev/null 2>&1
+    napc restart napcat >/dev/null 2>&1
     say "回滚完成（容器已重启）。若 napcat 日志要二维码，扫一次即可。"
     exit 0
 fi
@@ -175,7 +197,7 @@ say "备份：$BK"
 if [ "$TOUCH_NAPCAT" = 1 ]; then
     resolve_nap_config || exit 1
     say "取 NapCat 配置（$NAP_CONFIG_PATH，容器 → 宿主）…"
-    docker compose cp "napcat:$NAP_CONFIG_PATH" "$BK/onebot11.json" || {
+    napc cp "napcat:$NAP_CONFIG_PATH" "$BK/onebot11.json" || {
         echo "拿不到 NapCat 配置，中止（什么都没改）" >&2; exit 1; }
 fi
 
@@ -236,13 +258,13 @@ PY
 
 if [ "$TOUCH_NAPCAT" = 1 ]; then
     say "写回 NapCat 配置…"
-    docker compose cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" || {
+    napc cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" || {
         echo "写不回 NapCat 配置，回滚 .env" >&2
         cp "$BK/.env" "$ENV_FILE"; exit 1; }
 
     say "重启 app 与 napcat…"
     docker compose up -d --force-recreate app >/dev/null 2>&1
-    docker compose restart napcat >/dev/null 2>&1
+    napc restart napcat >/dev/null 2>&1
 else
     say "只换了 BOT_TOKEN：重启 app，不碰 NapCat（登录态与上报密钥都不受影响）…"
     docker compose up -d --force-recreate app >/dev/null 2>&1
@@ -283,9 +305,9 @@ fi
 
 say "新 token 被 NapCat 拒绝（HTTP 403），开始回滚…"
 cp "$BK/.env" "$ENV_FILE"
-docker compose cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" >/dev/null 2>&1
+napc cp "$BK/onebot11.json" "napcat:$NAP_CONFIG_PATH" >/dev/null 2>&1
 docker compose up -d --force-recreate app >/dev/null 2>&1
-docker compose restart napcat >/dev/null 2>&1
+napc restart napcat >/dev/null 2>&1
 say "已回滚到原 token（备份：$BK）。"
 say "如果 NapCat 日志在要二维码，那是登录态过期，与本次轮换无关：扫码即可。"
 exit 1
