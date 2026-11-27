@@ -1216,3 +1216,38 @@ bash scripts/guard.sh            # 默认写 /root/work-as-team/workspaces/.guar
 
 为什么不用 `guard.yml`（GHA）：额度耗尽后工作流**完全不跑**，页面上和「通过」没有区别；
 放本机 cron，跑没跑、过没过都在 `/health` 里。
+## 23. 从 ACR 拉镜像部署
+
+面板镜像已推到阿里云 ACR 个人版（私有仓库）：
+
+```text
+crpi-9akuruochb61ocri-vpc.cn-hangzhou.personal.cr.aliyuncs.com/qwspace/qw:v0.4.0
+crpi-9akuruochb61ocri-vpc.cn-hangzhou.personal.cr.aliyuncs.com/qwspace/qw:f5db62bd
+digest sha256:369f21da869370258a7bda28ae2bf1f3187519ecf4b57568ebf132b6944c8c08（两个 tag 同一个镜像）
+```
+
+VPS 上（仓库根目录，`docker-compose.acr.yml` 只覆盖 app 的 `image:`）：
+
+```bash
+docker login -u nick4178790599 crpi-9akuruochb61ocri-vpc.cn-hangzhou.personal.cr.aliyuncs.com
+docker compose -f docker-compose.yml -f docker-compose.acr.yml pull app
+docker compose -f docker-compose.yml -f docker-compose.acr.yml up -d --no-build app
+curl -s localhost:8010/health | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["status"], d["degraded"], len(d["components"]))'
+```
+
+四个必须知道的点：
+
+1. **`--no-build` 不能省**：compose 合并后 app 仍有 `build:` 段，`up` 会先在 VPS 上构建一遍，等于白拉镜像；
+2. **用 `*-vpc.*` 内网域名**：VPS 是杭州 ECS，内网拉取不计公网流量；公网域名只在别的机器上构建/推送时用；
+3. **回滚 = 换 tag**：`ACR_TAG=f5db62bd`（或上一个 digest 对应的版本）再 `pull app && up -d --no-build app`，不需要重新构建；
+4. **推送镜像必须带 `--provenance=false`**：BuildKit 默认给镜像附 provenance/attestation，ACR 个人版不认（`error from registry: unknown manifest class for application/vnd.oci.empty.v1+json`）。构建命令因此是：
+
+```bash
+docker buildx build --provenance=false \
+  --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
+  -t acr-local:v1 . && docker tag acr-local:v1 $REG/qwspace/qw:v0.4.0 && docker push $REG/qwspace/qw:v0.4.0
+```
+
+（`--build-arg PIP_INDEX_URL` 必须显式给：ssh 非交互 shell 读不到 `.env`，会回落到 pypi.org，构建从 1 分钟变成 10 分钟以上。）
+
+**CI 侧的对应关系**：`.github/workflows/ci.yml` 的 `image-check` job 只在 `workflow_dispatch` 跑——GHA 免费额度耗尽后工作流根本不启动，把「没跑」当「通过」是这套系统最不该犯的错，所以镜像验证走手动触发，读数留在 run 页面。
