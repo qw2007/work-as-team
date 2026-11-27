@@ -3,6 +3,54 @@
 本项目的所有重要变更都记在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.1] — 2026-11-27
+
+这一版只做**可观测性与发布链路**：把 bot 的守卫读数并进面板 `/health`，把「能不能部署」
+从 GitHub Actions 搬到宿主 cron，顺手修掉拆仓后必然失败的两处轮换脚本。
+
+### 新增
+
+- `/health` 的 `bot` 组件现在会读 bot 容器 `/health` 里 `guard` 组件的 detail 并追加：
+  形状是 `原 detail；bot 守卫：<detail>`，`ok` 与运算（bot 守卫红 → 面板这条也红）。
+  契约写死：**四个字段 `{at, ok, hits, took_seconds}` 是契约，其余是扩展，消费方必须忽略未知键**；
+  `guard` 存在但缺 `ok` 时**不转录**（缺字段既不当干净也不当红）。
+- `scripts/host-ci.sh`：宿主 CI，依次 `docker info` → `docker compose config -q` →（可选）构建并重建
+  app → 轮询 `/health` → 镜像内冒烟（`BOT_BRAIN_URL` 指向关着的端口）→ `scripts/guard.sh`；
+  日志默认 `/var/log/wat-ci.log`，末尾固定三行 `RESULT: PASS|FAIL` / `checks=<n>` / `at=<ISO8601>`，
+  退出码 0/1/2。已装 cron（`30 4 * * *`，`--no-build`）。
+
+### 变更
+
+- `docs/handoff-bot-v1-reconcile.md` 按 bot 侧实测校正五处：清单是**裸数组**（字段
+  `{method,path,required[],response_keys[]}`，无 `auth`）；取方法按函数名
+  （`get`/`get_raw`/`post`）而不是按 `json=` 猜；`/v1/bot/settings` 自 `f5db62b` 起是并集
+  （面板六键 + `BOT_*`，带 `source`）；幂等拆成两条语义（`/v1/events` 的 `client_id` 与
+  `/v1/tasks` 的 `created_by+title+30 分钟`）；断言用 `Path.is_relative_to` 与
+  `glob("docker-compose*.yml")` 而不是写死单文件名。
+
+### 修复
+
+- `scripts/rotate-token.sh`：不再写死 `onebot11_100000001.json`，解析顺序改为
+  `NAP_CONFIG_PATH` > `NAPCAT_ACCOUNT` > 容器内唯一一份 `onebot11_*.json`（零份或多份明确报错中止）。
+- `scripts/rotate-token.sh`：NapCat 相关命令按**栈**路由（`NAP_COMPOSE_FILE` > main compose 含
+  `napcat` > `docker-compose.bot.yml` > 默认），拆仓后 `docker compose cp napcat` 不再必然失败。
+
+### 已知限制
+
+- 面板的 `guard` 只扫面板仓；bot 仓的守卫读数由 bot 自己产出，面板仅转录，不合并判断。
+- GitHub Actions 额度仍未恢复（12-01 重置），`image-check` 本版未跑；镜像哨兵以 ACR 上的
+  `v0.4.1` 与 `<sha12>` 两个 tag 为准。
+
+### 验证记录
+
+```text
+GET /health                → 200, status=ok, degraded=[], 21 组件（bot 行含 bot 守卫读数）
+tests/test_smoke.py        → PASS 1021 checks, 11 templates, all references resolve
+scripts/host-ci.sh --no-build → RESULT: PASS / checks=5 / at=2026-11-27T22:20:22+08:00
+scripts/guard.sh           → 全绿（pii 干净 321 文件；history 逐值 8 条 0 命中）
+git status --porcelain     → 0 条（本机与 VPS 同 HEAD）
+```
+
 ## [0.4.0] — 2026-11-26
 
 这一版的主线是**拆仓收口**：面板仓只留面板，bot 拆成独立仓；同时把 `/v1` 契约、
