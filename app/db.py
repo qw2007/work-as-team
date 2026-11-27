@@ -1519,6 +1519,41 @@ def recent_cancels(limit: int = 20, timeout: float = 3.0) -> list[dict]:
     ]
 
 
+def cancels_list(*, active: bool | None = None, target: str | None = None,
+                 limit: int = 100, timeout: float = 3.0) -> list[dict]:
+    """`/v1/kills` 用的清单：**倒序**、可过滤、带 limit。
+
+    为什么单独开一个而不是复用 `active_cancels()`：那个函数是给 worker 的「有没有
+    生效中的旗子」，判据只有存在性，所以正序、不截断都无所谓；客户端拿它当清单用
+    就会踩「新旗子排在最后、被 `[:20]` 截掉、刚 kill 完就查不到」——2026-11-27
+    bot 侧真机验出来的就是这个。
+    """
+    sql = ("SELECT id, ts, scope, target, actor, reason, active, resumed_at, resume_actor "
+           "FROM cancels")
+    where, args = [], []
+    if active is True:
+        where.append("active")
+    elif active is False:
+        where.append("NOT active")
+    if target:
+        where.append("target = %s")
+        args.append(str(target))
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id DESC LIMIT %s"
+    args.append(int(limit))
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, tuple(args))
+            rows = cur.fetchall()
+    return [
+        {"id": r[0], "ts": r[1].isoformat(), "scope": r[2], "target": r[3], "actor": r[4],
+         "reason": r[5], "active": bool(r[6]),
+         "resumed_at": r[7].isoformat() if r[7] else None, "resume_actor": r[8]}
+        for r in rows
+    ]
+
+
 def resume_cancel(cancel_id: int, *, actor: str, timeout: float = 3.0) -> bool:
     """撤销一条旗子。返回 False 表示它本来就不在生效（重复点、或已被别人恢复）。"""
     with get_pool().connection(timeout=timeout) as conn:

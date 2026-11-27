@@ -149,7 +149,19 @@
     "path": "/v1/kill/{cancel_id}/resume",
     "required": [],
     "response_keys": [
-      "changed"
+      "resumed",
+      "already_resumed",
+      "requeued",
+      "cancel_id"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/kill/{cancel_id}/requeue",
+    "required": [],
+    "response_keys": [
+      "requeued",
+      "cancel_id"
     ]
   },
   {
@@ -157,7 +169,9 @@
     "path": "/v1/kills",
     "required": [],
     "response_keys": [
-      "kills"
+      "kills",
+      "truncated",
+      "limit"
     ]
   },
   {

@@ -3,6 +3,47 @@
 本项目的所有重要变更都记在这里。格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.2] — 2026-11-27
+
+这一版只动**急停的语义与口径**：把「撤旗」和「回队」拆成两件事，修掉 `/v1/kills`
+把新旗子截在页外、以及把已撤销的旗子报成「生效中」的两个 bug。
+
+### 变更（行为变更，读这一条就够）
+
+- **`POST /v1/kill/{id}/resume` 不再隐式回队**：v0.4.1 及以前，撤旗同时会把被这条旗子
+  停下的任务放回 `queued`；v0.4.2 起**只撤旗，不动任何任务状态**。要让任务重新跑，
+  显式调 `POST /v1/kill/{id}/requeue`。
+  返回体随之从 `{changed}` 改成 `{resumed, already_resumed, requeued, cancel_id}`——
+  旧字段 `changed` 已不存在，读 `resumed`/`already_resumed`。
+  过渡兼容：`resume` 接受 `also_requeue=true`（写 body 或 `?also_requeue=true`），
+  一条调用完成旧行为，保留到 `v0.5.0`。
+- `actor` 在 `resume` / `requeue` 上成为**必填**：空值 400 `actor_required`，
+  不再有 `"service"` 兜底——账本里不该出现「不知道谁按的」。
+
+### 新增
+
+- `POST /v1/kill/{id}/requeue`、`POST /api/kill/{id}/requeue`：把该旗子作用域内被停下的
+  任务放回队列（含子树与父任务 `reopen_parent`），返回 `{requeued: n}`；
+  旗子仍生效时 403 `kill_still_active`（先撤旗再回队，否则 worker 下个检查点会再停一次，
+  白花一次队列与一次开销）。
+- 急停页的活动行两个按钮「撤旗」「撤旗并回队」，历史行对已撤销的旗子给「回队」。
+
+### 修复
+
+- `GET /v1/kills` 默认只回 20 条且**正序**，`rows[:20]` 把新旗子截在页外——真机表现是
+  「刚 kill 完立刻 resume，却回『没有生效中的急停』」。现在：默认 `active=1`、**新→旧**、
+  `limit` 默认 100（上限 500）、支持 `target` 过滤、返回 `truncated` 标记。
+- 同一处：`active` / `resumed_at` 原先读 `ended_at` 列（`cancels` 表里没有这一列），
+  导致**已撤销的旗子永远报 `active: true`**；改为直接读表里的 `active` 与 `resumed_at`。
+- `app/db.py` 新增 `cancels_list(active, target, limit)`：不复用 worker 用的
+  `active_cancels()`（那份为正序、不截断，给判存在性用），客户端清单走新的这条。
+
+### 验证记录
+
+- 本地：`docker compose exec -T -e PYTHONDONTWRITEBYTECODE=1 app python tests/test_smoke.py`（见下方读数）。
+- `docs/v1-endpoints.json` 25 → **26** 条（新增 `requeue`），`docs/v1-contract.md` 同步；
+  冒烟里 `/v1` 契约双向比对会把这条不一致直接判红。
+
 ## [0.4.1] — 2026-11-27
 
 这一版只做**可观测性与发布链路**：把 bot 的守卫读数并进面板 `/health`，把「能不能部署」

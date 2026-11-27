@@ -1930,15 +1930,29 @@ def api_kill_switch(body: KillIn, request: Request) -> dict:
 
 
 @app.post("/api/kill/{cancel_id}/resume")
-def api_kill_resume(cancel_id: int, body: ApproveIn, request: Request) -> dict:
+def api_kill_resume(cancel_id: int, body: ApproveIn, request: Request,
+                    also_requeue: bool = False) -> dict:
+    """撤旗。v0.4.2 起默认不动任务状态，`?also_requeue=true` 才顺带回队。"""
     try:
-        result = kill.resume(cancel_id, actor=_actor(request, body.actor))
+        result = kill.resume(cancel_id, actor=_actor(request, body.actor),
+                             also_requeue=also_requeue)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if not result.get("changed"):
-        raise HTTPException(409, result.get("detail") or "这条旗子已经不在生效")
+    return {"ok": True, **result}
+
+
+@app.post("/api/kill/{cancel_id}/requeue")
+def api_kill_requeue(cancel_id: int, body: ApproveIn, request: Request) -> dict:
+    try:
+        result = kill.requeue(cancel_id, actor=_actor(request, body.actor))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     return {"ok": True, **result}
 
 

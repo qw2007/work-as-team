@@ -36,3 +36,10 @@ napcat-qr.png
 node_modules
 .venv
 venv
+
+# 拆仓后这两个目录必须不存在；这里再挡一次，避免本地残留空目录被 COPY 进镜像
+app/bot
+config/bot
+web/bot.html
+web/bot.css
+web/bot.js
