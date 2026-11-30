@@ -155,6 +155,32 @@ rates[group] = wrong / wrong        # 恒等于 1.0
 
 写完 `pytest` 跑一次再交卷：这类错误测试会直接报 `assert {...} == {...}`，
 两个字典的差别一眼能看出来；只改一个调用点、不跑测试就交卷，等于白花一轮。
+
+### 常见坑：三张表必须同序，别指望 pandas 按索引对齐
+
+`df`、`y`、`oof` 是三个各自独立的入参。只要其中两个的行顺序不同（读 CSV 与 `train_test_split`
+的顺序不一样、或者中间 shuffle 过一次），下面的写法就会把错误掩码挪到别的行：
+
+```python
+miss = pd.Series((oof != y).astype(bool))        # 位置对齐，但不知道对齐的是谁的行
+```
+
+症状很好认：分母、公式都对，但 `rates` 出现 `{'f': 0.0, 'm': 1.0}` 这种「一个组全中、另一个组全不中」，
+而不是两组都接近平均值——因为错误被整批记到了另一组头上。
+
+正确写法是先钉死行序，再比：
+
+```python
+df = df.reset_index(drop=True)
+y = np.asarray(y).reshape(-1)        # 不要用 Series，Series 会按 index 对齐
+oof = np.asarray(oof).reshape(-1)
+if not (len(df) == len(y) == len(oof)):
+    raise ValueError("df/y/oof 行数不一致")
+miss = (oof != y)                    # 现在三者都是位置对齐的
+```
+
+`groupby` 也一样：`miss.groupby(df[col].to_numpy()).mean()` 右边必须传 `.to_numpy()`，
+传 `df[col]` 会先按索引对齐，索引一致时看起来正常、不一致时静默错行。
 ## 你能用的工具
 
 - `read_file` / `list_files` / `grep`：先看 `data/` 与上一轮 `src/`，别猜列名。
