@@ -17,16 +17,25 @@
 version: 1
 
 gates:
+  # Q1/Q2 的语义是「**先修再查**」，不是纯检查：格式化与 import 排序都是**确定性
+  # 重写**——同一份代码，谁做结果都一样，没有判断空间。让模型为它多跑一轮，等于
+  # 把「工具能做的事」算成「模型的智力」，实测代价很高：A 验收里 Q4（真语义 bug）
+  # 还没轮到，模型的轮次先花在三轮 I001（import 没排序）上，白烧 $1.1。
+  #
+  # 边界写清楚：**只自动修确定性规则**（ruff format / ruff check --fix 覆盖的
+  # E/F/I/UP 等），语义与行为类的门禁（Q4 单测、Q5 集成、Q8 评审）仍然必须模型
+  # 自己改——那才是它该动脑的地方。第一段命令的输出丢掉（`>/dev/null 2>&1`），
+  # 判定只看修完之后的 `--check`，所以门禁结果的含义没变：文件最终是否合规。
   - id: Q1
     name: 格式化
     kind: command
-    command: ["ruff", "format", "--check", "--diff", "src"]
+    command: ["sh", "-c", "ruff format src >/dev/null 2>&1; ruff format --check --diff src"]
     applies: [src]
 
   - id: Q2
     name: 静态分析
     kind: command
-    command: ["ruff", "check", "--output-format", "concise", "src"]
+    command: ["sh", "-c", "ruff check --fix --output-format concise src >/dev/null 2>&1; ruff check --output-format concise src"]
     applies: [src]
 
   - id: Q3
