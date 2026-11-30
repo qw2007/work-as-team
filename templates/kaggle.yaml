@@ -59,7 +59,7 @@ stages:
     # max_cost_usd=0.45 是实测出来的：一次 dsh experiment 调用实测 $0.068–0.24
     #（tokens_in 18k–24k、tokens_out 11k–29k，2026-11-30 A 验收）。0.20 的结果是
     #「第一轮就不顺 → 一次重试都做不了」，而重试正是这个阶段最需要的东西。
-    loop: {max_iter: 8, budget_usd: 8.0, max_cost_usd: 0.45}
+    loop: {max_iter: 8, budget_usd: 8.0, max_cost_usd: 1.50}
     prompt: prompts/kaggle/03-experiment.md
     review: prompts/kaggle/07-review-kaggle.md
     # 这个阶段同时产文档和代码；默认 8192 的出力上限一封文档就截断
