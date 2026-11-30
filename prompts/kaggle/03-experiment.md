@@ -17,6 +17,15 @@ Q7 复杂度、Q10 跑实验。沙箱里已有 `numpy`、`pandas`、`scikit-lear
 括号换行、import 分好组），否则第一个门禁就会拦下你。`ruff check` 也会拦：
 `Callable` 要从 `collections.abc` 导入、没用到的 import 一律删掉、import 顺序排好。
 
+**写完文件之后、这一轮结束之前，自己跑一遍再把改动留在工作区**（沙箱里有 `ruff 0.17`）：
+
+```
+ruff format src && ruff check src --fix
+```
+
+门禁 Q1 只做 `--check`，**它不会替你格式化**；不跑这一步，代码差一个空行也会被判失败，
+白烧一轮。跑完看一眼 `git diff` 之类能确认文件确实变了再收尾。
+
 ## 读数必须由 Q10 跑出来
 
 **你没有执行权，所以读数不能靠你写。** 门禁 Q10 会在沙箱里执行
