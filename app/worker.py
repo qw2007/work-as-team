@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import logging
 import threading
@@ -795,8 +796,8 @@ class Worker:
             # 等到第 8 次才停是 8 倍的冤枉钱。
             failed_gate = next((g for g in got if g["result"] == "fail"), None)
             reason_sig = (
-                f'{failed_gate["gate"]}:{str(failed_gate.get("output") or "")[:120]}'
-                if failed_gate else f"Q8:{str(note)[:120]}"
+                self._reason_sig(failed_gate) if failed_gate
+                else f"Q8:{str(note)[:120]}"
             )
             if reason_sig == last_gate_sig:
                 same_gate_repeat += 1
@@ -1226,11 +1227,36 @@ class Worker:
         return "\n".join(lines)
 
     @staticmethod
+    def _reason_sig(gate: dict) -> str:
+        """「同一个原因」的指纹：只取**失败的身份**，不取带行号的原文。
+
+        2026-11-30 实测踩到的坑：`reason_sig` 原来取输出前 120 字，而 pytest 的
+        输出里有 `tests/x.py:64: AssertionError`、ruff 的 diff 里有 `@@ -26,6 +26,7 @@`
+        ——代码每轮挪一行，签名就变一次，「同一原因连续 2 次就停」永远不触发，
+        模型可以拿同一个错烧到预算上限。
+
+        这里只留能跨行号稳定的东西：pytest 的 `FAILED path::test_name`、ruff 的规则码
+        （`I001`/`RUF046`），都没有时退化成「去掉数字后的前 120 字」。
+        """
+        out = str(gate.get("output") or "")
+        failed = sorted(set(re.findall(r"FAILED\s+(\S+::\S+)", out)))
+        if failed:
+            return f'{gate["gate"]}:{",".join(failed)}'
+        codes = sorted(set(re.findall(r"\b([A-Z]{1,3}\d{3})\b", out)))
+        if codes:
+            return f'{gate["gate"]}:{",".join(codes)}'
+        return f'{gate["gate"]}:' + re.sub(r"\d+", "#", out[:120])
+
+    @staticmethod
     def _gate_feedback(results: list[dict]) -> str:
         """把门禁的原话整理成下一轮的输入。
 
         只贴原话，不贴评价：这一块会作为 `inputs.feedback` 进系统提示词，而模型的
         自我评价没有任何信息量——它上一轮也是这么评价自己的。
+
+        末尾那句「只改失败的那一处」是 2026-11-30 A 验收加上的：Q4 连 5 轮报同一个
+        断言，模型每轮都把 `src/run_experiments.py` 整体重写一遍，`rates` 的算法却
+        一个字没动，白烧 $1.1。
         """
         parts = []
         for g in results:
@@ -1240,7 +1266,12 @@ class Worker:
                 f"[{g['gate']} {g['name']}] 命令 `{g['command']}` 退出码 {g['exit_code']}\n"
                 f"{g['output'] or '(没有输出)'}"
             )
-        return "\n\n".join(parts) or "（门禁未通过，但没有更多信息）"
+        if not parts:
+            return "（门禁未通过，但没有更多信息）"
+        return "\n\n".join(parts) + (
+            "\n\n只改让它失败的那一处（出错的文件/函数），不要把已经通过的文件整体重写；"
+            "改完把门禁命令原样再跑一遍，确认它真的过了再交。"
+        )
 
     @staticmethod
     def _signature(results: list[dict], task_dir, documents=()) -> str:
