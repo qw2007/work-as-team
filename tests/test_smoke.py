@@ -41,8 +41,8 @@ check(_dev["loop"].get("max_cost_usd") == 0.08,
       f"dev 阶段的 max_cost_usd 必须是 0.08（当前 {_dev['loop'].get('max_cost_usd')!r}）")
 _kg = kaggle_tpl["stages"]
 _exp = next(s for s in _kg if s["id"] == "experiment")
-check(_exp["loop"].get("max_cost_usd") == 0.20,
-      f"kaggle experiment 的 max_cost_usd 必须是 0.20（当前 {_exp['loop'].get('max_cost_usd')!r}）")
+check(_exp["loop"].get("max_cost_usd") == 0.45,
+      f"kaggle experiment 的 max_cost_usd 必须是 0.45（当前 {_exp['loop'].get('max_cost_usd')!r}）")
 check(default["budget"]["usd"] > 0, "default.yaml must declare a positive budget")
 print(f"ok  default.yaml   stages={len(default['stages'])} tiers={sorted({s['tier'] for s in default['stages']})}")
 
