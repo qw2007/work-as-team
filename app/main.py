@@ -152,7 +152,15 @@ def _worker() -> dict:
     页面照常打开，只有队列不再前进——那是这个系统里最难被发现的故障。
     """
     stats = worker.stats()
-    return {"ok": bool(stats["alive"]), "detail": f"已跑 {stats['stages_run']} 个阶段", **stats}
+    gate = worker.gate_state()
+    return {
+        "ok": bool(stats["alive"]),
+        "detail": f"已跑 {stats['stages_run']} 个阶段",
+        # 闸门关着的时候队列不动，但进程一切正常——不把这件事发到 /health，
+        # 排查就只能靠考古日志（2026-11-30 花半小时才想到日预算）。
+        "gate": gate,
+        **stats,
+    }
 
 
 def _monitor() -> dict:
@@ -1370,6 +1378,24 @@ def api_task(task_id: int) -> dict:
         detail["parent"] = db.get_task(pid) if pid else None
     except Exception:  # noqa: BLE001
         detail["parent"] = None
+    # 「各阶段花费」加一条对账：本系统记的 `runs.cost_usd` 与网关 spend logs 的差额。
+    # 差额恒为正且随调用次数增长时是漏记；为负说明网关那边有本系统不知道的消费
+    # （别的手工调用、别的租户 key）。两者都读不到时给 None，页面就不画这一行。
+    try:
+        local = db.spend_by_task(task_id)
+        gw = monitor.gateway_spend_by_task(task_id)
+        if gw and gw.get("ok"):
+            detail["spend"] = {
+                "local_usd": local["total_usd"],
+                "gateway_usd": round(float(gw.get("usd") or 0), 6),
+                "calls": gw.get("calls"),
+                "diff_usd": round(float(gw.get("usd") or 0) - local["total_usd"], 6),
+            }
+        else:
+            detail["spend"] = {"local_usd": local["total_usd"], "gateway_usd": None,
+                               "calls": None, "diff_usd": None}
+    except Exception:  # noqa: BLE001 —— 对账坏了不该让任务页 500
+        detail["spend"] = None
     return {"ok": True, "stages": stages, **detail}
 
 
@@ -1491,8 +1517,12 @@ def api_rerun(task_id: int, body: RerunIn, request: Request) -> dict:
             detail=f"这个任务还有生效的急停旗子（{reason}），先恢复再重跑",
         )
     if not db.rerun_stage(task_id, body.stage):
+        # 走到这里只剩两种情况：状态在两次读之间被改了，或任务刚被另一个会话
+        # 放回队列。把「现在到底是什么状态」说出来——只说「变了」等于让人重刷猜。
+        now_status = (db.get_task(task_id) or {}).get("status")
         raise HTTPException(
-            status_code=409, detail="状态在检查之后变了（可能被别的会话改过），刷新再看"
+            status_code=409,
+            detail=f"没能放回队列：现在是 {now_status}（只有 failed/cancelled/blocked 能重跑）",
         )
     note = f"人让任务从「{body.stage}」重跑" + (f"：{body.reason}" if body.reason else "")
     db.add_decision("retry", actor, note, task_id=task_id, stage=body.stage)

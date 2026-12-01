@@ -2104,6 +2104,23 @@ check(not worker.daily_allows(2.0, 2.0), "恰好到上限就停（边界是 <，
 check(not worker.daily_allows(5.0, 2.0), "超上限停")
 spend = db.today_spend()
 check(isinstance(spend, float) and spend >= 0, f"today_spend 返回数字：{spend!r}")
+# 闸门关着时队列不动，但进程一切正常——这条状态必须能被 /health 看见，
+# 否则「任务排队没人动」只能靠翻日志排查（2026-11-30 真花过半小时）。
+_gate = worker.gate_state()
+check(set(_gate) == {"gate", "since", "spend", "limit", "events"},
+      "gate_state 的键集合固定（页面/health 按这五个读）")
+check(_gate["gate"] is None or isinstance(_gate["gate"], str),
+      "闸门名要么是 None（没挡）要么是字符串")
+check(isinstance(worker._mark_gate, object) and isinstance(worker._clear_gate, object),
+      "闸门的 mark/clear 存在（worker 每轮都要调）")
+# `rerun_stage` 只回 bool，说不清为什么不让重跑；`rerun_stage_reason` 把那句话补上。
+check(db.rerun_stage_reason(10**9, "goal") == "task_not_found",
+      "不存在的任务：理由是 task_not_found，不是笼统 False")
+check(hasattr(db, "spend_by_task"), "spend_by_task 存在（任务页对账用）")
+check(hasattr(monitor, "gateway_spend_by_task"), "网关按任务切账的入口存在")
+_compose = (Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+check("name: work-as-team" in _compose,
+      "compose 必须自带项目名：不然 bot 栈的容器会被当 orphan 清掉")
 # ---------------------------------------------------------------- E2. 提交
 # 这一节测的是「交之前会不会先拒」：前置门禁、日配额、开关默认关。
 # 真上传动作本身不进冒烟（它要外部平台），只测 dry_run 与拒绝分支。

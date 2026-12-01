@@ -121,6 +121,42 @@ def daily_allows(spend: float, limit: float) -> bool:
     return limit <= 0 or spend < limit
 
 
+# 闸门「关着」的时候，队列看着像没人管：worker 每 2 秒空转一次、什么都没写。
+# 2026-11-30 我为了这件事查了半小时——先怀疑 worker 死了，再怀疑 SQL，最后才
+# 想到日预算。所以闸门状态要能被看见：一个模块级快照给 `/health` 读，一条
+# 5 分钟节流的事件给时间线读（不节流就是每 2 秒一条，把真假告警淹掉）。
+_GATE: dict = {"gate": None, "since": None, "spend": None, "limit": None, "events": 0}
+_GATE_EVENT_AT = 0.0
+GATE_EVENT_EVERY_S = 300.0
+
+
+def gate_state() -> dict:
+    """当前有没有闸门把领取挡着（`gate=None` 表示没挡）。"""
+    return dict(_GATE)
+
+
+def _mark_gate(gate: str, spend: float, limit: float) -> None:
+    global _GATE_EVENT_AT
+    if _GATE["gate"] != gate:
+        _GATE.update({"gate": gate, "since": datetime.now(timezone.utc).isoformat()})
+    _GATE.update({"spend": spend, "limit": limit})
+    now = time.monotonic()
+    if now - _GATE_EVENT_AT < GATE_EVENT_EVERY_S:
+        return
+    _GATE_EVENT_AT = now
+    _GATE["events"] = int(_GATE.get("events") or 0) + 1
+    try:
+        db.add_event("worker.gated", box="E", gate=gate,
+                     spend_usd=round(float(spend), 6), limit_usd=round(float(limit), 6))
+    except Exception as exc:  # noqa: BLE001 —— 记不下来也不该让闸门崩掉
+        log.warning("闸门事件没写进库：%s", exc)
+
+
+def _clear_gate() -> None:
+    if _GATE["gate"] is not None:
+        _GATE.update({"gate": None, "since": None, "spend": None, "limit": None})
+
+
 GATE_LOG_DIR = "reports/gates"
 
 
@@ -305,8 +341,10 @@ class Worker:
             log.warning("日预算读不到，本轮回退为放行：%s", self.last_error)
             return True
         if daily_allows(spend, limit):
+            _clear_gate()
             return True
         now = time.monotonic()
+        _mark_gate("daily", spend, limit)
         if now - self._day_alert_at > 600:
             self._day_alert_at = now
             log.warning("今日已花 %.4f / 上限 %.2f，暂停领取新任务", spend, limit)

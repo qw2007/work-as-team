@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .config import get_settings
@@ -215,6 +216,29 @@ def spend(key: str) -> dict:
     reply = _request("GET", f"/key/info?key={key}")
     info = reply.get("info", reply)
     return _normalise(info.get("spend"), info.get("max_budget"))
+
+
+def spend_logs(*, start_date: str | None = None, end_date: str | None = None) -> list[dict]:
+    """网关的逐次调用账本（`/spend/logs`）。按日期过滤时两端都含。
+
+    为什么读它而不是只读团队总额：团队总额只能回答「花了多少」，回答不了「花在哪个
+    任务上」。任务页要的是后者，而 `metadata` 里正好有 `task_id`——`app/agent.py`
+    每次调用都把这个头带给网关，就是为这件事留的口子。
+
+    网关版本之间这里有差异：有的回裸数组，有的包一层 `{"data": [...]}`。两种都接，
+    认不出来就当空账（空账让页面显示「读不到」，比编一个 0 诚实）。
+    """
+    params = {}
+    if start_date:
+        params["start_date"] = start_date
+    if end_date:
+        params["end_date"] = end_date
+    path = "/spend/logs"
+    if params:
+        path = f"{path}?{urllib.parse.urlencode(params)}"
+    reply = _request("GET", path)
+    rows = reply if isinstance(reply, list) else (reply.get("data") or [])
+    return [r for r in rows if isinstance(r, dict)]
 
 
 def revoke(key: str) -> bool:

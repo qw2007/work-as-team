@@ -42,6 +42,7 @@
   <section class="block" id="cost-stage" data-tab="tb-stages">
 <h2>各阶段花费<span class="n" id="cost-note">按 runs 汇总</span></h2>
 <p class="note">这是本系统自己记的账（<code>runs.cost_usd</code>）；网关的 spend logs 是实际扣费，两者对不上时以网关为准——差额说明有些调用没记账。</p>
+<p class="note" id="cost-recon"></p>
 <table class="rows" id="cost-table"></table>
 </section>
 
@@ -413,6 +414,21 @@ function renderCostByStage(data) {
   });
   box.append(tbody);
   $("#cost-note").textContent = "合计 $" + total.toFixed(4);
+  renderRecon(data.spend);
+}
+
+function renderRecon(spend) {
+  const slot = $("#cost-recon");
+  clear(slot);
+  if (!spend || spend.gateway_usd === null || spend.gateway_usd === undefined) {
+    slot.textContent = "网关账本这一轮没读到，差额不画（读不到 ≠ 没花）。";
+    return;
+  }
+  const diff = Number(spend.diff_usd || 0);
+  const line = "网关 $" + Number(spend.gateway_usd).toFixed(4)
+    + "（" + (spend.calls ?? "?") + " 次调用） · 本系统 $" + Number(spend.local_usd).toFixed(4)
+    + " · 差额 " + (diff >= 0 ? "+$" : "−$") + Math.abs(diff).toFixed(4);
+  slot.textContent = line + (Math.abs(diff) < 0.0001 ? "（对上了）" : "（差额为正＝本系统漏记）");
 }
 
 function renderSpans(data) {

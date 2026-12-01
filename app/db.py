@@ -670,6 +670,44 @@ def rerun_stage(task_id: int, stage: str, *, timeout: float = 3.0) -> bool:
             return cur.rowcount > 0
 
 
+def rerun_stage_reason(task_id: int, stage: str, *, timeout: float = 3.0) -> str | None:
+    """`rerun_stage()` 会返回 False 的理由；`None` 表示按理该成功。
+
+    为什么不改返回值：`rerun_stage()` 被 API、冒烟、脚本三处按 bool 用，改成元组
+    是静默破坏。这里只读一次，把「到底为什么不行」说清楚——「状态在检查之后变了」
+    既没说现在是 `queued` 还是 `running`，也没说该等还是该人工处理。
+    """
+    task = get_task(task_id, timeout=timeout)
+    if task is None:
+        return "task_not_found"
+    if task["status"] not in ("failed", "cancelled", "blocked"):
+        return f"status_{task['status']}"
+    return None
+
+
+def spend_by_task(task_id: int, *, timeout: float = 3.0) -> dict:
+    """任务页「各阶段花费」的本系统账，按阶段分开。
+
+    口径与 `today_spend()` 一致：`runs.cost_usd` 求和（网关 spend logs 的落库副本）。
+    与网关对账时**以网关为准**——本表漏记只会让差额为正，所以差额有意义、绝对值没有。
+    """
+    with get_pool().connection(timeout=timeout) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT stage, count(*) AS runs, coalesce(sum(cost_usd), 0) AS usd
+                  FROM runs WHERE task_id = %s
+                 GROUP BY stage ORDER BY stage
+                """,
+                (task_id,),
+            )
+            rows = [
+                {"stage": r[0], "runs": int(r[1]), "usd": round(float(r[2]), 6)}
+                for r in cur.fetchall()
+            ]
+    return {"stages": rows, "total_usd": round(sum(r["usd"] for r in rows), 6)}
+
+
 def resolve_approval(
     task_id: int,
     *,

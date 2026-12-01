@@ -288,6 +288,33 @@ def gateway_budget() -> dict:
     }
 
 
+def gateway_spend_by_task(task_id: int) -> dict:
+    """网关账本里属于这个任务的消费：按 `metadata.task_id` 过滤今天的调用。
+
+    为什么要按任务切：任务页的「各阶段花费」是本系统的账（`runs.cost_usd`），
+    它对不上网关时只有一种解释——有调用没落进 `runs`。切到任务粒度才看得出
+    「是这个任务漏了」还是「全库都漏」。
+
+    读不到（网关抖了 / 版本不认这个端点）就返回 `ok: False`，让页面不画差额，
+    而不是拿 0 去和本系统相减——0 会把「不知道」显示成「网关没记账」，更误导。
+    """
+    today = datetime.now(timezone.utc).date().isoformat()
+    try:
+        rows = keys.spend_logs(start_date=today, end_date=today)
+    except keys.KeysError as exc:  # noqa: BLE001 —— 对账读不到不该让页面 500
+        return {"ok": False, "detail": str(exc)[:200], "usd": None, "calls": None}
+    hit = [
+        r
+        for r in rows
+        if str(((r.get("metadata") or {}) or {}).get("task_id")) == str(task_id)
+    ]
+    return {
+        "ok": True,
+        "usd": round(sum(float(r.get("spend") or 0) for r in hit), 6),
+        "calls": len(hit),
+    }
+
+
 class Monitor:
     """一分钟跑一遍的扫描器。形状和 `worker.Worker` 一样，理由也一样：
     线程静默死掉时 API 照常应答，只有队列和告警不再前进。"""
