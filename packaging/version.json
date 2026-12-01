@@ -1,0 +1,6 @@
+{
+  "packaging": "pkg-0.1.0",
+  "min_app": "0.4.2",
+  "min_compose_schema": 1,
+  "note": "只在安装壳（引导/拉取器/图标/签名）变动时 +1；应用发版不要动这个文件。规则见 docs/plan-desktop-package.md §2。"
+}
