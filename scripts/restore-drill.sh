@@ -7,7 +7,7 @@
 #
 # 用法：scripts/restore-drill.sh [dump 路径]（缺省用 /root/backups 里最新的）
 #
-# 2026-10-26 在 203.0.113.12 上真跑过一遍（数字见 docs/backup-drill.md），
+# 2026-10-26 在 `203.0.113.12` 上真跑过一遍（数字见 docs/backup-drill.md），
 # 顺手修了三处「不修就只在 Linux 上失败」的地方：
 #   1) 容器里 psql 的 stdout 是 \r\n，`grep -qv '^$'` 永远成立，于是每张表都查，
 #      缺表时输出 `ERROR: relation does not exist` 把结尾变成「失败」；
