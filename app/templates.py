@@ -375,14 +375,34 @@ def stage_ids(doc: dict) -> list[str]:
     return [s["id"] for s in doc.get("stages") or []]
 
 
-def next_stage_id(doc: dict, stage_id: str) -> str | None:
+def edges(doc: dict) -> list[tuple[str, str]]:
+    """阶段之间的内部边：相邻两段连一条 `(前, 后)`。
+
+    现在模板是线性顺序，所以边就是相邻对（长度 = 阶段数 - 1）。把它抽出来是
+    为了让「谁接谁」只有一处推导——P1 的图校验、P2 的并行边都从这里长出来，
+    而不是各自再写一遍 `stages[i+1]`。
+    """
+    ids = stage_ids(doc)
+    return list(zip(ids, ids[1:]))
+
+
+def next_stage_id(doc: dict, stage_id: str, *, ids: list[str] | None = None) -> str | None:
     """`stage_id` 的下一个阶段 id；走到最后一个阶段返回 None。
+
+    `ids` 是调用方的可见阶段表（`stage_scope` 过滤后的那几条）。给了它就在边上
+    跳过不可见的阶段——子任务只跑自己那几段时，`goal` 的后继是 `dev` 而不是
+    `design`。不给则按模板全表走。
 
     查不到的 id 直接抛——**返回第一个阶段是错的**：那会把一次状态错乱变成
     「从头再跑一遍」，而且账本上看起来像是正常推进。
     """
-    ids = stage_ids(doc)
-    if stage_id not in ids:
+    succ = dict(edges(doc))
+    if stage_id not in stage_ids(doc):
         raise TemplateError(f"stage {stage_id!r} not in template {doc.get('id')!r}")
-    i = ids.index(stage_id)
-    return ids[i + 1] if i + 1 < len(ids) else None
+    allow = set(ids) if ids is not None else None
+    cur = stage_id
+    while cur in succ:
+        cur = succ[cur]
+        if allow is None or cur in allow:
+            return cur
+    return None

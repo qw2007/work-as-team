@@ -819,6 +819,27 @@ try:
     check(False, "查不到的阶段 id 应该抛，而不是返回第一个阶段（那等于从头重跑）")
 except TemplateError:
     check(True, "")
+
+# 内部边：单一推导点。边数 = 阶段数-1，首尾各自接得上；对 11 个模板逐阶段
+# 断言 next_stage_id 与「线性顺序里的下一条」等价（零成本，不需要跑模型）。
+for _name in templates.list_templates():
+    _doc = templates.load_template(_name)
+    _ids = templates.stage_ids(_doc)
+    _edges = templates.edges(_doc)
+    check(len(_edges) == max(len(_ids) - 1, 0),
+          f"{_name}: 边数应等于阶段数-1（{len(_ids)} 阶段 → {len(_ids)-1} 边）")
+    check(all(a == b for a, b in zip([i for i, _ in _edges], _ids)), f"{_name}: 每条边的起点应接上一个终点")
+    check(all(b == c for (_, b), c in zip(_edges, _ids[1:])), f"{_name}: 每条边的终点应是下一个阶段")
+    for _i, _sid in enumerate(_ids):
+        _want = _ids[_i + 1] if _i + 1 < len(_ids) else None
+        check(templates.next_stage_id(_doc, _sid) == _want,
+              f"{_name}: {_sid} 的下一阶段应为 {_want}")
+
+# stage_scope 过滤后的可见表：跳过不可见阶段，且不出界。
+check(templates.next_stage_id(default, "goal", ids=["goal", "deliver"]) == "deliver",
+      "可见表里 goal 之后是 deliver（中间的 design/prototype/dev/eng 要跳过）")
+check(templates.next_stage_id(default, "deliver", ids=["goal", "deliver"]) is None,
+      "可见表的最后一条没有下一阶段，不能回绕到别处")
 print(f"ok  human gate    {sum(1 for v in APPROVE_BY_STAGE.values() if v)} 个阶段挂了出口审批，"
       f"5 种挂错的方式被拒")
 

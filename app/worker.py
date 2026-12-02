@@ -880,7 +880,9 @@ class Worker:
             log.info("任务 %s 阶段 %s 第 %d 次尝试未通过门禁，带着门禁原话重跑",
                      task_id, stage["id"], iteration)
 
-        next_stage = ids[position + 1] if position + 1 < len(ids) else None
+        # 谁接谁只问 templates 一处：给了 `ids`（stage_scope 过滤后的可见表），
+        # 越出自己范围的阶段会被跳过。
+        next_stage = templates.next_stage_id(doc, stage["id"], ids=ids)
         db.add_event("stage.pass", task_id=task_id, run_id=run_id, box=box,
                      stage=stage["id"], note=result.note, iterations=iteration + 1)
         self._write_handoff(task_dir, stage, result, iteration + 1, total_cost)
