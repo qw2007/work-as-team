@@ -420,8 +420,17 @@ function renderCostByStage(data) {
 function renderRecon(spend) {
   const slot = $("#cost-recon");
   clear(slot);
-  if (!spend || spend.gateway_usd === null || spend.gateway_usd === undefined) {
-    slot.textContent = "网关账本这一轮没读到，差额不画（读不到 ≠ 没花）。";
+  if (!spend) {
+    slot.textContent = "对账没跑起来：只显示本系统记账。";
+    return;
+  }
+  if (spend.gateway_usd === null || spend.gateway_usd === undefined) {
+    // 三种「没有数」要分开说，否则页面会把「网关缺字段」读成「这个任务没花钱」。
+    const why = spend.reason === "no_task_coordinates"
+      ? "网关日志这一批没带任务坐标（后端没落 task_id），分任务对账不可用"
+      : "网关账本这一轮没读到";
+    slot.textContent = why + " · 本系统记账 $" + Number(spend.local_usd || 0).toFixed(4)
+      + "（读不到 ≠ 没花）";
     return;
   }
   const diff = Number(spend.diff_usd || 0);

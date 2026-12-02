@@ -1384,17 +1384,24 @@ def api_task(task_id: int) -> dict:
     # （别的手工调用、别的租户 key）。两者都读不到时给 None，页面就不画这一行。
     try:
         local = db.spend_by_task(task_id)
-        gw = monitor.gateway_spend_by_task(task_id)
+        # 网关 `/spend/logs` 默认只回今天：按任务创建日往前拉，否则隔夜任务一律显示成
+        # 「网关 0 / 差额 -X」——那不是漏记，是我们自己只问了今天。
+        created = str((db.get_task(task_id) or {}).get("created_at") or "")[:10]
+        gw = monitor.gateway_spend_by_task(task_id, since=created or None)
         if gw and gw.get("ok"):
+            gw_usd = gw.get("usd")
             detail["spend"] = {
                 "local_usd": local["total_usd"],
-                "gateway_usd": round(float(gw.get("usd") or 0), 6),
+                "gateway_usd": (round(float(gw_usd), 6) if gw_usd is not None else None),
                 "calls": gw.get("calls"),
-                "diff_usd": round(float(gw.get("usd") or 0) - local["total_usd"], 6),
+                "diff_usd": (round(float(gw_usd) - local["total_usd"], 6)
+                             if gw_usd is not None else None),
+                "reason": gw.get("reason"),
             }
         else:
             detail["spend"] = {"local_usd": local["total_usd"], "gateway_usd": None,
-                               "calls": None, "diff_usd": None}
+                               "calls": None, "diff_usd": None,
+                               "reason": (gw or {}).get("detail") or "gateway_unreachable"}
     except Exception:  # noqa: BLE001 —— 对账坏了不该让任务页 500
         detail["spend"] = None
     return {"ok": True, "stages": stages, **detail}

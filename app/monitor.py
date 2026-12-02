@@ -288,26 +288,55 @@ def gateway_budget() -> dict:
     }
 
 
-def gateway_spend_by_task(task_id: int) -> dict:
-    """网关账本里属于这个任务的消费：按 `metadata.task_id` 过滤今天的调用。
+def _spend_meta(row: dict) -> dict:
+    """网关把我们的坐标放在**两层**里，两个位置都要认。
+
+    实测（2026-12-02，LiteLLM 落库的 `metadata`）：
+    `{"spend_logs_metadata": {"stage": "experiment", "task_id": 5782}, "litellm_model_name": …, "usage_object": …}`。
+
+    第一版只读 `metadata["task_id"]`，于是 6947 行里命中 0 行、任务页画出
+    「网关 0 / 本系统 2.7 / 差额 -2.7」——一个纯属读错层的假差额。
+    """
+    meta = row.get("metadata") or {}
+    if not isinstance(meta, dict):
+        return {}
+    inner = meta.get("spend_logs_metadata")
+    if isinstance(inner, dict) and inner:
+        return inner
+    return meta
+
+
+def gateway_spend_by_task(task_id: int, *, since: str | None = None) -> dict:
+    """网关账本里属于这个任务的消费：按 `metadata.spend_logs_metadata.task_id` 过滤。
 
     为什么要按任务切：任务页的「各阶段花费」是本系统的账（`runs.cost_usd`），
     它对不上网关时只有一种解释——有调用没落进 `runs`。切到任务粒度才看得出
     「是这个任务漏了」还是「全库都漏」。
+
+    `since`（`YYYY-MM-DD`）由调用方按任务创建日给：网关的 `/spend/logs` 默认只
+    回**今天**，只查今天会让昨天的任务显示成「网关 0」——这比读不到更容易骗人。
 
     读不到（网关抖了 / 版本不认这个端点）就返回 `ok: False`，让页面不画差额，
     而不是拿 0 去和本系统相减——0 会把「不知道」显示成「网关没记账」，更误导。
     """
     today = datetime.now(timezone.utc).date().isoformat()
     try:
-        rows = keys.spend_logs(start_date=today, end_date=today)
+        rows = keys.spend_logs(start_date=since or today, end_date=today)
     except keys.KeysError as exc:  # noqa: BLE001 —— 对账读不到不该让页面 500
         return {"ok": False, "detail": str(exc)[:200], "usd": None, "calls": None}
-    hit = [
-        r
-        for r in rows
-        if str(((r.get("metadata") or {}) or {}).get("task_id")) == str(task_id)
-    ]
+    hit = [r for r in rows if str(_spend_meta(r).get("task_id")) == str(task_id)]
+    if not hit:
+        # 分清「这个任务真没花钱」与「这批日志根本没带坐标」：后者是网关侧缺字段，
+        # 页面该说「对不了账」，而不是报一个漂亮的 0。
+        tagged = sum(1 for r in rows if _spend_meta(r).get("task_id") is not None)
+        return {
+            "ok": True,
+            "usd": round(sum(float(r.get("spend") or 0) for r in hit), 6),
+            "calls": 0,
+            "reason": "no_task_coordinates" if tagged == 0 else "no_calls_for_task",
+            "tagged_rows": tagged,
+            "scanned_rows": len(rows),
+        }
     return {
         "ok": True,
         "usd": round(sum(float(r.get("spend") or 0) for r in hit), 6),

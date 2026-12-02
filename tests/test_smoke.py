@@ -2118,6 +2118,17 @@ check(db.rerun_stage_reason(10**9, "goal") == "task_not_found",
       "不存在的任务：理由是 task_not_found，不是笼统 False")
 check(hasattr(db, "spend_by_task"), "spend_by_task 存在（任务页对账用）")
 check(hasattr(monitor, "gateway_spend_by_task"), "网关按任务切账的入口存在")
+# 网关把我们的坐标放在 `metadata.spend_logs_metadata` 里，不在 `metadata` 顶层。
+# 第一版只读顶层 → 6947 行命中 0 行 → 任务页画出「网关 0 / 差额 -2.7」的假差额。
+_nested = {"metadata": {"spend_logs_metadata": {"task_id": 7, "stage": "dev"},
+                        "litellm_model_name": "deepseek/deepseek-chat"}}
+check(monitor._spend_meta(_nested).get("task_id") == 7,
+      "对账要先看 metadata.spend_logs_metadata（LiteLLM 实际落库的那一层）")
+check(monitor._spend_meta({"metadata": {"task_id": 9}}).get("task_id") == 9,
+      "老形状（task_id 在顶层）也要认，免得升级期两边都读不到")
+import inspect as _inspect  # noqa: E402 —— 只在下面这条断言里用
+check("since" in _inspect.signature(monitor.gateway_spend_by_task).parameters,
+      "gateway_spend_by_task 要能按任务创建日往前拉（默认只回今天会把隔夜任务读成 0）")
 _compose = (Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
 check("name: work-as-team" in _compose,
       "compose 必须自带项目名：不然 bot 栈的容器会被当 orphan 清掉")
