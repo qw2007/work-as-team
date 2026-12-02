@@ -1,15 +1,19 @@
 # 从 ACR 拉面板镜像部署（不在这台机器上构建 app 镜像）
 #
 # 用法（VPS 上，仓库根目录）：
-#   docker login -u your-aliyun-account crpi-xxxxxxxxxxxx-vpc.cn-hangzhou.personal.cr.aliyuncs.com
+#   export ACR_REGISTRY=<你的 registry 地址，例如 crpi-xxxx.cn-hangzhou.personal.cr.aliyuncs.com>
+#   docker login -u <账号> "$ACR_REGISTRY"
 #   docker compose -f docker-compose.yml -f docker-compose.acr.yml pull app
 #   docker compose -f docker-compose.yml -f docker-compose.acr.yml up -d --no-build app
+#
+# registry 地址与账号名留在 `.env` / 环境变量里，不写进仓库：
+# 公开仓里的占位地址拉不到任何东西，这是刻意的——地址本身就是「这台机器用哪个仓库」的定向信息。
 #
 # 为什么要 `--no-build`：compose 合并后 app 服务仍有 `build:` 段（Dockerfile 在仓库里，
 # 本地开发要用），`up` 看到 build 段会先构建再启动；`--no-build` 让它只用 image。
 #
-# 为什么要内网域名：VPS 是杭州 ECS，`*-vpc.*` 走内网，推送/拉取都不计公网流量。
+# 为什么要内网域名：VPS 在杭州，`*-vpc.*` 走内网，拉取不计公网流量。
 # 换版本只改 ACR_TAG；回滚就是把 tag 换成上一个 digest 对应的版本号。
 services:
   app:
-    image: ${ACR_IMAGE:-crpi-xxxxxxxxxxxx-vpc.cn-hangzhou.personal.cr.aliyuncs.com/qwspace/qw:${ACR_TAG:-v0.4.0}}
+    image: ${ACR_REGISTRY:?ACR_REGISTRY 要写成 registry 地址，例如 crpi-xxxx.cn-hangzhou.personal.cr.aliyuncs.com}/qwspace/qw:${ACR_TAG:-v0.4.0}
