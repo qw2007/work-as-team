@@ -321,10 +321,15 @@ def gateway_spend_by_task(task_id: int, *, since: str | None = None) -> dict:
     """
     today = datetime.now(timezone.utc).date().isoformat()
     try:
-        rows = keys.spend_logs(start_date=since or today, end_date=today)
+        # **不带日期参数**：这个网关版本的 `start_date`/`end_date` 过滤是坏的
+        # （实测传 2026-11-30..今天只回 3 行，不传回 6953 行）。所以拉全量、
+        # 自己按 `created_at` 的日期前缀过滤——用错的过滤会显示成「网关 0」。
+        rows = keys.spend_logs()
     except keys.KeysError as exc:  # noqa: BLE001 —— 对账读不到不该让页面 500
         return {"ok": False, "detail": str(exc)[:200], "usd": None, "calls": None}
     hit = [r for r in rows if str(_spend_meta(r).get("task_id")) == str(task_id)]
+    if since:
+        hit = [r for r in hit if str(r.get("created_at") or "")[:10] >= str(since)[:10]]
     if not hit:
         # 分清「这个任务真没花钱」与「这批日志根本没带坐标」：后者是网关侧缺字段，
         # 页面该说「对不了账」，而不是报一个漂亮的 0。
