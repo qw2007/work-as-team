@@ -424,13 +424,20 @@ function renderRecon(spend) {
     slot.textContent = "对账没跑起来：只显示本系统记账。";
     return;
   }
-  if (spend.gateway_usd === null || spend.gateway_usd === undefined) {
-    // 三种「没有数」要分开说，否则页面会把「网关缺字段」读成「这个任务没花钱」。
+  if (spend.reason && spend.reason !== "no_task_coordinates" && spend.reason !== "no_calls_for_task") {
+    // 网关没读到（网关抖了/端点不认）：不画差额，也不猜它花了多少。
+    slot.textContent = "网关账本这一轮没读到 · 本系统记账 $"
+      + Number(spend.local_usd || 0).toFixed(4) + "（读不到 ≠ 没花）";
+    return;
+  }
+  if (!spend.calls) {
+    // 网关侧 0 行有两种成因：日志没坐标，或这个任务的调用没经过面板的记账头
+    // （dsh-runner 直接打网关，不带 `x-litellm-spend-logs-metadata`）。
+    // 两种都不能显示成「网关 0」——那是把「不知道」说成「没花」。
     const why = spend.reason === "no_task_coordinates"
-      ? "网关日志这一批没带任务坐标（后端没落 task_id），分任务对账不可用"
-      : "网关账本这一轮没读到";
-    slot.textContent = why + " · 本系统记账 $" + Number(spend.local_usd || 0).toFixed(4)
-      + "（读不到 ≠ 没花）";
+      ? "网关日志这一批整体没带任务坐标，分任务对账不可用"
+      : "网关侧没有这个任务的带坐标调用（dsh 调用不带记账头），按次对账不可用";
+    slot.textContent = why + " · 本系统记账 $" + Number(spend.local_usd || 0).toFixed(4);
     return;
   }
   const diff = Number(spend.diff_usd || 0);

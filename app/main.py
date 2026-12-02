@@ -1389,11 +1389,12 @@ def api_task(task_id: int) -> dict:
         created = str((db.get_task(task_id) or {}).get("created_at") or "")[:10]
         gw = monitor.gateway_spend_by_task(task_id, since=created or None)
         if gw and gw.get("ok"):
-            gw_usd = gw.get("usd")
+            calls = int(gw.get("calls") or 0)
+            gw_usd = gw.get("usd") if calls else None   # 0 次调用 ≠ 网关记了 0 元
             detail["spend"] = {
                 "local_usd": local["total_usd"],
                 "gateway_usd": (round(float(gw_usd), 6) if gw_usd is not None else None),
-                "calls": gw.get("calls"),
+                "calls": calls,
                 "diff_usd": (round(float(gw_usd) - local["total_usd"], 6)
                              if gw_usd is not None else None),
                 "reason": gw.get("reason"),
