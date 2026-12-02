@@ -53,6 +53,7 @@ from .monitor import monitor as scanner
 from . import scheduler as schedmod
 from .scheduler import ScheduleError
 from .scheduler import scheduler
+from .worker import gate_state as worker_gate_state
 from .worker import worker
 
 log = logging.getLogger("uvicorn.error")  # 跟 monitor/worker 一路：root 没有 handler
@@ -152,7 +153,7 @@ def _worker() -> dict:
     页面照常打开，只有队列不再前进——那是这个系统里最难被发现的故障。
     """
     stats = worker.stats()
-    gate = worker.gate_state()
+    gate = worker_gate_state()
     return {
         "ok": bool(stats["alive"]),
         "detail": f"已跑 {stats['stages_run']} 个阶段",
