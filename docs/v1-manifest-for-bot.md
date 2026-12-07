@@ -4,7 +4,10 @@
 > 线上版本可以 `GET /v1/docs/v1-endpoints.json` 直接取。两边对不上就是 bug——
 > 面板侧有双向比对（见 §3），你那边照抄同一套判据即可。
 
-实测时间：2026-11-26，清单 **25 条**（GET 15 / POST 10）。
+实测时间：2026-12-07（面板 v0.5.0 基线），清单 **26 条**（GET 15 / POST 11），
+sha256 `4b7f7079189eca846fe7aced57a99faac38ab7c58ed865c96af018240566db18`。
+条数、哈希与 bot 兼容矩阵的唯一出处是 [`docs/baseline.md`](baseline.md)；第 26 条是 v0.4.2 新增的
+`POST /v1/kill/{cancel_id}/requeue`（撤旗与回队拆成两个调用之后）。
 
 ## 1. 拿到清单的三种方式
 
@@ -12,7 +15,7 @@
 | --- | --- | --- | --- |
 | 仓库里读 | `git show origin/main:docs/v1-endpoints.json` | CI / 离线对账 | 看的是**分支最新**，不是线上跑的那一版 |
 | 按名字取（线上） | `curl -s -H "Authorization: Bearer $SERVICE_TOKEN" $PANEL/v1/docs/v1-endpoints.json` | 部署后自检 | 带 `ETag`（= sha256）；`If-None-Match` 命中回 **304**、无正文 |
-| 从文档清单里发现 | `GET /v1/docs` → `files[]` | bot 判断哪些 md 要重取 | **只列 `docs/*.md`（当前 65 份）**，`v1-endpoints.json` 不在里面 |
+| 从文档清单里发现 | `GET /v1/docs` → `files[]` | bot 判断哪些 md 要重取 | **只列 `docs/*.md`（当前 11 份）**，`v1-endpoints.json` 不在里面 |
 
 第 3 条是实测出来的差别，务必记住：
 

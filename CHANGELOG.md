@@ -5,18 +5,26 @@
 
 ## [未发布]
 
+（暂无）
+
+## [0.5.0] — 2026-12-07
+
+这一版是**基线冻结**：仓库拆分落地，`/v1` 清单（26 条）成为发布物，面板与 bot 各自可独立发版
+（面板 v0.5.0 ↔ bot v0.2.0）。兼容矩阵与冻结规则见 [`docs/baseline.md`](docs/baseline.md)。
+
 ### 变更（仓库拆分）
 
 - **计划/交接/运维类文档迁到独立私有仓** [work-as-team-plan-design](https://github.com/qw2007/work-as-team-plan-design)（67 份）。
   本仓 `docs/` 只保留**冻结契约与索引**：`requirements-v1.0.md`、`v1-endpoints.json`、`v1-contract.md`、
   `v1-tasks-contract.md`、`v1-manifest-for-bot.md`、`v1-bot-data.md`、`upstream-json-deltas.md`、
-  `quickstart-panel.md`、`quickstart-bot.md`、`references.md`、`CHANGELOG.md`。
+  `quickstart-panel.md`、`quickstart-bot.md`、`references.md`、`roadmap.md`、`baseline.md`、`CHANGELOG.md`。
 - 代码注释、脚本注释、README/AGENTS 里指向被迁走文档的链接改为 `work-as-team-plan-design/docs/x.md`
   （markdown 链接写全 URL）。`/v1/docs/{name}` 的白名单不变，仍只认仓库内文档。
 - **历史重写**：公开发布前用 `git filter-repo` 清掉历史里的个人邮箱、QQ 号、云账号、ACR 实例地址与旧主机 IP，
   并删去已迁走的 67 份文档；核对方式见 `scripts/history-value-check.sh`。**旧的本地 clone 需要重新 clone**，
   直接 `git pull` 会因为历史不同而冲突。
 - 新增 `SECURITY.md`（威胁模型、私下报告渠道、仓库里不接受的真值），README 补「两仓分工与安全」一节。
+
 ## [0.4.2] — 2026-11-27
 
 这一版只动**急停的语义与口径**：把「撤旗」和「回队」拆成两件事，修掉 `/v1/kills`

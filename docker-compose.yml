@@ -245,7 +245,7 @@ services:
       PANEL_BOT_UPSTREAM: ${PANEL_BOT_UPSTREAM:-}
       LITELLM_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
-      APP_VERSION: ${APP_VERSION:-0.1.0-d1}
+      APP_VERSION: ${APP_VERSION:-v0.5.0}
       # D4b：沙箱工作区的根，以及 agent 容器的镜像名。**宿主上的路径不在这里**
       # ——它是 app 从守护进程问自己的（app/sandbox.py:host_root）。两个名字必须
       # 指的是同一个目录，而「填两遍、靠人保证一致」正好是它们会不一致的地方。
