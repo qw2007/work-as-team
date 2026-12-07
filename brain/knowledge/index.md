@@ -8,12 +8,12 @@
 
 原始文档在 `/docs/`（只读挂载，来自仓库 `docs/`）：
 
-- `/docs/handoff.md` —— 当前状态、环境坑、还没做完的事（**要答「项目现在什么情况」先看它**）
+- `/work-as-team-plan-design/docs/handoff.md` —— 当前状态、环境坑、还没做完的事（**要答「项目现在什么情况」先看它**）
 - `/docs/requirements-v1.0.md` —— 冻结的规格
-- `/docs/deploy-vps.md` —— VPS 部署与运维
-- `/docs/bot-backlog.md` —— bot 待办
-- `/docs/target-bot-brain.md` / `docs/target-bot-companion.md` —— 目标文档
-- `/docs/runbook-token-rotation.md` —— token 轮换
+- `/work-as-team-plan-design/docs/deploy-vps.md` —— VPS 部署与运维
+- `/work-as-team-plan-design/docs/bot-backlog.md` —— bot 待办
+- `/work-as-team-plan-design/docs/target-bot-brain.md` / `work-as-team-plan-design/docs/target-bot-companion.md` —— 目标文档
+- `/work-as-team-plan-design/docs/runbook-token-rotation.md` —— token 轮换
 
 用法纪律：
 

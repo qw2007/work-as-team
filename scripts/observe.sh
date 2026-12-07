@@ -56,7 +56,7 @@ run_child() {
 
 section "观察窗"
 hint "窗口 ${DAYS} 天 · 现在 ${NOW} · 主机 $(hostname)"
-hint "五项判据见 docs/target-bot-companion.md §4 与 docs/bot-backlog.md 第 11/16 条"
+hint "五项判据见 work-as-team-plan-design/docs/target-bot-companion.md §4 与 work-as-team-plan-design/docs/bot-backlog.md 第 11/16 条"
 
 run_child "① 延迟分布（G4：纯文字 P50≤3.5s / P95≤8s，带图 P95≤8s）" scripts/timing-summary.sh
 run_child "③ 群里的工具台账（群里出现 bash/write 就算越界）" scripts/group-tool-audit.sh

@@ -15,7 +15,7 @@
 # 主机与钥匙：`WAT_HOST`（默认读 `.stage/vps-host.txt`，没有就问）、`WAT_PORT`（默认 2222）、
 # `WAT_KEY`（默认 `.ssh/vps3_ed25519`）、`WAT_KNOWN_HOSTS`（默认 `.ssh/known_hosts.vps2`）。
 # 为什么主机名会变：这台机器是**非弹性公网 IP**，停机再开就换地址（已经换过六次）。
-# 为什么端口是 2222：2026-10-30 起 22 关闭，sshd 只在 2222 上（见 `docs/ssh.md`）。
+# 为什么端口是 2222：2026-10-30 起 22 关闭，sshd 只在 2222 上（见 `work-as-team-plan-design/docs/ssh.md`）。
 # `-F none` 也不能省：本机 `~/.ssh/config` 里的 ControlMaster 会让重复命令挂住。
 #
 # 属主规则（推回去时必须照做，否则要么插件写不进、要么她能把人格文件改了）：

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "打包时每个 bundled 服务都必须钉到 sha256（tag@sha256:...）。fetched 里的服务不进安装包，首启按 digest 拉取。未钉死写 null，package-windows.ps1 会拒包。规则见 docs/plan-desktop-package.md §2 R1/R3。",
+  "note": "打包时每个 bundled 服务都必须钉到 sha256（tag@sha256:...）。fetched 里的服务不进安装包，首启按 digest 拉取。未钉死写 null，package-windows.ps1 会拒包。规则见 work-as-team-plan-design/docs/plan-desktop-package.md §2 R1/R3。",
   "bundled": {
     "app": null,
     "agent": null,

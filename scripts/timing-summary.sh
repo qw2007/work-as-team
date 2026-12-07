@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # G4 的「像人」判据要靠分布说话，不能靠一次手感：这个脚本把延迟记录按**档**
-# 汇总成 P50/P95，并直接对着 `docs/target-bot-companion.md` §4 G4-① 的四条判据
+# 汇总成 P50/P95，并直接对着 `work-as-team-plan-design/docs/target-bot-companion.md` §4 G4-① 的四条判据
 # 打 达标／未达标／样本不足。
 #
 # 数据源有两处，优先第一处（A1 起）：
@@ -159,7 +159,7 @@ for c in ORDER:
         ms(pct(f, 50)), ms(pct(b, 50))))
 
 print()
-print("G4-① 判据（docs/target-bot-companion.md §4）：")
+print("G4-① 判据（work-as-team-plan-design/docs/target-bot-companion.md §4）：")
 failed = 0
 for c in ORDER:
     v = [r["total"] for r in by_cat[c]]

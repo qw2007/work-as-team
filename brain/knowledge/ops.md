@@ -1,6 +1,6 @@
 # 机器与部署（浓缩版）
 
-来源：`/docs/deploy-vps.md`、`/docs/handoff.md` 第五节「这台机器的硬约束」，加上我自己量过的数。
+来源：`/work-as-team-plan-design/docs/deploy-vps.md`、`/work-as-team-plan-design/docs/handoff.md` 第五节「这台机器的硬约束」，加上我自己量过的数。
 最后整理：2026-10-30 13:30（现场复量）。
 
 ## 机器

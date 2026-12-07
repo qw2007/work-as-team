@@ -572,7 +572,7 @@ def abandon_unreachable(*, timeout: float = 3.0, rounds: int = 4) -> list[dict]:
 def settle_parent(parent_id: int, *, timeout: float = 3.0) -> dict | None:
     """子任务全部有结论后收口父任务。
 
-    规则（`docs/target-agentification-4.md` §4）：全部 `done` → 父任务 `done`；
+    规则（`work-as-team-plan-design/docs/target-agentification-4.md` §4）：全部 `done` → 父任务 `done`；
     任一 `failed`/`cancelled` → 父任务 `failed` 并写明是哪一个。还有在跑的 → 不动。
     父任务的 `spent_usd` 取「自己的 + 子任务之和」，因为预算本来就是按父任务批的。
     """

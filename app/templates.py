@@ -252,7 +252,7 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
             if not 1 <= budget <= 32768:
                 raise TemplateError(f"{where}.max_tokens: must be within 1..32768")
 
-        # 阶段内可用工具（`docs/target-agentification.md` A 步）。不写 = 空 = 单轮，
+        # 阶段内可用工具（`work-as-team-plan-design/docs/target-agentification.md` A 步）。不写 = 空 = 单轮，
         # 行为和以前完全一样；名字写错在这里就拒——静默跳过会让「我给了它 grep」
         # 变成「它其实只有两个工具」，而现场看起来像模型不会用工具。
         wanted_tools = stage.get("tools")
@@ -303,7 +303,7 @@ def validate(doc: Any, *, source: str = "<memory>") -> dict:
                     f"{where}: checks 给了名称但 tools 里没有 check —— 两张表得一起写"
                 )
 
-        # 阶段出口的黑盒验收（`docs/human-role-and-escalation.md` §1 的 C）。
+        # 阶段出口的黑盒验收（`work-as-team-plan-design/docs/human-role-and-escalation.md` §1 的 C）。
         # 只允许引用 `config/commands.yaml` 里的命令：验收是「在沙箱里跑一个外部给定的
         # 脚本，退出码说了算」，不给模型新开一条自己能写、自己能判的通道。
         # 键名用 `verify` 而不是 `accept`：`accept` 在模板里已经是「验收标准的一段话」

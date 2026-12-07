@@ -160,7 +160,7 @@ services:
       - ./brain/inbox:/brain/inbox
       # 仓库文档只读挂进 /docs。**拆仓的最后一个跨仓挂载**：等面板提供
       # `GET /v1/docs` / `GET /v1/docs/{name}` 之后，这条要删（见
-      # `docs/split-repo-checklist.md` §7 第 3 条，bot 侧缓存落 brain-home）。
+      # `work-as-team-plan-design/docs/split-repo-checklist.md` §7 第 3 条，bot 侧缓存落 brain-home）。
       - ./docs:/docs:ro
       # 人格包源码（阶段 2：从插件仓库搬进 packages/persona）。
       - ./packages:/packages:ro

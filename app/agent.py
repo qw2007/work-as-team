@@ -691,7 +691,7 @@ def run_stage_agent(
     这条路的对照组。混成一个函数以后，回滚就不是「把模板里的 tools 清空」，
     而是「在同一个函数里改一个 if」——灰度全靠一个开关的话，那个开关必须显眼。
 
-    三条纪律（`docs/target-agentification.md` §7）：
+    三条纪律（`work-as-team-plan-design/docs/target-agentification.md` §7）：
 
     1. **验证不在这里**：循环交出的产物照旧过门禁，`status` 只表示「有没有交出东西」；
     2. **每轮前查一次**：`before_round()` 返回一句话就立刻停（急停旗／预算都在 worker 那边查）；

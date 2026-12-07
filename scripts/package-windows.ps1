@@ -1,5 +1,5 @@
 # 打包前校验：images.lock.json 里每个 bundled 服务都必须钉到 sha256。
-# 缺一个就退出 2 并列出缺项——不允许"先打包、以后再补"（见 docs/plan-desktop-package.md §2 R1/R3）。
+# 缺一个就退出 2 并列出缺项——不允许"先打包、以后再补"（见 work-as-team-plan-design/docs/plan-desktop-package.md §2 R1/R3）。
 # 全部齐了才写 dist/manifest.json（版本三轴 + 每个镜像的 digest + 锁文件自身 sha256）。
 #
 # 用法：pwsh -File scripts/package-windows.ps1 [-OutDir dist]

@@ -15,7 +15,7 @@
 #   bash scripts/group-tool-audit.sh --json
 # 判据（写死在最后那段）：
 #   群里 bash/pwsh/write/edit 出现 0 次 → 纪律守住了，不换 profile；
-#   出现 ≥1 次 → 说明光靠规矩不够，那时再上 --patch 那层硬边界（见 docs/handoff.md）。
+#   出现 ≥1 次 → 说明光靠规矩不够，那时再上 --patch 那层硬边界（见 work-as-team-plan-design/docs/handoff.md）。
 set -uo pipefail
 
 REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}

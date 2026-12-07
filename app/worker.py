@@ -1470,7 +1470,7 @@ class Worker:
 
         为什么必须走 `sandbox.run` 而不是让模型在回复里说「我验收过了」：
         模型可以写验收脚本，但**由系统执行、由退出码裁决**——这是「验收永远在
-        模型之外」这条红线的具体实现（`docs/human-role-and-escalation.md` §1）。
+        模型之外」这条红线的具体实现（`work-as-team-plan-design/docs/human-role-and-escalation.md` §1）。
 
         返回 `(ok, detail)`；`detail` 里有命令、退出码、耗时与输出尾部，直接进
         `events`/`decisions`，方便人 30 秒内看懂为什么卡住。

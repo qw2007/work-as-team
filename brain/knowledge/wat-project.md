@@ -1,6 +1,6 @@
 # 这个项目是什么（浓缩版）
 
-来源：`/docs/requirements-v1.0.md`（冻结规格）、`/docs/handoff.md`（状态）、仓库 `README.md`。
+来源：`/docs/requirements-v1.0.md`（冻结规格）、`/work-as-team-plan-design/docs/handoff.md`（状态）、仓库 `README.md`。
 最后整理：2026-10-30，由王谦让我（妲霏雨）读文档后写的。
 
 ## 一句话

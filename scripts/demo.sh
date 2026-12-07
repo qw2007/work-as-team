@@ -6,7 +6,7 @@
 #
 # 用法：
 #   scripts/demo.sh                 # 用 default 模板跑「写一个 hello 程序」（约 $0.02–0.05）
-#   scripts/demo.sh kaggle          # 用 kaggle 模板（要真数据，先看 docs/demo.md）
+#   scripts/demo.sh kaggle          # 用 kaggle 模板（要真数据，先看 work-as-team-plan-design/docs/demo.md）
 #
 # 前置：栈已经起来（docker compose ps 全 healthy）。脚本自己不 build、不 recreate——
 # 那些动作会让演示中途断在一个跟演示无关的地方。
@@ -73,4 +73,4 @@ echo "   http://127.0.0.1:8010/task/$TASK_ID  这一单：阶段 / 调用 / 门�
 echo "   http://127.0.0.1:8010/deliverables  交付物：机器成本与人工成本并排"
 echo "   http://127.0.0.1:8010/monitor      监控：八个探测器、四道线"
 echo
-echo "[demo] 讲完这一单，去看 docs/demo.md 里的「三句话」——不念功能，只讲约束。"
+echo "[demo] 讲完这一单，去看 work-as-team-plan-design/docs/demo.md 里的「三句话」——不念功能，只讲约束。"

@@ -3266,14 +3266,14 @@ try:
 
     from types import SimpleNamespace as _NS
     _req = _NS(headers={})
-    _resp = _v1.docs_file("handoff.md", _req)
+    _resp = _v1.docs_file("references.md", _req)
     _body = _resp.body.decode("utf-8")
     check(_resp.status_code == 200 and _body.lstrip().startswith("#"),
-          "GET /v1/docs/handoff.md 必须回 markdown 正文")
+          "GET /v1/docs/<name> 必须回 markdown 正文")
     _etag = _resp.headers.get("etag") or ""
     check(_etag.strip('"') == _one["sha256"] or len(_etag.strip('"')) == 64,
           f"ETag 必须是正文的 sha256，实际 {_etag!r}")
-    _resp2 = _v1.docs_file("handoff.md", _NS(headers={"if-none-match": _etag}))
+    _resp2 = _v1.docs_file("references.md", _NS(headers={"if-none-match": _etag}))
     check(_resp2.status_code == 304, "If-None-Match 命中必须回 304（否则每次轮询都重传）")
 
     for bad in ("../app/main.py", "..", "/etc/passwd"):

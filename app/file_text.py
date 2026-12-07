@@ -78,7 +78,7 @@ def _xlsx(data: bytes) -> str:
     """表格：共享字符串表 + 每张表的单元格。值为数字时给的是**公式文本**或缓存值。
 
     注意：pandas/openpyxl 能给出 Excel 算好的结果，标准库只能读到文件里存的东西。
-    公式单元格读到的是 `<f>` 里的公式，不是结果——这点在 `docs/handoff.md` 里写明。
+    公式单元格读到的是 `<f>` 里的公式，不是结果——这点在 `work-as-team-plan-design/docs/handoff.md` 里写明。
     """
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         names = archive.namelist()

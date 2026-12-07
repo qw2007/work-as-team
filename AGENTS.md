@@ -2,11 +2,11 @@
 
 这个仓库是「多 Agent 协同开发与 Kaggle 自动化系统」。规格已冻结，交付路线 D1–D10 已走完
 （`main` 停在功能完成态）。**现在缺的是验证欠账，不是新功能**——冒烟与页面视觉复核见
-`docs/handoff.md` 第五节。
+`work-as-team-plan-design/docs/handoff.md` 第五节。
 
 ## 开工前读三分钟
 
-1. [`docs/handoff.md`](docs/handoff.md) —— **当前状态、环境坑、没做完的事、开工清单**
+1. [`work-as-team-plan-design/docs/handoff.md`](https://github.com/qw2007/work-as-team-plan-design/blob/main/docs/handoff.md) —— **当前状态、环境坑、没做完的事、开工清单**
 2. [`README.md`](README.md) —— 每个模块为什么这么写（带反事实，读完基本不用读代码）
 3. [`docs/requirements-v1.0.md`](docs/requirements-v1.0.md) —— 冻结的规格，改需求先改这里
 

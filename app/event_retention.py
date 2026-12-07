@@ -11,7 +11,7 @@
 3. **`stage.verify` 的尾巴单独整段保留**。它是「这轮为什么没过」的唯一来源；
    它跟别的字段挤在同一个 2 KB 预算里，必然第一个被切。
 
-判断依据来自 `docs/bot-panel-decouple.md` §9.4（2026-11-12 拍板）。
+判断依据来自 `work-as-team-plan-design/docs/bot-panel-decouple.md` §9.4（2026-11-12 拍板）。
 """
 
 from __future__ import annotations

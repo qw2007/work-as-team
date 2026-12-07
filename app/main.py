@@ -493,7 +493,7 @@ def _offsite() -> dict:
     state = str(data.get("state") or "")
     detail = str(data.get("detail") or "")
     if state == "unconfigured":
-        return {"ok": False, "detail": "异地没开：" + detail + "（配 OSS 即可，见 docs/deploy-vps.md §备份）"}
+        return {"ok": False, "detail": "异地没开：" + detail + "（配 OSS 即可，见 work-as-team-plan-design/docs/deploy-vps.md §备份）"}
     if not data.get("ok"):
         return {"ok": False, "detail": "上一次异地备份失败：" + (detail or state or "原因没写")}
     at = float(data.get("at") or 0)

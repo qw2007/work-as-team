@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把每日备份从 cron 换成 systemd timer —— 为什么换，见 docs/backup-drill.md。
+# 把每日备份从 cron 换成 systemd timer —— 为什么换，见 work-as-team-plan-design/docs/backup-drill.md。
 #
 # cron 在机器关机时**不会补跑**：VPS 夜里关机，03:15 那次就永远消失了，
 # 而 `crontab -l` 看着一切正常（2026-10-30 实测：cron 两行都在、日志从未生成）。

@@ -303,7 +303,7 @@ services:
       # 兜底密码：只在没有 Access 头时用（比如 Access 挂了、或直连回环调试）。
       WEB_USER: ${WEB_USER:-}
       WEB_ACTOR: ${WEB_ACTOR:-}
-      # Access 邮箱 → 账本短名（可选）：只改显示，不改身份。见 docs/security-rotation.md §2。
+      # Access 邮箱 → 账本短名（可选）：只改显示，不改身份。见 work-as-team-plan-design/docs/security-rotation.md §2。
       ACCESS_ACTOR_MAP: ${ACCESS_ACTOR_MAP:-}
       WEB_PASSWORD: ${WEB_PASSWORD:-}
       SERVICE_TOKEN: ${SERVICE_TOKEN:-}
@@ -373,7 +373,7 @@ services:
       BOT_UNLOCK_MINUTES: ${BOT_UNLOCK_MINUTES:-10}
       # M3.12 妲霏雨 的大脑：留空 = 走老路（app 内单轮聊天）；填 `http://brain:8080`
       # = 私聊转给 DSH，记忆在仓库的 brain/memory/。灰色期间两边都在，出问题就把
-      # 这一行清空再 up -d app（见 docs/target-bot-brain.md 的降级路径）。
+      # 这一行清空再 up -d app（见 work-as-team-plan-design/docs/target-bot-brain.md 的降级路径）。
       BOT_BRAIN_URL: ${BOT_BRAIN_URL:-}
       BOT_BRAIN_TIMEOUT: ${BOT_BRAIN_TIMEOUT:-100}
       # 主动说话：一天最多几条。**默认必须留空**——填了 10 就是「永远 10 条」，
@@ -464,7 +464,7 @@ services:
   # 2. **不给 ports**：入口只有面板的反代 `http://bot:8010`，不开宿主端口。
   # 3. **`BOT_INGRESS=0`**：步 1 期间 NapCat 仍上报给 `app`，这个容器不该再收
   #    一遍消息（否则同一条被两个进程各答一次）。步 2 把 NapCat 的
-  #    `httpClients.url` 指过来时才置 1。见 `docs/v1-step0-plan.md` §10。
+  #    `httpClients.url` 指过来时才置 1。见 `work-as-team-plan-design/docs/v1-step0-plan.md` §10。
   # M2（QQ bot）：NapCat = 一个跑在容器里的 QQ 客户端 ＋ OneBot v11 HTTP API。
   # 为什么是 NapCat 而不是官方机器人平台：官方个人 robot 群聊权限要审核，
   # 而这里只要「一个自己的群、一个专用小号」。封号风险由用户自担（README 写明）。
@@ -476,7 +476,7 @@ services:
   # http://app:8010/api/bot/onebot、token 填 BOT_TOKEN）。
   # M0：Tunnel 也可以跑在容器里，但必须 host 网络——app 只绑 127.0.0.1，
   # 桥接网络里的容器打不到宿主回环。两种装法任选：宿主机上跑 cloudflared
-  # （docs/deploy-vps.md 第 8 节），或 `docker compose --profile tunnel up -d`。
+  # （work-as-team-plan-design/docs/deploy-vps.md 第 8 节），或 `docker compose --profile tunnel up -d`。
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped

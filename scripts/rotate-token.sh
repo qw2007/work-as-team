@@ -26,7 +26,7 @@
 #   down = NapCat 没应答（连接被拒）—— 未登录时它根本不监听 3000，与 token 无关，**不回滚**
 #
 # 重启 napcat 之后如果日志出现「请扫描下面的二维码」，说明登录态也过期了——那不是轮换
-# 造成的，扫码即可（见 docs/runbook-token-rotation.md）。
+# 造成的，扫码即可（见 work-as-team-plan-design/docs/runbook-token-rotation.md）。
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

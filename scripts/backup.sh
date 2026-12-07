@@ -6,7 +6,7 @@
 #   INCLUDE_WORKSPACES=1 scripts/backup.sh  # 连工作区一起打（可能几百 MB）
 #   KEEP=30 scripts/backup.sh             # 改保留份数（默认 14）
 #
-# 恢复命令写在 docs/runbook-m4.md，别凭记忆还原。
+# 恢复命令写在 work-as-team-plan-design/docs/runbook-m4.md，别凭记忆还原。
 set -euo pipefail
 
 cd "$(dirname "$0")/.." || exit 1

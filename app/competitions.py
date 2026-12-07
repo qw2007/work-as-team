@@ -62,7 +62,7 @@ def daily_submits() -> int:
     """这个比赛在 Kaggle 侧的真实每日提交上限。
 
     它是**平台事实**，不是我们的策略；`DAILY_SUBMIT_MAX` 是我们的策略，
-    策略没设时才退回平台上限。两者关系写在 docs/security-rotation.md §5。
+    策略没设时才退回平台上限。两者关系写在 work-as-team-plan-design/docs/security-rotation.md §5。
     """
     raw = current().get("daily_submits")
     try:

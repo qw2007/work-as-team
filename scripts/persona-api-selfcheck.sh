@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 人格与记忆契约的自检（docs/persona-boundary.md 阶段 0）。
+# 人格与记忆契约的自检（work-as-team-plan-design/docs/persona-boundary.md 阶段 0）。
 #
 # 为什么单独一个脚本：冒烟跑在 app 容器里，那里没有 node；而这段契约的真身是
 # brain/persona-api.mjs 的行为（第一轮贴正文、后续轮不重复、缺文件记在 missing）。

@@ -4,7 +4,7 @@
 
 - `/v1/*`：字段只增不改；改要升 `/v2`。鉴权用服务令牌（`Authorization: Bearer`），
   不认会话 cookie；`/api/*` 反过来只认 cookie。两条门互不降级（见
-  `docs/decoupling-bot-web.md` §5）。
+  `work-as-team-plan-design/docs/decoupling-bot-web.md` §5）。
 - 这里只放**只读**端点；写操作（approve/reject/kill/resume）等 bot 侧切完读口再接，
   一次只动一层，出问题时知道是哪一层。
 """

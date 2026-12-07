@@ -4,7 +4,7 @@
 「按游标重放」。把「派发」建在它上面，进程重启后订阅方只要带游标回来，不会漏事件；
 纯内存队列一重启就丢，还得另做持久化。
 
-约定（对应 `docs/decoupling-bot-web.md` §11.5）：
+约定（对应 `work-as-team-plan-design/docs/decoupling-bot-web.md` §11.5）：
 - `publish(kind, **payload) -> event_id`：**先** `db.add_event` 拿到 id，**再**同步派发给
   订阅方。派发失败只记日志，不回滚事件——事件是账，派发是通知。
 - 没有库凭据的进程（A4b 之后的 bot 容器）写不了表：这一版退到 `POST /v1/events`，
@@ -59,7 +59,7 @@ REMOTE_TIMEOUT = 1.5
 
 
 def _remote(kind: str, payload: dict) -> int:
-    """没有库凭据时让面板代写。`/v1/events` 的契约见 docs/v1-step0-plan.md。
+    """没有库凭据时让面板代写。`/v1/events` 的契约见 work-as-team-plan-design/docs/v1-step0-plan.md。
 
     `client_id` 在**重试之外**生成一次：第一次可能其实写进去了（回包丢了），
     重试带同一个 id，面板按 `(kind, client_id)` 幂等命中、回同一个事件 id。

@@ -4,7 +4,7 @@
 无 SSE/WS；`PANEL_BOT_UPSTREAM` 为空时**完全不注册**，现在的进程内渲染一个字不改。
 等它长出长连接，再换侧车（换的时候只删这个模块）。
 
-红线（与 docs/v1-step1-proxy.md 一致）：
+红线（与 work-as-team-plan-design/docs/v1-step1-proxy.md 一致）：
 - `/app.css` 不进反代（浏览器直接找面板要，两边共用一张脸）；
 - `/api/bot/onebot` 不进反代（NapCat 上报仍打 app，步 2 才切）；
 - `/bot/` → 301 `/bot`（页面里 `href="app.css"` 是相对路径，带斜杠会白屏）。
