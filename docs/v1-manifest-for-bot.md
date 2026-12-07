@@ -147,6 +147,17 @@ bot 的 `app/bus.py` 只在可安全重发的调用上传 `client_id`（订阅�
 （`status NOT IN ('cancelled','failed','done')`）——取消过的可以重来。命中去重时 `event_id`
 回 `null`（没写第二条事件）；这是当前口径，要改就两边一起改并同步本文件。
 
+## 6. 交付记录：bot 仓的契约快照
+
+- 2026-12-07：交付 `patches/0001-bot-v1-contract-snapshot.patch`（三处：bot 仓加 `docs/v1-endpoints.json`
+  快照 26 条、`check-v1-manifest.py` 的 `--manifest` 默认指向它、CI 在构建镜像前跑离线对账）。
+  已并入 bot 仓 `ee722ef`，快照与线上清单逐条比对一致（`method+path` 零差异）。
+- **补丁文件不进本仓历史**：内容已在 bot 仓里，是本仓外的传输件；留着就是第二份真相。
+- 今后面板加/改端点，bot 侧同步方式：从本仓 `docs/v1-endpoints.json` 拷一份到 bot 仓同名路径，
+  同一次提交里跑 `python3 scripts/check-v1-manifest.py --unused unused.json`。
+- 不做的一条（2026-12-07 定）：intake 回写（`POST /v1/events` 的 `kind="bot.intake"`）等 B1 任务
+  schema 定了结构再做，现在做只是把 `task.created` + `decisions` 换个表再说一遍。
+
 ## 5. 这份文档自己的保质期
 
 - 端点增删必须**同一次提交**改 `docs/v1-endpoints.json`；面板 CI 有一步"清单 ↔ 实现"对账。
