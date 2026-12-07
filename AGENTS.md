@@ -57,12 +57,15 @@ docker compose exec -T app python tests/e2e_sandbox.py    # 起真容器验挂�
 
 ## 提交
 
-中文提交信息，一次一件事。推两个远端：
+中文提交信息，一次一件事。目前只有一个远端：
 
 ```powershell
-git push origin main; git push github main
-git log --oneline -1; git rev-parse origin/main github/main   # 三处必须相等
+git push github main
+git log --oneline -1; git rev-parse github/main   # 两处必须相等
 ```
+
+2026-12 拆仓与历史重写之后 gitee 的 `origin` 已不存在；之前「推两个远端（origin + github）」的写法作废。
+要恢复镜像，先 `git remote add origin <url>` 再 `git push --force origin main`（历史已被重写，只接受强制推送）。
 
 ## 工程日志
 
