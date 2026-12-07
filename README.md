@@ -13,14 +13,24 @@
 | 实现 | **D1（Compose 基线 ＋ 建表 ＋ `/health`）、D2（控制台卡片墙）、D3（配置页 ＋ Key 输入 ＋ 发任务）、D4（六阶段自动跑通 ＋ 任务详情页 ＋ 沙箱挂载矩阵）、D5（门禁 Q1–Q10 ＋ 判断器 ＋ 修复循环 ＋ `policies.yaml`）、D6（六阶段串起来 ＋ HG1–HG5 审批中心，含第 ③ 页）、D7（监控 8 件套 ＋ 告警 ＋ 分层急停与恢复 ＋ `/metrics`，含第 ④⑦ 页）、D8（Kaggle 模板 ＋ `no-lb-read` 扫描门禁 ＋ 交接文档 DOC1–DOC8 与第 ⑥ 页 ＋ Telegram 通知）、D9（评测：评测集 ＋ 人工基线入口 ＋ 盲 A/B 裁判，`/api/eval`）、D10（网关接数据库：§3.11 四道线 ＋ 每任务一把带预算的虚拟 Key）已完成并验证**；D1–D10 全部走完。交付路线 D1–D9 见规格文档第 12 节，D10 是把 §3.11 与 L265 第二半补上 |
 | 代码仓 | `https://github.com/qw2007/work-as-team`（公开；代码 ＋ 冻结契约） |
 | 文档仓 | `https://github.com/qw2007/work-as-team-plan-design`（私有；计划、交接、运维、决策记录） |
+| 路线与立场 | 为什么把控制权放在代码、多 agent 与 DIY 块组合的下一步，见 [docs/roadmap.md](docs/roadmap.md)（路线图，非冻结契约） |
 
 ## 两仓分工与安全
 
 - **本仓**只放代码与**冻结契约**（`docs/requirements-v1.0.md`、`docs/v1-*.md`、`docs/v1-endpoints.json`、`docs/references.md`、`docs/CHANGELOG.md`、两个 quickstart）。计划、handoff、跑书、复盘、决策记录都在 [work-as-team-plan-design](https://github.com/qw2007/work-as-team-plan-design)，代码注释里的 `work-as-team-plan-design/docs/x.md` 指的就是那边。
-- **仓库里没有任何密钥**：API Key 只在部署机的 `config/providers.env`（被 `.gitignore` 挡住），`.env` 同理；`docker compose` 里所有密钥位置都是 `` 占位。
+- **仓库里没有任何密钥**：API Key 只在部署机的 `config/providers.env`（被 `.gitignore` 挡住），`.env` 同理；`docker compose` 里所有密钥位置都是 `${VAR}` 占位，值从部署机的环境里来。
 - **历史里也没有**：公开发布前用 `git filter-repo` 重写过全历史，并用 `scripts/pii-scan.sh --strict` 与 `scripts/history-value-check.sh` 复核过 918 个提交。
 - **示例值不是真值**：文档里出现的 `owner@example.com`、`203.0.113.x`、`100000000`、`your-aliyun-account` 都是占位；真实值在部署机本地维护。
 - 发现安全问题请**不要开 issue**，走 [SECURITY.md](SECURITY.md) 的私下渠道。
+
+## 为什么这么设计（路线与立场）
+
+**大模型只负责产出内容；「下一步做什么、什么算完成、什么时候停、钱怎么花」由确定性代码持有。**
+
+五条落地原则（阶段是数据 / 门禁是数据 / 状态机持有流程 / 账本可审计 / 停得下来）与接下来的
+**多 agent 受控扩展**、**DIY 块组合（受限图）**计划，见 [docs/roadmap.md](docs/roadmap.md)。
+那一页也写清了什么不做：自由 DAG 生成、agent 自己改模板与门禁、任意脚本节点。
+
 ## 关键约束
 
 - **部署目标**：Ubuntu 22.04/24.04 LTS，**4 vCPU / 8 GiB**，NVMe，无需 GPU
