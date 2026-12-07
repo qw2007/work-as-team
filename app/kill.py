@@ -151,7 +151,8 @@ def resume(cancel_id: int, *, actor: str, also_requeue: bool = False) -> dict:
     `requeue()`。这么拆是因为旧版把两件事揉在一起：想「只是别拦了」的调用会把
     cancelled 的任务全部放回队列，一次误操作就是一笔重试账单。
 
-    `also_requeue=True` 是过渡用的：一条调用完成旧行为，v0.5.0 删。
+    `also_requeue=True` 是过渡用的：一条调用完成旧行为。原计划 v0.5.0 删，但 0.5.0 是**基线冻结**、
+    不改行为，所以留到之后的第一个 MINOR（删它要一起改 main/api_v1/冒烟与 bot 侧，见 docs/baseline.md §6）。
     """
     actor = _actor(actor)
     row = _find(cancel_id)
