@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 历史逐值检查：对 .pii-hard.local 里的**纯字面量**条目逐个跑 git log --all -S。
-# 为什么只取字面量：硬名单允许 grep -E 正则（如 wat\.gatedship\.com），
+# 为什么只取字面量：硬名单允许 grep -E 正则（如 wat\.example\.com），
 # 正则原文拿去 -S 永远匹配不上，会给出假绿。
 # 用法： scripts/history-value-check.sh [仓库路径]
 set -uo pipefail
