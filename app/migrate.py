@@ -11,7 +11,7 @@
   - app 每次启动先对账，缺哪份跑哪份，跑完写台账。
 
 一条硬约束：**迁移只在 app 启动时跑**，不做后台热跑——两个实例同时启会抢，
-而单实例是这套系统的既定前提（参见 work-as-team-plan-design/docs/upgrade-rehearsal.md）。
+而单实例是这套系统的既定前提（参见 work-as-team-plan-design/docs/archive/upgrade-rehearsal.md）。
 """
 from __future__ import annotations
 

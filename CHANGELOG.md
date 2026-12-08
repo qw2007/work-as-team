@@ -84,7 +84,7 @@
 
 ### 变更
 
-- `work-as-team-plan-design/docs/handoff-bot-v1-reconcile.md` 按 bot 侧实测校正五处：清单是**裸数组**（字段
+- `work-as-team-plan-design/docs/archive/handoff-bot-v1-reconcile.md` 按 bot 侧实测校正五处：清单是**裸数组**（字段
   `{method,path,required[],response_keys[]}`，无 `auth`）；取方法按函数名
   （`get`/`get_raw`/`post`）而不是按 `json=` 猜；`/v1/bot/settings` 自 `f5db62b` 起是并集
   （面板六键 + `BOT_*`，带 `source`）；幂等拆成两条语义（`/v1/events` 的 `client_id` 与
@@ -153,7 +153,7 @@ git status --porcelain     → 0 条（本机与 VPS 同 HEAD）
 - 冒烟里 `notify` 的两条断言曾 monkeypatch 被测对象本身，改成直接断言真实返回值。
 - `ossutil config` 在非交互下 `rc=1` 且**静默不写文件**，改为直接写 `/root/.ossutilconfig`。
 - 删除第二轮清洗后仍指向旧提交的三个 tag（`persona-baseline-2026-10-30`、`v0.2.0`、`v0.3.0`），
-  详见 `work-as-team-plan-design/docs/packaging-b-history-scrub.md` §7。
+  详见 `work-as-team-plan-design/docs/archive/packaging-b-history-scrub.md` §7。
 
 ### 安全
 

@@ -59,7 +59,7 @@ REMOTE_TIMEOUT = 1.5
 
 
 def _remote(kind: str, payload: dict) -> int:
-    """没有库凭据时让面板代写。`/v1/events` 的契约见 work-as-team-plan-design/docs/v1-step0-plan.md。
+    """没有库凭据时让面板代写。`/v1/events` 的契约见 work-as-team-plan-design/docs/archive/v1-step0-plan.md。
 
     `client_id` 在**重试之外**生成一次：第一次可能其实写进去了（回包丢了），
     重试带同一个 id，面板按 `(kind, client_id)` 幂等命中、回同一个事件 id。

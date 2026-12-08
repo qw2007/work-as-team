@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 拆仓前置（work-as-team-plan-design/docs/split-repo-checklist.md §1.4）：每一节冒烟都必须在
+      # 拆仓前置（work-as-team-plan-design/docs/archive/split-repo-checklist.md §1.4）：每一节冒烟都必须在
       # tests/smoke_owners.py 里写明归面板还是 bot。它不碰容器、纯文本校验，
       # 所以放在最前面——归属表都错了，不值得再花 5 分钟构建镜像。
       - name: 冒烟分节归属

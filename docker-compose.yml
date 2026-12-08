@@ -464,7 +464,7 @@ services:
   # 2. **不给 ports**：入口只有面板的反代 `http://bot:8010`，不开宿主端口。
   # 3. **`BOT_INGRESS=0`**：步 1 期间 NapCat 仍上报给 `app`，这个容器不该再收
   #    一遍消息（否则同一条被两个进程各答一次）。步 2 把 NapCat 的
-  #    `httpClients.url` 指过来时才置 1。见 `work-as-team-plan-design/docs/v1-step0-plan.md` §10。
+  #    `httpClients.url` 指过来时才置 1。见 `work-as-team-plan-design/docs/archive/v1-step0-plan.md` §10。
   # M2（QQ bot）：NapCat = 一个跑在容器里的 QQ 客户端 ＋ OneBot v11 HTTP API。
   # 为什么是 NapCat 而不是官方机器人平台：官方个人 robot 群聊权限要审核，
   # 而这里只要「一个自己的群、一个专用小号」。封号风险由用户自担（README 写明）。
