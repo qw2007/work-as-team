@@ -17,7 +17,7 @@
 | POST | `/v1/tasks/{id}/approve` \| `/reject` | 审批 | — | `ok` |
 | GET | `/v1/kills` | 急停清单，**新→旧**；`active=1`（默认，只回生效中）/`0`（只回已撤）/`-1`（全部）；`limit` 默认 100、上限 500；`target` 过滤；`truncated` 为真说明还有下一页 | `active` `limit` `target` | `kills` `truncated` `limit` |
 | POST | `/v1/kill` | 插旗 | `scope` `target` | `cancel_id` `stopped` |
-| POST | `/v1/kill/{id}/resume` | **只撤旗**，不动任务状态（v0.4.2 起的行为变更）；`actor` 必填；`also_requeue=true` 才顺带回队（过渡到 v0.5.0） | `actor` [ `also_requeue` ] | `resumed` `already_resumed` `requeued` `cancel_id` |
+| POST | `/v1/kill/{id}/resume` | **只撤旗**，不动任务状态（v0.4.2 起的行为变更）；`actor` 必填；`also_requeue=true` 才顺带回队（**过渡参数**：v0.5.0 是基线冻结、按约定不改行为，所以这一版不删；删于 0.5.0 之后的第一个 MINOR，牵动面见同目录 `baseline.md` §6） | `actor` [ `also_requeue` ] | `resumed` `already_resumed` `requeued` `cancel_id` |
 | POST | `/v1/kill/{id}/requeue` | 把这条旗子停下的任务放回队列（含子树与父任务）。旗子仍生效时 403 `kill_still_active`——先撤旗再回队 | `actor` | `requeued` `cancel_id` |
 | GET | `/v1/events` | 增量事件流（`since_id` `limit` `kind`） | — | `events` `next_since_id` |
 | POST | `/v1/events` | 写事件（只认 `bot.*` `group.*` `whitelist.*`）；带 `client_id` 时幂等 | `kind` `payload` [ `client_id` ] | `id` [ `duplicate` ] |
