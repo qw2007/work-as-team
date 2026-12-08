@@ -14,3 +14,11 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-commit]
+      # 文档仓是私有仓，CI 读不到，断链只能在本机拦。没有 clone 时脚本自己跳过。
+      - id: doc-refs
+        name: 跨仓文档引用可解析
+        language: system
+        entry: python scripts/check-doc-refs.py
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
