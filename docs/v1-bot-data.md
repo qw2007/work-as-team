@@ -1,7 +1,7 @@
 # 数据面解耦：bot 停止直读库，改走 `/v1`
 
 状态：**前两片已上线**（`app/bot/api_client.py`、页面读事件、上报新鲜度），
-其余按本文清单逐步迁。`BOT_DATA_SOURCE=db|v1|auto` 三档在真机上都验过。结构解耦已完成（见 [`bot-panel-decouple.md`](bot-panel-decouple.md)），
+其余按本文清单逐步迁。`BOT_DATA_SOURCE=db|v1|auto` 三档在真机上都验过。结构解耦已完成（见 `bot-panel-decouple.md`，该文已移入私有文档仓 `work-as-team-plan-design`），
 这份只说**数据**。
 
 ## 现状（2026-11-13 实测）
