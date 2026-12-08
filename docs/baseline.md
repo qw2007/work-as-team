@@ -39,8 +39,9 @@
 
 1. 改 `docs/v1-endpoints.json`（增删一条就改一处，别手抄进别处）。
 2. 改 `docs/v1-manifest-for-bot.md` 的条数、`sha256` 与语义边界（它给 bot 作者读）。
-3. 面板侧对账：清单 ↔ `app.main.app.routes` **双向**相比，判据见 `v1-manifest-for-bot.md` §3
-   （缺一条报「清单漏登」，多一条报「清单过期」）。
+3. 面板侧对账**已经是自动的**：`tests/test_smoke.py:2986-3013` 双向断言（清单里每条必须真的挂在
+   `app.api_v1.router` 上、router 上每条必须写进清单），从 `c66bafa` 起就有；文字判据见
+   `v1-manifest-for-bot.md` §3。
 4. bot 侧离线对账：把清单文件拷到 `work-as-team-bot/docs/v1-endpoints.json`，
    跑 `python tests/test_smoke_bot.py`（它断言快照在、脚本走线上清单口）与
    `python scripts/check-v1-manifest.py --manifest docs/v1-endpoints.json`。
@@ -60,9 +61,9 @@
   这是拆仓遗留，清理不在本基线范围。
 - 面板仓的 `docker-compose.bot.yml`、`Dockerfile.bot`、`.env.bot.example` 是拆仓前的副本，
   bot 仓各有一份；**真正生效的是 bot 仓那份**，本仓这几份只做对照。
-- **面板侧还没有自动断言**：双向比对目前只有文档口径，`tests/test_smoke.py` 里没有这一条
-  （bot 侧有：`tests/test_smoke_bot.py` 的快照断言 + `scripts/check-v1-manifest.py`）。
-  「清单成为发布物」要真正生效，这条得补上——补法就是 §4 第 3 步那 6 行，放进冒烟即可。
+- **两侧对账都是自动的**：面板 `tests/test_smoke.py:2986-3013` 双向断言，bot `tests/test_smoke_bot.py`
+  的快照断言 + `scripts/check-v1-manifest.py`。（勘误 2026-12-08：本文件初版写「面板侧还没有自动断言」
+  是**错的**，根因是带截断的 grep 假阴性——别用 `Select-Object -First N` 的读数去证「不存在」。）
 - **过渡参数 `also_requeue` 还活着**：`app/kill.py:154` 的注释原写「v0.5.0 删」，但 0.5.0 是基线冻结、
   不改行为，所以这一版**不删**（注释已改成「0.5.0 之后的第一个 MINOR」）。真删时牵动：
   `app/kill.py:147`（签名）与 `:159`、`app/main.py:1973-1977`、`app/api_v1.py:311`/`:322`、
