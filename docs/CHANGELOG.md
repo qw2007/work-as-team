@@ -1,7 +1,7 @@
 # CHANGELOG
 
-按里程碑记，不按文件记。每一版的验收证据都在 `docs/handoff.md` 第六节与
-`docs/backlog.md` 里，这里只留「什么时候能做什么了」。
+按里程碑记，不按文件记。每一版的验收证据都在 `work-as-team-plan-design` 仓的
+`docs/handoff.md` 第六节与 `docs/backlog.md` 里，这里只留「什么时候能做什么了」。
 
 ## v0.3.0（未发布）
 
@@ -40,4 +40,4 @@
 ## 怎么用这份记录
 
 - 想知道「某能力在哪一步有的」：搜本文件里的关键词，再按 `work-as-team-plan-design/docs/archive/handoff-2026-12-01.md` 第五节点名到提交。
-- 想知道「现在还有什么没做」：`docs/backlog.md`，那里有现状/要做/验收/成本四列。
+- 想知道「现在还有什么没做」：`work-as-team-plan-design/docs/backlog.md`，那里有现状/要做/验收/成本四列。
