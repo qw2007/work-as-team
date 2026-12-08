@@ -17,7 +17,7 @@
 
 ## 两仓分工与安全
 
-- **本仓**只放代码与**冻结契约**（`docs/requirements-v1.0.md`、`docs/v1-*.md`、`docs/v1-endpoints.json`、`docs/references.md`、`docs/CHANGELOG.md`、两个 quickstart）。计划、handoff、跑书、复盘、决策记录都在 [work-as-team-plan-design](https://github.com/qw2007/work-as-team-plan-design)，代码注释里的 `work-as-team-plan-design/docs/x.md` 指的就是那边。
+- **本仓**只放代码与**冻结契约**（`docs/requirements-v1.0.md`、`docs/v1-*.md`、`docs/v1-endpoints.json`、`docs/references.md`、`docs/baseline.md`、两个 quickstart；变更记录在仓根 `CHANGELOG.md`）。计划、handoff、跑书、复盘、决策记录都在 [work-as-team-plan-design](https://github.com/qw2007/work-as-team-plan-design)，代码注释里的 `work-as-team-plan-design/docs/x.md` 指的就是那边。
 - **仓库里没有任何密钥**：API Key 只在部署机的 `config/providers.env`（被 `.gitignore` 挡住），`.env` 同理；`docker compose` 里所有密钥位置都是 `${VAR}` 占位，值从部署机的环境里来。
 - **历史里也没有**：公开发布前用 `git filter-repo` 重写过全历史，并用 `scripts/pii-scan.sh --strict` 与 `scripts/history-value-check.sh` 复核过 918 个提交。
 - **示例值不是真值**：文档里出现的 `owner@example.com`、`203.0.113.x`、`100000000`、`your-aliyun-account` 都是占位；真实值在部署机本地维护。

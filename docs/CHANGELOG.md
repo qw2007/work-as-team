@@ -1,4 +1,8 @@
-# CHANGELOG
+# CHANGELOG（历史，截至 v0.3.0）
+
+> **这份已冻结、不再更新**：它只记到 v0.3.0，保留是为了 `v0.1.0`–`v0.3.0` 的里程碑原文
+> （仓根 `CHANGELOG.md` 的「[0.3.0] 及更早」只留一句「查 `git log`」）。
+> **当前变更看仓根 [`../CHANGELOG.md`](../CHANGELOG.md)**（已到 v0.5.0）。
 
 按里程碑记，不按文件记。每一版的验收证据都在 `work-as-team-plan-design` 仓的
 `docs/handoff.md` 第六节与 `docs/backlog.md` 里，这里只留「什么时候能做什么了」。
